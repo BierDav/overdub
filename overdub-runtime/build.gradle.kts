@@ -1,6 +1,9 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-plugins { kotlin("multiplatform") }
+plugins {
+    kotlin("multiplatform")
+    `maven-publish`
+}
 
 kotlin {
     jvm { compilerOptions { jvmTarget = JvmTarget.JVM_17 } }

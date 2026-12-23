@@ -70,12 +70,68 @@ class Gen(
 
     fun isInterp(c: IrClass): Boolean = c in interp || (isApp(c) && c.isInsideCode())
 
+    /** Patch build only: classes that keep their identity although they changed. */
+    var extended: Map<IrClass, Extended> = emptyMap()
+
+    fun added(f: IrField?): Extended? =
+        (f?.parent as? IrClass)?.let { extended[it] }?.takeIf { f in it.added }
+
+    /** Patch build only: overridable members of native classes that the installed app lacks. */
+    var newMembers: Set<IrSimpleFunction> = emptySet()
+
+    /** Whether the installed app has this native function. Null for a store build. */
+    var offered: ((String) -> Boolean)? = null
+
+    /** New members that a native class has through a function it inherits. */
+    var inherited: Map<IrSimpleFunction, List<Pair<IrClass, IrSimpleFunction>>> = emptyMap()
+    private val virtuals = HashMap<IrSimpleFunction, GFn>()
+
+    /**
+     * A call of a new member: native code has no table for it, so this looks at the class of the
+     * object and calls the version it has.
+     */
+    fun virtual(f: IrSimpleFunction): GFn =
+        virtuals.getOrPut(f) {
+            val pk = f.parameters.map { kindOf(it.type) }
+            val ret = if (f.isSuspend) 0 else kindOf(f.returnType)
+            val g = GFn("call of " + Keys.fn(f), pk, ret, f.isSuspend)
+            fun depth(c: IrClass): Int =
+                1 + (c.superTypes.mapNotNull { it.classOrNull?.owner }.maxOfOrNull(::depth) ?: 0)
+            // the most special version first, and a class before the default of its interface
+            val versions =
+                (newMembers
+                        .filter { it.body != null && (it === f || f in it.allOverridden()) }
+                        .map { it.parentAsClass to it } + inherited[f].orEmpty())
+                    .sortedWith(
+                        compareBy<Pair<IrClass, IrSimpleFunction>> { (c, _) ->
+                                c.kind == ClassKind.INTERFACE
+                            }
+                            .thenByDescending { (c, _) -> depth(c) }
+                            .thenBy { (c, _) -> Keys.cls(c) }
+                    )
+            gen(g) { FnGen(this, g, g, null, null).virtual(f, versions) }
+            g
+        }
+
+    /** The class of the extra object with the added fields. */
+    fun addedCls(x: Extended): GCls =
+        classes.getOrPut("added" to x.c) {
+            GCls(Keys.cls(x.c) + ".<added>", null).also {
+                for (f in x.added) it.fieldIdx[f] = it.nf++
+            }
+        }
+
     fun analyzeLater(f: IrFunction) {
         later.add(f)
     }
 
-    fun analyze(node: Any, e: IrElement, ex: List<IrValueDeclaration> = emptyList()) {
-        an.root(node, e, ex)
+    fun analyze(
+        node: Any,
+        e: IrElement,
+        ex: List<IrValueDeclaration> = emptyList(),
+        also: List<IrElement> = emptyList(),
+    ) {
+        an.root(node, e, ex, also)
         while (later.isNotEmpty()) {
             val f = later.removeFirst()
             an.root(f, f)
@@ -129,8 +185,15 @@ class Gen(
     fun tkey(f: IrSimpleFunction) =
         f.name.asString() +
             f.parameters.joinToString(",", "(", ")") { p ->
-                if (p.type.isFunctionOrK()) "fn" + (p.type as IrSimpleType).arguments.size
-                else
+                if (p.type.isFunctionOrK()) {
+                    val ta = (p.type as IrSimpleType).arguments
+                    // these have overloads that differ only in what the lambda returns
+                    val result =
+                        if (f.name.asString().let { it.startsWith("flatMap") || it == "sumOf" })
+                            ta.last().typeOrNull?.classOrNull?.owner?.name?.asString()
+                        else null
+                    "fn" + ta.size + (result?.let { ":$it" } ?: "")
+                } else
                     ((p.type as? IrSimpleType)?.classifier as? IrClassSymbol)
                         ?.owner
                         ?.name
@@ -273,6 +336,52 @@ class Gen(
         }
         return g
     }
+
+    private val ctorFns = HashMap<Any, GFn>()
+
+    private fun ctorOf(c: IrConstructor, name: String, self: Boolean, body: FnGen.() -> Unit): GFn =
+        ctorFns.getOrPut(name to c) {
+            val k = c.parentAsClass
+            analyze(
+                c,
+                c,
+                listOf(k.thisReceiver!!),
+                k.declarations.mapNotNull {
+                    when (it) {
+                        is IrProperty -> it.backingField?.initializer?.expression
+                        is IrField -> it.initializer?.expression
+                        is IrAnonymousInitializer -> it.body
+                        else -> null
+                    }
+                },
+            )
+            val g =
+                GFn(
+                    name + " " + Keys.fn(c),
+                    (if (self) listOf(0) else emptyList()) + c.parameters.map { kindOf(it.type) },
+                    0,
+                    false,
+                )
+            gen(g) { FnGen(this, g, c, null, null).body() }
+            g
+        }
+
+    /**
+     * What a constructor of a native class does after it has called the super constructor, as a
+     * function of (this, parameters...).
+     */
+    fun ctorInit(c: IrConstructor): GFn {
+        val k = c.parentAsClass
+        for (f in k.instanceFields()) if (
+            f.initializer != null &&
+                (f.type as? IrSimpleType)?.classOrNull?.owner?.isInsideCode() == true
+        )
+            no("${f.name} is an anonymous object without a declared type")
+        return ctorOf(c, "init", true) { ctorInit(c) }
+    }
+
+    /** Creates an object of a native class with a constructor that the installed app lacks. */
+    fun create(c: IrConstructor): GFn = ctorOf(c, "new", false) { create(c) }
 
     fun cls(c: IrClass, ts: Map<IrTypeParameterSymbol, IrType>, inst: Any = c): GCls {
         val key: Any = if (ts.isEmpty()) c else inst to c
@@ -437,15 +546,33 @@ class Gen(
             val r = f.real()
             if (r.dispatchReceiverParameter == null) continue
             if (r.body == null || r.body is IrSyntheticBody) continue
-            if (!isInterp(r.parentAsClass)) continue
+            if (!isInterp(r.parentAsClass)) {
+                // a function of a native base class can be the version for an interface of the
+                // patch
+                for (o in f.allOverridden() + r) if (
+                    o in newMembers || o !== r && isInterp(o.parentAsClass)
+                )
+                    g.methods.getOrPut(Keys.member(o)) {
+                        if (r in newMembers) adapt(function(r), o) else inherit(r, o)
+                    }
+                continue
+            }
             val owner = if (r.parentAsClass === c) g else cls(r.parentAsClass, ts, inst)
             val m = method(owner, r, ts, inst)
             g.methods[Keys.member(r)] = m
             for (o in f.allOverridden()) {
                 val oi = isInterp(o.parentAsClass)
-                if (oi) g.methods.getOrPut(Keys.member(o)) { adapt(m, o) }
+                if (oi || o in newMembers) g.methods.getOrPut(Keys.member(o)) { adapt(m, o) }
                 else {
                     g.bridge["bm:" + Keys.fn(o)] = m
+                    if (
+                        jvm &&
+                            isApp(o.parentAsClass) &&
+                            o.isFakeOverride &&
+                            o.real().isJavaCollectionMember()
+                    )
+                        m.bad =
+                            "overrides a member that ${o.parentAsClass.name} inherits from a Java collection"
                     val n = Keys.member(o)
                     if (n == "equals(kotlin.Any?)" || n == "hashCode()" || n == "toString()")
                         g.methods[n] = m
@@ -459,6 +586,25 @@ class Gen(
                 }
             }
         }
+    }
+
+    /** Calls the native [r] where [o] is expected. */
+    private fun inherit(r: IrSimpleFunction, o: IrSimpleFunction): GFn {
+        val pk = o.parameters.map { kindOf(it.type) }
+        val a =
+            GFn(
+                "inherited " + Keys.fn(r),
+                pk,
+                if (o.isSuspend) 0 else kindOf(o.returnType),
+                o.isSuspend,
+            )
+        gen(a) {
+            val x = FnGen(this, a, a, null, null)
+            for (i in pk) x.tmp()
+            x.pass(r)
+            x.finish()
+        }
+        return a
     }
 
     private fun adapt(m: GFn, o: IrSimpleFunction): GFn {

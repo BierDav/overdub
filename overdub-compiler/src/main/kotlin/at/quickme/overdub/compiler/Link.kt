@@ -167,6 +167,14 @@ class Link(
                 v(m.id)
             }
             val br = c.bridge.entries.mapNotNull { (kk, m) -> bmId[kk]?.let { it to m.id } }.toMap()
+            // an override that native code cannot reach would silently not be called
+            for ((m, kk) in c.bridge.entries.groupBy({ it.value }, { it.key })) if (
+                kk.none { k -> k in bmId || ANY_MEMBERS.any { k.endsWith(".$it") } } &&
+                    m !in c.methods.filterKeys { it == "compareTo" }.values
+            )
+                errors.add(
+                    "${c.name} overrides ${m.name}, but the installed app cannot call the new version"
+                )
             v(br.size)
             for ((a, b) in br) {
                 v(a)
@@ -180,7 +188,7 @@ class Link(
             for (x in f.pk) v(x)
             v(f.ret)
             v(f.nregs.coerceAtLeast(f.pk.size))
-            v(if (f.suspend) 1 else 0)
+            v((if (f.suspend) 1 else 0) + (if (f.sync) 2 else 0))
             v(f.code.size)
             for (x in f.code) v(x)
             v(f.handlers.size)
@@ -210,8 +218,19 @@ class Link(
                     2
                 else 0)
         )
+        v(texts.size)
+        for (t in texts) {
+            str(t.path)
+            for (x in listOf(t.offset, t.size)) for (i in 0 until 8) o.write(
+                (x ushr (8 * i)).toInt()
+            )
+            v(t.record.size)
+            o.write(t.record)
+        }
         return o.toByteArray()
     }
+
+    var texts: Collection<PatchText> = emptyList()
 
     var debugNames = true
     /**
@@ -236,6 +255,14 @@ class Link(
  * Content hash of a function, stable across builds: symbols by key, nested functions and local
  * classes by content.
  */
+/** Every object of a patch class forwards these itself. */
+private val ANY_MEMBERS =
+    listOf(
+        "equals(kotlin.Any?):kotlin.Boolean",
+        "hashCode():kotlin.Int",
+        "toString():kotlin.String",
+    )
+
 class Hash(val g: Gen, val constKey: (IrFunction) -> String) {
     val text = java.util.TreeMap<String, String>()
     private val memo = HashMap<Any, String>()
@@ -248,6 +275,7 @@ class Hash(val g: Gen, val constKey: (IrFunction) -> String) {
         if (!open.add(f)) return "rec:" + f.name
         val sb = StringBuilder()
         sb.append(f.pk).append(f.ret).append(f.suspend)
+        if (f.sync) sb.append("sync")
         f.bad?.let { sb.append("BAD").append(it) }
         var i = 0
         val fx = f.fixes.sortedBy { it.pos }

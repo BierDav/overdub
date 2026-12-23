@@ -17,6 +17,8 @@ class Fn(
     val suspend: Boolean,
     val code: IntArray,
     val handlers: IntArray,
+    /** Holds the monitor of the first argument while it runs. */
+    val sync: Boolean,
 ) {
     lateinit var m: Module
     val allRef = pk.all { it.toInt() == 0 }
@@ -66,6 +68,7 @@ class Module(
     val kCmp: Int,
 ) {
     var reinit = IntArray(0)
+    var texts = emptyList<Text>()
     val statics = arrayOfNulls<Any?>(sInit.size).also { it.fill(Uninit) }
     val locks = Array(sInit.size) { newLock() }
 
@@ -121,7 +124,15 @@ abstract class OverdubHost {
     abstract fun call(id: Int, o: Array<Any?>, p: LongArray, b: Int)
 
     abstract suspend fun callS(id: Int, o: Array<Any?>, p: LongArray, b: Int): Any?
+
+    /** Gives Compose a text that is not in the files of the app. */
+    open fun text(path: String, offset: Long, size: Long, record: ByteArray) {
+        throw PatchError("this app cannot take texts from a patch")
+    }
 }
+
+/** A text resource of the patch, stored under a [path] that no file of the app has. */
+class Text(val path: String, val offset: Long, val size: Long, val record: ByteArray)
 
 interface IObj {
     fun overdubH(): IO
@@ -327,6 +338,9 @@ private fun arrKind(a: Any?): Int =
         is DoubleArray -> 8
         else -> 0
     }
+
+/** Whether the class of [a] exists only in the patch. */
+fun ofPatch(a: Any?): Boolean = a is IObj
 
 fun enumCopy(a: Any?): Any = (a as Array<Any?>).copyOf()
 

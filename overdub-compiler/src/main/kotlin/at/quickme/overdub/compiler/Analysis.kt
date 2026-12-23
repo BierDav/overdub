@@ -31,14 +31,21 @@ class Analysis(val gen: Gen) {
     private val fnNode =
         LinkedHashMap<IrFunction, Any>() // inlined lambdas live in the node of their user
 
-    fun root(node: Any, e: IrElement, extraDecl: List<IrValueDeclaration> = emptyList()) {
-        if (!roots.add(node)) return
+    fun root(
+        node: Any,
+        e: IrElement,
+        extraDecl: List<IrValueDeclaration> = emptyList(),
+        also: List<IrElement> = emptyList(),
+    ) {
+        // a constructor may already be here because of its default arguments, without [also]
+        if (!roots.add(node) && also.isEmpty()) return
         nodeParent[node] = null
         free.getOrPut(node) { LinkedHashSet() }
         for (d in extraDecl) declIn[d.symbol] = node
         if (node is IrFunction) fnNode[node] = node
         V(node).let { v ->
             if (e is IrFunction || e is IrClass) v.children(e) else e.accept(v, null)
+            for (x in also) x.accept(v, null)
         }
         fix()
     }

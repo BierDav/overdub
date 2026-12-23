@@ -213,6 +213,10 @@ class FnGen(
             vars[c] = Loc((vars[c] as Loc).reg, capKind(c), c in g.an.refs)
         }
         fn.dispatchReceiverParameter?.let { thisReg = (vars[it.symbol] as Loc).reg }
+        if (g.jvm && fn.hasAnnotation(SYNCHRONIZED)) {
+            if (thisReg != 0 || f.suspend) no("@Synchronized function without an instance to lock")
+            f.sync = true
+        }
         start()
         (fn.parent as? IrFile)?.let { fi ->
             if (cls == null && fi.hasInit() && g.have?.invoke(Keys.touch(fi)) != false) {
@@ -377,7 +381,15 @@ class FnGen(
     fun stmt(s: IrStatement) {
         when (s) {
             is IrVariable -> declare(s)
+            // unlike those of a block, its variables belong to the scope around it
+            is IrComposite -> s.statements.forEach(::stmt)
             is IrExpression -> {
+                if (
+                    s is IrTypeOperatorCall &&
+                        s.operator == IrTypeOperator.IMPLICIT_COERCION_TO_UNIT &&
+                        s.argument is IrComposite
+                )
+                    return stmt(s.argument)
                 val m = top
                 effect(s)
                 top = m
@@ -479,7 +491,12 @@ class FnGen(
                 native(Native("zero:" + Keys.ty(e.type), null, "zero", e.type, extra = e), b)
                 emit(Op.MOVO, d, b)
             }
-            e is IrContainerExpression -> seq(e.statements, d, k)
+            e is IrContainerExpression -> {
+                seq(e.statements, d, k)
+                // their registers are free now, so a later use must not find them
+                if (e is IrComposite)
+                    for (x in e.statements) if (x is IrVariable) vars.remove(x.symbol)
+            }
             e is IrWhen &&
                 !(e.origin == IrStatementOrigin.ANDAND || e.origin == IrStatementOrigin.OROR) -> {
                 val end = Label()
@@ -841,7 +858,7 @@ class FnGen(
                         else -> -1
                     }
                 if (rel >= 0 && kindOf(a[0]!!.type) in 2..6) {
-                    val r = pair(a[0]!!, a[1]!!, 6, 6)
+                    val r = compared(e, 6)
                     // greater(a,b) = less(b,a); negation of < is >=
                     val x = r.first
                     val y = r.second
@@ -873,13 +890,42 @@ class FnGen(
         (parent as? IrPackageFragment)?.packageFqName?.asString() == "kotlin.internal.ir"
 
     /** Evaluates two operands, protects the first against assignments in the second. */
-    private fun pair(a: IrExpression, b: IrExpression, ka: Int, kb: Int): Pair<Int, Int> {
-        val x = operand(a, ka, if (b is IrConst || b is IrGetValue) null else b)
-        return x to operand(b, kb, null)
+    private fun pair(
+        a: IrExpression,
+        b: IrExpression,
+        ka: Int,
+        kb: Int,
+        boxA: Int = ka,
+        boxB: Int = kb,
+    ): Pair<Int, Int> {
+        val x = operand(a, ka, if (b is IrConst || b is IrGetValue) null else b, boxA)
+        return x to operand(b, kb, null, boxB)
     }
 
-    private fun operand(e: IrExpression, k: Int, after: IrExpression?): Int {
+    /** Operands of a comparison, which works on Long for all integers. */
+    private fun compared(e: IrCall, k: Int) =
+        e.symbol.owner.parameters.let { ps ->
+            pair(
+                e.arguments[0]!!,
+                e.arguments[1]!!,
+                k,
+                k,
+                kindOf(ps[0].type).let { if (it == 0) k else it },
+                kindOf(ps[1].type).let { if (it == 0) k else it },
+            )
+        }
+
+    /**
+     * [box]: what is in the box if [e] is one, for example a smart cast from `Int?` that is
+     * compared as Long.
+     */
+    private fun operand(e: IrExpression, k: Int, after: IrExpression?, box: Int = k): Int {
         val ek = kindOf(e.type)
+        if (ek == 0 && k == 6 && box in 2..5) {
+            val t = tmp()
+            evTo(e, t, box)
+            return t
+        }
         if (
             ek == 0 && k != 0 ||
                 k == 0 && ek != 0 ||
@@ -1220,7 +1266,7 @@ class FnGen(
                     emit(Op.MOVP, r, t)
                     return r
                 } // since 2.5.20 Compose reads a Boolean as an Int on the JVM; registers already
-                  // hold 0 or 1
+                // hold 0 or 1
                 conv(t, ak, r, ek)
                 return r
             }
@@ -1453,7 +1499,12 @@ class FnGen(
     }
 
     private fun IrType.isPrimArray() =
-        classOrNull?.owner?.name?.asString()?.let { it.endsWith("Array") && it != "Array" } == true
+        classOrNull?.owner?.let {
+            val n = it.name.asString()
+            n.endsWith("Array") &&
+                n != "Array" &&
+                (it.parent as? IrPackageFragment)?.packageFqName?.asString() == "kotlin"
+        } == true
 
     private fun newArr(d: Int, n: Int, k: Int, et: IrType) {
         if (
@@ -1505,6 +1556,11 @@ class FnGen(
             emit2(Op.GST, t, 'V', g.propStatic(p))
             r = tmp()
             conv(t, 0, r, k)
+        } else if (g.added(fl) != null) {
+            val x = g.added(fl)!!
+            val o = addedOf(ev(e.receiver!!), x, fl)
+            r = tmp()
+            emit(if (k == 0) Op.GFO else Op.GFP, r, o, g.addedCls(x).fieldIdx[fl]!!)
         } else if (c != null && g.isInterp(c) && fl.name.asString() == "\$stable") {
             r = d(w)
             emit(Op.LDI, r, ((fl.initializer?.expression as? IrConst)?.value as? Int) ?: 8)
@@ -1521,7 +1577,13 @@ class FnGen(
             val b = tmp()
             e.receiver?.let { if (fl.isStatic) effect(it) else evTo(it, b, 0) }
             native(
-                Native("gf:" + Keys.fld(fl), if (g.isApp(fl)) fl.outerFile() else null, "gf", fl),
+                protectedMember(fl, e.receiver?.type)
+                    ?: Native(
+                        "gf:" + Keys.fld(fl),
+                        if (g.isApp(fl)) fl.outerFile() else null,
+                        "gf",
+                        fl,
+                    ),
                 b,
             )
             r = b
@@ -1540,6 +1602,40 @@ class FnGen(
         return r
     }
 
+    /** The object with the added fields of [o]. */
+    private fun addedOf(o: Int, x: Extended, fl: IrField): Int {
+        val b = tmp()
+        emit(Op.MOVO, b, o)
+        native(Native("gx:" + Keys.cls(x.c), x.c.outerFile(), "gx", x.c), b)
+        val ok = Label()
+        jmp(ok, Op.JNN, b)
+        emitErr(
+            4,
+            "this ${x.c.name} was created by native code with a constructor that the patch does not know, so it has no ${fl.name}",
+        )
+        mark(ok)
+        return b
+    }
+
+    private fun isSet(o: Int, x: Extended, fl: IrField): Int {
+        val t = tmp()
+        emit(Op.GFO, t, addedOf(o, x, fl), g.addedCls(x).fieldIdx[fl]!!)
+        val z = tmp()
+        emit(Op.NUL, z)
+        val r = tmp()
+        emit(Op.EQR, r, t, z)
+        emit(Op.NOT, r, r)
+        return r
+    }
+
+    private fun setAdded(o: Int, x: Extended, fl: IrField, v: Int) =
+        emit(
+            if (kindOf(fl.type) == 0) Op.SFO else Op.SFP,
+            addedOf(o, x, fl),
+            g.addedCls(x).fieldIdx[fl]!!,
+            v,
+        )
+
     private fun setField(e: IrSetField) {
         val fl = e.symbol.owner
         val c = fieldOwner(fl)
@@ -1550,6 +1646,12 @@ class FnGen(
             val t = tmp()
             evTo(e.value, t, 0)
             fix1(Op.SST, 'V', g.propStatic(p), t)
+        } else if (g.added(fl) != null) {
+            val o = tmp()
+            evTo(e.receiver!!, o, 0)
+            val v = tmp()
+            evTo(e.value, v, k)
+            setAdded(o, g.added(fl)!!, fl, v)
         } else if (c != null && g.isInterp(c)) {
             val o = tmp()
             evTo(e.receiver!!, o, 0)
@@ -1568,7 +1670,13 @@ class FnGen(
                 evTo(e.value, b + 1, k)
             } else evTo(e.value, b, k)
             native(
-                Native("sf:" + Keys.fld(fl), if (g.isApp(fl)) fl.outerFile() else null, "sf", fl),
+                protectedMember(fl, e.receiver?.type, set = true)
+                    ?: Native(
+                        "sf:" + Keys.fld(fl),
+                        if (g.isApp(fl)) fl.outerFile() else null,
+                        "sf",
+                        fl,
+                    ),
                 b,
             )
         }
@@ -1889,7 +1997,7 @@ class FnGen(
                 fn,
                 List(e.typeArguments.size) { e.typeArguments[it]?.let { t -> subst(t) } },
                 null,
-                null,
+                { e.arguments[it] },
                 { i, dst, k ->
                     val a = e.arguments[i]
                     if (a != null) {
@@ -2077,6 +2185,8 @@ class FnGen(
         if (r === me || me !is IrDeclaration || r is IrFunction && r.isInline) return false
         if (r is IrDeclaration && g.moved?.invoke(r) == true) return false
         if (cls?.ir?.let { root(it) } === r) return false
+        // the constructor creates the objects of the initializers itself
+        if (me is IrConstructor && (r as? IrDeclaration)?.parent === me.parent) return false
         val pr = (r as? IrField)?.correspondingPropertySymbol?.owner
         if (pr != null && pr in g.newProps) return false
         return (r as? IrDeclaration)?.parentClassOrNull?.let { !g.isInterp(it) } ?: true
@@ -2089,6 +2199,50 @@ class FnGen(
     private fun leaves(e: IrExpression?) {
         val fn = (e as? IrFunctionExpression)?.function ?: return
         for (s in g.an.free[fn].orEmpty()) if (s is Token) emit(Op.CHN, (lookup(s) as Loc).reg)
+    }
+
+    /**
+     * The class whose properties have the values that this call of a library function omits. Null
+     * when the library fills them in, for which the app needs a native function for exactly this
+     * combination.
+     */
+    private fun filler(fn: IrFunction, peek: ((Int) -> IrExpression?)?): IrClass? {
+        val c = fn.parentClassOrNull
+        if (c == null || !fn.hasDefaultsInProperties()) return null
+        if (c.isData && fn !is IrConstructor) return c
+        val offered = g.offered
+        if (offered == null || peek == null || g.isApp(fn)) return null
+        val ps = fn.parameters
+        val key = (if (fn is IrConstructor) "new:" else "call:") + Keys.fn(fn)
+        val omitted =
+            ps.indices.filter {
+                ps[it].kind != IrParameterKind.DispatchReceiver && peek(it) == null
+            }
+        fun mask(l: Iterable<Int>) = l.fold(0L) { m, i -> m or (1L shl i) }
+        if (
+            omitted.isEmpty() ||
+                offered(key + mk(mask(omitted))) ||
+                fn is IrConstructor && !offered(key + mk(mask(ps.indices))) ||
+                omitted.any { i ->
+                    val p = c.properties.firstOrNull { it.name == ps[i].name }?.getter
+                    p == null || Keys.tyFull(p.returnType) != Keys.tyFull(ps[i].type)
+                }
+        )
+            return null
+        return c
+    }
+
+    /** Puts what [from] has for the parameter [p] into [dst]. */
+    private fun fill(c: IrClass, p: IrValueParameter, from: Int, dst: Int, k: Int): Boolean {
+        val getter = c.properties.firstOrNull { it.name == p.name }?.getter
+        if (getter?.visibility != DescriptorVisibilities.PUBLIC) return false
+        val (r, rk) =
+            invoke(getter, emptyList(), null, null) { _, d, _ ->
+                emit(Op.MOVO, d, from)
+                true
+            }
+        conv(r, rk, dst, k)
+        return true
     }
 
     /** Generic call. Result register and its kind. */
@@ -2104,7 +2258,21 @@ class FnGen(
             if (g.isInterp(c)) return newObjA(c, fn0, arg) to 0
             val ps = fn0.parameters
             val b = alloc(maxOf(1, ps.size))
-            val mask = args(fn0, b, arg)
+            if (g.extended[c]?.let { fn0 !in it.entered } == true) {
+                args(fn0, b, arg)
+                op(Op.CALI, 'I', g.create(fn0), b)
+                return b to 0
+            }
+            val filler = filler(fn0, peek)
+            val plain = tmp()
+            if (filler != null) {
+                val all = ps.indices.fold(0L) { m, i -> m or (1L shl i) }
+                native(Native("new:" + Keys.fn(fn0) + mk(all), null, "new", fn0, all), plain)
+            }
+            val mask =
+                args(fn0, b) { i, dst, k ->
+                    arg(i, dst, k) || filler != null && fill(filler, ps[i], plain, dst, k)
+                }
             compact(ps, mask, b)
             val te =
                 if (g.jvm && c.name.asString() == "Array") targs.filterNotNull() else emptyList()
@@ -2240,6 +2408,12 @@ class FnGen(
         val b = alloc(maxOf(1, ps.size))
         if (g.isApp(fn)) {
             args(fn, b, arg)
+            if (fn in g.newMembers) {
+                val t = if (superQ != null) g.function(fn) else g.virtual(fn)
+                op(if (fn.isSuspend) Op.CALIS else Op.CALI, 'I', t, b)
+                if (fn.isSuspend) needSuspend(fn.name.asString())
+                return b to rk
+            }
             if (superQ == null) {
                 val p = (fn.correspondingPropertySymbol?.owner)
                 if (p != null && p in g.newProps) {
@@ -2263,12 +2437,24 @@ class FnGen(
             no("variadic C function ${fn.name}")
         if (fn.name.asString() in setOf("staticCFunction", "typeOf"))
             no("${fn.name} needs a compile-time argument")
-        val mask = args(fn, b, arg)
+        // copy of a data class: an omitted value is the one that the object has
+        val kept = filler(fn, peek)
+        val mask =
+            args(fn, b) { i, dst, k ->
+                arg(i, dst, k) || i > 0 && kept != null && fill(kept, ps[i], b, dst, k)
+            }
         compact(ps, mask, b)
         if (superQ != null) {
             superCall(fn, superQ, b, mask, peek?.invoke(0))
             return b to rk
         }
+        protectedMember(fn, if (ps.isEmpty()) null else peek?.invoke(0)?.type)?.let {
+            if (mask != 0L) no("protected ${fn.name} with default arguments")
+            native(it, b)
+            return b to rk
+        }
+        // the array of the arguments is already the result
+        if (fn.name.asString() == "arrayOf" && ps.size == 1 && mask == 0L) return b to 0
         val reif =
             if (
                 fn.typeParameters.any { it.isReified } ||
@@ -2356,6 +2542,40 @@ class FnGen(
         }
     }
 
+    /**
+     * JVM: only code inside a subclass may use a protected member of a library class, and thunks
+     * live outside. Returns a thunk that goes through an accessor in the subclass, or null when the
+     * member needs none.
+     */
+    private fun protectedMember(d: IrDeclaration, recv: IrType?, set: Boolean = false): Native? {
+        val v = (d as IrDeclarationWithVisibility).visibility.name
+        if (!g.jvm || g.isApp(d) || !v.startsWith("protected")) return null
+        if (v == "protected_static") no("protected static member of a Java class")
+        val owner = d.parentAsClass
+        val key = if (d is IrFunction) Keys.fn(d) else Keys.fld(d as IrField) + if (set) "=" else ""
+        var c = recv?.classOrNull?.owner?.takeIf { g.isApp(it) && it.isSubclassOf(owner) }
+        var x: IrDeclaration? = cls?.ir ?: node as? IrDeclaration
+        while (c == null && x != null) {
+            c = (x as? IrClass)?.takeIf { it.isSubclassOf(owner) }
+            x = x.parent as? IrDeclaration
+        }
+        if (c == null) no("protected member $key outside of a subclass")
+        val susp = d is IrFunction && d.isSuspend
+        val mask = if (set) 1L else 0L
+        if (!g.isInterp(c))
+            return Native(
+                "prot:" + Keys.cls(c) + "." + key,
+                c.outerFile(),
+                "protA",
+                d,
+                mask,
+                suspend = susp,
+                extra = c,
+            )
+        val nb = g.cls(c, curT, curInst).nativeBridge ?: no("protected member $key")
+        return protectedOfBridge(nb, g.bridgeInfo[nb]?.let { appFileOf(it) }, d, set)
+    }
+
     private fun superCall(
         fn: IrSimpleFunction,
         sq: IrClassSymbol,
@@ -2365,7 +2585,6 @@ class FnGen(
     ) {
         val rc = (recv as? IrGetValue)?.type?.classOrNull?.owner
         if (mask != 0L) no("super call with default arguments")
-        if (fn.isSuspend) no("suspend super call")
         val c = cls
         if (c != null) {
             if (rc != null && c.ir != null && rc !== c.ir)
@@ -2390,6 +2609,7 @@ class FnGen(
                     "superB",
                     fn,
                     sup = sq,
+                    suspend = fn.isSuspend,
                     extra = c.nativeBridge,
                 ),
                 b,
@@ -2405,6 +2625,7 @@ class FnGen(
                     "superA",
                     fn,
                     sup = sq,
+                    suspend = fn.isSuspend,
                     extra = pc,
                 ),
                 b,
@@ -2539,6 +2760,9 @@ class FnGen(
                     return r to 1
                 }
                 if (p in g.newProps) no("isInitialized on a new property")
+                g.added(p.backingField)?.let {
+                    return isSet(b, it, p.backingField!!) to 1
+                }
                 native(Native("isinit:" + Keys.prop(p), p.outerFile(), "isinit", p.backingField), b)
                 return b to 1
             }
@@ -2558,6 +2782,9 @@ class FnGen(
             }
             val b = tmp()
             pr.arguments.firstOrNull()?.let { evTo(it!!, b, 0) }
+            g.added(p.backingField)?.let {
+                return isSet(b, it, p.backingField!!) to 1
+            }
             native(Native("isinit:" + Keys.prop(p), p.outerFile(), "isinit", p.backingField), b)
             return b to 1
         }
@@ -2777,7 +3004,7 @@ class FnGen(
                         if (it == 0) kindOf(e.symbol.owner.parameters[0].type) else it
                     }
                 val fk = if (k <= 6) 6 else k
-                val p = pair(a[0]!!, a[1]!!, fk, fk)
+                val p = compared(e, fk)
                 val r = d(w)
                 val gt = n[0] == 'g'
                 val x = if (gt) p.second else p.first
@@ -3300,6 +3527,139 @@ class FnGen(
         finish()
     }
 
+    /** Calls [fn] with the parameters of this function and returns its result. */
+    fun pass(fn: IrSimpleFunction) {
+        val (v, k) =
+            invoke(fn, List(fn.typeParameters.size) { null }, null, null) { i, dst, to ->
+                conv(i, f.pk[i], dst, to)
+                true
+            }
+        val r = tmp()
+        conv(v, k, r, f.ret)
+        emit(if (f.ret == 0) Op.RTO else Op.RTP, r)
+    }
+
+    fun virtual(fn: IrSimpleFunction, versions: List<Pair<IrClass, IrSimpleFunction>>) {
+        val pk = f.pk
+        for (i in pk) tmp()
+        val b = alloc(pk.size)
+        fun ret() = emit(if (f.ret == 0) Op.RTO else Op.RTP, b)
+        val t = tmp()
+        emit(Op.MOVO, t, 0)
+        native(rtn("ofPatch"), t)
+        val native = Label()
+        jmp(native, Op.JZ, t)
+        for (i in pk.indices) conv(i, pk[i], b + i, pk[i])
+        val p = f.n
+        f.add(if (fn.isSuspend) Op.CALVS else Op.CALV)
+        fix('K', Keys.member(fn), p)
+        f.add(b)
+        f.add(pk.size)
+        ret()
+        mark(native)
+        for ((c, v) in versions) {
+            val next = Label()
+            if (c !== fn.parent) {
+                emit(Op.MOVO, t, 0)
+                native(Native("is:" + Keys.cls(c), c.outerFile(), "is", c), t)
+                jmp(next, Op.JZ, t)
+            }
+            if (v !in g.newMembers) pass(v)
+            else {
+                for (i in pk.indices) conv(i, pk[i], b + i, kindOf(v.parameters[i].type))
+                op(if (v.isSuspend) Op.CALIS else Op.CALI, 'I', g.function(v), b)
+                conv(b, if (v.isSuspend) 0 else kindOf(v.returnType), b, f.ret)
+                ret()
+            }
+            mark(next)
+        }
+        emitErr(4, "an object of native code has no ${fn.name}")
+        finish()
+    }
+
+    // ---- constructors of native classes
+    fun ctorInit(c: IrConstructor) {
+        val k = c.parentAsClass
+        initClass = k
+        thisReg = tmp()
+        vars[k.thisReceiver!!.symbol] = Loc(thisReg, 0, false)
+        for (p in c.parameters) bindParam(p.symbol, kindOf(p.type))
+        start()
+        withNlr {
+            for (s in (c.body as IrBlockBody).statements) {
+                val m = top
+                when (s) {
+                    is IrDelegatingConstructorCall ->
+                        g.extended[k]
+                            ?.takeIf { it.added.isNotEmpty() && s.symbol.owner.parent !== k }
+                            ?.let {
+                                val b = alloc(2)
+                                emit(Op.MOVO, b, thisReg)
+                                emit2(Op.NEW, b + 1, 'C', g.addedCls(it))
+                                native(Native("sx:" + Keys.cls(k), k.outerFile(), "sx", k), b)
+                            }
+                    is IrInstanceInitializerCall ->
+                        for (d in k.declarations) when (d) {
+                            is IrProperty -> d.backingField?.let { nativeFieldInit(it) }
+                            is IrField -> nativeFieldInit(d)
+                            is IrAnonymousInitializer -> for (x in d.body.statements) stmt(x)
+                            else -> {}
+                        }
+                    else -> stmt(s)
+                }
+                if (s !is IrVariable) top = m
+            }
+            emit(Op.RTU)
+        }
+        finish()
+    }
+
+    private fun nativeFieldInit(fl: IrField) {
+        val i = fl.initializer?.expression ?: return
+        if (fl.isStatic || fl.correspondingPropertySymbol?.owner?.isConst == true) return
+        val k = kindOf(fl.type)
+        val b = alloc(2)
+        emit(Op.MOVO, b, thisReg)
+        evTo(i, b + 1, k)
+        val x = g.added(fl)
+        if (x != null) setAdded(b, x, fl, b + 1)
+        else native(Native("sf:" + Keys.fld(fl), fl.outerFile(), "sf", fl), b)
+    }
+
+    fun create(c: IrConstructor) {
+        val k = c.parentAsClass
+        initClass = k
+        val ps = c.parameters.map { bindParam(it.symbol, kindOf(it.type)) }
+        start()
+        thisReg = tmp()
+        vars[k.thisReceiver!!.symbol] = Loc(thisReg, 0, false)
+        withNlr {
+            val s = c.delegation() ?: no("${k.name} has a constructor without a super call")
+            val t = s.symbol.owner
+            val arg = { i: Int, dst: Int, kk: Int ->
+                s.arguments[i]?.let { evTo(it, dst, kk) } != null
+            }
+            val o =
+                if (t.parent === k) invoke(t, emptyList(), null, null, arg).first
+                else {
+                    val b = alloc(maxOf(1, t.parameters.size))
+                    val mask = args(t, b, arg)
+                    compact(t.parameters, mask, b)
+                    native(created(k, t, mask), b)
+                    b
+                }
+            emit(Op.MOVO, thisReg, o)
+            val b = alloc(ps.size + 1)
+            emit(Op.MOVO, b, thisReg)
+            for ((i, p) in c.parameters.withIndex()) kindOf(p.type).let {
+                conv(ps[i], it, b + 1 + i, it)
+            }
+            op(Op.CALI, 'I', g.ctorInit(c), b)
+            emit(Op.RTO, thisReg)
+        }
+        finish()
+    }
+
     private fun fieldInit(fl: IrField, k: IrClass) {
         val i = fl.initializer?.expression ?: return
         val t = tmp()
@@ -3365,3 +3725,43 @@ fun Gen.ctorFn(c: IrConstructor, ts: Map<IrTypeParameterSymbol, IrType>, inst: A
         g
     }
 }
+
+/** Creates an object of [c] and calls only the constructor [sup] of its base class. */
+fun created(c: IrClass, sup: IrConstructor, mask: Long) =
+    Native(
+        "raw:" + Keys.cls(c) + "#" + Keys.fn(sup) + if (mask == 0L) "" else "-" + mask.toString(16),
+        c.outerFile(),
+        "raw",
+        c,
+        mask,
+        extra = sup,
+    )
+
+/** What creates the object for this constructor; null if another constructor of its class does. */
+fun IrConstructor.creation(isApp: (IrDeclaration) -> Boolean): Native? {
+    val d = delegation() ?: return null
+    val sup = d.symbol.owner
+    if (sup.parent === parent) return null
+    // default values of the app are evaluated in the patch, those of libraries in the library
+    var mask = 0L
+    if (!isApp(sup))
+        for (i in sup.parameters.indices) if (d.arguments[i] == null) mask = mask or (1L shl i)
+    return created(parentAsClass, sup, mask)
+}
+
+private val SYNCHRONIZED = org.jetbrains.kotlin.name.FqName("kotlin.jvm.Synchronized")
+
+/** Access to a protected library member of a patch class, through its bridge class. */
+fun protectedOfBridge(bridge: String, file: IrFile?, d: IrDeclaration, set: Boolean) =
+    Native(
+        "prot:" +
+            bridge +
+            "." +
+            if (d is IrFunction) Keys.fn(d) else Keys.fld(d as IrField) + if (set) "=" else "",
+        file,
+        "protB",
+        d,
+        if (set) 1 else 0,
+        suspend = d is IrFunction && d.isSuspend,
+        extra = bridge,
+    )

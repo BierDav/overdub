@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "overdub"
 
-include(":overdub-compiler", ":overdub-runtime")
+include(":overdub-compiler", ":overdub-gradle", ":overdub-runtime")
