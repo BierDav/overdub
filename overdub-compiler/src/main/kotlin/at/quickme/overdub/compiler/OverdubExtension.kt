@@ -528,7 +528,14 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
             plugin.digest().take(8).joinToString("") { "%02x".format(it) }
     }
 
-    override fun generate(moduleFragment: IrModuleFragment, pluginContext: IrPluginContext) {
+    override fun generate(moduleFragment: IrModuleFragment, pluginContext: IrPluginContext) =
+        try {
+            build(moduleFragment, pluginContext)
+        } finally {
+            Keys.forget()
+        }
+
+    private fun build(moduleFragment: IrModuleFragment, pluginContext: IrPluginContext) {
         val m = moduleFragment
         val mode = o["mode"] ?: return
         val jvm = pluginContext.platform?.isJvm() == true

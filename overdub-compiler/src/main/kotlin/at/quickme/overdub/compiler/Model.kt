@@ -218,6 +218,9 @@ object Keys {
         get() = checkNotNull(interpreted.get()) { "no generator has been created" }
         set(value) = interpreted.set(value)
 
+    /** After a compilation: the thread lives on in the Kotlin daemon, and would keep all of it. */
+    fun forget() = interpreted.remove()
+
     fun cls(c: IrClass): String {
         val b =
             c.kotlinFqName.asString().let {

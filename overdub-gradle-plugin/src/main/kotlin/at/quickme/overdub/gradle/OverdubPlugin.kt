@@ -99,6 +99,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             else build.file("overdub/installed/${target.name}.$file")
         val manifest = installed("manifest")
         val output = build.dir("overdub/${mode.name.lowercase()}/${target.name}")
+        val updateClasses = build.dir("overdub/classes/${mode.name.lowercase()}/${target.name}")
         val patch = output.map { it.file("update.ovd") }
         val report = output.map { it.file("report.txt") }
         val resources =
@@ -114,34 +115,28 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                     set.map { it.id.componentIdentifier.displayName }.toSortedSet().toList()
                 }
 
-        fun name(library: ResolvedArtifactResult) =
-            when (val id = library.id.componentIdentifier) {
-                is ModuleComponentIdentifier -> id.moduleIdentifier.toString()
-                else -> id.displayName
-            }
         // not in `output`, which the compile task empties before it starts
         val absentPackages = project.layout.buildDirectory.file("overdub/absent/${target.name}.txt")
-        val runtime =
-            kotlinCompilation.runtimeDependencyConfigurationName?.let {
-                project.configurations.named(it)
-            }
-        // Native targets have no runtime libraries of their own.
-        val compileOnly: Provider<List<File>> =
-            if (runtime == null) project.provider { emptyList() }
-            else
-                project.configurations
-                    .named(kotlinCompilation.compileDependencyConfigurationName)
-                    .flatMap { it.incoming.artifacts.resolvedArtifacts }
-                    .zip(runtime.flatMap { it.incoming.resolutionResult.rootComponent }) {
-                        artifacts,
-                        root ->
-                        val present = componentsOf(root)
-                        artifacts.filter { name(it) !in present }.map { it.file }
-                    }
-                    // the graph of components does not have libraries that are plain files
-                    .zip(runtime.flatMap(::plainFiles)) { files, present -> files - present }
+        val compileOnly = compileOnly(kotlinCompilation)
 
+        val suffix = target.name.replaceFirstChar(Char::uppercase)
+        val switch =
+            project.tasks.register("overdubMode$suffix", SwitchMode::class.java) {
+                this.mode.set(mode.name)
+                last.set(build.file("overdub/mode/${target.name}.txt"))
+                written.from(output)
+                if (isUpdate) written.from(updateClasses)
+                else
+                    written.from(
+                        manifest,
+                        libraryList,
+                        kotlinCompilation.compileTaskProvider.flatMap {
+                            (it as KotlinCompileTool).destinationDirectory.locationOnly
+                        },
+                    )
+            }
         kotlinCompilation.compileTaskProvider.configure {
+            dependsOn(switch)
             doFirst(WriteCompileOnlyPackages(absentPackages, compileOnly))
             inputs.property("overdub.version", VERSION)
             inputs.property("overdub.api", overdub.api)
@@ -160,10 +155,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             if (this is KotlinCompile) incremental = false
             // The classes of the installed version stay where they are: a running app loads more of
             // them, and nothing else may use those of an update.
-            if (isUpdate)
-                (this as KotlinCompileTool)
-                    .destinationDirectory
-                    .set(build.dir("overdub/classes/${mode.name.lowercase()}/${target.name}"))
+            if (isUpdate) (this as KotlinCompileTool).destinationDirectory.set(updateClasses)
             compilerOptions.freeCompilerArgs.addAll(
                 "-Xcompiler-plugin-order=$SURFACE_ID>$COMPOSE_ID",
                 "-Xcompiler-plugin-order=$COMPOSE_ID>$GROUP",
@@ -184,7 +176,6 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             )
         }
 
-        val suffix = target.name.replaceFirstChar(Char::uppercase)
         // The compile tasks have other names for Android than for the rest.
         if (isUpdate)
             project.tasks.register("overdubUpdate$suffix") {
@@ -223,6 +214,35 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 }
             }
         }
+    }
+
+    /** Libraries that the code is compiled against, but that are not in the finished app. */
+    private fun compileOnly(kotlinCompilation: KotlinCompilation<*>): Provider<List<File>> {
+        val project = kotlinCompilation.target.project
+        fun name(library: ResolvedArtifactResult) =
+            when (val id = library.id.componentIdentifier) {
+                is ModuleComponentIdentifier -> id.moduleIdentifier.toString()
+                else -> id.displayName
+            }
+
+        val runtime =
+            kotlinCompilation.runtimeDependencyConfigurationName?.let {
+                project.configurations.named(it)
+            }
+        // Native targets have no runtime libraries of their own.
+        return if (runtime == null) project.provider { emptyList() }
+        else
+            project.configurations
+                .named(kotlinCompilation.compileDependencyConfigurationName)
+                .flatMap { it.incoming.artifacts.resolvedArtifacts }
+                .zip(runtime.flatMap { it.incoming.resolutionResult.rootComponent }) {
+                    artifacts,
+                    root ->
+                    val present = componentsOf(root)
+                    artifacts.filter { name(it) !in present }.map { it.file }
+                }
+                // the graph of components does not have libraries that are plain files
+                .zip(runtime.flatMap(::plainFiles)) { files, present -> files - present }
     }
 
     /** Libraries that a build file adds with `files(…)`. */

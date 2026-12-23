@@ -93,6 +93,8 @@ internal class SigningKey(private val key: PrivateKey) {
                 return SigningKey(key)
             } catch (e: GeneralSecurityException) {
                 throw PrintMessage("$file is not a P-256 key: ${e.message}", 1, true)
+            } catch (e: IllegalArgumentException) {
+                throw PrintMessage("$file is not a P-256 key: ${e.message}", 1, true)
             }
         }
 

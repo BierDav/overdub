@@ -3677,7 +3677,7 @@ class FnGen(
 
     private fun nativeFieldInit(fl: IrField) {
         val i = fl.initializer?.expression ?: return
-        if (fl.isEmptyAtFirst(native = true)) return
+        if (fl.isEmptyAtFirst(native = g.added(fl) == null)) return
         if (fl.isStatic || fl.correspondingPropertySymbol?.owner?.isConst == true) return
         val k = kindOf(fl.type)
         val b = alloc(2)

@@ -38,6 +38,9 @@ gradlePlugin {
 }
 
 tasks.test {
+    // It uses the other modules through a repository, which Gradle does not know as an input.
+    outputs.upToDateWhen { false }
+    outputs.doNotCacheIf("it tests the other modules, too") { true }
     dependsOn(
         "publishAllPublicationsToTestRepository",
         ":overdub-compiler:publishAllPublicationsToTestRepository",

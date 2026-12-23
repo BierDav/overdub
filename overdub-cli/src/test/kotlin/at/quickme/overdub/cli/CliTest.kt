@@ -61,6 +61,14 @@ class CliTest {
     }
 
     @Test
+    fun `a damaged key gives a message`() {
+        val key = File(dir, "overdub.key")
+        key.writeText("-----BEGIN PRIVATE KEY-----\nabc=d\n-----END PRIVATE KEY-----\n")
+        val result = run("publish", update.path, "--key", key.path, "--to", dir.path)
+        assertContains(result.output, "is not a P-256 key")
+    }
+
+    @Test
     fun `inspect shows what is in an update`() {
         val output = run("inspect", update.path, "--functions").output
         assertContains(output, "for build   host (1.4.0)")
