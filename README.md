@@ -97,7 +97,7 @@ An update can only call library functions that the store build has an entry poin
 overdub { api.addAll("kotlin.io", "com.example.charts/PieChart") } // a package, or one class or function
 ```
 
-Of Java, C and Objective-C libraries it takes only the classes that the app uses, and of iOS only functions whose classes the app knows already: an app that links a class of a newer iOS does not start on an older one. Libraries that the code is only compiled against (`compileOnly`) are left out, and so are the files of your app that use them, because the finished app may not contain them.
+Of Java, C and Objective-C libraries it takes only the classes that the app uses. Libraries that the code is only compiled against (`compileOnly`) are left out, and so are the files of your app that use them, because the finished app may not contain them.
 
 ### What an update can change
 
@@ -157,6 +157,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 6
 
 - The store build gets bigger by more than half a megabyte, because of the entry points for updates.
 - An old update stays valid for its build. Whoever controls your web server can offer it again, so use HTTPS.
+- An iOS app links every Objective-C class that your code names, also if it is only the type of a parameter, and those that offered functions of Kotlin libraries use. If a class is newer than the oldest iOS you support, the app may not start there.
 - One Gradle module per app. Code in other modules is treated as a library.
 - The update build needs the same Kotlin version and plugin as the store build.
 - An update can contain new and changed Compose texts, but no other resources and no libraries or native code. Texts have to be read through the accessors that Compose generates, and the installed app needs a version of Compose with the internal function `getStringItem` (1.13 has it). Otherwise the update is refused.
