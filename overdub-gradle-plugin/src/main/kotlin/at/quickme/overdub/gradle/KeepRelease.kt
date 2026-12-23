@@ -49,7 +49,7 @@ abstract class KeepRelease : DefaultTask() {
         if (
             kept.exists() &&
                 (buildOf(kept) != buildOf(new) ||
-                    keptLibraries.readText() != newLibraries.readText())
+                    keptLibraries.exists() && keptLibraries.readLines() != newLibraries.readLines())
         )
             throw GradleException(
                 "Overdub: $kept belongs to another build of ${release.get()}. If that one is in " +
