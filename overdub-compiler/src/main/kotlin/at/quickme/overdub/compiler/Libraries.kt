@@ -34,8 +34,14 @@ private fun IrElement.mentioned(use: (IrDeclaration) -> Unit) {
             }
 
             override fun visitFunction(declaration: IrFunction) {
-                declaration.parameters.forEach { type(it.type) }
-                type(declaration.returnType)
+                val types = declaration.parameters.map { it.type } + declaration.returnType
+                // Whoever implements a delegate of iOS inherits functions with classes that the
+                // app never touches.
+                types
+                    .filterNot {
+                        declaration.isFakeOverride && it.classOrNull?.owner?.isObjCClass() == true
+                    }
+                    .forEach(::type)
                 super.visitFunction(declaration)
             }
 
@@ -51,6 +57,12 @@ private fun IrElement.mentioned(use: (IrDeclaration) -> Unit) {
         }
     )
 }
+
+/**
+ * A class or protocol of an Objective-C library. An app that links a class of a newer iOS version
+ * does not start on an older one.
+ */
+fun IrClass.isObjCClass() = hasAnnotation(FqName("kotlinx.cinterop.ExternalObjCClass"))
 
 /** The outermost declaration around a library declaration and its package, or null for the app. */
 private fun libraryPackage(d: IrDeclaration): Pair<IrDeclaration, String>? {
@@ -141,8 +153,7 @@ class LibraryUse(
     }
 
     private fun IrDeclaration.isFromC(): Boolean =
-        this is IrFunction && isInterop() ||
-            this is IrClass && (hasAnnotation(OBJC_CLASS) || isNativePointed())
+        this is IrFunction && isInterop() || this is IrClass && (isObjCClass() || isNativePointed())
 
     companion object {
         /** Java classes with more members are mostly bindings of native libraries. */
@@ -150,7 +161,6 @@ class LibraryUse(
 
         private val SKIPPED =
             listOf("kotlin", "kotlinx.cinterop", "cnames", "objcnames", "at.quickme.overdub")
-        private val OBJC_CLASS = FqName("kotlinx.cinterop.ExternalObjCClass")
     }
 }
 
