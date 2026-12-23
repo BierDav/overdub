@@ -59,6 +59,12 @@ class GFn(val name: String, val pk: List<Int>, val ret: Int, val suspend: Boolea
     /** JVM: runs while holding the monitor of its first argument (`@Synchronized`). */
     var sync = false
 
+    /** Positions in [code] of keys of Compose groups, and what the linker writes there instead. */
+    val groupKeys = HashMap<Int, Int>()
+
+    /** Positions in [code] of [ComposableCall.flags], and the names of the calls. */
+    val callFlags = HashMap<Int, Int>()
+
     fun add(x: Int) {
         if (n == code.size) code = code.copyOf(n * 2)
         code[n++] = x
@@ -202,7 +208,15 @@ fun IrConstructor.delegation(): org.jetbrains.kotlin.ir.expressions.IrDelegating
     }
 
 object Keys {
-    lateinit var isInterp: (IrClass) -> Boolean
+    private val interpreted = ThreadLocal<(IrClass) -> Boolean>()
+
+    /**
+     * Which classes exist only in the update; their names end in `'`. The compiler runs a plugin on
+     * one thread, and a Kotlin daemon may compile another target on the next one.
+     */
+    var isInterp: (IrClass) -> Boolean
+        get() = checkNotNull(interpreted.get()) { "no generator has been created" }
+        set(value) = interpreted.set(value)
 
     fun cls(c: IrClass): String {
         val b =
@@ -231,6 +245,14 @@ object Keys {
             else -> "dyn"
         }
 
+    /**
+     * The type of the elements of an array. The JVM also knows the elements of an array in there.
+     */
+    fun element(t: IrType): String {
+        val inner = (t as? IrSimpleType)?.arguments?.singleOrNull()?.typeOrNull
+        return ty(t) + if (t.isArray() && inner != null) "<${element(inner.makeNotNull())}>" else ""
+    }
+
     fun tyFull(t: IrType): String =
         when (t) {
             is IrSimpleType ->
@@ -256,9 +278,11 @@ object Keys {
             is IrFile ->
                 p.packageFqName.asString() +
                     "/" +
+                    // only these may exist twice in a package
                     (if (
                         d is IrDeclarationWithVisibility &&
-                            d.visibility == DescriptorVisibilities.PRIVATE
+                            d.visibility == DescriptorVisibilities.PRIVATE ||
+                            (d as? IrSimpleFunction)?.name?.asString() == "main"
                     )
                         p.name + "/"
                     else "")
@@ -382,3 +406,40 @@ private val INTEROP =
 
 /** A function of a C or Objective-C library. */
 fun IrFunction.isInterop(): Boolean = INTEROP.any { hasAnnotation(it) }
+
+private val CONVERSIONS =
+    listOf("Byte", "Short", "Char", "Int", "Long", "Float", "Double").map { "to$it" }
+
+/** The constant in here, also in a conversion like `0.toByte()`, which the compiler computes. */
+private fun IrExpression.converted(): IrConst? =
+    when (this) {
+        is IrConst -> this
+        is IrCall ->
+            (arguments.singleOrNull() as? IrConst)?.takeIf {
+                symbol.owner.name.asString() in CONVERSIONS && kindOf(it.type) != 0
+            }
+        else -> null
+    }
+
+/** The value and type of a constant, or null. */
+fun IrExpression.constant(): String? = converted()?.let { "${it.value} ${Keys.ty(type)}" }
+
+/**
+ * Whether a new object has the start value of this field already. Kotlin leaves out such a start
+ * value, and what the constructor of the super class wrote into the field stays there. An unsigned
+ * 0 only counts for a [native] object, the interpreter stores it as an object.
+ */
+fun IrField.isEmptyAtFirst(native: Boolean): Boolean {
+    val c = initializer?.expression?.converted() ?: return false
+    val unsigned = type.isUByte() || type.isUShort() || type.isUInt() || type.isULong()
+    if (c.value != null && kindOf(type) == 0 && !(native && unsigned)) return false
+    return when (val v = c.value) {
+        null,
+        false -> true
+        is Char -> v.code == 0
+        is Float -> v.toRawBits() == 0
+        is Double -> v.toRawBits() == 0L
+        is Number -> v.toLong() == 0L
+        else -> false
+    }
+}

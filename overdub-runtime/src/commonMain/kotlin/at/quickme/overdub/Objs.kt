@@ -69,6 +69,9 @@ class Module(
 ) {
     var reinit = IntArray(0)
     var texts = emptyList<Text>()
+
+    /** Hot reload: composable functions that look different than in the installed app. */
+    var groups = emptyList<Group>()
     val statics = arrayOfNulls<Any?>(sInit.size).also { it.fill(Uninit) }
     val locks = Array(sInit.size) { newLock() }
 
@@ -133,6 +136,28 @@ abstract class OverdubHost {
 
 /** A text resource of the patch, stored under a [path] that no file of the app has. */
 class Text(val path: String, val offset: Long, val size: Long, val record: ByteArray)
+
+/**
+ * A composable function that looks different than in the installed app, for hot reload.
+ *
+ * @property key its Compose group
+ * @property entry its number in the installed app, -1 if it is new
+ * @property code hash of all changes that it shows; the same in two updates that look alike
+ * @property slots hash of the values it remembers and of its groups. As long as this stays the
+ *   same, the function can continue with its state.
+ * @property installedSlots the same for the installed app, 0 if the function is new
+ * @property calls the calls of other composable functions in it, with a hash of their arguments
+ * @property installedCalls the same for the installed app
+ */
+class Group(
+    val key: Int,
+    val entry: Int,
+    val code: Long,
+    val slots: Long,
+    val installedSlots: Long,
+    val calls: Map<Int, Int>,
+    val installedCalls: Map<Int, Int>,
+)
 
 interface IObj {
     fun overdubH(): IO

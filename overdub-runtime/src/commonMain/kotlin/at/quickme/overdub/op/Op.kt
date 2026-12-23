@@ -129,5 +129,8 @@ object Op {
     const val PREF = 125
     const val KCC = 126
     const val CHN = 127
-    const val FORMAT = 3
+
+    /** Like LDI, for the flags of a call that hot reload may have to change. */
+    const val LDF = 128
+    const val FORMAT = 4
 }

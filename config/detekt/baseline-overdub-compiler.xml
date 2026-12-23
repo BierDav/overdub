@@ -1,0 +1,41 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:FnGen.kt:FnGen$ek == 0 &amp;&amp; k != 0 || k == 0 &amp;&amp; ek != 0 || e is IrContainerExpression || e is IrWhen || e is IrTry</ID>
+    <ID>ComplexCondition:Model.kt:(x is IrSimpleFunction &amp;&amp; !x.isFakeOverride &amp;&amp; x.modality != Modality.ABSTRACT || x is IrField &amp;&amp; !x.isStatic) &amp;&amp; (x as IrDeclarationWithVisibility).visibility.name.let { it == "protected" || it == "protected_and_package" }</ID>
+    <ID>CyclomaticComplexMethod:FnGen.kt:FnGen$fun cond</ID>
+    <ID>CyclomaticComplexMethod:FnGen.kt:FnGen$fun evTo</ID>
+    <ID>CyclomaticComplexMethod:FnGen.kt:FnGen$fun invoke: Pair&lt;Int, Int&gt;</ID>
+    <ID>CyclomaticComplexMethod:FnGen.kt:FnGen$private fun builtin: Pair&lt;Int, Int&gt;?</ID>
+    <ID>CyclomaticComplexMethod:FnGen.kt:FnGen$private fun call0: Pair&lt;Int, Int&gt;</ID>
+    <ID>CyclomaticComplexMethod:FnGen.kt:FnGen$private fun forLoop: Boolean</ID>
+    <ID>CyclomaticComplexMethod:FnGen.kt:FnGen$private fun inline: Int</ID>
+    <ID>CyclomaticComplexMethod:FnGen.kt:FnGen$private fun prim: Pair&lt;Int, Int&gt;?</ID>
+    <ID>CyclomaticComplexMethod:ForcedPatch.kt:internal fun OverdubExtension.force</ID>
+    <ID>CyclomaticComplexMethod:Gen.kt:Gen$fun cls: GCls</ID>
+    <ID>CyclomaticComplexMethod:Gen.kt:Gen$private fun methods</ID>
+    <ID>CyclomaticComplexMethod:HostBuild.kt:internal fun OverdubExtension.hostBuild</ID>
+    <ID>CyclomaticComplexMethod:LibrarySurface.kt:SurfaceExtension$override fun generate</ID>
+    <ID>CyclomaticComplexMethod:Link.kt:Link$fun write: ByteArray</ID>
+    <ID>CyclomaticComplexMethod:OverdubExtension.kt:OverdubExtension$internal fun items: List&lt;Item&gt;</ID>
+    <ID>CyclomaticComplexMethod:PatchBuild.kt:internal fun OverdubExtension.patch</ID>
+    <ID>CyclomaticComplexMethod:Safety.kt:Safety.E$override fun visitCall</ID>
+    <ID>CyclomaticComplexMethod:Thunks.kt:Thunks$fun generate</ID>
+    <ID>CyclomaticComplexMethod:Thunks.kt:Thunks$private fun bridge: IrClass</ID>
+    <ID>LargeClass:FnGen.kt:FnGen</ID>
+    <ID>LargeClass:Gen.kt:Gen</ID>
+    <ID>LargeClass:Thunks.kt:Thunks</ID>
+    <ID>LongMethod:FnGen.kt:FnGen$fun ev: Int</ID>
+    <ID>LongMethod:FnGen.kt:FnGen$fun invoke: Pair&lt;Int, Int&gt;</ID>
+    <ID>LongMethod:FnGen.kt:FnGen$private fun call0: Pair&lt;Int, Int&gt;</ID>
+    <ID>LongMethod:FnGen.kt:FnGen$private fun prim: Pair&lt;Int, Int&gt;?</ID>
+    <ID>LongMethod:HostBuild.kt:internal fun OverdubExtension.hostBuild</ID>
+    <ID>LongMethod:PatchBuild.kt:internal fun OverdubExtension.patch</ID>
+    <ID>LongMethod:Thunks.kt:Thunks$private fun IrBuilderWithScope.expression: IrExpression</ID>
+    <ID>LongMethod:Thunks.kt:Thunks$private fun bridge: IrClass</ID>
+    <ID>NestedBlockDepth:Analysis.kt:Analysis$private fun fix</ID>
+    <ID>NestedBlockDepth:HostBuild.kt:internal fun OverdubExtension.hostBuild</ID>
+    <ID>NestedBlockDepth:PatchBuild.kt:internal fun OverdubExtension.patch</ID>
+  </CurrentIssues>
+</SmellBaseline>

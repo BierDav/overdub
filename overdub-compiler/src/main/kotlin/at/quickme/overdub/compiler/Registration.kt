@@ -1,0 +1,139 @@
+@file:OptIn(ExperimentalCompilerApi::class, MessageCollectorAccess::class)
+
+package at.quickme.overdub.compiler
+
+import java.io.File
+import org.jetbrains.kotlin.backend.common.extensions.IrGenerationExtension
+import org.jetbrains.kotlin.cli.common.messages.MessageCollector
+import org.jetbrains.kotlin.compiler.plugin.AbstractCliOption
+import org.jetbrains.kotlin.compiler.plugin.CliOption
+import org.jetbrains.kotlin.compiler.plugin.CommandLineProcessor
+import org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar
+import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
+import org.jetbrains.kotlin.config.CommonConfigurationKeys
+import org.jetbrains.kotlin.config.CompilerConfiguration
+import org.jetbrains.kotlin.config.CompilerConfigurationKey
+import org.jetbrains.kotlin.config.MessageCollectorAccess
+
+/**
+ * The options of one compilation. A Kotlin daemon compiles several targets at the same time, so
+ * nothing about a compilation may live in a global variable.
+ */
+class Options {
+    /** Options of `at.quickme.overdub`. */
+    val main = HashMap<String, String>()
+
+    /** Options of `at.quickme.overdub.surface`. */
+    val surface = HashMap<String, String>()
+
+    /** Library API that the user wants to offer to updates, see [LibraryApi]. */
+    val api = ArrayList<String>()
+
+    /** Found by [SurfaceExtension] before Compose runs, used by [OverdubExtension] after it. */
+    val found = LibrarySurface()
+
+    val absentPackages: Set<String>
+        get() =
+            (main["absent"] ?: surface["absent"])?.let { File(it).readLines().toSet() }.orEmpty()
+
+    internal companion object {
+        private val KEY = CompilerConfigurationKey<Options>("overdub options")
+
+        fun of(configuration: CompilerConfiguration): Options =
+            configuration.get(KEY) ?: Options().also { configuration.put(KEY, it) }
+
+        fun ofOrNull(configuration: CompilerConfiguration): Options? = configuration.get(KEY)
+    }
+}
+
+class OverdubCommandLineProcessor : CommandLineProcessor {
+    override val pluginId = PLUGIN_ID
+    override val pluginOptions =
+        listOf(
+                option("mode", "host, patch, dev or force"),
+                option("host", "name of the host object"),
+                option("manifest", "file the store build writes and an update build reads"),
+                option("out", "the update"),
+                option("label", "name of the update"),
+                option("report", "text file that lists what the update contains"),
+                option("keep", "regular expression for what always stays native"),
+                option("full", "1 puts the whole module into the update"),
+                option("resources", "directory with the prepared text files of Compose"),
+                option("absent", "file with the packages that the finished app may not contain"),
+            )
+            // only for tests and measurements
+            .plus(listOf("names", "also", "cls", "repl").map { option(it, "for tests") })
+
+    override fun processOption(
+        option: AbstractCliOption,
+        value: String,
+        configuration: CompilerConfiguration,
+    ) {
+        Options.of(configuration).main[option.optionName] = value
+    }
+
+    internal companion object {
+        const val PLUGIN_ID = "at.quickme.overdub"
+    }
+}
+
+class OverdubCompilerPluginRegistrar : CompilerPluginRegistrar() {
+    override val pluginId = OverdubCommandLineProcessor.PLUGIN_ID
+    override val supportsK2 = true
+
+    override fun ExtensionStorage.registerExtensions(configuration: CompilerConfiguration) {
+        val options = Options.ofOrNull(configuration) ?: return
+        val log =
+            configuration.get(CommonConfigurationKeys.MESSAGE_COLLECTOR_KEY)
+                ?: MessageCollector.NONE
+        IrGenerationExtension.registerExtension(OverdubExtension(options, log))
+    }
+}
+
+/** A plugin ID of its own, because it has to run before Compose. See [SurfaceExtension]. */
+class SurfaceCommandLineProcessor : CommandLineProcessor {
+    override val pluginId = PLUGIN_ID
+    override val pluginOptions =
+        listOf(
+            option("host", "name of the host object"),
+            CliOption(
+                optionName = "api",
+                valueDescription = "<package or package/Name>",
+                description = "more library API for updates",
+                required = false,
+                allowMultipleOccurrences = true,
+            ),
+            option("defaults", "off leaves out the library API that every store build offers"),
+            option("libraries", "off leaves out the packages that the app uses"),
+            option("absent", "file with the packages that the finished app may not contain"),
+        )
+
+    override fun processOption(
+        option: AbstractCliOption,
+        value: String,
+        configuration: CompilerConfiguration,
+    ) {
+        val options = Options.of(configuration)
+        if (option.optionName == "api") options.api.add(value)
+        else options.surface[option.optionName] = value
+    }
+
+    internal companion object {
+        const val PLUGIN_ID = "at.quickme.overdub.surface"
+    }
+}
+
+class SurfaceCompilerPluginRegistrar : CompilerPluginRegistrar() {
+    override val pluginId = SurfaceCommandLineProcessor.PLUGIN_ID
+    override val supportsK2 = true
+
+    override fun ExtensionStorage.registerExtensions(configuration: CompilerConfiguration) {
+        val options = Options.ofOrNull(configuration) ?: return
+        // An update can only use what the store build has recorded in its manifest.
+        if (options.surface.isEmpty() || options.main["mode"] in listOf("patch", "dev")) return
+        IrGenerationExtension.registerExtension(SurfaceExtension(options))
+    }
+}
+
+private fun option(name: String, description: String) =
+    CliOption(name, "<value>", description, required = false)

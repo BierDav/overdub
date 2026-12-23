@@ -1,0 +1,152 @@
+package at.quickme.overdub.gradle
+
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import org.opentest4j.AssertionFailedError
+
+/** Uses the published plugin in a small app, the way an app project does. */
+class OverdubPluginTest {
+    private val app = TestApp()
+    private val dir = app.dir
+
+    @Test
+    fun `store build, update and update with another library`() {
+        app.write(
+            "gradle.properties",
+            "org.gradle.jvmargs=-Xmx1g\norg.gradle.configuration-cache=true\n",
+        )
+        app.write("build.gradle.kts", build("1.10.2"))
+        app.write("src/commonMain/kotlin/App.kt", code("\"count \" + count"))
+        app.write("src/desktopMain/kotlin/Main.kt", MAIN)
+        app.write(
+            "src/desktopMain/kotlin/Optional.kt",
+            "fun optionalLog() = org.slf4j.LoggerFactory.getILoggerFactory()",
+        )
+
+        val library =
+            File(AssertionFailedError::class.java.protectionDomain.codeSource.location.toURI())
+        library.copyTo(File(dir, "libs/plain.jar"))
+        app.write(
+            "src/desktopMain/kotlin/Plain.kt",
+            "fun plainFile() = org.opentest4j.AssertionFailedError().isActualDefined",
+        )
+
+        app.run("compileKotlinDesktop", "classpath")
+        val release = File(dir, "overdub/1.0")
+        assertFalse(release.exists(), "only overdubRelease keeps a build")
+        app.run("overdubRelease")
+        assertTrue(File(release, "desktop.manifest").length() > 0)
+        assertContains(
+            File(release, "desktop.libraries").readText(),
+            "kotlinx-coroutines-core-jvm:1.10.2",
+        )
+        val manifest = File(release, "desktop.manifest").readText()
+        assertContains(manifest, "call:kotlinx.coroutines/async(")
+        assertFalse(
+            Regex("(?m)^N\\t.*(org\\.slf4j|optionalLog\\()").containsMatchIn(manifest),
+            "the app is only compiled against this library, so updates must not call it",
+        )
+        assertContains(manifest, "call:org.opentest4j.AssertionFailedError.isActualDefined(")
+        assertContains(manifest, "plainFile()")
+        val installed = File(dir, CLASSES)
+
+        app.write("src/commonMain/kotlin/App.kt", code("\"now \" + (count + 1)"))
+        app.run("overdubUpdateDesktop", "-Poverdub.mode=patch")
+        val patch = File(dir, "build/overdub/patch/desktop/update.ovd")
+        assertTrue(patch.exists())
+        assertEquals("count 1", start(installed))
+        assertEquals("now 2", start(installed, patch.path))
+
+        app.run("overdubUpdateDesktop", "-Poverdub.mode=dev")
+        assertEquals("now 2", start(installed, "build/overdub/dev/desktop/update.ovd"))
+
+        // another build of the same version must not replace what is in the store
+        val other = app.runner("overdubRelease").buildAndFail().output
+        assertContains(other, "belongs to another build of 1.0")
+
+        app.write("build.gradle.kts", build("1.11.0"))
+        val refused =
+            app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output
+        assertContains(refused, "libraries changed since the store build")
+        assertContains(refused, "kotlinx-coroutines-core-jvm: 1.10.2 -> 1.11.0")
+        app.delete()
+    }
+
+    @Test
+    fun `library changes are listed by name`() {
+        assertEquals(
+            listOf("a:x: 1 -> 2", "a:y:1 was removed", "a:z:3 is new"),
+            libraryChanges(
+                listOf("a:x:1", "a:y:1", "project :core"),
+                listOf("a:x:2", "a:z:3", "project :core"),
+            ),
+        )
+    }
+
+    private fun start(classes: File, vararg arguments: String): String {
+        val classpath =
+            classes.path + File.pathSeparator + File(dir, "build/classpath.txt").readText()
+        val java = File(System.getProperty("java.home"), "bin/java").path
+        return app.output(java, "-cp", classpath, "MainKt", *arguments)
+    }
+
+    private fun build(coroutines: String) =
+        """
+        plugins {
+            kotlin("multiplatform") version "2.5.0"
+            kotlin("plugin.compose") version "2.5.0"
+            id("at.quickme.overdub") version "${app.version}"
+        }
+        overdub { release = "1.0" }
+        kotlin {
+            // what Overdub adds must not cause a warning
+            compilerOptions { allWarningsAsErrors = true }
+            jvm("desktop")
+            sourceSets.commonMain.dependencies {
+                implementation("org.jetbrains.compose.runtime:runtime:1.13.0")
+                implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core") { version { strictly("$coroutines") } }
+            }
+            sourceSets.named("desktopMain") {
+                dependencies {
+                    compileOnly("org.slf4j:slf4j-api:2.0.17")
+                    implementation(files("libs/plain.jar"))
+                }
+            }
+        }
+        tasks.register("classpath") {
+            val file = layout.buildDirectory.file("classpath.txt")
+            val files = files(configurations.named("desktopRuntimeClasspath"))
+            inputs.files(files)
+            outputs.file(file)
+            doLast { file.get().asFile.writeText(files.asPath) }
+        }
+        """
+
+    private fun code(text: String) =
+        """
+        import androidx.compose.runtime.Composable
+
+        val count = 1
+        fun text(): String = $text
+        @Composable fun App(show: (String) -> Unit) { show(text()) }
+        """
+
+    private companion object {
+        const val CLASSES = "build/classes/kotlin/desktop/main"
+        const val MAIN =
+            """
+            import at.quickme.overdub.Overdub
+            import at.quickme.overdub.app.OverdubApp
+            import java.io.File
+
+            fun main(arguments: Array<String>) {
+                arguments.firstOrNull()?.let { Overdub.install(Overdub.parse(File(it).readBytes(), OverdubApp)) }
+                println(text())
+            }
+            """
+    }
+}

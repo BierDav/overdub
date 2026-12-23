@@ -1,4 +1,5 @@
 pluginManagement {
+    includeBuild("build-logic")
     repositories {
         gradlePluginPortal()
         mavenCentral()
@@ -15,4 +16,10 @@ dependencyResolutionManagement {
 
 rootProject.name = "overdub"
 
-include(":overdub-compiler", ":overdub-gradle", ":overdub-runtime")
+include(
+    ":overdub-cli",
+    ":overdub-compiler",
+    ":overdub-dev",
+    ":overdub-gradle-plugin",
+    ":overdub-runtime",
+)

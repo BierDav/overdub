@@ -19,7 +19,7 @@ class RefusedPatchTest {
             assertFailsWith<InvocationTargetException> {
                 second.run(second.host, patched = true, patch = first.patch)
             }
-        assertContains(e.targetException.message.orEmpty(), "patch is for host")
+        assertContains(e.targetException.message.orEmpty(), "the update is for app build")
     }
 
     @Test

@@ -1,0 +1,62 @@
+# Differences to detekt's defaults. Formatting belongs to ktfmt (see build-logic).
+config:
+  validation: true
+  warningsAsErrors: false
+
+style:
+  # ktfmt wraps everything except strings.
+  MaxLineLength:
+    active: false
+  StringShouldBeRawString:
+    active: false
+  # Opcodes, bit masks and value kinds are numbers by nature.
+  MagicNumber:
+    active: false
+  # The compiler's IR API is spread over a dozen packages.
+  WildcardImport:
+    active: false
+  ReturnCount:
+    active: false
+  ThrowsCount:
+    active: false
+  LoopWithTooManyJumpStatements:
+    active: false
+
+complexity:
+  # The limits of Exposed. A compiler back end and an interpreter are long lists of cases.
+  CyclomaticComplexMethod:
+    allowedComplexity: 26
+    ignoreSingleWhenExpression: true
+    ignoreSimpleWhenEntries: true
+  ComplexCondition:
+    allowedConditions: 6
+  NestedBlockDepth:
+    allowedDepth: 5
+  TooManyFunctions:
+    active: false
+  LongMethod:
+    allowedLines: 120
+  LongParameterList:
+    allowedFunctionParameters: 10
+    allowedConstructorParameters: 14
+
+naming:
+  FunctionNaming:
+    excludes: ["**/*Test/**", "**/test/**"]
+    ignoreAnnotated: ["Composable"]
+  MatchingDeclarationName:
+    active: false
+  # Templates move into the app, and the opcodes are shared source.
+  InvalidPackageDeclaration:
+    excludes: ["**/templates/**", "**/op/**"]
+
+exceptions:
+  # A command line shows a message instead of a stack trace.
+  SwallowedException:
+    excludes: ["**/overdub-cli/**"]
+  # The interpreter has to pass on whatever the code of the app throws.
+  TooGenericExceptionCaught:
+    active: false
+  # `x!!` throws one without a message, so the interpreter does as well.
+  ThrowingExceptionsWithoutMessageOrCause:
+    excludes: ["**/overdub-runtime/**"]

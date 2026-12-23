@@ -593,6 +593,10 @@ object Interp {
                     p[c[pc + 1]] = c[pc + 2].toLong()
                     pc += 3
                 }
+                Op.LDF -> {
+                    p[c[pc + 1]] = overdubFlags(m.longs[c[pc + 2]]).toLong()
+                    pc += 3
+                }
                 Op.LDJ -> {
                     p[c[pc + 1]] = m.longs[c[pc + 2]]
                     pc += 3

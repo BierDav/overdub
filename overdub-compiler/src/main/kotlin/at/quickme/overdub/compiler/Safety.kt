@@ -112,7 +112,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
 
                 override fun visitFunctionAccess(expression: IrFunctionAccessExpression) {
                     val f = expression.symbol.owner.let { (it as? IrSimpleFunction)?.real() ?: it }
-                    if (f.name.asString() in NOISE) {
+                    if (f.name.asString() in noiseCalls) {
                         expression.acceptVoid(
                             object : IrVisitorVoid() {
                                 override fun visitElement(element: IrElement) {
@@ -150,6 +150,8 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         sb.append(
             e.dump()
                 .lineSequence()
+                // Compose writes the place in the file next to every composable lambda
+                .filterNot { "FunctionKeyMeta(" in it }
                 .filter { l ->
                     noise.isEmpty() || !l.contains("CONST String") || noise.none { l.contains(it) }
                 }
@@ -160,7 +162,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         return sb.toString()
     }
 
-    private val NOISE =
+    private val noiseCalls =
         setOf("sourceInformation", "sourceInformationMarkerStart", "traceEventStart")
 
     // ---- initializers
@@ -199,13 +201,12 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             if (!r.acts) element.acceptChildrenVoid(this)
         }
 
-        override fun visitFunction(declaration: IrFunction) {}
+        override fun visitFunction(declaration: IrFunction) = Unit
 
-        override fun visitClass(declaration: IrClass) {}
+        override fun visitClass(declaration: IrClass) = Unit
 
-        override fun visitFunctionExpression(
-            expression: IrFunctionExpression
-        ) {} // runs later, if at all
+        // runs later, if at all
+        override fun visitFunctionExpression(expression: IrFunctionExpression) = Unit
 
         override fun visitFunctionReference(expression: IrFunctionReference) {
             for (a in expression.arguments) a?.acceptVoid(this)
@@ -253,7 +254,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             if (g.isApp(c)) objectInit(c)
             else {
                 val n = c.kotlinFqName.asString()
-                if (IMPURE_OBJ.any { n.startsWith(it) }) r.varies("uses $n")
+                if (impureObjects.any { n.startsWith(it) }) r.varies("uses $n")
             }
         }
 
@@ -355,7 +356,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                 p != null &&
                     !p.isVar &&
                     f.parent is IrPackageFragment &&
-                    IMPURE.none { n.startsWith(it) } &&
+                    impureCalls.none { n.startsWith(it) } &&
                     !n.startsWith("platform.")
             )
                 return
@@ -363,10 +364,10 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             // the same for as long as the app runs
             if (n == "java.lang.System.getProperty" || n == "java.lang.System.getenv") {
                 val k = ((a.firstOrNull { it != null } as? IrConst)?.value as? String).orEmpty()
-                if (n.endsWith("getenv") || SYSTEM.any { k.startsWith(it) }) return
+                if (n.endsWith("getenv") || systemProperties.any { k.startsWith(it) }) return
                 return r.varies("calls $n")
             }
-            if (READING.any { n.startsWith(it) }) return r.varies("calls $n")
+            if (readingCalls.any { n.startsWith(it) }) return r.varies("calls $n")
             if (!libOk(n)) return r.bad("calls $n")
             if (a.any { it != null && isShared(it) })
                 r.bad("uses a value that can change in ${f.name}")
@@ -405,7 +406,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                 c.isValue ||
                     c.kind == ClassKind.ENUM_CLASS ||
                     c.kind == ClassKind.ENUM_ENTRY ||
-                    n in FIXED
+                    n in fixedTypes
             )
                 return true
             if (n.startsWith("androidx.compose.") && !n.startsWith("androidx.compose.runtime."))
@@ -423,7 +424,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         }
     }
 
-    private val FIXED =
+    private val fixedTypes =
         setOf(
             "kotlin.String",
             "kotlin.Unit",
@@ -443,7 +444,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             "kotlin.UByte",
             "kotlin.UShort",
         )
-    private val IMPURE_OBJ =
+    private val impureObjects =
         listOf(
             "kotlin.random",
             "kotlin.time.Clock",
@@ -453,13 +454,13 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         )
 
     private fun libOk(n: String): Boolean =
-        IMPURE.none { n.startsWith(it) } && LIB.any { n.startsWith(it) }
+        impureCalls.none { n.startsWith(it) } && libraryPackages.any { n.startsWith(it) }
 
     /** System properties that nobody changes while the app runs. */
-    private val SYSTEM = listOf("os.", "java.", "user.", "file.", "line.")
+    private val systemProperties = listOf("os.", "java.", "user.", "file.", "line.")
 
     /** Other results at other times, but calling them changes nothing the app can see. */
-    private val READING =
+    private val readingCalls =
         listOf(
             "kotlin.random.Random.Default.",
             "kotlin.time.Clock.",
@@ -470,7 +471,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             "java.util.UUID.randomUUID",
             "java.util.Calendar.getInstance",
         )
-    private val IMPURE =
+    private val impureCalls =
         listOf(
             "kotlin.random",
             "kotlin.io.print",
@@ -488,7 +489,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             "kotlin.uuid",
             "androidx.compose.runtime.snapshots.Snapshot.",
         )
-    private val LIB =
+    private val libraryPackages =
         listOf(
             "kotlin.",
             "androidx.compose.",

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Overdub">
+  <clipPath id="overdub-square"><path d="M96 0H416A96 96 0 0 1 512 96V416A96 96 0 0 1 416 512H96A96 96 0 0 1 0 416V96A96 96 0 0 1 96 0Z"/></clipPath>
+  <path fill="#FFF1DD" d="M96 0H288L512 224V416A96 96 0 0 1 416 512H96A96 96 0 0 1 0 416V96A96 96 0 0 1 96 0Z"/>
+  <g clip-path="url(#overdub-square)"><g transform="translate(32 -32) scale(8)">
+    <path fill="#F2452F" d="M4 36A24 24 0 1 1 52 36A24 24 0 1 1 4 36ZM16 36A12 12 0 1 0 40 36A12 12 0 1 0 16 36Z"/>
+    <path fill="#6CBDFF" d="M28 4H60V36H28Z"/>
+    <path fill="#2F2491" d="M28 12A24 24 0 0 1 52 36H40A12 12 0 0 0 28 24Z"/>
+  </g></g>
+</svg>

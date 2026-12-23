@@ -1,13 +1,8 @@
 package at.quickme.overdub.compiler
 
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.PrintStream
-import java.net.URLClassLoader
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
-import org.jetbrains.kotlin.cli.common.ExitCode
-import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
 
 /**
  * Updates version [a] to [b] and compares with a native build of [b].
@@ -17,9 +12,9 @@ import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
 internal fun assertPatchMatchesNative(
     a: String,
     b: String,
-    surface: String = Build.SURFACE,
+    api: List<String>? = Build.API,
 ): String {
-    val app = Build(a, surface)
+    val app = Build(a, api)
     app.compileHost()
     val report = app.compilePatch(b)
     val native =
@@ -79,7 +74,7 @@ internal fun composeApp(ui: String) =
 /** A small app that is compiled and run in several versions. */
 internal class Build(
     private val source: String,
-    surface: String = SURFACE,
+    private val api: List<String>? = API,
     absent: List<String> = emptyList(),
 ) {
     private val dir =
@@ -87,7 +82,6 @@ internal class Build(
             Runtime.getRuntime().addShutdownHook(Thread { it.deleteRecursively() })
         }
     private val manifest = File(dir, "manifest")
-    private val surface = File(dir, "surface.txt").apply { writeText(surface) }
     val host = File(dir, "host")
     val patch = File(dir, "patch.bin")
     private val report = File(dir, "report.txt")
@@ -98,10 +92,14 @@ internal class Build(
     fun compileHost() =
         compile(host, "mode" to "host", "manifest" to manifest.path, "absent" to absent.path)
 
-    fun compilePatch(changed: String, expectSuccess: Boolean = true): String =
+    fun compilePatch(
+        changed: String,
+        expectSuccess: Boolean = true,
+        mode: String = "patch",
+    ): String =
         compile(
             File(dir, "ignored"),
-            "mode" to "patch",
+            "mode" to mode,
             "manifest" to manifest.path,
             "out" to patch.path,
             "report" to report.path,
@@ -127,7 +125,7 @@ internal class Build(
                 File(out.path + ".resources", "commonMain/composeResources/values/$name")
                     .write(code)
                 File(out, "composeResources/sample/values/$name").write(code)
-                File(TEMPLATES, "Resources.kt").copyTo(File(sources, "Resources.kt"), true)
+                File(Compiler.TEMPLATES, "Resources.kt").copyTo(File(sources, "Resources.kt"), true)
                 continue
             }
             val file = File(sources, name)
@@ -136,106 +134,49 @@ internal class Build(
         }
         val takesTexts = ".cvr\n" in source
         File(sources, "Host.kt").writeText(if (takesTexts) HOST.replace("\n}\n", TEXTS) else HOST)
-        for (name in listOf("Stdlib.kt", "Compose.kt")) File(TEMPLATES, name)
+        for (name in listOf("Stdlib.kt", "Compose.kt")) File(Compiler.TEMPLATES, name)
             .copyTo(File(sources, name), overwrite = true)
 
-        val args =
-            mutableListOf(
-                sources.path,
-                "-d",
-                out.path,
-                "-cp",
-                CLASSPATH,
-                "-no-stdlib",
-                "-no-reflect",
-                "-nowarn",
-                "-jvm-target",
-                "17",
-            ) +
-                "-opt-in=androidx.compose.runtime.InternalComposeApi,androidx.compose.runtime.ComposeCompilerApi" +
-                "-Xplugin=$COMPOSE_PLUGIN"
         val overdub =
             if (options.isEmpty()) emptyList()
             else
-                listOf(
-                    "-Xplugin=$PLUGIN",
-                    "-Xcompiler-plugin-order=at.quickme.overdub.surface>androidx.compose.compiler.plugins.kotlin",
-                    "-Xcompiler-plugin-order=androidx.compose.compiler.plugins.kotlin>at.quickme.overdub",
-                ) +
-                    pluginOptions(
-                        "at.quickme.overdub",
-                        options.toList() + ("host" to "sample.Host"),
-                    ) +
-                    pluginOptions(
-                        "at.quickme.overdub.surface",
-                        listOf("host" to "sample.Host", "surface" to surface.path),
-                    )
-
-        val messages = ByteArrayOutputStream()
-        val exit = K2JVMCompiler().exec(PrintStream(messages), *(args + overdub).toTypedArray())
-        assertEquals(expectSuccess, exit == ExitCode.OK, messages.toString())
-        return messages.toString()
+                Compiler.overdubArguments(
+                    options.toList() + ("host" to "sample.Host"),
+                    listOf("host" to "sample.Host") +
+                        (api?.map { "api" to it }?.plus("defaults" to "off").orEmpty()),
+                )
+        val (success, messages) = Compiler.compile(sources, out, overdub)
+        assertEquals(expectSuccess, success, messages)
+        return messages
     }
 
     /**
      * Runs `result()` of the compiled app in a class loader of its own, with the patch installed or
      * without.
      */
-    fun run(classes: File, patched: Boolean, patch: File = this.patch): String {
-        val urls =
-            (listOf(classes) + CLASSPATH.split(File.pathSeparator).map(::File)).map {
-                it.toURI().toURL()
-            }
-        URLClassLoader(urls.toTypedArray(), ClassLoader.getPlatformClassLoader()).use { loader ->
-            if (patched) {
-                val host = loader.loadClass("sample.Host").getField("INSTANCE").get(null)
-                val type = loader.loadClass("at.quickme.overdub.Overdub")
-                val overdub = type.getField("INSTANCE").get(null)
-                val parse =
-                    type.getMethod(
-                        "parse",
-                        ByteArray::class.java,
-                        Int::class.java,
-                        loader.loadClass("at.quickme.overdub.OverdubHost"),
-                    )
-                val module = parse.invoke(overdub, patch.readBytes(), 0, host)
-                type.getMethod("install", module.javaClass).invoke(overdub, module)
-            }
-            return loader.loadClass("sample.AppKt").getMethod("result").invoke(null) as String
+    fun run(classes: File, patched: Boolean, patch: File = this.patch): String =
+        Compiler.classLoader(classes).use { loader ->
+            if (patched) Compiler.install(loader, patch.readBytes(), "sample.Host")
+            loader.loadClass("sample.AppKt").getMethod("result").invoke(null) as String
         }
-    }
 
     private fun File.write(text: String) {
         parentFile.mkdirs()
         writeText(text)
     }
 
-    private fun pluginOptions(plugin: String, options: List<Pair<String, String>>) =
-        options.flatMap { (name, value) ->
-            listOf("-P", "plugin:$plugin:$name=$value")
-        }
-
     companion object {
-        /** Library API that patches may use although version A does not. */
-        const val SURFACE =
-            "c androidx.compose.runtime/Composer\nf androidx.compose.runtime/remember\nf kotlin.collections/first\n"
+        /** Library API that updates may use although version A does not. A short list is fast. */
+        val API =
+            listOf(
+                "androidx.compose.runtime/Composer",
+                "androidx.compose.runtime/remember",
+                "kotlin.collections/first",
+            )
 
-        /** The part of the default list that is about the standard library. */
-        val STDLIB: String by lazy { surface("kotlin") }
+        /** What a store build offers without any settings. */
+        val DEFAULTS: List<String>? = null
 
-        /** The part of the default list that is about these packages and the ones inside. */
-        fun surface(vararg packages: String): String =
-            SURFACE +
-                File(System.getProperty("overdub.surface"))
-                    .readLines()
-                    .filter { l -> packages.any { l.matches(Regex("..\\Q$it\\E[./].*")) } }
-                    .joinToString("\n")
-
-        val PLUGIN: String = System.getProperty("overdub.plugin")
-        val TEMPLATES: String = System.getProperty("overdub.templates")
-        val CLASSPATH: String = System.getProperty("overdub.classpath")
-        val COMPOSE_PLUGIN: String =
-            CLASSPATH.split(File.pathSeparator).single { "kotlin-compose-compiler-plugin" in it }
         const val HEADER =
             "package sample\nimport androidx.compose.runtime.*\nimport androidx.compose.runtime.snapshots.Snapshot\nimport kotlinx.coroutines.*\nimport kotlinx.coroutines.channels.consumeEach\n"
         const val TEXTS =
