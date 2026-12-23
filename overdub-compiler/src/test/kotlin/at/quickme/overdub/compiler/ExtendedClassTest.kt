@@ -7,7 +7,7 @@ import kotlin.test.assertFalse
 /** Changes of a class that must not replace it, so that everything else can stay native. */
 class ExtendedClassTest {
     private fun assertExtends(a: String, b: String, vararg classes: String): String {
-        val report = assertPatchMatchesNative(a, b, Build.STDLIB)
+        val report = assertPatchMatchesNative(a, b, Build.DEFAULTS)
         assertContains(report, "replaced classes 0")
         for (c in classes) assertContains(report, "extended class $c")
         return report
@@ -77,7 +77,7 @@ class ExtendedClassTest {
         // an override is new, so the class gets replaced; without it the class is extended
         val report = assertExtends(a, b.replace("override fun hashCode() = 7", ""), "Counter")
         assertFalse("~ sample/make(" in report, "the constructor is the same:\n$report")
-        assertContains(assertPatchMatchesNative(a, b, Build.STDLIB), "replaced class Counter")
+        assertContains(assertPatchMatchesNative(a, b, Build.DEFAULTS), "replaced class Counter")
     }
 
     @Test

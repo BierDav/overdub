@@ -1,0 +1,71 @@
+package at.quickme.overdub.compiler
+
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.PrintStream
+import java.net.URLClassLoader
+import org.jetbrains.kotlin.cli.common.ExitCode
+import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
+
+/** Runs the Kotlin compiler with the plugin inside the test process. */
+internal object Compiler {
+    private val PLUGIN: String = System.getProperty("overdub.plugin")
+    val TEMPLATES: String = System.getProperty("overdub.templates")
+    private val CLASSPATH: String = System.getProperty("overdub.classpath")
+    private val COMPOSE_PLUGIN: String =
+        CLASSPATH.split(File.pathSeparator).single { "kotlin-compose-compiler-plugin" in it }
+    /** What the small apps are made with. */
+    val LIBRARIES: List<File> = CLASSPATH.split(File.pathSeparator).map(::File)
+
+    /** Whether it compiled, and the messages of the compiler. */
+    data class Result(val success: Boolean, val messages: String)
+
+    fun compile(sources: File, out: File, arguments: List<String> = emptyList()): Result {
+        val common =
+            listOf(sources.path, "-d", out.path, "-cp", CLASSPATH, "-no-stdlib", "-no-reflect") +
+                listOf("-nowarn", "-jvm-target", "17", "-Xplugin=$COMPOSE_PLUGIN") +
+                "-opt-in=androidx.compose.runtime.InternalComposeApi,androidx.compose.runtime.ComposeCompilerApi"
+        val messages = ByteArrayOutputStream()
+        val exit = K2JVMCompiler().exec(PrintStream(messages), *(common + arguments).toTypedArray())
+        return Result(exit == ExitCode.OK, messages.toString())
+    }
+
+    /** The arguments that turn the plugin on, in the order that the Gradle plugin uses, too. */
+    fun overdubArguments(
+        options: List<Pair<String, String>>,
+        surfaceOptions: List<Pair<String, String>>,
+    ): List<String> =
+        listOf(
+            "-Xplugin=$PLUGIN",
+            "-Xcompiler-plugin-order=at.quickme.overdub.surface>androidx.compose.compiler.plugins.kotlin",
+            "-Xcompiler-plugin-order=androidx.compose.compiler.plugins.kotlin>at.quickme.overdub",
+        ) +
+            pluginOptions("at.quickme.overdub", options) +
+            pluginOptions("at.quickme.overdub.surface", surfaceOptions)
+
+    private fun pluginOptions(plugin: String, options: List<Pair<String, String>>) =
+        options.flatMap { (name, value) ->
+            listOf("-P", "plugin:$plugin:$name=$value")
+        }
+
+    fun classLoader(classes: File, libraries: List<File> = LIBRARIES) =
+        URLClassLoader(
+            (listOf(classes) + libraries).map { it.toURI().toURL() }.toTypedArray(),
+            ClassLoader.getPlatformClassLoader(),
+        )
+
+    /** Loads and installs an update inside of the app that [loader] has loaded. */
+    fun install(loader: ClassLoader, patch: ByteArray, hostName: String) {
+        val host = loader.loadClass(hostName).getField("INSTANCE").get(null)
+        val type = loader.loadClass("at.quickme.overdub.Overdub")
+        val overdub = type.getField("INSTANCE").get(null)
+        val parse =
+            type.getMethod(
+                "parse",
+                ByteArray::class.java,
+                loader.loadClass("at.quickme.overdub.OverdubHost"),
+            )
+        val module = parse.invoke(overdub, patch, host)
+        type.getMethod("install", module.javaClass).invoke(overdub, module)
+    }
+}

@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overdub brand identity</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600;800&display=swap">
+<style>
+:root{--red:#F2452F;--sky:#6CBDFF;--indigo:#2F2491;--ink:#17142B;--paper:#FFF1DD;--muted:#5D5970;--line:#E3DCD3;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:#FAFAFA;color:var(--ink);font:400 17px/1.6 "Hanken Grotesk",Inter,system-ui,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:0 28px}
+header{background:var(--ink);color:var(--paper);padding:104px 0 96px;text-align:center}
+header svg{width:184px;height:184px;display:block;margin:0 auto 36px}
+h1{font-size:clamp(52px,9vw,88px);font-weight:800;line-height:1;letter-spacing:-.02em;margin:14px 0 20px}
+header p:last-child{max-width:34em;margin:0 auto;color:#CFC8D6;font-size:19px}
+.label{font-size:13px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--indigo);margin:0}
+header .label{color:var(--sky)}
+section{padding:80px 0 0}
+h2{font-size:34px;font-weight:800;line-height:1.15;letter-spacing:-.015em;margin:8px 0 28px}
+h3{font-size:18px;font-weight:600;margin:0 0 4px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:center}
+.two p{margin:0 0 16px}
+.two p:last-child{margin:0}
+.note{background:var(--paper);border-radius:20px;padding:20px}
+.note svg{display:block;width:100%;height:auto}
+.note text{font:600 3.5px "Hanken Grotesk",Inter,system-ui,sans-serif;fill:var(--ink)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.card{border:1px solid var(--line);border-radius:16px;background:#fff;min-height:270px;padding:18px 20px;display:flex;flex-direction:column;justify-content:space-between;gap:20px;transition:transform .18s ease;box-shadow:0 1px 3px rgba(23,20,43,.05)}
+.card:hover{transform:translateY(-3px)}
+.card.wide{grid-column:1/-1}
+.card.dark{background:#0D1117;border-color:#0D1117;color:var(--paper);box-shadow:none}
+.card img{display:block;margin:0 auto;max-width:100%}
+.card b{font-weight:600;font-size:15px}
+.card footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;font:13px/1.5 var(--mono)}
+.card a{color:inherit;text-underline-offset:3px}
+.pal{display:grid;grid-template-columns:repeat(5,1fr);gap:16px}
+.chip{height:136px;border-radius:16px;display:flex;align-items:flex-end;padding:14px 16px;font:600 14px var(--mono);margin-bottom:12px}
+.pal p{margin:0;font-size:15px;line-height:1.45;color:var(--muted)}
+.type{border-top:1px solid var(--line)}
+.type div{display:grid;grid-template-columns:200px 1fr;gap:24px;align-items:baseline;padding:22px 0;border-bottom:1px solid var(--line)}
+.type span{color:var(--muted);font-size:15px}
+.type p{margin:0}
+pre{margin:0;background:var(--ink);color:#EDE6F2;border-radius:16px;padding:24px;font:13.5px/1.7 var(--mono);overflow-x:auto}
+pre i{font-style:normal;color:var(--sky)}
+pre s{text-decoration:none;color:#FF9A8C}
+.dev{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}
+.dev>div{min-width:0}
+.dev h3{margin-bottom:12px}
+.end{margin-top:96px;border-top:1px solid var(--line);padding:32px 0 48px;color:var(--muted);font-size:15px}
+@media(max-width:760px){.two,.grid,.dev{grid-template-columns:1fr}.pal{grid-template-columns:1fr 1fr}.type div{grid-template-columns:1fr;gap:6px}section{padding-top:64px}header{padding:72px 0}}
+@media(prefers-reduced-motion:reduce){.card{transition:none}.card:hover{transform:none}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<svg viewBox="0 0 64 64" role="img" aria-label="Overdub mark">
+<path fill="#F2452F" d="M4 36A24 24 0 1 1 52 36A24 24 0 1 1 4 36ZM16 36A12 12 0 1 0 40 36A12 12 0 1 0 16 36Z"/>
+<path fill="#6CBDFF" d="M28 4H60V36H28Z"/>
+<path fill="#2F2491" d="M28 12A24 24 0 0 1 52 36H40A12 12 0 0 0 28 24Z"/>
+</svg>
+<p class="label">Brand identity</p>
+<h1>Overdub</h1>
+<p>One new layer over an untouched whole.</p>
+</div></header>
+
+<main class="wrap">
+<section>
+<p class="label">Design concept</p>
+<h2>The finished track stays complete</h2>
+<div class="two">
+<div class="note"><svg viewBox="-5 -3 100 70" role="img" aria-label="The mark with its three parts labelled">
+<path fill="#F2452F" d="M4 36A24 24 0 1 1 52 36A24 24 0 1 1 4 36ZM16 36A12 12 0 1 0 40 36A12 12 0 1 0 16 36Z"/>
+<path fill="#6CBDFF" d="M28 4H60V36H28Z"/>
+<path fill="#2F2491" d="M28 12A24 24 0 0 1 52 36H40A12 12 0 0 0 28 24Z"/>
+<g stroke="#17142B" stroke-width=".4"><path d="M56 13H65M49 27H65M46 50H65"/></g>
+<text x="67" y="14.2">New layer</text><text x="67" y="28.2">Overprint</text><text x="67" y="51.2">The whole</text>
+</svg></div>
+<div>
+<p>The ring is the shipped app: an O, a record, a finished track. The square is the update. It covers exactly one quarter of the ring, the way an update covers only the functions that changed.</p>
+<p>Where the two meet, the inks mix as they would in two-color printing. The original is still there under the new part, so the ring never breaks.</p>
+<p>The red is recording red. Sky and paper come from printed record sleeves. All three colors of the mark keep their value on light and dark backgrounds.</p>
+</div>
+</div>
+</section>
+
+<section>
+<p class="label">Logo variants</p>
+<h2>One geometry, every size</h2>
+<div class="grid">
+<div class="card wide"><b>Full, light</b><img src="logo-full.svg" width="560" alt="Full, light"><footer><span><a href="png/logo-full.png" download>PNG</a></span><span>logo-full.svg</span></footer></div>
+<div class="card wide dark"><b>Full, dark</b><img src="logo-full-dark.svg" width="560" alt="Full, dark"><footer><span><a href="png/logo-full-dark.png" download>PNG</a></span><span>logo-full-dark.svg</span></footer></div>
+<div class="card "><b>One color, light</b><img src="logo-black.svg" width="400" alt="One color, light"><footer><span><a href="png/logo-black.png" download>PNG</a></span><span>logo-black.svg</span></footer></div>
+<div class="card dark"><b>One color, dark</b><img src="logo-white.svg" width="400" alt="One color, dark"><footer><span><a href="png/logo-white.png" download>PNG</a></span><span>logo-white.svg</span></footer></div>
+<div class="card dark"><b>Mark</b><img src="logo-mark.svg" width="150" alt="Mark"><footer><span><a href="png/logo-mark-512.png" download>PNG 512</a></span><span>logo-mark.svg</span></footer></div>
+<div class="card "><b>App and project icon</b><img src="logo-icon.svg" width="150" alt="App and project icon"><footer><span><a href="png/logo-icon-512.png" download>PNG 512</a> <a href="png/logo-icon-1024.png" download>PNG 1024</a></span><span>logo-icon.svg</span></footer></div>
+<div class="card "><b>Wordmark</b><img src="logo-wordmark.svg" width="330" alt="Wordmark"><footer><span><a href="png/logo-wordmark.png" download>PNG</a></span><span>logo-wordmark.svg</span></footer></div>
+<div class="card dark"><b>Favicon, 16×16px</b><img src="favicon.svg" width="64" alt="Favicon, 16×16px"><footer><span><a href="png/favicon-16.png" download>PNG 16</a> <a href="png/favicon-32.png" download>PNG 32</a> <a href="png/favicon-48.png" download>PNG 48</a></span><span>favicon.svg</span></footer></div>
+</div>
+</section>
+
+<section>
+<p class="label">Color palette</p>
+<h2>Two inks, their overlap, and the paper</h2>
+<div class="pal">
+<div><div class="chip" style="background:#F2452F;color:#17142B">#F2452F</div><h3>Recording red</h3><p>The ring. Primary brand color.</p></div>
+<div><div class="chip" style="background:#6CBDFF;color:#17142B">#6CBDFF</div><h3>Sky</h3><p>The new layer. Highlights on dark.</p></div>
+<div><div class="chip" style="background:#2F2491;color:#FFF1DD">#2F2491</div><h3>Overprint indigo</h3><p>Where both meet. Links on light.</p></div>
+<div><div class="chip" style="background:#17142B;color:#FFF1DD">#17142B</div><h3>Ink</h3><p>Wordmark and text on light.</p></div>
+<div><div class="chip" style="background:#FFF1DD;color:#17142B">#FFF1DD</div><h3>Paper</h3><p>Icon background, wordmark on dark.</p></div>
+</div>
+</section>
+
+<section>
+<p class="label">Typography</p>
+<h2>Hanken Grotesk</h2>
+<div class="type">
+<div><span>ExtraBold 800, headings</span><p style="font-size:44px;font-weight:800;line-height:1.1;letter-spacing:-.02em">Replace one function</p></div>
+<div><span>SemiBold 600, labels</span><p style="font-size:24px;font-weight:600">Everything else stays native</p></div>
+<div><span>Regular 400, body</span><p>Over-the-air updates for Compose Multiplatform apps, written in nothing but Kotlin.</p></div>
+</div>
+</section>
+
+<section>
+<p class="label">Developer reference</p>
+<h2>Use it</h2>
+<div class="dev">
+<div><h3>README header</h3>
+<pre>&lt;<i>picture</i>&gt;
+  &lt;<i>source</i> media=<s>"(prefers-color-scheme: dark)"</s>
+    srcset=<s>"assets/logo/logo-full-dark.svg"</s>&gt;
+  &lt;<i>img</i> src=<s>"assets/logo/logo-full.svg"</s>
+    alt=<s>"Overdub"</s> width=<s>"320"</s>&gt;
+&lt;/<i>picture</i>&gt;</pre>
+<h3 style="margin-top:28px">Tailwind</h3>
+<pre><i>colors</i>: {
+  <i>brand</i>: {
+    <i>primary</i>: <s>'#F2452F'</s>,
+    <i>accent</i>:  <s>'#6CBDFF'</s>,
+    <i>overlap</i>: <s>'#2F2491'</s>,
+    <i>ink</i>:     <s>'#17142B'</s>,
+    <i>surface</i>: <s>'#FFF1DD'</s>,
+    <i>border</i>:  <s>'#E3DCD3'</s>,
+    <i>muted</i>:   <s>'#5D5970'</s>,
+  },
+}</pre></div>
+<div><h3>Files</h3>
+<pre><i>assets/logo/</i>
+  logo-mark.svg       mark, source of truth
+  logo-full.svg       lockup for light
+  logo-full-dark.svg  lockup for dark
+  logo-black.svg      one color, for light
+  logo-white.svg      one color, for dark
+  logo-wordmark.svg   name only
+  logo-icon.svg       filled square, app icon
+  favicon.svg         16 px version
+  <i>png/</i>
+    logo-icon-512.png   logo-icon-1024.png
+    logo-mark-512.png   logo-wordmark.png
+    logo-full.png       logo-full-dark.png
+    logo-black.png      logo-white.png
+    favicon-16.png      favicon-32.png
+    favicon-48.png</pre></div>
+</div>
+</section>
+</main>
+<footer class="wrap"><p class="end">Overdub brand identity. The wordmark is drawn from Hanken Grotesk, SIL Open Font License 1.1.</p></footer>
+</body>
+</html>

@@ -105,16 +105,14 @@ class AbsentLibraries(module: IrModuleFragment, private val packages: Set<String
  * What the app uses of its libraries. An update most often needs something new from a library that
  * the app already has, so the store build offers all public API of these packages.
  *
- * @param listed packages that the surface file already describes
  * @param absent packages that the finished app may not contain
  */
 class LibraryUse(
     module: IrModuleFragment,
-    private val listed: Set<String>,
     private val absent: Set<String>,
 ) {
     /** Packages of Kotlin libraries. */
-    val packages = STANDARD.filterTo(HashSet()) { it !in listed }
+    val packages = HashSet<String>()
 
     /**
      * Used Java, C and Objective-C classes. Their packages are too large to take all of them, and
@@ -131,12 +129,7 @@ class LibraryUse(
 
     private fun declaration(d: IrDeclaration) {
         val (x, name) = libraryPackage(d) ?: return
-        if (
-            name in listed ||
-                name in absent ||
-                SKIPPED.any { name == it || name.startsWith("$it.") }
-        )
-            return
+        if (name in absent || SKIPPED.any { name == it || name.startsWith("$it.") }) return
         if (x.isFromC() || name.startsWith("platform.")) interop.add(name)
         if (
             x is IrClass &&
@@ -155,9 +148,6 @@ class LibraryUse(
         /** Java classes with more members are mostly bindings of native libraries. */
         const val LARGE = 300
 
-        /** Small parts of the standard library that every app has. */
-        private val STANDARD =
-            listOf("kotlin.io.encoding", "kotlin.random", "kotlin.time", "kotlin.uuid")
         private val SKIPPED =
             listOf("kotlin", "kotlinx.cinterop", "cnames", "objcnames", "at.quickme.overdub")
         private val OBJC_CLASS = FqName("kotlinx.cinterop.ExternalObjCClass")

@@ -1,0 +1,71 @@
+# Programs that behave differently when they are interpreted, one path per line. A new failure
+# fails the test, and so does an entry that works by now: then remove it here.
+
+# Casts without a check. Kotlin/JVM notices the wrong type where the value is used, the interpreter
+# later or not at all.
+basics/unchecked_cast13.kt
+basics/unchecked_cast7.kt
+boxing/kt84727.kt
+boxing/kt84727_inline.kt
+casts/kt65197.kt
+casts/objectToPrimitiveWithAssertion.kt
+delegatedProperty/genericDelegateUncheckedCast1.kt
+inlineClasses/bridgesWhenInlineClassImplementsGenericInterfaceGeneric.kt
+nothingValue/nothingValueException.kt
+
+# Optimizations of Kotlin/JVM that a program can only see with ===, hashCode() or a stack trace.
+closures/closuresAsSingleton.kt
+constants/kt9532.kt
+diagnostics/functions/tailRecursion/checkStackDepth.kt
+diagnostics/functions/tailRecursion/tailCallInRun.kt
+stringTrim/stringTrim.kt
+
+# Kotlin/JVM does not evaluate the right side of `a?.x == f()` if `a` is null. The test calls it a
+# possible bug, and the interpreter does evaluate it.
+binaryOp/eqNullableToPrimitiveWithSideEffects.kt
+
+# Reflection: names, equality and types of references to functions and of local classes.
+callableReference/funInterfaceConstructor/funInterfaceConstructorEquality.kt
+callableReference/function/local/localFunctionName.kt
+contextParameters/callableReferences/contextual/boundContextArguments.kt
+coroutines/functionReference_eqeq_name.kt
+coroutines/illegalStateOnInvalidLabel.kt
+funInterface/suspendFunInterfaceConversionCodegen.kt
+funInterface/suspendFunctionAndFunInterfaceSharedClassSplit.kt
+objects/kt3238.kt
+reflection/classes/qualifiedName.kt
+
+# More than 22 parameters in a function type.
+callableReference/adaptedReferences/largeVararg.kt
+coroutines/featureIntersection/callableReference/bigArity.kt
+inlineClasses/kt45084.kt
+inlineClasses/kt45084Generic.kt
+
+# A lambda with a Continuation parameter that is cast to a suspend function.
+coroutines/createCoroutinesOnManualInstances.kt
+coroutines/functionReference_lambdaAsSuspendLambda.kt
+
+# Properties delegated to a constant have no field, and the update looks for it.
+delegatedProperty/delegateToConst/delegateToConst.kt
+delegatedProperty/delegateToConst/delegateToConstProperty.kt
+delegatedProperty/delegateToConst/delegateToNull.kt
+delegatedProperty/optimizedDelegatedProperties/mixedArgumentSizes.kt
+
+# The constructor of a data class with 250 properties is too large for the JVM with a check in it.
+dataClasses/dataClassWithManyFields.kt
+
+# Language features that are still experiments in Kotlin 2.5.
+callableReference/function/extensionFunctionAsASuperTypePassToSAMInterface.kt
+companionBlocksAndExtensions/initializersEnumImplementingInterface.kt
+companionBlocksAndExtensions/initializersEnumImplementingInterfaceWithDefaultMember.kt
+companionBlocksAndExtensions/initializersInheritanceMultipleSupertypes.kt
+companionBlocksAndExtensions/initializersInheritanceMultipleSupertypesMixedOrder.kt
+companionBlocksAndExtensions/initializersTransitiveSuperInterface.kt
+companionBlocksAndExtensions/interfaceCompanionBlockAndObject.kt
+evaluate/intrinsicConst/enumNameWithInit.kt
+fullValueClasses/inapplicableTypes.kt
+
+# Bugs to fix: inner classes three levels deep in an enum entry, and the companion object of an
+# interface whose start values use an anonymous object of their own.
+enum/deepInnerClassInEnumEntryClass.kt
+objects/interfaceCompanionObjectReference.kt
