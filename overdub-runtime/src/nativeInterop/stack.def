@@ -1,0 +1,10 @@
+package = at.quickme.overdub.stack
+---
+#include <pthread.h>
+/* 1 = less than an eighth of this thread's stack (at most 128 KB) is left */
+static __thread char* overdub_lim;
+static int overdub_low(void) {
+    char* l = overdub_lim;
+    if (!l) { pthread_t t = pthread_self(); size_t n = pthread_get_stacksize_np(t), r = n / 8 < 131072 ? n / 8 : 131072; overdub_lim = l = (char*)pthread_get_stackaddr_np(t) - n + r; }
+    return (char*)__builtin_frame_address(0) < l;
+}

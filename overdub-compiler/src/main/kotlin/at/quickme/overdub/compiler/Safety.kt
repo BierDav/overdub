@@ -1,0 +1,534 @@
+@file:OptIn(org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI::class)
+
+package at.quickme.overdub.compiler
+
+import org.jetbrains.kotlin.descriptors.*
+import org.jetbrains.kotlin.ir.*
+import org.jetbrains.kotlin.ir.declarations.*
+import org.jetbrains.kotlin.ir.expressions.*
+import org.jetbrains.kotlin.ir.symbols.*
+import org.jetbrains.kotlin.ir.types.*
+import org.jetbrains.kotlin.ir.util.*
+import org.jetbrains.kotlin.ir.visitors.*
+
+/** "File.kt:12" of a declaration, for every message that refuses a patch. */
+fun loc(d: IrDeclaration): String {
+    val f = d.outerFile() ?: return "?"
+    val n = f.fileEntry.name.substringAfterLast('/')
+    return if (d.startOffset >= 0) n + ":" + (f.fileEntry.getLineNumber(d.startOffset) + 1) else n
+}
+
+/**
+ * What a comparison of bytecode alone does not see: changes inside code that cannot be translated,
+ * and the order and the effects of initializers. Both are written to the manifest, so that the
+ * patch build can refuse instead of leaving a change out.
+ */
+class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
+    // ---- text of code without bytecode
+    private val clean = HashSet<Any>()
+
+    /** Reason why some code reachable from [f] has no bytecode, or null. */
+    fun bad(f: GFn): String? {
+        val seen = HashSet<Any>()
+        fun fn(x: GFn): String? {
+            if (x in clean || !seen.add(x)) return null
+            x.bad?.let {
+                return it
+            }
+            fun cl(c: GCls): String? {
+                if (c in clean || !seen.add(c)) return null
+                for (m in c.methods.values + c.bridge.values) fn(m)?.let {
+                    return it
+                }
+                for (s in listOfNotNull(c.sup) + c.ifaces) cl(s)?.let {
+                    return it
+                }
+                return null
+            }
+            for (y in x.fixes) (when (y.kind) {
+                    'I' -> fn(y.v as GFn)
+                    'C' -> cl(y.v as GCls)
+                    'V' -> (y.v as GStatic).init?.let { fn(it) }
+                    'F' -> {
+                        val t = y.v as IrFunction
+                        if (t.isInline && t.body != null) {
+                            try {
+                                fn(g.function(t).also { g.drain() })
+                            } catch (e: Unsupported) {
+                                e.message ?: "unsupported"
+                            }
+                        } else null
+                    }
+                    else -> null
+                })
+                ?.let {
+                    return it
+                }
+            return null
+        }
+        val r = fn(f)
+        if (r == null) clean.addAll(seen)
+        return r
+    }
+
+    /**
+     * The IR as text with everything that is compiled into this place from elsewhere: bodies of
+     * inline functions, omitted default arguments, constants. Replaced classes are marked by their
+     * key.
+     */
+    fun text(e: IrElement?, seen: HashSet<Any> = HashSet()): String {
+        if (e == null) return ""
+        val sb = StringBuilder()
+        val noise = HashSet<String>()
+        val ref = java.util.TreeSet<String>()
+        fun ty(t: IrType?) {
+            if (t !is IrSimpleType) return
+            (t.classifier as? IrClassSymbol)?.owner?.let { c ->
+                if (g.isApp(c) && !c.isInsideCode()) ref.add(Keys.cls(c))
+            }
+            for (a in t.arguments) ty((a as? IrTypeProjection)?.type)
+        }
+        val more = ArrayList<IrElement>()
+        e.acceptVoid(
+            object : IrVisitorVoid() {
+                override fun visitElement(element: IrElement) {
+                    element.acceptChildrenVoid(this)
+                }
+
+                override fun visitExpression(expression: IrExpression) {
+                    ty(expression.type)
+                    super.visitExpression(expression)
+                }
+
+                override fun visitTypeOperator(expression: IrTypeOperatorCall) {
+                    ty(expression.typeOperand)
+                    super.visitTypeOperator(expression)
+                }
+
+                override fun visitClassReference(expression: IrClassReference) {
+                    ty(expression.classType)
+                    super.visitClassReference(expression)
+                }
+
+                override fun visitFunctionAccess(expression: IrFunctionAccessExpression) {
+                    val f = expression.symbol.owner.let { (it as? IrSimpleFunction)?.real() ?: it }
+                    if (f.name.asString() in NOISE) {
+                        expression.acceptVoid(
+                            object : IrVisitorVoid() {
+                                override fun visitElement(element: IrElement) {
+                                    element.acceptChildrenVoid(this)
+                                }
+
+                                override fun visitConst(expression: IrConst) {
+                                    (expression.value as? String)?.let { noise.add(it) }
+                                }
+                            }
+                        )
+                        return
+                    }
+                    if (g.isApp(f)) {
+                        f.parentClassOrNull?.let { if (!it.isInsideCode()) ref.add(Keys.cls(it)) }
+                        ref.add(constKey(f))
+                        (f as? IrSimpleFunction)?.correspondingPropertySymbol?.owner?.let { p ->
+                            if (p in g.newProps) ref.add("new " + Keys.prop(p))
+                        }
+                        if (f.isInline && f.body != null && seen.add(f)) more.add(f.body!!)
+                        for (i in f.parameters.indices) if (
+                            expression.arguments.getOrNull(i) == null
+                        )
+                            g.defaultOf(f, i)?.let { if (seen.add(it)) more.add(it) }
+                    }
+                    super.visitFunctionAccess(expression)
+                }
+            }
+        )
+        sb.append(
+            e.dump()
+                .lineSequence()
+                .filter { l ->
+                    noise.isEmpty() || !l.contains("CONST String") || noise.none { l.contains(it) }
+                }
+                .joinToString("\n")
+        )
+        sb.append(ref)
+        for (m in more) sb.append(text(m, seen))
+        return sb.toString()
+    }
+
+    private val NOISE =
+        setOf("sourceInformation", "sourceInformationMarkerStart", "traceEventStart")
+
+    // ---- initializers
+    /**
+     * Effects of an initializer. impure = the moment at which it runs matters (null if not); reads
+     * = static values of the app it depends on.
+     */
+    class Eff {
+        var impure: String? = null
+        val reads = LinkedHashSet<IrProperty>()
+
+        fun bad(s: String) {
+            if (impure == null) impure = s
+        }
+    }
+
+    private val memo = HashMap<IrElement, Eff>()
+
+    fun effect(e: IrElement): Eff =
+        memo.getOrPut(e) { Eff().also { E(it, HashSet(), HashSet()).run(e) } }
+
+    private inner class E(val r: Eff, val seen: HashSet<Any>, val shared: HashSet<IrSymbol>) :
+        IrVisitorVoid() {
+        fun run(e: IrElement) = e.acceptVoid(this)
+
+        override fun visitElement(element: IrElement) {
+            if (r.impure == null) element.acceptChildrenVoid(this)
+        }
+
+        override fun visitFunction(declaration: IrFunction) {}
+
+        override fun visitClass(declaration: IrClass) {}
+
+        override fun visitFunctionExpression(
+            expression: IrFunctionExpression
+        ) {} // runs later, if at all
+
+        override fun visitFunctionReference(expression: IrFunctionReference) {
+            for (a in expression.arguments) a?.acceptVoid(this)
+        }
+
+        override fun visitPropertyReference(expression: IrPropertyReference) {
+            for (a in expression.arguments) a?.acceptVoid(this)
+        }
+
+        override fun visitRichFunctionReference(expression: IrRichFunctionReference) {
+            for (a in expression.boundValues) a.acceptVoid(this)
+        }
+
+        override fun visitRichPropertyReference(expression: IrRichPropertyReference) {
+            for (a in expression.boundValues) a.acceptVoid(this)
+        }
+
+        override fun visitVariable(declaration: IrVariable) {
+            if (declaration.initializer?.let { isShared(it) } == true)
+                shared.add(declaration.symbol)
+            super.visitVariable(declaration)
+        }
+
+        override fun visitGetField(expression: IrGetField) {
+            expression.symbol.owner.correspondingPropertySymbol?.owner?.let {
+                if (it.isStat()) read(it)
+            }
+            super.visitGetField(expression)
+        }
+
+        override fun visitSetField(expression: IrSetField) {
+            val own =
+                (expression.receiver as? IrGetValue)?.symbol?.owner?.name?.asString() == "<this>"
+            if (!own) r.bad("sets " + expression.symbol.owner.name)
+            super.visitSetField(expression)
+        }
+
+        override fun visitStringConcatenation(expression: IrStringConcatenation) {
+            if (expression.arguments.any { isShared(it) }) r.bad("reads a value that can change")
+            super.visitStringConcatenation(expression)
+        }
+
+        override fun visitGetObjectValue(expression: IrGetObjectValue) {
+            val c = expression.symbol.owner
+            if (g.isApp(c)) objectInit(c)
+            else {
+                val n = c.kotlinFqName.asString()
+                if (IMPURE_OBJ.any { n.startsWith(it) }) r.bad("uses $n")
+            }
+        }
+
+        private fun objectInit(c: IrClass) {
+            if (!seen.add(c)) return
+            ctor(c, emptyList())
+        }
+
+        private fun read(p: IrProperty) {
+            r.reads.add(p)
+            if (p.isVar) r.bad("reads the variable ${p.name}")
+        }
+
+        private fun IrProperty.isStat() =
+            g.isApp(this) && (parent is IrFile || (parent as? IrClass)?.kind == ClassKind.OBJECT)
+
+        private fun ctor(c: IrClass, args: List<Pair<IrValueParameter, Boolean>>) {
+            for ((p, s) in args) if (s) shared.add(p.symbol)
+            for (d in c.declarations) when (d) {
+                is IrProperty -> d.backingField?.initializer?.expression?.acceptVoid(this)
+                is IrField -> d.initializer?.expression?.acceptVoid(this)
+                is IrAnonymousInitializer -> d.body.acceptVoid(this)
+                else -> {}
+            }
+        }
+
+        override fun visitConstructorCall(expression: IrConstructorCall) {
+            create(expression)
+        }
+
+        override fun visitDelegatingConstructorCall(expression: IrDelegatingConstructorCall) {
+            create(expression)
+        }
+
+        override fun visitEnumConstructorCall(expression: IrEnumConstructorCall) {
+            create(expression)
+        }
+
+        private fun create(e: IrFunctionAccessExpression) {
+            e.acceptChildrenVoid(this)
+            val k = e.symbol.owner as IrConstructor
+            val c = k.parentAsClass
+            if (g.isApp(k)) {
+                if (!seen.add(k)) return
+                val a =
+                    k.parameters.mapIndexed { i, p ->
+                        p to (e.arguments.getOrNull(i)?.let { isShared(it) } == true)
+                    }
+                for (i in k.parameters.indices) if (e.arguments.getOrNull(i) == null)
+                    k.parameters[i].defaultValue?.expression?.acceptVoid(this)
+                ctor(c, a)
+                k.body?.acceptVoid(this)
+            } else if (!libOk(c.kotlinFqName.asString())) r.bad("creates ${c.kotlinFqName}")
+        }
+
+        override fun visitCall(expression: IrCall) {
+            if (r.impure != null) return
+            val f = expression.symbol.owner.real()
+            val p = f.correspondingPropertySymbol?.owner
+            val a = expression.arguments
+            for ((i, x) in a.withIndex()) {
+                if (x is IrFunctionExpression) {
+                    if (f.isInline && !f.parameters[i].isNoinline) {
+                        val sh = a.any { y -> y != null && y !== x && isShared(y) }
+                        if (sh) x.function.parameters.forEach { shared.add(it.symbol) }
+                        x.function.body?.acceptVoid(this)
+                    }
+                } else x?.acceptVoid(this)
+            }
+            if (g.isApp(f)) {
+                if (p != null && p.isStat()) {
+                    read(p)
+                    if (p.isDelegated) r.bad("reads the delegated ${p.name}")
+                    if (f.isDefaultAccessor()) return
+                }
+                if (f.isDefaultAccessor()) {
+                    if (p?.isVar == true) r.bad("reads the variable ${p.name}")
+                    return
+                }
+                val b = f.body ?: return r.bad("calls ${f.name}")
+                if (f.isSuspend || f.parameters.any { it.name.asString() == "\$composer" })
+                    return r.bad("calls ${f.name}")
+                for ((i, q) in f.parameters.withIndex()) {
+                    val x = a.getOrNull(i)
+                    if (x == null) g.defaultOf(f, i)?.acceptVoid(this)
+                    else if (isShared(x)) shared.add(q.symbol)
+                }
+                if (seen.add(f to f.parameters.map { it.symbol in shared })) b.acceptVoid(this)
+                return
+            }
+            val n = f.kotlinFqName.asString()
+            if (n == "kotlin.Any.equals" || n.startsWith("kotlin.internal.ir.")) return
+            if (!libOk(n)) return r.bad("calls $n")
+            if (a.any { it != null && isShared(it) })
+                r.bad("uses a value that can change in ${f.name}")
+        }
+
+        /** Can other code reach and change this object? */
+        private fun isShared(e: IrExpression): Boolean =
+            !fixed(e.type, 0) &&
+                when (e) {
+                    is IrGetValue -> e.symbol in shared
+                    is IrTypeOperatorCall -> isShared(e.argument)
+                    is IrGetObjectValue -> g.isApp(e.symbol.owner)
+                    is IrGetField -> true
+                    is IrCall -> {
+                        val f = e.symbol.owner.real()
+                        val p = f.correspondingPropertySymbol?.owner
+                        if (p != null && g.isApp(f))
+                            p.isStat() || e.arguments.any { it != null && isShared(it) }
+                        else
+                            e.arguments.any {
+                                it != null && it !is IrFunctionExpression && isShared(it)
+                            }
+                    }
+                    is IrWhen -> e.branches.any { isShared(it.result) }
+                    is IrContainerExpression ->
+                        (e.statements.lastOrNull() as? IrExpression)?.let { isShared(it) } == true
+                    else -> false
+                }
+
+        /** Types whose values never change. */
+        private fun fixed(t: IrType, d: Int): Boolean {
+            if (kindOf(t.makeNotNull()) != 0 || t.isFunction() || t.isSuspendFunction()) return true
+            val c = t.classOrNull?.owner ?: return false
+            val n = c.kotlinFqName.asString()
+            if (
+                c.isValue ||
+                    c.kind == ClassKind.ENUM_CLASS ||
+                    c.kind == ClassKind.ENUM_ENTRY ||
+                    n in FIXED
+            )
+                return true
+            if (n.startsWith("androidx.compose.") && !n.startsWith("androidx.compose.runtime."))
+                return true
+            if (!g.isApp(c)) return n.startsWith("java.time.") || n.startsWith("kotlinx.datetime.")
+            return d < 4 &&
+                c.modality == Modality.FINAL &&
+                c.kind == ClassKind.CLASS &&
+                c.declarations.none {
+                    it is IrProperty &&
+                        (it.isVar ||
+                            it.isDelegated ||
+                            it.backingField?.let { f -> !fixed(f.type, d + 1) } == true)
+                }
+        }
+    }
+
+    private val FIXED =
+        setOf(
+            "kotlin.String",
+            "kotlin.Unit",
+            "kotlin.Any",
+            "kotlin.Nothing",
+            "kotlin.collections.List",
+            "kotlin.collections.Set",
+            "kotlin.collections.Map",
+            "kotlin.Pair",
+            "kotlin.Triple",
+            "kotlin.ranges.IntRange",
+            "kotlin.ranges.LongRange",
+            "kotlin.ranges.CharRange",
+            "kotlin.text.Regex",
+            "kotlin.UInt",
+            "kotlin.ULong",
+            "kotlin.UByte",
+            "kotlin.UShort",
+        )
+    private val IMPURE_OBJ =
+        listOf(
+            "kotlin.random",
+            "kotlin.time.Clock",
+            "kotlin.time.TimeSource",
+            "kotlinx.datetime.Clock",
+            "kotlin.system",
+        )
+
+    private fun libOk(n: String): Boolean =
+        IMPURE.none { n.startsWith(it) } && LIB.any { n.startsWith(it) }
+
+    private val IMPURE =
+        listOf(
+            "kotlin.random",
+            "kotlin.io.print",
+            "kotlin.io.read",
+            "kotlin.system",
+            "kotlin.time.Clock",
+            "kotlin.time.TimeSource",
+            "kotlin.time.measure",
+            "kotlin.concurrent",
+            "java.util.Random",
+            "java.util.Date",
+            "java.util.UUID",
+            "java.util.Timer",
+            "java.util.Calendar",
+            "kotlin.uuid",
+            "androidx.compose.runtime.snapshots.Snapshot.",
+        )
+    private val LIB =
+        listOf(
+            "kotlin.",
+            "androidx.compose.",
+            "java.util.",
+            "java.lang.StringBuilder",
+            "java.lang.Object",
+            "java.time.Duration",
+            "kotlinx.coroutines.flow.MutableStateFlow",
+            "kotlinx.coroutines.flow.MutableSharedFlow",
+            "kotlinx.coroutines.flow.asStateFlow",
+            "kotlinx.coroutines.flow.asSharedFlow",
+            "kotlinx.coroutines.channels.Channel",
+            "kotlinx.coroutines.sync.",
+            "kotlinx.serialization.",
+            "androidx.navigation3.runtime.",
+            "platform.UIKit.UIColor",
+        )
+
+    /**
+     * One initializer of a file or object, in source order. Constants are left out, they have no
+     * order.
+     */
+    class Ent(val name: String, val decl: IrDeclaration, val prop: IrProperty?, val eff: Eff) {
+        val tag
+            get() = if (eff.impure != null) "!" else "~"
+    }
+
+    fun seq(ds: List<IrDeclaration>): List<Ent> = ds.mapNotNull { d ->
+        when (d) {
+            is IrProperty ->
+                d.backingField?.let { f ->
+                    f.initializer
+                        ?.expression
+                        ?.takeIf { it !is IrConst && !d.isConst }
+                        ?.let { Ent(Keys.fld(f), d, d, effect(it)) }
+                }
+            is IrAnonymousInitializer -> Ent("{}", d, null, Eff().also { it.bad("init block") })
+            else -> null
+        }
+    }
+
+    fun line(s: List<Ent>) = s.joinToString(";") { it.tag + it.name }
+
+    /**
+     * Differences between the initializers of the installed app and the new source that "evaluate
+     * the new value when it is first read" does not reproduce.
+     */
+    fun initDiff(
+        old: List<String>,
+        now: List<Ent>,
+        late: (Ent) -> Boolean,
+    ): List<Pair<IrDeclaration?, String>> {
+        val r = ArrayList<Pair<IrDeclaration?, String>>()
+        val on = old.map { it.drop(1) }
+        val names = now.map { it.name }
+        if (on.count { it == "{}" } != names.count { it == "{}" })
+            r.add(now.lastOrNull { it.name == "{}" }?.decl to "an init block was added or removed")
+        for (e in now) if (e.name != "{}" && (e.name !in on || late(e)) && e.eff.impure != null)
+            r.add(
+                e.decl to
+                    "${e.prop?.name} is new, and its start value depends on when it is computed (${e.eff.impure})"
+            )
+        for (o in old) if (o[0] == '!' && o.drop(1) != "{}" && o.drop(1) !in names)
+            r.add(
+                null to
+                    "${o.substringAfterLast('/').substringAfterLast('.')} was removed, but computing it had an effect"
+            )
+        val both = now.filter { it.name in on }
+        val pos = HashMap<Ent, Int>()
+        var bl = 0
+        val blocks = on.indices.filter { on[it] == "{}" }
+        for (e in both) pos[e] =
+            if (e.name == "{}") blocks.getOrElse(bl++) { Int.MAX_VALUE } else on.indexOf(e.name)
+        for (i in both.indices) for (j in i + 1 until both.size) {
+            val a = both[i]
+            val b = both[j]
+            if (
+                pos[a]!! > pos[b]!! &&
+                    (a.eff.impure != null ||
+                        b.eff.impure != null ||
+                        a.prop in b.eff.reads ||
+                        b.prop in a.eff.reads)
+            ) {
+                r.add(
+                    b.decl to
+                        "the order of ${b.prop?.name ?: "an init block"} and ${a.prop?.name ?: "an init block"} changed"
+                )
+                return r
+            }
+        }
+        return r
+    }
+}
