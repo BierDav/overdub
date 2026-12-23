@@ -4,6 +4,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.gradle.testkit.runner.GradleRunner
 
@@ -23,6 +24,10 @@ class OverdubPluginTest {
         write("build.gradle.kts", build("1.10.2"))
         write("src/commonMain/kotlin/App.kt", app("\"count \" + count"))
         write("src/desktopMain/kotlin/Main.kt", MAIN)
+        write(
+            "src/desktopMain/kotlin/Optional.kt",
+            "fun optionalLog() = org.slf4j.LoggerFactory.getILoggerFactory()",
+        )
 
         run("compileKotlinDesktop", "classpath", "-Poverdub.mode=host")
         val release = File(dir, "overdub/1.0")
@@ -30,6 +35,12 @@ class OverdubPluginTest {
         assertContains(
             File(release, "desktop.libraries").readText(),
             "kotlinx-coroutines-core-jvm:1.10.2",
+        )
+        val manifest = File(release, "desktop.manifest").readText()
+        assertContains(manifest, "call:kotlinx.coroutines/async(")
+        assertFalse(
+            Regex("(?m)^N\\t.*(org\\.slf4j|optionalLog\\()").containsMatchIn(manifest),
+            "the app is only compiled against this library, so updates must not call it",
         )
         val installed = File(dir, "installed").also { File(dir, CLASSES).copyRecursively(it) }
 
@@ -99,6 +110,9 @@ class OverdubPluginTest {
             sourceSets.commonMain.dependencies {
                 implementation("org.jetbrains.compose.runtime:runtime:1.13.0")
                 implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core") { version { strictly("$coroutines") } }
+            }
+            sourceSets.named("desktopMain") {
+                dependencies { compileOnly("org.slf4j:slf4j-api:2.0.17") }
             }
         }
         tasks.register("classpath") {

@@ -1,6 +1,11 @@
 package at.quickme.overdub.gradle
 
+import java.io.File
 import org.gradle.api.Project
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedArtifactResult
+import org.gradle.api.artifacts.result.ResolvedComponentResult
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.api.provider.Provider
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.plugin.KotlinCompilation
@@ -102,7 +107,33 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                     set.map { it.id.componentIdentifier.displayName }.toSortedSet().toList()
                 }
 
+        fun name(library: ResolvedArtifactResult) =
+            when (val id = library.id.componentIdentifier) {
+                is ModuleComponentIdentifier -> id.moduleIdentifier.toString()
+                else -> id.displayName
+            }
+        // not in `output`, which the compile task empties before it starts
+        val absentPackages = project.layout.buildDirectory.file("overdub/absent/${target.name}.txt")
+        val runtime =
+            kotlinCompilation.runtimeDependencyConfigurationName?.let {
+                project.configurations.named(it)
+            }
+        // Native targets have no runtime libraries of their own.
+        val compileOnly: Provider<List<File>> =
+            if (runtime == null) project.provider { emptyList() }
+            else
+                project.configurations
+                    .named(kotlinCompilation.compileDependencyConfigurationName)
+                    .flatMap { it.incoming.artifacts.resolvedArtifacts }
+                    .zip(runtime.flatMap { it.incoming.resolutionResult.rootComponent }) {
+                        artifacts,
+                        root ->
+                        val present = componentsOf(root)
+                        artifacts.filter { name(it) !in present }.map { it.file }
+                    }
+
         kotlinCompilation.compileTaskProvider.configure {
+            doFirst(WriteCompileOnlyPackages(absentPackages, compileOnly))
             dependsOn(project.tasks.named("writeOverdubSurface"))
             inputs.property("overdub.version", VERSION)
             inputs.file(overdub.surface).withPropertyName("overdub.surface")
@@ -127,6 +158,13 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 "plugin:$SURFACE_ID:host=${GenerateOverdubSources.HOST_NAME}",
             )
             compilerOptions.freeCompilerArgs.addAll(
+                absentPackages.map {
+                    listOf(SURFACE_ID, GROUP).flatMap { id ->
+                        listOf("-P", "plugin:$id:absent=${it.asFile.path}")
+                    }
+                }
+            )
+            compilerOptions.freeCompilerArgs.addAll(
                 overdub.surface.map { listOf("-P", "plugin:$SURFACE_ID:surface=${it.asFile.path}") }
             )
         }
@@ -147,6 +185,26 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 }
             }
         }
+    }
+
+    /** Every library that ends up in the app, without versions. */
+    private fun componentsOf(root: ResolvedComponentResult): Set<String> {
+        val names = HashSet<String>()
+        val seen = HashSet<ResolvedComponentResult>()
+        val open = ArrayDeque(listOf(root))
+        while (open.isNotEmpty()) {
+            val component = open.removeFirst()
+            if (!seen.add(component)) continue
+            names +=
+                when (val id = component.id) {
+                    is ModuleComponentIdentifier -> id.moduleIdentifier.toString()
+                    else -> id.displayName
+                }
+            component.dependencies.filterIsInstance<ResolvedDependencyResult>().mapTo(open) {
+                it.selected
+            }
+        }
+        return names
     }
 
     internal companion object {

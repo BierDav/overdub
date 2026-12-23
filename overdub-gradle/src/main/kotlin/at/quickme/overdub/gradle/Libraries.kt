@@ -1,5 +1,7 @@
 package at.quickme.overdub.gradle
 
+import java.io.File
+import java.util.zip.ZipInputStream
 import org.gradle.api.Action
 import org.gradle.api.GradleException
 import org.gradle.api.Task
@@ -31,6 +33,48 @@ internal class CompareLibraries(
                     "so undo the change or ship a new store build:\n" +
                     changes.joinToString("\n") { "  $it" }
             )
+    }
+}
+
+/**
+ * Lists the packages of libraries that the code is only compiled against. The finished app may not
+ * contain them, so the store build must not offer them to updates.
+ */
+internal class WriteCompileOnlyPackages(
+    private val file: Provider<RegularFile>,
+    private val libraries: Provider<List<File>>,
+) : Action<Task> {
+    override fun execute(task: Task) {
+        val out = file.get().asFile
+        out.parentFile.mkdirs()
+        out.writeText(
+            libraries.get().flatMap(::packagesOf).toSortedSet().joinToString("") { it + "\n" }
+        )
+    }
+}
+
+/** The packages of the classes in a JAR or AAR file or a directory. */
+internal fun packagesOf(library: File): Set<String> {
+    fun name(path: String) =
+        path
+            .takeIf { it.endsWith(".class") && '/' in it && !it.startsWith("META-INF/") }
+            ?.substringBeforeLast('/')
+            ?.replace('/', '.')
+    fun names(zip: ZipInputStream): Set<String> = buildSet {
+        for (entry in generateSequence { zip.nextEntry }) {
+            if (entry.name == "classes.jar") addAll(names(ZipInputStream(zip)))
+            else name(entry.name)?.let { add(it) }
+        }
+    }
+    return when {
+        library.isDirectory ->
+            library
+                .walkTopDown()
+                .mapNotNull { name(it.relativeTo(library).invariantSeparatorsPath) }
+                .toSet()
+        library.isFile && library.extension in setOf("jar", "aar") ->
+            library.inputStream().buffered().use { names(ZipInputStream(it)) }
+        else -> emptySet()
     }
 }
 
