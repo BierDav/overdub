@@ -97,7 +97,7 @@ An update can only call library functions that the store build has an entry poin
 overdub { api.addAll("kotlin.io", "com.example.charts/PieChart") } // a package, or one class or function
 ```
 
-Of Java, C and Objective-C libraries it takes only the classes that the app uses. Libraries that the code is only compiled against (`compileOnly`) are left out, and so are the files of your app that use them, because the finished app may not contain them.
+Of Java, C and Objective-C libraries it takes only the classes that the app uses, and of iOS only functions whose classes the app knows already: an app that links a class of a newer iOS does not start on an older one. Libraries that the code is only compiled against (`compileOnly`) are left out, and so are the files of your app that use them, because the finished app may not contain them.
 
 ### What an update can change
 

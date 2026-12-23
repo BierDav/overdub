@@ -27,5 +27,6 @@ Nothing is released yet. Until 1.0 every version can break the format of updates
 
 - About a dozen differences between interpreted and native code, found by Kotlin's tests. Among them: suspend functions that return a value class or `Nothing`, `fun interface` with a value class, empty `vararg` of unsigned numbers, nested arrays, and methods that appeared twice in a generated class.
 - A normal build no longer prints a warning, so projects with `allWarningsAsErrors` can use Overdub.
+- An iOS app that implements a delegate, such as `UIApplicationDelegateProtocol`, linked classes that it never uses. With one of a newer iOS it would not start on an older one.
 - Damaged update files are refused with a message instead of a crash.
 - Compiling several targets at the same time in one Gradle daemon could mix them up.

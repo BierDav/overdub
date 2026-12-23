@@ -6,7 +6,9 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 
@@ -45,6 +47,12 @@ class NativeAppTest {
         app.write("src/commonMain/kotlin/App.kt", app(""))
         app.run("linkDebugExecutableMacosArm64", "overdubRelease")
         assertEquals("Ada has 2, sum 3, [1]", start())
+        // Overdub offers what the app uses of a delegate, but must not link the classes in its
+        // other functions: one of a newer system would keep the app from starting on an older one.
+        val linked =
+            app.output("/usr/bin/nm", "-u", "build/bin/macosArm64/debugExecutable/app.kexe")
+        assertContains(linked, "_OBJC_CLASS_\$_NSObject")
+        assertFalse("_OBJC_CLASS_\$_NSUserActivity" in linked, "a class that the app never uses")
 
         app.write("src/commonMain/kotlin/App.kt", app(CHANGES))
         app.run("overdubUpdateMacosArm64", "-Poverdub.mode=patch")
@@ -134,6 +142,9 @@ class NativeAppTest {
             import at.quickme.overdub.Overdub
             import at.quickme.overdub.app.OverdubApp
             import kotlinx.cinterop.*
+            import platform.AppKit.NSApplicationDelegateProtocol
+            import platform.Foundation.NSSelectorFromString
+            import platform.darwin.NSObject
             import platform.posix.*
 
             @OptIn(ExperimentalForeignApi::class)
@@ -147,7 +158,11 @@ class NativeAppTest {
                 return bytes
             }
 
+            class Delegate : NSObject(), NSApplicationDelegateProtocol
+
+            @OptIn(ExperimentalForeignApi::class)
             fun main(arguments: Array<String>) {
+                check(Delegate().respondsToSelector(NSSelectorFromString("init")))
                 val argument = arguments.firstOrNull()
                 if (argument?.startsWith("http") == true) return println(watch(argument))
                 argument?.let { Overdub.install(Overdub.parse(read(it), OverdubApp)) }

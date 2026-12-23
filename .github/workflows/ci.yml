@@ -40,6 +40,8 @@ jobs:
           - name: Sample
             directory: samples/counter
             tasks: compileKotlinDesktop overdubRelease :androidApp:assembleDebug
+          # An older Xcode than the newest on purpose: it finds classes of a newer iOS that Overdub
+          # must not link, see isObjCClass().
           - name: Sample for iOS
             os: macos-15
             directory: samples/counter

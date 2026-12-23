@@ -87,9 +87,17 @@ class SurfaceExtension(private val options: Options) : IrGenerationExtension {
                 it.endsWith("Array") && it != "Array" ||
                     it in setOf("UInt", "ULong", "UByte", "UShort")
             } == true
+        val classes = LinkedHashSet<IrClass>()
+        // An entry point links every Objective-C class in its signature.
+        fun linksMore(x: IrFunction) =
+            (x.parameters.map { it.type } + x.returnType).any { t ->
+                val c = t.classOrNull?.owner
+                c != null && c.isObjCClass() && c !in classes
+            }
         fun add(x: IrFunction) {
             if (
                 !ok(x) ||
+                    linksMore(x) ||
                     x.parameters
                         .firstOrNull { it.kind == IrParameterKind.ExtensionReceiver }
                         ?.let { arr(it.type) } == true ||
@@ -162,7 +170,7 @@ class SurfaceExtension(private val options: Options) : IrGenerationExtension {
         if (defaults) LibraryApi.INTERFACES.mapNotNullTo(found.bridges) { named(it) }
         val (single, whole) = wanted.distinct().partition { '/' in it }
         val packages = whole.toSortedSet()
-        val classes = single.mapNotNullTo(LinkedHashSet()) { named(it) }
+        single.mapNotNullTo(classes) { named(it) }
         if (o["libraries"] != "off") {
             val used = LibraryUse(moduleFragment, options.absentPackages)
             packages += used.packages
