@@ -6,6 +6,9 @@ package at.quickme.overdub
 internal class Reader(private val b: ByteArray) {
     private var i = 0
 
+    val total: Int
+        get() = b.size
+
     val left: Int
         get() = b.size - i
 

@@ -12,8 +12,8 @@ A build was also known by the names of its functions only. Two builds with the s
 ## Decision
 
 - A normal build writes its manifest to `build/`, like everything else that a build makes.
-- `./gradlew overdubRelease` copies it to `overdub/<release>/`. You run it for the build that goes to the store and commit the result. It refuses to replace the manifest of **another** build of the same release.
-- The ID of a build is a hash of **everything an update relies on**: entry points, classes and their fields, start values, texts and the code of every function. An app takes only updates for its own ID.
+- `./gradlew overdubRelease` copies it to `overdub/<release>/`. You run it for the build that goes to the store and commit the result. It refuses to replace the manifest of **another** build of the same release, or of one with other libraries.
+- The ID of a build is a hash of **everything an update relies on**: entry points, classes and their fields, start values, texts, the code of every function, and the versions of Kotlin and Overdub. An app takes only updates for its own ID.
 
 ## Consequences
 

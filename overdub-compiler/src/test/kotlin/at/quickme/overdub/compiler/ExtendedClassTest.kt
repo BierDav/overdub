@@ -46,6 +46,34 @@ class ExtendedClassTest {
     }
 
     @Test
+    fun `new fields that start with nothing`() {
+        val a =
+            """
+            class Song(val name: String)
+            fun next(a: UInt, b: ULong) = "${'$'}{a.inc()} ${'$'}b" // the app knows unsigned numbers
+            fun result(): String = Song("one").name + next(1u, 2uL)
+            """
+        val b =
+            """
+            class Song(val name: String) {
+                var plays: UInt = 0u
+                var bytes: ULong = 0uL
+                var stars = 0
+                var liked = false
+                var note: String? = null
+            }
+            fun result(): String {
+                val s = Song("one")
+                val before = listOf<Any?>(s.plays, s.bytes, s.stars, s.liked, s.note)
+                s.plays++
+                return s.name + before + s.plays + next(1u, 2uL)
+            }
+            fun next(a: UInt, b: ULong) = "${'$'}{a.inc()} ${'$'}b"
+            """
+        assertExtends(a, b, "Song +plays +bytes +stars +liked +note")
+    }
+
+    @Test
     fun `new property and init block with the same constructor`() {
         val shared =
             """

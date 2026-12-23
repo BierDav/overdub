@@ -493,7 +493,8 @@ internal fun OverdubExtension.hostBuild(
                 listOf(th.ids, th.bmIds, shapes, props, order, resOf.mapValues { it.value.content })
                     .joinToString("\n") { it.entries.joinToString() } +
                     (layout + overridable + its.map { "${it.id} ${it.hash} ${it.key}" })
-                        .joinToString("\n")
+                        .joinToString("\n") +
+                    toolchain
             hostId = sha(content)
             hostId
         },

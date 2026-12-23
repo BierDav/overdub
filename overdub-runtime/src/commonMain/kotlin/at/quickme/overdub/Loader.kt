@@ -56,6 +56,8 @@ object Overdub {
                 val n = strs[r.v()]
                 val sup = r.v()
                 val ifs = r.ints(r.size())
+                if (sup !in -1 until id || ifs.any { it !in 0 until id })
+                    throw PatchError("the update is damaged: $n comes before its super types")
                 val nf = r.v()
                 val fl = r.v()
                 val ms = r.ints(r.size() * 2)
@@ -74,6 +76,8 @@ object Overdub {
                 Fn(n, pk, ret, nr, s and 1 != 0, code, h, s and 2 != 0)
             }
         val nk = r.v()
+        // each of them is mentioned somewhere
+        if (nk !in 0..r.total) throw PatchError("the update is damaged: $nk keys")
         val si = r.ints(r.size())
         val en = r.ints(r.size() * 2)
         val k = r.ints(4)

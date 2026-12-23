@@ -1,6 +1,8 @@
 package at.quickme.overdub.gradle
 
 import java.io.File
+import java.util.jar.JarOutputStream
+import java.util.zip.ZipEntry
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -54,6 +56,19 @@ class OverdubPluginTest {
         assertContains(manifest, "plainFile()")
         val installed = File(dir, CLASSES)
 
+        // another library makes another build, even if the app does not use it
+        write(File(dir, "libs/unused.jar"))
+        app.write(
+            "build.gradle.kts",
+            build("1.10.2", """implementation(files("libs/unused.jar"))"""),
+        )
+        assertContains(
+            app.runner("overdubRelease").buildAndFail().output,
+            "belongs to another build of 1.0",
+        )
+        app.write("build.gradle.kts", build("1.10.2"))
+        app.run("compileKotlinDesktop")
+
         app.write("src/commonMain/kotlin/App.kt", code("\"now \" + (count + 1)"))
         app.run("overdubUpdateDesktop", "-Poverdub.mode=patch")
         val patch = File(dir, "build/overdub/patch/desktop/update.ovd")
@@ -67,6 +82,14 @@ class OverdubPluginTest {
         // another build of the same version must not replace what is in the store
         val other = app.runner("overdubRelease").buildAndFail().output
         assertContains(other, "belongs to another build of 1.0")
+
+        // every mode leaves alone what the others wrote, although all use the same compile task
+        for (mode in listOf("patch", "dev", "patch")) {
+            app.run("overdubUpdateDesktop", "-Poverdub.mode=$mode")
+            assertEquals("now 2", start(installed), "the running app after an update build")
+        }
+        app.run("compileKotlinDesktop")
+        assertTrue(patch.exists(), "an update after a normal build")
 
         app.write("build.gradle.kts", build("1.11.0"))
         val refused =
@@ -94,7 +117,11 @@ class OverdubPluginTest {
         return app.output(java, "-cp", classpath, "MainKt", *arguments)
     }
 
-    private fun build(coroutines: String) =
+    /** A library without anything in it. */
+    private fun write(jar: File) =
+        JarOutputStream(jar.outputStream()).use { it.putNextEntry(ZipEntry("nothing.txt")) }
+
+    private fun build(coroutines: String, library: String = "") =
         """
         plugins {
             kotlin("multiplatform") version "2.5.0"
@@ -114,6 +141,7 @@ class OverdubPluginTest {
                 dependencies {
                     compileOnly("org.slf4j:slf4j-api:2.0.17")
                     implementation(files("libs/plain.jar"))
+                    $library
                 }
             }
         }
