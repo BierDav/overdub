@@ -77,7 +77,11 @@ internal fun composeApp(ui: String) =
     """
 
 /** A small app that is compiled and run in several versions. */
-internal class Build(private val source: String, surface: String = SURFACE) {
+internal class Build(
+    private val source: String,
+    surface: String = SURFACE,
+    absent: List<String> = emptyList(),
+) {
     private val dir =
         kotlin.io.path.createTempDirectory("overdub").toFile().also {
             Runtime.getRuntime().addShutdownHook(Thread { it.deleteRecursively() })
@@ -88,7 +92,11 @@ internal class Build(private val source: String, surface: String = SURFACE) {
     val patch = File(dir, "patch.bin")
     private val report = File(dir, "report.txt")
 
-    fun compileHost() = compile(host, "mode" to "host", "manifest" to manifest.path)
+    private val absent =
+        File(dir, "absent.txt").apply { writeText(absent.joinToString("") { it + "\n" }) }
+
+    fun compileHost() =
+        compile(host, "mode" to "host", "manifest" to manifest.path, "absent" to absent.path)
 
     fun compilePatch(changed: String, expectSuccess: Boolean = true): String =
         compile(

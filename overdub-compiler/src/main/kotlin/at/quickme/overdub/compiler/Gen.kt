@@ -162,6 +162,19 @@ class Gen(
     /** Patch build only: is this native API reachable in the installed app? */
     var have: ((String) -> Boolean)? = null
 
+    /** What the store build does not offer to updates, see [AbsentLibraries]. */
+    var absent: AbsentLibraries? = null
+
+    /**
+     * Whether updates have this access. The store build has to answer like the update, otherwise
+     * functions that did not change look changed.
+     */
+    fun offers(n: Native): Boolean = absent?.affects(n) != true && have?.invoke(n.key) != false
+
+    /** Whether interpreted code of this file runs its start values first. */
+    fun startsFile(f: IrFile): Boolean =
+        f.hasInit() && offers(Native(Keys.touch(f), f, "touch", null))
+
     fun native(n: Native): Native = natives.getOrPut(n.key) { n }
 
     fun defaultOf(f: IrFunction, i: Int): IrExpression? {
@@ -304,6 +317,15 @@ class Gen(
         }
 
     /**
+     * On the JVM the interpreter gets an `object` for its start values on its own instead of from
+     * the app: every use of `this` there is a read of the static field with the instance, and R8
+     * can move such a read in front of the place where the field is set. The companion of an
+     * interface can't be read from outside while it starts.
+     */
+    fun loadsItself(c: IrClass) =
+        jvm && c.kind == ClassKind.OBJECT && c.parentClassOrNull?.isInterface != true
+
+    /**
      * Compile an initializer expression or init block as a function of (this, constructor
      * params...).
      */
@@ -322,6 +344,7 @@ class Gen(
             if (params.isNotEmpty()) x.thisReg = 0
             for (p in params) x.bindParam(p.symbol, kindOf(p.type))
             x.start()
+            x.initClass?.let { if (params.isNotEmpty() && loadsItself(it)) x.loadThis(it, e) }
             x.withNlr {
                 if (e is IrExpression) {
                     val d = x.tmp()

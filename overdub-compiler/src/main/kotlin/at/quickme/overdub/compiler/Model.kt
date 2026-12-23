@@ -243,6 +243,13 @@ object Keys {
             else -> "dyn"
         }
 
+    /**
+     * The type of a parameter. Functions with the same name may differ only in type arguments, like
+     * `average()` of the standard library, or with `@JvmName`. A class that the patch replaces
+     * keeps its name in there: a list looks the same with the old and the new objects.
+     */
+    private fun param(t: IrType): String = ty(t) + tyFull(t).removePrefix(ty(t)).replace("'", "")
+
     fun parent(d: IrDeclaration): String =
         when (val p = d.parent) {
             is IrClass -> cls(p) + "."
@@ -266,7 +273,7 @@ object Keys {
             f.parameters
                 .filter { it.kind != IrParameterKind.DispatchReceiver }
                 .joinToString(",", "(", ")") {
-                    (if (it.kind == IrParameterKind.ExtensionReceiver) "@" else "") + ty(it.type)
+                    (if (it.kind == IrParameterKind.ExtensionReceiver) "@" else "") + param(it.type)
                 } +
             ":" +
             ty(f.returnType) +
@@ -298,7 +305,7 @@ object Keys {
         p?.getter
             ?.parameters
             ?.firstOrNull { it.kind == IrParameterKind.ExtensionReceiver }
-            ?.let { "@" + ty(it.type) } ?: ""
+            ?.let { "@" + param(it.type) } ?: ""
 
     fun prop(p: IrProperty): String = parent(p) + p.name.asString() + recv(p)
 

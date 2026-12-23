@@ -7,6 +7,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.gradle.testkit.runner.GradleRunner
+import org.opentest4j.AssertionFailedError
 
 /** Uses the published plugin in a small app, the way an app project does. */
 class OverdubPluginTest {
@@ -29,6 +30,14 @@ class OverdubPluginTest {
             "fun optionalLog() = org.slf4j.LoggerFactory.getILoggerFactory()",
         )
 
+        val library =
+            File(AssertionFailedError::class.java.protectionDomain.codeSource.location.toURI())
+        library.copyTo(File(dir, "libs/plain.jar"))
+        write(
+            "src/desktopMain/kotlin/Plain.kt",
+            "fun plainFile() = org.opentest4j.AssertionFailedError().isActualDefined",
+        )
+
         run("compileKotlinDesktop", "classpath", "-Poverdub.mode=host")
         val release = File(dir, "overdub/1.0")
         assertTrue(File(release, "desktop.manifest").length() > 0)
@@ -42,6 +51,8 @@ class OverdubPluginTest {
             Regex("(?m)^N\\t.*(org\\.slf4j|optionalLog\\()").containsMatchIn(manifest),
             "the app is only compiled against this library, so updates must not call it",
         )
+        assertContains(manifest, "call:org.opentest4j.AssertionFailedError.isActualDefined(")
+        assertContains(manifest, "plainFile()")
         val installed = File(dir, "installed").also { File(dir, CLASSES).copyRecursively(it) }
 
         write("src/commonMain/kotlin/App.kt", app("\"now \" + (count + 1)"))
@@ -112,7 +123,10 @@ class OverdubPluginTest {
                 implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core") { version { strictly("$coroutines") } }
             }
             sourceSets.named("desktopMain") {
-                dependencies { compileOnly("org.slf4j:slf4j-api:2.0.17") }
+                dependencies {
+                    compileOnly("org.slf4j:slf4j-api:2.0.17")
+                    implementation(files("libs/plain.jar"))
+                }
             }
         }
         tasks.register("classpath") {
