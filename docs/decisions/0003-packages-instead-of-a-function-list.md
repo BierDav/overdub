@@ -20,7 +20,7 @@ The list is now a page of **package names** in [`LibraryApi.kt`](../../overdub-c
 ## Consequences
 
 - A new version of Compose needs no new list.
-- An iOS function that mentions a class which the app does not use is left out, even if the app uses the class it belongs to. An update that calls it is refused.
+- An iOS app links every Objective-C class that it names, even if it never creates one. Classes that it only inherits in the functions of a delegate do not count: there may be one of a newer iOS among them, and then the app would not start on an older one.
 - The store build gets a little bigger. Measured with `samples/counter` for the JVM, all classes of the app:
 
   | | Classes | Zipped | Entry points |
