@@ -854,6 +854,8 @@ actual fun stackLow(): Boolean = false
 
 actual fun stackOverflow(): Throwable = StackOverflowError("recursion in interpreted code")
 
+actual fun monitor(on: Any, block: () -> Int): Int = synchronized(on) { block() }
+
 actual fun newLock(): Any = java.util.concurrent.locks.ReentrantLock()
 
 actual fun lockOn(l: Any) {

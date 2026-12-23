@@ -49,6 +49,7 @@ class OverdubCli : CommandLineProcessor {
                 "repl",
                 "full",
                 "keep",
+                "resources",
             )
             .map { CliOption(it, "<v>", it, false, false) }
 
@@ -85,7 +86,7 @@ class OverdubRegistrar : CompilerPluginRegistrar() {
 class SurfaceCli : CommandLineProcessor {
     override val pluginId = "at.quickme.overdub.surface"
     override val pluginOptions =
-        listOf("host", "surface").map { CliOption(it, "<v>", it, false, false) }
+        listOf("host", "surface", "libraries").map { CliOption(it, "<v>", it, false, false) }
 
     override fun processOption(
         option: AbstractCliOption,
@@ -108,6 +109,11 @@ class SurfaceRegistrar : CompilerPluginRegistrar() {
         IrGenerationExtension.registerExtension(SurfaceExt(o))
     }
 }
+
+private val TEXTS =
+    listOf("StringResource", "PluralStringResource", "StringArrayResource").map {
+        FqName("org.jetbrains.compose.resources.$it")
+    }
 
 class Item(
     val key: String,
@@ -154,15 +160,30 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
     private fun skipFile(f: IrFile) = f.packageFqName.asString() == "at.quickme.overdub.templates"
 
     /**
-     * Generated accessors of Compose resources, with everything the code knows about the file:
-     * path, offset, size, qualifiers, content hash.
+     * Generated accessor of a Compose resource.
+     *
+     * @param content changes with what the resource contains. All texts of a language share one
+     *   file, so a text can move in it without a change. The installed app then finds it at the old
+     *   place in its own file, and its own accessor is still right.
+     * @param code changes with everything the accessor knows: path, offset, size, qualifiers, hash
      */
-    private class Res(val p: IrProperty, val path: String, val text: String)
+    private class Res(
+        val p: IrProperty,
+        val path: String,
+        val content: String,
+        val code: String,
+        val items: List<IrConstructorCall>,
+        val hash: Int?,
+    ) {
+        val isText = p.getter?.returnType?.classFqName in TEXTS
+    }
 
     private fun resources(m: IrModuleFragment, t: Safety): Map<String, Res> {
         val r = LinkedHashMap<String, Res>()
         for (f in m.files) for (p in f.declarations.filterIsInstance<IrProperty>()) {
             val sb = StringBuilder()
+            val unmoved = StringBuilder()
+            val items = ArrayList<IrConstructorCall>()
             var path = ""
             fun name(e: IrConstructorCall) = e.symbol.owner.parentAsClass.kotlinFqName.asString()
             p.acceptVoid(
@@ -174,7 +195,12 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
                     override fun visitConstructorCall(expression: IrConstructorCall) {
                         if (name(expression) != "org.jetbrains.compose.resources.ResourceItem")
                             return super.visitConstructorCall(expression)
+                        items.add(expression)
                         sb.append(t.text(expression)).append(';')
+                        for (a in expression.arguments) if (
+                            a?.type?.isLong() != true
+                        ) // offset, size
+                         unmoved.append(t.text(a)).append(';')
                         expression.acceptVoid(
                             object : IrVisitorVoid() {
                                 override fun visitElement(element: IrElement) {
@@ -192,23 +218,44 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
                     }
                 }
             )
-            if (sb.isEmpty()) continue
-            for (a in
-                p.annotations +
-                    p.backingField?.annotations.orEmpty() +
-                    p.getter?.annotations.orEmpty()) if (
-                name(a) == "org.jetbrains.compose.resources.ResourceContentHash"
-            )
-                sb.append("hash ").append((a.arguments[0] as? IrConst)?.value)
+            val hash =
+                (p.annotations +
+                        p.backingField?.annotations.orEmpty() +
+                        p.getter?.annotations.orEmpty())
+                    .firstOrNull {
+                        name(it) == "org.jetbrains.compose.resources.ResourceContentHash"
+                    }
+            // A build script can rewrite the accessors into a shorter form without ResourceItem
+            // calls; the hash still marks them.
+            if (sb.isEmpty()) {
+                if (hash == null) continue
+                p.backingField?.initializer?.let { sb.append(t.text(it.expression)) }
+                // the short form of a text contains its place
+                if (p.getter?.returnType?.classFqName !in TEXTS) unmoved.append(sb)
+            }
+            if (hash != null)
+                "hash ${(hash.arguments[0] as? IrConst)?.value}"
+                    .let {
+                        sb.append(it)
+                        unmoved.append(it)
+                    }
+            fun short(x: CharSequence) = Integer.toHexString(x.toString().hashCode()) + x.length
             r[Keys.prop(p)] =
-                Res(p, path, java.lang.Integer.toHexString(sb.toString().hashCode()) + sb.length)
+                Res(
+                    p,
+                    path,
+                    short(if (hash == null) sb else unmoved),
+                    short(sb),
+                    items,
+                    (hash?.arguments?.get(0) as? IrConst)?.value as? Int,
+                )
         }
         return r
     }
 
     // ---- host glue: files and declarations that always stay native, also when a full patch swaps
     // the rest of the module
-    private val keepRe = Regex(o["keep"] ?: "(Ios|Jvm|Android|Main|Host)\\.kt")
+    private val keepRe = o["keep"]?.let(::Regex)
 
     private fun kept(d: IrDeclaration): Boolean {
         var x: IrDeclaration = d
@@ -221,10 +268,12 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
                         (x.correspondingPropertySymbol?.owner?.name ?: x.name).asString()
                     else -> null
                 }
-            if (n != null && (x.parent is IrFile || x is IrClass) && keepRe.matches(n)) return true
+            if (n != null && (x.parent is IrFile || x is IrClass) && keepRe?.matches(n) == true)
+                return true
             val p = x.parent
             if (p is IrFile)
-                return keepRe.matches(p.fileEntry.name.substringAfterLast('/')) || skipFile(p)
+                return keepRe?.matches(p.fileEntry.name.substringAfterLast('/')) == true ||
+                    skipFile(p)
             x = p as? IrDeclaration ?: return false
         }
     }
@@ -301,7 +350,13 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
         }
     }
 
-    private fun items(m: IrModuleFragment, host: IrClass, g: Gen): List<Item> {
+    /** @param entry whether the installed app has an entry for this default accessor */
+    private fun items(
+        m: IrModuleFragment,
+        host: IrClass,
+        g: Gen,
+        entry: (IrFunction) -> Boolean = { false },
+    ): List<Item> {
         val r = ArrayList<Item>()
         fun fn(f: IrFunction) {
             if (
@@ -311,8 +366,7 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
                     (f is IrSimpleFunction && (f.isFakeOverride || f.isExternal))
             )
                 return
-            if (f is IrConstructor) return
-            if (f is IrSimpleFunction && f.isDefaultAccessor() && f !in glued) return
+            if (f is IrSimpleFunction && f.isDefaultAccessor() && f !in glued && !entry(f)) return
             r.add(Item(Keys.fn(f), "fn", f, null, f.parameters, f))
         }
         fun fld(fl: IrField, c: IrClass?) {
@@ -333,6 +387,18 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
         }
         fun decl(d: IrDeclaration, c: IrClass?) {
             when (d) {
+                is IrConstructor ->
+                    if (c?.isExtendable() == true && d.delegation() != null)
+                        r.add(
+                            Item(
+                                "ctor:" + Keys.fn(d),
+                                "ctor",
+                                null,
+                                d.body,
+                                listOf(c.thisReceiver!!) + d.parameters,
+                                d,
+                            )
+                        )
                 is IrFunction -> fn(d)
                 is IrProperty -> {
                     d.backingField?.let { fld(it, c) }
@@ -357,13 +423,11 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
                         )
                     )
                 is IrClass ->
-                    if (
-                        d !== host &&
-                            d.kind != ClassKind.ANNOTATION_CLASS &&
-                            !d.isExpect &&
-                            !g.isInterp(d)
-                    )
-                        d.declarations.forEach { decl(it, d) }
+                    if (d !== host && d.kind != ClassKind.ANNOTATION_CLASS && !d.isExpect)
+                        for (x in d.declarations) {
+                            // the classes inside of a replaced object can stay
+                            if (x is IrClass || !g.isInterp(d)) decl(x, d)
+                        }
                 is IrEnumEntry -> d.correspondingClass?.let { decl(it, c) }
                 else -> {}
             }
@@ -375,47 +439,92 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
     private fun constKey(f: IrFunction): String {
         if (f !is IrSimpleFunction || !f.isDefaultAccessor()) return ""
         val p = f.correspondingPropertySymbol?.owner ?: return ":D"
-        return ":D" + propSig(p)
+        return ":D" + (kept[p] ?: propSig(p))
     }
+
+    /**
+     * Fields that an extended class keeps, with their signature in the installed app. Only a
+     * constructor cares about another start value, not everyone who reads the field.
+     */
+    private val kept = HashMap<IrProperty, String>()
+
+    /** The manifest has one entry per line and tabs between its columns. */
+    private fun String.oneLine() = if (any { it < ' ' }) sha(this) else this
+
+    /**
+     * The installed app keeps the value of a top-level property in the class of its file. If the
+     * property has moved to another file, the patch has to bring its own.
+     */
+    private fun staticSig(p: IrProperty) =
+        propSig(p) + ((p.parent as? IrFile)?.let { "@" + File(it.fileEntry.name).name } ?: "")
+
+    /** A field keeps its value in the installed class as long as this stays the same. */
+    private fun fieldKey(f: IrField) =
+        Keys.cls(f.parentAsClass) + "." + f.name + ":" + Keys.ty(f.type)
+
+    private fun fieldSig(f: IrField) =
+        f.correspondingPropertySymbol?.owner?.let(::propSig) ?: Keys.ty(f.type)
+
+    private fun delegationSig(c: IrConstructor) = sha(txt!!.text(c.delegation()))
 
     private fun propSig(p: IrProperty): String {
         val i = p.backingField?.initializer?.expression
         return (p.backingField?.let { Keys.ty(it.type) } ?: "-") +
-            (if (i is IrConst) "=" + i.value else "") +
+            (if (i is IrConst) "=" + i.value.toString().oneLine() else "") +
             (if (p.isLateinit) "L" else "")
     }
 
     private var txt: Safety? = null
 
+    /** Everything about a class that native code relies on without calling it. */
     private fun shape(c: IrClass): String {
+        val sb = StringBuilder(base(c))
+        for (d in c.declarations) when (d) {
+            is IrProperty ->
+                if (c.kind != ClassKind.OBJECT && d.backingField != null)
+                    sb.append(d.name).append(propSig(d))
+            is IrField -> sb.append(d.name).append(Keys.ty(d.type))
+            is IrConstructor ->
+                sb.append(Keys.fn(d)).append(d.isPrimary).append(sha(txt!!.text(d.body)))
+            is IrAnonymousInitializer -> if (c.kind != ClassKind.OBJECT) sb.append("{}")
+            else -> {}
+        }
+        return sha(sb.toString())
+    }
+
+    /**
+     * Members that native code finds through the object: open or abstract ones and overrides.
+     *
+     * @return the function and what must stay the same about it
+     */
+    private fun members(c: IrClass): Map<IrSimpleFunction, String> =
+        c.declarations
+            .flatMap { d ->
+                when (d) {
+                    is IrProperty -> listOfNotNull(d.getter, d.setter)
+                    is IrSimpleFunction -> listOf(d)
+                    else -> emptyList()
+                }
+            }
+            .filter {
+                !it.isFakeOverride &&
+                    (it.modality != Modality.FINAL || it.overriddenSymbols.isNotEmpty())
+            }
+            .associateWith { "${it.modality}${if (it.isDefaultAccessor()) " default" else ""}" }
+
+    private class Member(val sig: String, val overrides: List<String>)
+
+    /** The part of the shape that a patch cannot change without replacing the class. */
+    private fun base(c: IrClass): String {
         val sb = StringBuilder()
         sb.append(c.kind)
             .append(c.modality)
             .append(c.isInner)
             .append(c.isData)
             .append(c.superTypes.map { Keys.tyFull(it) })
-        for (d in c.declarations) when (d) {
-            is IrProperty -> {
-                if (c.kind != ClassKind.OBJECT && d.backingField != null)
-                    sb.append(d.name).append(propSig(d))
-                listOfNotNull(d.getter, d.setter).forEach { mem(it, sb) }
-            }
-            is IrField -> sb.append(d.name).append(Keys.ty(d.type))
-            is IrSimpleFunction -> mem(d, sb)
-            is IrConstructor ->
-                sb.append(Keys.fn(d)).append(d.isPrimary).append(sha(txt!!.text(d.body)))
-            is IrEnumEntry -> sb.append(d.name).append(sha(txt!!.text(d.initializerExpression)))
-            is IrAnonymousInitializer -> {
-                if (c.kind != ClassKind.OBJECT) sb.append("{}")
-            }
-            else -> {}
-        }
+        for (d in c.declarations) if (d is IrEnumEntry)
+            sb.append(d.name).append(sha(txt!!.text(d.initializerExpression)))
         return sha(sb.toString())
-    }
-
-    private fun mem(f: IrSimpleFunction, sb: StringBuilder) {
-        if (!f.isFakeOverride && (f.modality != Modality.FINAL || f.overriddenSymbols.isNotEmpty()))
-            sb.append(Keys.fn(f)).append(f.modality).append(';')
     }
 
     private fun statProps(cs: List<IrClass>, m: IrModuleFragment) =
@@ -497,6 +606,7 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
             patch(m, classes, host, templates, rt, jvm, pluginContext)
             return
         }
+        val takesTexts = Texts.connect(m, pluginContext)
         val g =
             Gen(
                     jvm,
@@ -545,6 +655,37 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
                 for ((k, v) in y.natives) if ("'" !in k) g.natives.getOrPut(k) { v }
             }
             Keys.isInterp = g::isInterp
+        }
+        // JVM/Android: an inline composable needs a thunk for every combination of omitted
+        // arguments
+        for (n in g.natives.values.filter { it.kind == "call" && it.key.endsWith(";") }) {
+            @Suppress("UNCHECKED_CAST") val used = n.extra as? Map<Int, Int> ?: continue
+            val f = n.target as IrSimpleFunction
+            val (at, _) = used.entries.singleOrNull() ?: continue
+            var all = 0
+            for (x in g.natives.values) if (x.target === f)
+                all = all or ((x.extra as? Map<*, *>)?.get(at) as? Int ?: 0)
+            f.parameters
+                .filter { it.kind == IrParameterKind.Regular }
+                .forEachIndexed { i, p -> if (p.defaultValue != null) all = all or (1 shl i) }
+            if (Integer.bitCount(all) > 5) continue
+            var bits = all
+            while (true) {
+                g.native(
+                    Native(
+                        n.key.substringBeforeLast('#') + "#$at=$bits;",
+                        n.file,
+                        "call",
+                        f,
+                        n.mask,
+                        n.targs,
+                        suspend = n.suspend,
+                        extra = mapOf(at to bits),
+                    )
+                )
+                if (bits == 0) break
+                bits = (bits - 1) and all
+            }
         }
         // everything the app declares must be reachable for future patches
         fun file(d: IrDeclaration) = d.outerFile()
@@ -605,7 +746,6 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
                             else -> emptyList()
                         }) if (
                         x.modality == Modality.OPEN &&
-                            !x.isSuspend &&
                             x.real().let { it.body != null && !it.isFakeOverride && g.isApp(it) }
                     )
                         reg(
@@ -615,6 +755,7 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
                                 "superB",
                                 x.real(),
                                 sup = c.symbol,
+                                suspend = x.isSuspend,
                                 extra = "bridge:" + Keys.cls(c) + "|",
                             )
                         )
@@ -642,6 +783,30 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
                             )
                         )
             }
+        // whatever a patch needs to extend a class instead of replacing it
+        for (c in classes) if (c !== host && c.isExtendable() && !skipFile(c.file)) {
+            reg(Native("gx:" + Keys.cls(c), file(c), "gx", c))
+            reg(Native("sx:" + Keys.cls(c), file(c), "sx", c))
+            for (f in c.instanceFields()) for (k in listOf("gf", "sf")) reg(
+                Native("$k:" + Keys.fld(f), file(c), k, f)
+            )
+            if (c.modality == Modality.FINAL && !c.isInner) {
+                for (k in c.constructors) k.creation(g::isApp)?.let(::reg)
+                val sup =
+                    c.superTypes
+                        .mapNotNull { it.classOrNull?.owner }
+                        .firstOrNull { it.kind == ClassKind.CLASS && !it.isAny() }
+                // with another constructor of the base class than today
+                for (k in sup?.constructors.orEmpty()) if (
+                    k.visibility == DescriptorVisibilities.PUBLIC && k.parameters.size < 60
+                )
+                    reg(created(c, k, 0))
+            }
+        }
+        for (p in statProps(classes, m)) p.backingField?.let { f ->
+            if (p.isVar && !p.isDelegated)
+                for (k in listOf("gf", "sf")) reg(Native("$k:" + Keys.fld(f), file(p), k, f))
+        }
         fun fnThunk(f: IrFunction) {
             if (f !is IrSimpleFunction || f.isFakeOverride || f.isInline || f.isExpect) return
             if (
@@ -707,6 +872,7 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
                 "spreadSize",
                 "spreadFill",
                 "unsignedArr",
+                "ofPatch",
                 "enumCopy",
                 "enumByName",
                 "enumList",
@@ -735,9 +901,10 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
             reg(Native("sf:" + Keys.fld(f), f.outerFile(), "sf", f))
             reg(Native("gf:" + Keys.fld(f), f.outerFile(), "gf", f))
         }
-        // JVM/Android only: the bytecode inliner cannot take every library inline function in this
-        // form, so only the ones the app uses get a thunk there
-        for (f in surface) if (jvm && f.isInline) continue
+        // JVM/Android only: the bytecode inliner cannot take library inline functions that suspend
+        // or
+        // that have to do with composables in this form, so only the ones the app uses get a thunk
+        for (f in surface) if (jvm && f.isInline && (f.isSuspend || f.usesComposables())) continue
         else if (f is IrConstructor) {
             if (
                 f.parentAsClass.modality != Modality.ABSTRACT &&
@@ -778,7 +945,24 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
         for (e in SurfaceExt.entries) reg(
             Native("entry:" + Keys.cls(e.parentAsClass) + "." + e.name, null, "entry", e)
         )
-        for (c in SurfaceExt.types) reg(Native("is:" + Keys.cls(c), null, "is", c))
+        for (c in SurfaceExt.types) {
+            reg(Native("is:" + Keys.cls(c), null, "is", c))
+            // JVM: listOf(a, b) needs an array of the class
+            if (jvm && c.kind != ClassKind.OBJECT)
+                c.symbol.starProjectedType.let {
+                    reg(Native("arr:" + Keys.ty(it), null, "arr", it))
+                }
+        }
+        // protected library members, for patch classes that extend a library class
+        if (jvm)
+            for (n in g.natives.values.filter { it.kind == "bridge" }) {
+                val root = (n.extra as Pair<*, *>).first as IrClass? ?: continue
+                for (d in root.protectedLibraryMembers { g.isApp(it) }) {
+                    val key = n.key.substringBefore('#')
+                    reg(protectedOfBridge(key, n.file, d, false))
+                    if (d is IrField && !d.isFinal) reg(protectedOfBridge(key, n.file, d, true))
+                }
+            }
         SurfaceExt.objs.clear()
         SurfaceExt.entries.clear()
         SurfaceExt.types.clear()
@@ -804,7 +988,26 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
         val props =
             statProps(classes, m)
                 .filter { it.backingField != null }
-                .associate { Keys.prop(it) to propSig(it) }
+                .associate { Keys.prop(it) to staticSig(it) }
+        val extendable = classes.filter {
+            it !== host && it.isExtendable() && !skipFile(it.file)
+        }
+        val layout = extendable.flatMap { c ->
+            listOf("G\t${base(c)}\t${Keys.cls(c)}") +
+                c.instanceFields().map { "J\t${fieldSig(it)}\t${fieldKey(it)}" } +
+                c.constructors
+                    .filter { it.delegation() != null }
+                    .map { "K\t${delegationSig(it)}\t${Keys.fn(it)}" }
+        }
+        val overridable =
+            classes
+                .filter { !it.isInsideCode() && it !== host && !skipFile(it.file) }
+                .flatMap { c ->
+                    members(c).map { (f, sig) ->
+                        val o = f.allOverridden().filter { !it.isFakeOverride }.map { Keys.fn(it) }
+                        (listOf("E", Keys.cls(c), sig, Keys.fn(f)) + o).joinToString("\t")
+                    }
+                }
         var n = 0
         for (i in its) if (
             i.fn?.isInline != true &&
@@ -837,9 +1040,12 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
                 for ((k, v) in th.bmIds) w.println("B\t$v\t$k")
                 for (i in its) w.println("F\t${i.id}\t${i.hash}\t${i.key}")
                 for ((k, v) in shapes) w.println("C\t$v\t$k")
+                for (l in layout + overridable) w.println(l)
                 for ((k, v) in props) w.println("P\t$v\t$k")
                 for ((k, v) in order) w.println("O\t$k\t$v")
-                for ((k, v) in resOf) w.println("R\t${v.text}\t$k")
+                for ((k, v) in resOf) w.println("R\t${v.content}\t$k\t${v.code}")
+                for (i in its) if (i.g?.sync == true) w.println("M\t${i.key}")
+                if (takesTexts) w.println("T")
                 for (i in bad) w.println("X\t${i.key}\t${i.loc} ${i.bad ?: i.g?.bad ?: i.why}")
                 for ((k, v) in th.failed) w.println("Y\t$k\t$v")
             }
@@ -1088,9 +1294,9 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
             prob.putAll(old)
             for (i in its) i.g?.let { p(it) }
         }
-        // callers that stay native expect the native anonymous object
-        for (i in its) if (i.fn != null && anon(i.fn.returnType))
-            i.bad = i.bad ?: "returns an anonymous object without a declared type"
+        // callers and fields that stay native expect the native anonymous object
+        for (i in its) if (anon(i.fn?.returnType ?: (i.owner as? IrField)?.type ?: continue))
+            i.bad = i.bad ?: "is an anonymous object without a declared type"
         val good = its.filter {
             it.id >= 0 && it.g != null && it.bad == null && prob[it.g!!] == null
         }
@@ -1197,7 +1403,7 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
         if (opt.isEmpty()) return listOf(0L)
         val r = LinkedHashSet<Long>()
         r.add(0L)
-        if (opt.size <= 4) {
+        if (opt.size <= (if (f.hasDefaultsInProperties()) 4 else 6)) {
             for (x in 0 until (1 shl opt.size)) r.add(
                 opt.indices
                     .filter { x and (1 shl it) != 0 }
@@ -1214,6 +1420,8 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
                 s = s or (1L shl i)
                 r.add(s)
             }
+            if (opt.size <= 20 && !f.hasDefaultsInProperties())
+                for (i in opt) for (j in opt) r.add(all and (1L shl i or (1L shl j)).inv())
         }
         return r.toList()
     }
@@ -1222,6 +1430,7 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
         try {
             i.g =
                 if (i.fn != null) g.function(i.fn)
+                else if (i.kind == "ctor") g.ctorInit(i.owner as IrConstructor)
                 else
                     g.initFn(
                         i.key,
@@ -1299,7 +1508,25 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
                     c.arguments[1] = irVararg(ctx.irBuiltIns.anyNType, i.params.map { irGet(it) })
                 } to guard(ctx, on, irCall(chk).also { it.arguments[0] = irInt(i.id) })
             }
-        if (i.kind == "init") {
+        if (i.kind == "ctor") {
+            val ct = i.owner as IrConstructor
+            val st = (ct.body as IrBlockBody).statements
+            // the rest has to stay at the top level, inner classes are recognized by it
+            with(DeclarationIrBuilder(ctx, ct.symbol)) {
+                val (c, k) = run(ct.symbol, ctx.irBuiltIns.unitType)
+                st.add(
+                    st.indexOf(ct.delegation()!!) + 1,
+                    irIfThen(
+                        ctx.irBuiltIns.unitType,
+                        k,
+                        irBlock {
+                            +c
+                            +irReturn(irUnit())
+                        },
+                    ),
+                )
+            }
+        } else if (i.kind == "init") {
             val fl = i.owner as IrField
             val old = fl.initializer!!.expression
             with(DeclarationIrBuilder(ctx, fl.symbol)) {
@@ -1365,13 +1592,19 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
         jvm: Boolean,
         pluginContext: IrPluginContext,
     ) {
-        val resOf = HashMap<String, String>()
+        val resOf = HashMap<String, Pair<String, String>>()
         val ids = HashMap<String, Int>()
         val bm = HashMap<String, Int>()
         val fns = HashMap<String, Pair<Int, String>>()
         val shapes = HashMap<String, String>()
         val props = HashMap<String, String>()
         val order = HashMap<String, List<String>>()
+        val sync = HashSet<String>()
+        val bases = HashMap<String, String>()
+        val fields = HashMap<String, String>()
+        val delegations = HashMap<String, String>()
+        val olds = HashMap<String, HashMap<String, Member>>()
+        var takesTexts = false
         var hostId = ""
         var built = ""
         for (l in File(o["manifest"]!!).readLines()) {
@@ -1383,8 +1616,14 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
                 "F" -> fns[p[3]] = p[1].toInt() to p[2]
                 "C" -> shapes[p[2]] = p[1]
                 "P" -> props[p[2]] = p[1]
-                "R" -> resOf[p[2]] = p[1]
+                "R" -> resOf[p[2]] = p[1] to p[3]
+                "M" -> sync.add(p[1])
+                "G" -> bases[p[2]] = p[1]
+                "E" -> olds.getOrPut(p[1]) { HashMap() }[p[3]] = Member(p[2], p.drop(4))
+                "J" -> fields[p[2]] = p[1]
+                "K" -> delegations[p[2]] = p[1]
                 "O" -> order[p[1]] = p[2].split(';').filter { it.isNotEmpty() }
+                "T" -> takesTexts = true
                 "V" -> built = p.drop(1).joinToString("\t")
             }
         }
@@ -1410,20 +1649,30 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
             )
         }
         findGlued(m, host)
-        // the code of a resource points into files of the installed app, and a patch carries no
-        // files
-        resources(m, Safety(gen(emptySet(), emptySet()), ::constKey))
-            .filter { (k, v) -> resOf[k] != v.text }
-            .values
+        // The code of a resource points into files of the installed app. A patch can carry texts,
+        // but
+        // no other files.
+        val resources = resources(m, Safety(gen(emptySet(), emptySet()), ::constKey))
+        val full = o["full"] == "1"
+        val files =
+            o["resources"]?.takeIf { takesTexts }?.let { TextFiles(File(it), pluginContext) }
+        val (carried, stuck) =
+            resources
+                .filter { (k, v) ->
+                    if (full) resOf[k]?.second != v.code else resOf[k]?.first != v.content
+                }
+                .values
+                .partition { it.isText && files?.carry(it.items, it.hash) == true }
+        stuck
             .groupBy { it.path }
             .map { (f, l) ->
                 val n =
                     l.take(3).joinToString { it.p.name.asString() } +
                         if (l.size > 3) " and ${l.size - 3} more" else ""
-                "resource file $f changed or is new ($n; ${loc(l[0].p)}). A patch carries code only, the installed app would read its old file: undo the change of the resource or ship it with the next store build"
+                "resource ${if (f.isEmpty()) "" else "file $f "}changed or is new ($n; ${loc(l[0].p)}). This patch cannot carry it, and the installed app would read its old file: undo the change of the resource or ship it with the next store build"
             }
             .let { if (it.isNotEmpty()) return refuse(it) }
-        if (o["full"] == "1") {
+        if (full) {
             val x = Full(m, classes, host, tm, rt, jvm, pluginContext) { it in ids }
             val en = x.entries(fns.mapValues { it.value.first })
             val errs = LinkedHashSet(x.errs)
@@ -1472,6 +1721,7 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
             l.known = { "call:" + Keys.fn(it) in ids }
             l.debugNames = o["names"] != "false"
             l.replaces = true
+            l.texts = files?.texts?.values.orEmpty()
             val lc = java.util.IdentityHashMap<GFn, String>()
             for (i in x.its) i.g?.let { lc[it] = i.loc + ": " }
             l.where = { lc[it] ?: "" }
@@ -1489,10 +1739,12 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
             return
         }
 
-        // classes whose layout changed are replaced by interpreted ones, together with everything
-        // that mentions them
+        // A class whose fields or constructors changed is extended. If more changed, an interpreted
+        // class replaces it, together with everything that mentions it.
         val interp = HashSet<IrClass>()
+        val extended = LinkedHashMap<IrClass, Extended>()
         val own = classes.filter { !it.isInsideCode() && it !== host && !skipFile(it.file) }
+        fun isOwn(d: IrDeclaration) = d.outerFile()?.module === m
         val errs = LinkedHashSet<String>()
         val notes = LinkedHashSet<String>()
         val s0 = Safety(gen(emptySet(), emptySet()), ::constKey)
@@ -1508,34 +1760,118 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
         lateinit var t: Safety
         val changed = ArrayList<Item>()
         val fresh = ArrayList<Item>()
+        // these have the content that the installed app knows
+        val accessors = resources.values.mapTo(HashSet()) { it.p } - carried.map { it.p }.toSet()
+        fun ofResource(i: Item): Boolean {
+            var d: IrDeclaration = i.owner
+            while (true) {
+                val p =
+                    d as? IrProperty
+                        ?: (d as? IrSimpleFunction)?.correspondingPropertySymbol?.owner
+                        ?: (d as? IrField)?.correspondingPropertySymbol?.owner
+                if (p != null && p in accessors) return true
+                d = d.parent as? IrDeclaration ?: return false
+            }
+        }
         fun staticProp(i: Item) =
             (i.owner as? IrField)?.correspondingPropertySymbol?.owner?.takeIf {
                 i.kind == "init" &&
                     (i.owner.parent is IrFile ||
                         i.owner.parentClassOrNull?.kind == ClassKind.OBJECT)
             }
+        // classes with a constructor that cannot be translated
+        val stubborn = HashSet<IrClass>()
+        fun extend(c: IrClass): Extended? {
+            if (c in stubborn || bases[plain[c]!!] != base(c)) return null
+            val fs = c.instanceFields()
+            // the native getter of a lateinit property checks the field, others do not
+            fun type(sig: String) = sig.substringBefore('=')
+            if (fs.any { f -> fields[fieldKey(f)]?.let { type(it) != type(fieldSig(f)) } == true })
+                return null
+            val (entered, others) =
+                c.constructors
+                    .filter { it.delegation() != null }
+                    .partition { delegations[Keys.fn(it)] == delegationSig(it) }
+            if (
+                others.isNotEmpty() &&
+                    (c.modality != Modality.FINAL ||
+                        c.isInner ||
+                        others.any { k -> k.creation(::isOwn)?.let { it.key !in ids } == true })
+            )
+                return null
+            return Extended(c, fs.filter { fieldKey(it) !in fields }, entered.toSet())
+        }
+        val oldKeys = olds.values.flatMapTo(HashSet()) { it.keys }
+        val newMembers = LinkedHashSet<IrSimpleFunction>()
+        /** Whether the patch can call the changed overridable members itself. */
+        fun fits(c: IrClass, newKeys: Set<String>): Boolean {
+            val old = olds[plain[c]!!].orEmpty()
+            val now = members(c).entries.associate { Keys.fn(it.key) to it }
+            if (old.keys == now.keys && old.all { now[it.key]!!.value == it.value.sig }) return true
+            // native code creates the objects of a functional interface from lambdas
+            if (
+                c.kind !in listOf(ClassKind.CLASS, ClassKind.INTERFACE, ClassKind.OBJECT) || c.isFun
+            )
+                return false
+            for ((k, e) in now) {
+                val o = old[k]
+                val f = e.key
+                if (o != null) {
+                    if (o.sig != e.value) return false
+                } else if (
+                    k in fns ||
+                        "call:$k" in ids ||
+                        f.allOverridden().any { !it.isFakeOverride && it !in newMembers }
+                )
+                    return false
+            }
+            return old.all { (k, o) ->
+                k in now || o.overrides.all { it in oldKeys && it !in newKeys }
+            }
+        }
+        for (c in own) if (plain[c]!! !in shapes) interp.add(c)
         while (true) {
             var ch = true
             while (ch) {
                 ch = false
+                extended.clear()
+                newMembers.clear()
+                val newKeys = HashSet<String>()
+                for (c in own) if (c !in interp && plain[c]!! in shapes)
+                    for (f in members(c).keys) Keys.fn(f).let {
+                        newKeys.add(it)
+                        if (it !in olds[plain[c]!!].orEmpty()) newMembers.add(f)
+                    }
                 for (c in own) if (c !in interp) {
                     if (
-                        shapes[plain[c]!!] != shape(c) ||
-                            (c.parent as? IrClass)?.let {
-                                it in interp && it.kind != ClassKind.OBJECT
-                            } == true
+                        (c.parent as? IrClass)?.let {
+                            it in interp && it.kind != ClassKind.OBJECT
+                        } != true && plain[c]!! in shapes && fits(c, newKeys)
                     ) {
-                        interp.add(c)
-                        ch = true
+                        if (shapes[plain[c]!!] == shape(c)) continue
+                        extend(c)?.let { extended[c] = it } ?: Unit
+                        if (c in extended) continue
                     }
+                    interp.add(c)
+                    ch = true
                 }
             }
+            kept.clear()
+            for (x in extended.values) for (f in x.c.instanceFields() - x.added.toSet()) f
+                .correspondingPropertySymbol
+                ?.owner
+                ?.let { kept[it] = fields[fieldKey(f)]!! }
             np =
                 statProps(classes, m)
                     .filter {
                         it.backingField != null &&
                             it.parentClassOrNull !in interp &&
-                            (it in anonNp || props[Keys.prop(it)] != propSig(it))
+                            it !in accessors &&
+                            // Compose: whether it can compare objects of a class with equals. The
+                            // installed app keeps its answer.
+                            !(it.name.asString().endsWith("\$stableprop") &&
+                                Keys.prop(it) in props) &&
+                            (it in anonNp || props[Keys.prop(it)] != staticSig(it))
                     }
                     .toSet()
             var again = false
@@ -1548,15 +1884,42 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
                 }
             if (again) continue
             g = gen(interp, np)
+            g.offered = { it in ids }
+            g.extended = extended.toMap()
+            g.newMembers = newMembers.toSet()
+            val inherited = HashMap<IrSimpleFunction, ArrayList<Pair<IrClass, IrSimpleFunction>>>()
+            if (newMembers.isNotEmpty())
+                for (c in own) if (c !in interp)
+                    for (d in c.declarations) for (f in
+                        when (d) {
+                            is IrProperty -> listOfNotNull(d.getter, d.setter)
+                            is IrSimpleFunction -> listOf(d)
+                            else -> emptyList()
+                        }) if (f.isFakeOverride && f.real().modality != Modality.ABSTRACT)
+                        for (o in f.allOverridden()) if (o in newMembers && f.real() !in newMembers)
+                            inherited.getOrPut(o) { ArrayList() }.add(c to f.real())
+            g.inherited = inherited
             g.have = { it in ids }
             t = Safety(g, ::constKey)
-            its = items(m, host, g)
+            its =
+                items(m, host, g) { Keys.fn(it) in fns }
+                    .filter { i ->
+                        val x = (i.owner.parent as? IrClass)?.let { extended[it] }
+                        when (i.kind) {
+                            "ctor" -> x != null && i.owner in x.entered
+                            // the constructor runs them
+                            "init",
+                            "anon" -> x == null || i.params.isEmpty()
+                            else -> true
+                        }
+                    }
             for (i in its) build(g, i)
             val h = Hash(g, ::constKey)
             hashes(h, its, t)
             changed.clear()
             fresh.clear()
             for (i in its) {
+                if (ofResource(i)) continue
                 val old = fns[i.key]
                 if (old == null) {
                     fresh.add(i)
@@ -1577,10 +1940,23 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
                 if (p != null) again = anonNp.add(p) || again
                 else i.owner.parentClassOrNull?.let { again = interp.add(it) || again }
             }
+            for (i in changed) if (i.kind == "ctor" && i.why != null)
+                again = stubborn.add(i.owner.parent as IrClass) || again
+            for (x in extended.values) for (k in x.c.constructors) if (
+                k !in x.entered && k.delegation() != null
+            ) {
+                val f = g.create(k)
+                g.drain()
+                if (t.bad(f) != null) again = stubborn.add(x.c) || again
+            }
             if (!again) break
             Keys.isInterp = g::isInterp
         }
-        for (f in m.files) if (!skipFile(f))
+        // the generated files hold 100 texts each, so one text less moves others to another file
+        val generated = resources.values.mapTo(HashSet()) { it.p }
+        fun onlyResources(f: IrFile) =
+            f.declarations.filterIsInstance<IrProperty>().all { it.isConst || it in generated }
+        for (f in m.files) if (!skipFile(f) && !onlyResources(f))
             for ((d, w) in
                 s0.initDiff(order[Keys.touch(f)].orEmpty(), s0.seq(f.declarations)) {
                     it.prop in np
@@ -1656,6 +2032,10 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
         } // benchmark: unchanged functions that shall run interpreted
         changed.sortBy { its.indexOf(it) }
         // nothing may be left out: every difference has to be in the patch, or the patch is refused
+        for (i in changed) if (i.key in sync && i.g?.sync == false)
+            errs.add(
+                "${i.loc}: ${i.key} is no longer @Synchronized, but the installed app would still lock around it"
+            )
         for (i in changed) if (i.why != null)
             errs.add(
                 "${i.loc}: ${i.key} changed or uses something that changed, but cannot be translated: ${i.why}"
@@ -1664,17 +2044,25 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
             errs.add("${i.loc}: ${i.key} changed, but the installed app has no entry for it")
         val keys = its.mapTo(HashSet()) { it.key }
         val alive =
-            own.filter { it !in interp && it.kind != ClassKind.OBJECT }.associateBy { Keys.cls(it) }
+            own.filter { it !in interp && it !in extended && it.kind != ClassKind.OBJECT }
+                .associateBy { Keys.cls(it) }
         for ((k, v) in fns) if (v.first >= 0 && k !in keys && k.startsWith("init"))
             alive[k.substringAfter(k[4]).substringBeforeLast('.')]?.let {
                 errs.add("${loc(it)}: the initializer $k is gone, but its class was not replaced")
             }
         val replaced = interp.filter { c -> shapes.containsKey(Keys.cls(c).dropLast(1)) }
-        val set = changed.mapNotNull { it.fn }.toSet()
+        // A property that got its own getter or setter: the installed app has only the default one,
+        // which nobody can enter. All callers changed, too, and call the new one directly.
+        val direct =
+            fresh
+                .mapNotNull { it.fn as? IrSimpleFunction }
+                .filter { it.correspondingPropertySymbol != null }
+        val set = (changed.mapNotNull { it.fn } + direct).toSet()
         val l = Link(g, { ids[it] }, bm, { it in set })
         l.known = { "call:" + Keys.fn(it) in ids }
         l.debugNames = o["names"] != "false"
-        l.replaces = replaced.isNotEmpty()
+        l.replaces = replaced.isNotEmpty() || extended.values.any { it.added.isNotEmpty() }
+        l.texts = files?.texts?.values.orEmpty()
         val lc = java.util.IdentityHashMap<GFn, String>()
         for (i in changed) i.g?.let { lc[it] = i.loc + ": " }
         l.where = { lc[it] ?: "" }
@@ -1702,13 +2090,20 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
         errs.addAll(l.errors)
         val rep =
             StringBuilder(
-                "changed ${changed.size}, new ${fresh.size}, replaced classes ${replaced.size}, new classes ${interp.size - replaced.size}, new/changed static properties ${np.size}, functions in patch ${l.fns.size}, bytes ${bytes.size}\n"
+                "changed ${changed.size}, new ${fresh.size}, extended classes ${extended.size}, replaced classes ${replaced.size}, new classes ${interp.size - replaced.size}, new/changed static properties ${np.size}, functions in patch ${l.fns.size}, bytes ${bytes.size}\n"
             )
         for (i in changed) rep.append("  ~ ${i.key}\n")
         for (i in fresh) rep.append("  + ${i.key}\n")
+        for (x in extended.values) rep.append(
+            "  extended class ${x.c.name}" + x.added.joinToString("") { " +" + it.name } + "\n"
+        )
+        for (f in newMembers) rep.append("  new member ${Keys.fn(f)}\n")
         for (c in replaced) rep.append("  replaced class ${c.name}\n")
-        for ((k, v) in fns) if (v.first >= 0 && k !in keys && !k.startsWith("init"))
+        for ((k, v) in fns) if (
+            v.first >= 0 && k !in keys && !k.startsWith("init") && !k.startsWith("ctor:")
+        )
             rep.append("  - $k\n")
+        for (x in carried) rep.append("  text ${x.p.name}\n")
         for (x in notes) rep.append("  note: $x\n")
         for (e in errs) rep.append("  REFUSED $e\n")
         o["report"]?.let { File(it).writeText(rep.toString() + l.dump()) }
@@ -1833,9 +2228,11 @@ class SurfaceExt(val o: Map<String, String>) : IrGenerationExtension {
                 else -> {}
             }
         }
+        val listed = HashSet<String>()
         for (l in f.readLines()) {
             val t = l.trim()
             if (t.isEmpty() || t.startsWith("#")) continue
+            listed.add(t.drop(2).substringBeforeLast('/').replace('/', '.'))
             if (t.startsWith("b ")) {
                 val n = t.removePrefix("b ")
                 pluginContext
@@ -1870,6 +2267,27 @@ class SurfaceExt(val o: Map<String, String>) : IrGenerationExtension {
             } catch (e: Exception) {
                 System.err.println("[overdub] surface $t: $e")
             }
+        }
+        if (o["libraries"] != "off") {
+            val used = LibraryUse(moduleFragment, listed)
+            val names = LibraryNames(pluginContext)
+            for (p in used.packages.sorted()) {
+                val pk = FqName(p)
+                for (n in names.classes(pk)) pluginContext
+                    .referenceClass(ClassId(pk, n))
+                    ?.owner
+                    ?.takeIf { it.kotlinFqName.parent() == pk } // not the target of a type alias
+                    ?.let { used.classes.add(it) }
+                for (n in names.callables(pk)) {
+                    val ci = CallableId(pk, n)
+                    for (x in pluginContext.referenceFunctions(ci)) add(x.owner)
+                    for (x in pluginContext.referenceProperties(ci)) if (!x.owner.isConst) {
+                        x.owner.getter?.let { add(it) }
+                        x.owner.setter?.let { add(it) }
+                    }
+                }
+            }
+            for (c in used.classes) if (c.declarations.size <= LibraryUse.LARGE) cls(c)
         }
         if (cs.isEmpty() || comp == null) return
         val b = pluginContext.irBuiltIns

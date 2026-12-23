@@ -128,6 +128,11 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                     }
                     if (g.isApp(f)) {
                         f.parentClassOrNull?.let { if (!it.isInsideCode()) ref.add(Keys.cls(it)) }
+                        if (
+                            g.extended[f.parent]?.let { f !in it.entered } == true &&
+                                f is IrConstructor
+                        )
+                            ref.add("new " + Keys.fn(f)) // native code cannot create it
                         ref.add(constKey(f))
                         (f as? IrSimpleFunction)?.correspondingPropertySymbol?.owner?.let { p ->
                             if (p in g.newProps) ref.add("new " + Keys.prop(p))
@@ -164,10 +169,19 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
      * = static values of the app it depends on.
      */
     class Eff {
+        /** Why the value depends on when it is computed. */
         var impure: String? = null
+
+        /** Computing it may also change something, not only read the clock or a variable. */
+        var acts = false
         val reads = LinkedHashSet<IrProperty>()
 
         fun bad(s: String) {
+            if (impure == null) impure = s
+            acts = true
+        }
+
+        fun varies(s: String) {
             if (impure == null) impure = s
         }
     }
@@ -182,7 +196,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         fun run(e: IrElement) = e.acceptVoid(this)
 
         override fun visitElement(element: IrElement) {
-            if (r.impure == null) element.acceptChildrenVoid(this)
+            if (!r.acts) element.acceptChildrenVoid(this)
         }
 
         override fun visitFunction(declaration: IrFunction) {}
@@ -230,7 +244,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         }
 
         override fun visitStringConcatenation(expression: IrStringConcatenation) {
-            if (expression.arguments.any { isShared(it) }) r.bad("reads a value that can change")
+            if (expression.arguments.any { isShared(it) }) r.varies("reads a value that can change")
             super.visitStringConcatenation(expression)
         }
 
@@ -239,7 +253,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             if (g.isApp(c)) objectInit(c)
             else {
                 val n = c.kotlinFqName.asString()
-                if (IMPURE_OBJ.any { n.startsWith(it) }) r.bad("uses $n")
+                if (IMPURE_OBJ.any { n.startsWith(it) }) r.varies("uses $n")
             }
         }
 
@@ -250,7 +264,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
 
         private fun read(p: IrProperty) {
             r.reads.add(p)
-            if (p.isVar) r.bad("reads the variable ${p.name}")
+            if (p.isVar) r.varies("reads the variable ${p.name}")
         }
 
         private fun IrProperty.isStat() =
@@ -292,11 +306,12 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                     k.parameters[i].defaultValue?.expression?.acceptVoid(this)
                 ctor(c, a)
                 k.body?.acceptVoid(this)
-            } else if (!libOk(c.kotlinFqName.asString())) r.bad("creates ${c.kotlinFqName}")
+            } else if (!c.isData && !libOk(c.kotlinFqName.asString()))
+                r.bad("creates ${c.kotlinFqName}")
         }
 
         override fun visitCall(expression: IrCall) {
-            if (r.impure != null) return
+            if (r.acts) return
             val f = expression.symbol.owner.real()
             val p = f.correspondingPropertySymbol?.owner
             val a = expression.arguments
@@ -316,7 +331,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                     if (f.isDefaultAccessor()) return
                 }
                 if (f.isDefaultAccessor()) {
-                    if (p?.isVar == true) r.bad("reads the variable ${p.name}")
+                    if (p?.isVar == true) r.varies("reads the variable ${p.name}")
                     return
                 }
                 val b = f.body ?: return r.bad("calls ${f.name}")
@@ -332,6 +347,26 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             }
             val n = f.kotlinFqName.asString()
             if (n == "kotlin.Any.equals" || n.startsWith("kotlin.internal.ir.")) return
+            // a fixed value of the library, or a copy of a plain data object
+            if (p != null && !p.isVar && p.modality == Modality.FINAL && f.isDefaultAccessor())
+                return
+            // Kotlin libraries for the JVM do not say whether a getter has code
+            if (
+                p != null &&
+                    !p.isVar &&
+                    f.parent is IrPackageFragment &&
+                    IMPURE.none { n.startsWith(it) } &&
+                    !n.startsWith("platform.")
+            )
+                return
+            if (f.name.asString() == "copy" && f.parentClassOrNull?.isData == true) return
+            // the same for as long as the app runs
+            if (n == "java.lang.System.getProperty" || n == "java.lang.System.getenv") {
+                val k = ((a.firstOrNull { it != null } as? IrConst)?.value as? String).orEmpty()
+                if (n.endsWith("getenv") || SYSTEM.any { k.startsWith(it) }) return
+                return r.varies("calls $n")
+            }
+            if (READING.any { n.startsWith(it) }) return r.varies("calls $n")
             if (!libOk(n)) return r.bad("calls $n")
             if (a.any { it != null && isShared(it) })
                 r.bad("uses a value that can change in ${f.name}")
@@ -420,6 +455,21 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
     private fun libOk(n: String): Boolean =
         IMPURE.none { n.startsWith(it) } && LIB.any { n.startsWith(it) }
 
+    /** System properties that nobody changes while the app runs. */
+    private val SYSTEM = listOf("os.", "java.", "user.", "file.", "line.")
+
+    /** Other results at other times, but calling them changes nothing the app can see. */
+    private val READING =
+        listOf(
+            "kotlin.random.Random.Default.",
+            "kotlin.time.Clock.",
+            "kotlin.time.TimeSource.",
+            "kotlin.uuid.Uuid.Companion.random",
+            "java.lang.System.currentTimeMillis",
+            "java.lang.System.nanoTime",
+            "java.util.UUID.randomUUID",
+            "java.util.Calendar.getInstance",
+        )
     private val IMPURE =
         listOf(
             "kotlin.random",
@@ -463,7 +513,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
      */
     class Ent(val name: String, val decl: IrDeclaration, val prop: IrProperty?, val eff: Eff) {
         val tag
-            get() = if (eff.impure != null) "!" else "~"
+            get() = if (eff.acts) "!" else if (eff.impure != null) "?" else "~"
     }
 
     fun seq(ds: List<IrDeclaration>): List<Ent> = ds.mapNotNull { d ->

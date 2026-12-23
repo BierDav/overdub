@@ -136,7 +136,22 @@ object Interp {
         if (stackLow()) throw stackOverflow()
         if (debug) calls++
         f.cur = f
-        return loop(f)
+        return if (f.fn.sync) monitor(f.o[0]!!) { loop(f) } else loop(f)
+    }
+
+    /**
+     * A monitor belongs to a native stack frame, so a synchronized function does not run in the
+     * loop of its caller. The caller continues after its call instruction.
+     */
+    private fun callSync(f: Frame, nf: Frame, b: Int): Frame {
+        run(nf)
+        if (nf.bx) f.o[b] = result(nf)
+        else {
+            f.o[b] = nf.ro
+            f.p[b] = nf.rp
+        }
+        f.pc += if (f.fn.code[f.pc] == Op.CALV) 4 else 3
+        return f
     }
 
     private fun loop(f: Frame): Int {
@@ -204,6 +219,7 @@ object Interp {
             no[i] = o[b + i]
             np[i] = p[b + i]
         }
+        if (fn.sync) return callSync(f, Frame(fn, no, np), b)
         return enter(root, f, Frame(fn, no, np))
     }
 
@@ -1098,6 +1114,9 @@ expect fun stackLow(): Boolean
 
 /** An Error the app can catch, as on the JVM. */
 expect fun stackOverflow(): Throwable
+
+/** Runs [block] like `synchronized` of the JVM; Kotlin/Native has no monitors. */
+expect fun monitor(on: Any, block: () -> Int): Int
 
 expect fun newLock(): Any
 

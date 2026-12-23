@@ -29,6 +29,8 @@ actual fun stackLow(): Boolean = at.quickme.overdub.stack.overdub_low() != 0
 
 actual fun stackOverflow(): Throwable = StackOverflowError("recursion in interpreted code")
 
+actual fun monitor(on: Any, block: () -> Int): Int = block()
+
 actual fun newLock(): Any = platform.Foundation.NSRecursiveLock()
 
 actual fun lockOn(l: Any) {

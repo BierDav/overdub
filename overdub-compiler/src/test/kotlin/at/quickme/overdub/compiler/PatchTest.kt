@@ -1,18 +1,8 @@
 package at.quickme.overdub.compiler
 
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.PrintStream
-import java.lang.reflect.InvocationTargetException
-import java.net.URLClassLoader
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertNotEquals
-import kotlin.test.assertTrue
-import org.jetbrains.kotlin.cli.common.ExitCode
-import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
 
 /**
  * Every test builds a small app in version A with the plugin, turns version B into a patch, loads
@@ -83,231 +73,413 @@ class PatchTest {
     }
 
     @Test
-    fun `everything interpreted behaves like native`() {
-        val source =
+    fun `new subclass of a class whose method names and parameter types look alike`() {
+        val a =
             """
-            enum class Level { LOW, HIGH }
-            interface Shape { fun area(): Double }
-            class Square(val side: Double) : Shape { override fun area() = side * side }
-            fun fib(n: Int): Long = if (n < 2) n.toLong() else fib(n - 1) + fib(n - 2)
-            fun level(x: Int) = if (x > 10) Level.HIGH else Level.LOW
-            fun safe(block: () -> Int): String = try { "ok " + block() } catch (e: IllegalStateException) { "failed " + e.message } finally { }
+            open class Buffer { open fun get(index: Long): Int = 1; open fun getLong(): Long = 2L }
+            fun buffer() = Buffer()
+            fun result(): String = buffer().let { "" + it.get(0L) + it.getLong() }
+            """
+        val b =
+            """
+            open class Buffer { open fun get(index: Long): Int = 1; open fun getLong(): Long = 2L }
+            class Small : Buffer() { override fun get(index: Long) = 5 }
+            fun buffer(): Buffer = Small()
+            fun result(): String = buffer().let { "" + it.get(0L) + it.getLong() }
+            """
+        assertPatchMatchesNative(a, b)
+    }
+
+    @Test
+    fun `two files with the same name of which one has only classes`() {
+        fun app(mark: String) =
+            """
+            fun result(): String = Cast("tv").label() + describe()
+            // FILE: common/Cast.kt
+            class Cast(private val name: String) { private fun secret() = name + name; fun label() = secret() + "$mark" }
+            // FILE: jvm/Cast.kt
+            fun describe() = "$mark"
+            """
+        assertPatchMatchesNative(app("?"), app("!"))
+    }
+
+    @Test
+    fun `suspend calls inside inline functions of the standard library`() {
+        fun app(extra: Int) =
+            """
+            class NameArray(val names: List<String>)
+            suspend fun load(x: Int): List<Int> { yield(); return listOf(x, x + $extra) }
+            suspend fun name(x: Int): String { yield(); return "n" + x }
+            fun result(): String = runBlocking {
+                val loaded = listOf(1, 2).flatMap { load(it) }
+                val seen = loaded.mapTo(LinkedHashSet()) { name(it) }
+                val names = NameArray(buildList { for (x in loaded) add(name(x)); addAll(seen) })
+                val lengths = buildMap { for (n in names.names) put(n, name(n.length)) }
+                val sequence = listOf(1, 2).flatMap { x -> sequenceOf(x, x * $extra) }
+                val fallback = listOf("", "a").map { it.ifEmpty { name(7) } + " ".ifBlank { name(8) } }
+                val noItems = emptyList<String>().ifEmpty { listOf(name(9)) } + mapOf(1 to 2).ifEmpty { mapOf(3 to $extra) }
+                listOf(loaded, seen, names.names, lengths, sequence, fallback, noItems, names.names.onEach { name(1) }.size).toString()
+            }
+            """
+        assertPatchMatchesNative(app(1), app(3))
+    }
+
+    @Test
+    fun `protected members of library classes`() {
+        fun app(mark: String, extra: String = "") =
+            """
+            open class Names : java.util.LinkedHashMap<String, Int>(4, 0.75f, true) {
+                override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Int>?): Boolean = size > 2
+            }
+            open class Text(s: String) : java.io.FilterInputStream(s.byteInputStream()) {
+                fun direct(): String = "$mark" + `in`.read()
+                fun swap(s: String) { `in` = s.byteInputStream() }
+                val later: () -> Int = { `in`.read() }
+            }
+            open class Loader : java.net.URLClassLoader(arrayOf()) {
+                fun look(name: String) = "$mark" + (findLoadedClass(name) == null) + { getPackage(name) == null }()
+            }
+            $extra
+            fun text(): Text = ${if (extra.isEmpty()) "Text(\"abc\")" else "Upper(\"abc\")"}
+            fun names(): Names = ${if (extra.isEmpty()) "Names()" else "Few()"}
             fun result(): String {
-                val shapes: List<Shape> = listOf(Square(1.5), Square(2.0))
-                var shifted = -17
-                repeat(3) { shifted = shifted shr 1 }
-                return listOf(fib(15), level(11), shapes.sumOf { it.area() }, safe { 1 }, safe { error("no") }, shifted, -17 ushr 28).toString()
+                val t = text()
+                val s = t.direct() + t.later()
+                t.swap("xyz")
+                val n = names().apply { put("a", 1); put("b", 2); put("c", 3) }
+                return s + t.direct() + n + Loader().look("none")
             }
             """
-        val app = Build(source)
-        app.compile(app.host, "mode" to "force", "out" to app.patch.path)
-        assertEquals(app.run(app.host, patched = false), app.run(app.host, patched = true))
+        assertPatchMatchesNative(app("?"), app("!"))
+        assertPatchMatchesNative(
+            app("?"),
+            app(
+                "!",
+                """
+                class Upper(s: String) : Text(s) { init { `in` = ("-" + s).byteInputStream() } }
+                class Few : Names() { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Int>?): Boolean = size > 1 }
+                """,
+            ),
+        )
     }
 
     @Test
-    fun `patch for another app version is refused`() {
-        val first = Build("fun result(): String = \"a\"")
-        val second = Build("fun other() = 1\nfun result(): String = \"c\"")
-        first.compileHost()
-        second.compileHost()
-        first.compilePatch("fun result(): String = \"b\"")
-        val e =
-            assertFailsWith<InvocationTargetException> {
-                second.run(second.host, patched = true, patch = first.patch)
+    fun `new calls into libraries that the app already uses`() {
+        val a =
+            """
+            fun price() = java.math.BigDecimal("1.50")
+            fun result(): String = runBlocking { delay(1); "" + price() }
+            """
+        val b =
+            """
+            fun price() = java.math.BigDecimal("1.50")
+            fun result(): String = runBlocking {
+                val answer = CompletableDeferred<String>()
+                val job = async(CoroutineName("new")) { answer.complete("done"); answer.await() }
+                "" + withTimeoutOrNull(1000) { job.await() } + price().negate().stripTrailingZeros().scale()
             }
-        assertContains(e.targetException.message.orEmpty(), "patch is for host")
+            """
+        assertPatchMatchesNative(a, b)
     }
 
     @Test
-    fun `call that the installed app cannot reach refuses the patch build`() {
-        val app = Build("fun result(): String = \"a\"")
-        app.compileHost()
-        val messages =
-            app.compilePatch(
-                "fun result(): String = java.util.Currency.getInstance(\"EUR\").symbol",
-                expectSuccess = false,
-            )
-        assertContains(messages, "native API not in this app build")
-        assertTrue(!app.patch.exists(), "a refused patch must not leave a file behind")
+    fun `new calls of inline functions of the standard library`() {
+        val a =
+            """
+            val names = listOf("Bo - Song", "Al - Tune")
+            fun result(): String = names.toString()
+            """
+        val b =
+            """
+            val names = listOf("Bo - Song", "Al - Tune")
+            fun result(): String {
+                val parts = names.map { it.split(Regex(" - "), 2) }
+                val lengths = parts.sumOf { it[1].length }
+                val byName = parts.sortedByDescending { it[0] }.associateBy({ it[0] }, { it[1].uppercase() })
+                val (long, short) = parts.partition { it[1].length > 4 }
+                return buildString { append(byName); append(lengths); append(long); append(short.maxByOrNull { it[0] }) }
+            }
+            """
+        assertPatchMatchesNative(a, b, Build.STDLIB)
     }
 
-    private fun assertPatchMatchesNative(a: String, b: String) {
-        val app = Build(a)
-        app.compileHost()
-        app.compilePatch(b)
-        val native =
-            Build(b).run {
-                compile(host)
-                run(host, patched = false)
+    @Test
+    fun `suspend calls inside many inline functions of collections`() {
+        val a =
+            """
+            suspend fun up(i: Int): Int { delay(1); return i + 1 }
+            fun result(): String = runBlocking { "" + up(1) + kotlinx.coroutines.channels.Channel<Int>(3).also { it.trySend(1); it.close() }.receive() }
+            """
+        val b =
+            """
+            suspend fun up(i: Int): Int { delay(1); return i + 1 }
+            fun result(): String = runBlocking {
+                val l = listOf(1, 2, 3, 4)
+                val c = kotlinx.coroutines.channels.Channel<Int>(3)
+                c.trySend(5); c.trySend(6); c.close()
+                var received = 0
+                c.consumeEach { received += up(it) }
+                val m = mapOf("a" to 1, "b" to 2)
+                listOf<Any?>(
+                    received,
+                    l.firstNotNullOfOrNull { if (up(it) > 2) "n" + it else null },
+                    l.lastOrNull { up(it) < 4 }, l.indexOfLast { up(it) == 3 }, l.single { up(it) == 3 }, l.singleOrNull { up(it) > 3 },
+                    l.filterIndexed { i, x -> up(i) + x > 4 }, l.takeWhile { up(it) < 4 }, l.dropWhile { up(it) < 4 }, l.distinctBy { up(it) % 2 },
+                    l.foldIndexed(0) { i, s, x -> s + i * up(x) }, l.associateBy({ up(it) }, { up(it) * 2 }), l.groupBy({ up(it) % 2 }, { up(it) }),
+                    l.sumOf { up(it) }, l.sumOf { up(it).toLong() }, l.sumOf { up(it) / 2.0 }, l.zip(l) { x, y -> up(x) * y }, l.getOrElse(9) { up(it) },
+                    m.map { it.key + up(it.value) }, m.mapValues { up(it.value) }, m.filter { up(it.value) > 2 }, m.filterValues { up(it) > 2 }, m.any { up(it.value) > 2 },
+                    arrayOf(1, 2).filter { up(it) > 2 },
+                    try { l.single { up(it) > 3 } } catch (e: IllegalArgumentException) { e.message },
+                    try { l.firstNotNullOf { if (up(it) > 9) 1 else null } } catch (e: NoSuchElementException) { e.message },
+                ).toString()
             }
-        val before = app.run(app.host, patched = false)
-        assertNotEquals(
-            before,
-            native,
-            "the two versions have to differ, otherwise this test proves nothing",
+            """
+        assertPatchMatchesNative(a, b, Build.STDLIB)
+    }
+
+    @Test
+    fun `copy of a data class of a library with some of its values`() {
+        val a =
+            """
+            val pair = Pair("a", 1)
+            fun result(): String = pair.copy(first = "b").toString()
+            """
+        val b =
+            """
+            val pair = Pair("a", 1)
+            val triple = Triple(1L, "x", 2.5).copy(second = "y")
+            var calls = 0
+            fun next(): Pair<String, Int> { calls++; return pair }
+            fun result(): String = pair.copy(second = 2).toString() + next().copy(first = "c") + triple + triple.copy(1L, third = 1.5) + calls
+            """
+        assertPatchMatchesNative(a, b, Build.STDLIB)
+    }
+
+    @Test
+    fun `new top-level value made of library values`() {
+        val a =
+            """
+            val start = CoroutineName("a")
+            fun result(): String = start.name + start.name
+            """
+        val b =
+            """
+            val start = CoroutineName("a")
+            val named = start.copy(name = "b")
+            fun result(): String = start.name + named.name
+            """
+        assertPatchMatchesNative(a, b)
+    }
+
+    @Test
+    fun `top-level property that moved to another file`() {
+        val property = "val names = arrayListOf(\"a\")\nval size get() = names.size\n"
+        val same = "fun more(): String { names.add(\"b\"); return names.toString() + size }\n"
+        assertPatchMatchesNative(
+            "${property}fun result(): String = more()\n// FILE: Other.kt\n$same",
+            "fun result(): String = \"moved \" + more()\n// FILE: Other.kt\n$same$property",
         )
-        assertEquals(native, app.run(app.host, patched = true))
     }
 
-    private fun composeApp(ui: String) =
-        """
-        class Node { var text = "root"; val children = ArrayList<Node>(); fun dump(): String = text + children.map { it.dump() } }
-        class NodeApplier(root: Node) : AbstractApplier<Node>(root) {
-            override fun insertTopDown(index: Int, instance: Node) { current.children.add(index, instance) }
-            override fun insertBottomUp(index: Int, instance: Node) {}
-            override fun remove(index: Int, count: Int) { repeat(count) { current.children.removeAt(index) } }
-            override fun move(from: Int, to: Int, count: Int) = error("not needed")
-            override fun onClear() { root.children.clear() }
-        }
-        object Store { var count by mutableStateOf(0) }
-        @Composable fun Text(value: String) { ComposeNode<Node, NodeApplier>(::Node) { set(value) { text = it } } }
-        $ui
-        fun result(): String = runBlocking {
-            val clock = BroadcastFrameClock()
-            val root = Node()
-            val recomposer = Recomposer(coroutineContext + clock)
-            val job = launch(clock, start = CoroutineStart.UNDISPATCHED) { recomposer.runRecomposeAndApplyChanges() }
-            val composition = Composition(NodeApplier(root), recomposer)
-            composition.setContent { App() }
-            var out = root.dump()
-            for (frame in 1L..2L) {
-                Store.count++
-                Snapshot.sendApplyNotifications()
-                yield()
-                clock.sendFrame(frame)
-                yield()
-                out += " | " + root.dump()
+    @Test
+    fun `suspend super call`() {
+        fun app(mark: String) =
+            """
+            interface Dao { suspend fun load(x: Int): String { yield(); return "dao" + x } }
+            open class Base : Dao { override suspend fun load(x: Int): String { yield(); return "base" + super.load(x) } }
+            class Impl : Base() {
+                private suspend fun <T> transaction(block: suspend () -> T): T { yield(); return block() }
+                override suspend fun load(x: Int): String = transaction { "$mark" + super@Impl.load(x) }
             }
-            composition.dispose()
-            recomposer.cancel()
-            job.join()
-            out
+            fun result(): String = runBlocking { Impl().load(4) }
+            """
+        assertPatchMatchesNative(app("?"), app("!"))
+    }
+
+    @Test
+    fun `new and changed texts`() {
+        fun app(result: String, vararg texts: Pair<String, String>): String {
+            val file = StringBuilder("version:0\n")
+            val accessors = ArrayList<String>()
+            for ((key, text) in texts) {
+                val record = "string|$key|$text"
+                accessors.add(
+                    "@delegate:ResourceContentHash(${text.hashCode()})\n" +
+                        "val $key: StringResource by lazy { StringResource(setOf(ResourceItem(" +
+                        "setOf(), \"\${MD}values/strings.commonMain.cvr\", ${file.length}, ${record.length}))) }\n"
+                )
+                file.append(record).append('\n')
+            }
+            // Compose starts another file after a fixed number of texts
+            val files =
+                accessors.chunked(2).withIndex().joinToString("") { (i, part) ->
+                    "// FILE: Texts$i.kt\nimport org.jetbrains.compose.resources.*\n" +
+                        "private const val MD = \"composeResources/sample/\"\n${part.joinToString("")}"
+                }
+            return "import org.jetbrains.compose.resources.*\nfun result(): String = runBlocking { $result }\n" +
+                "$files// FILE: strings.commonMain.cvr\n$file// FILE: Library.kt\n$TEXT_LIBRARY"
         }
-        """
-}
-
-private class Build(private val source: String) {
-    private val dir = kotlin.io.path.createTempDirectory("overdub").toFile()
-    private val manifest = File(dir, "manifest")
-    private val surface = File(dir, "surface.txt").apply { writeText(SURFACE) }
-    val host = File(dir, "host")
-    val patch = File(dir, "patch.bin")
-
-    fun compileHost() = compile(host, "mode" to "host", "manifest" to manifest.path)
-
-    fun compilePatch(changed: String, expectSuccess: Boolean = true): String =
-        compile(
-            File(dir, "ignored"),
-            "mode" to "patch",
-            "manifest" to manifest.path,
-            "out" to patch.path,
-            source = changed,
-            expectSuccess = expectSuccess,
+        assertPatchMatchesNative(
+            app(
+                "getString(cancel) + getString(hello) + getString(ok)",
+                "cancel" to "Cancel",
+                "hello" to "Hello",
+                "ok" to "OK",
+            ),
+            app(
+                "getString(added) + getString(cancel) + getString(hello) + getString(ok)",
+                "added" to "Something new",
+                "cancel" to "Cancel",
+                "hello" to "Good morning",
+                "ok" to "OK",
+            ),
         )
-
-    /** Without [options] this is a plain Kotlin and Compose build. */
-    fun compile(
-        out: File,
-        vararg options: Pair<String, String>,
-        source: String = this.source,
-        expectSuccess: Boolean = true,
-    ): String {
-        val sources = File(out.path + ".src").apply { mkdirs() }
-        File(sources, "App.kt").writeText(HEADER + source.trimIndent())
-        File(sources, "Host.kt").writeText(HOST)
-        for (name in listOf("Stdlib.kt", "Compose.kt")) File(TEMPLATES, name)
-            .copyTo(File(sources, name), overwrite = true)
-
-        val args =
-            mutableListOf(
-                sources.path,
-                "-d",
-                out.path,
-                "-cp",
-                CLASSPATH,
-                "-no-stdlib",
-                "-no-reflect",
-                "-nowarn",
-                "-jvm-target",
-                "17",
-            ) +
-                "-opt-in=androidx.compose.runtime.InternalComposeApi,androidx.compose.runtime.ComposeCompilerApi" +
-                "-Xplugin=$COMPOSE_PLUGIN"
-        val overdub =
-            if (options.isEmpty()) emptyList()
-            else
-                listOf(
-                    "-Xplugin=$PLUGIN",
-                    "-Xcompiler-plugin-order=at.quickme.overdub.surface>androidx.compose.compiler.plugins.kotlin",
-                    "-Xcompiler-plugin-order=androidx.compose.compiler.plugins.kotlin>at.quickme.overdub",
-                ) +
-                    pluginOptions(
-                        "at.quickme.overdub",
-                        options.toList() + ("host" to "sample.Host"),
-                    ) +
-                    pluginOptions(
-                        "at.quickme.overdub.surface",
-                        listOf("host" to "sample.Host", "surface" to surface.path),
-                    )
-
-        val messages = ByteArrayOutputStream()
-        val exit = K2JVMCompiler().exec(PrintStream(messages), *(args + overdub).toTypedArray())
-        assertEquals(expectSuccess, exit == ExitCode.OK, messages.toString())
-        return messages.toString()
     }
 
-    /**
-     * Runs `result()` of the compiled app in a class loader of its own, with the patch installed or
-     * without.
-     */
-    fun run(classes: File, patched: Boolean, patch: File = this.patch): String {
-        val urls =
-            (listOf(classes) + CLASSPATH.split(File.pathSeparator).map(::File)).map {
-                it.toURI().toURL()
+    @Test
+    fun `a text that only moved in its file is not a change`() {
+        fun title(place: Int) =
+            """
+            @delegate:ResourceContentHash(7)
+            val title: StringResource by lazy { StringResource(ResourceItem("de", ${place}L)) }
+            """
+        fun app(mark: String, first: String, second: String, help: Int) =
+            """
+            import org.jetbrains.compose.resources.*
+            fun packed(place: String) = lazy { StringResource(ResourceItem("de", place.toLong())) }
+            fun result(): String = "$mark" + title.item.offset + " " + help.item.offset
+            // FILE: Texts0.kt
+            import org.jetbrains.compose.resources.*
+            $first
+            // FILE: Texts1.kt
+            import org.jetbrains.compose.resources.*
+            $second
+            @delegate:ResourceContentHash(8)
+            val help: StringResource by packed("$help")
+            // FILE: Resources.kt
+            package org.jetbrains.compose.resources
+            annotation class ResourceContentHash(val hash: Int)
+            class ResourceItem(val language: String, val offset: Long)
+            class StringResource(val item: ResourceItem)
+            """
+        val removed =
+            """
+            @delegate:ResourceContentHash(6)
+            val removed: StringResource by lazy { StringResource(ResourceItem("de", 10L)) }
+            """
+        val app = Build(app("old ", removed, title(20), 40))
+        app.compileHost()
+        assertContains(app.compilePatch(app("new ", title(10), "", 30)), "changed 1, new 0")
+        // the installed app reads its own file, where the texts are still at their old places
+        assertEquals("new 20 40", app.run(app.host, patched = true))
+    }
+
+    @Test
+    fun `multi-line constants are not mistaken for changes`() {
+        fun app(mark: String) =
+            """
+            const val QUERY = "select\\n  total\\tfrom event"
+            fun result(): String = "$mark" + QUERY
+            """
+        val app = Build(app("?"))
+        app.compileHost()
+        assertContains(app.compilePatch(app("!")), "changed 1, new 0")
+    }
+
+    @Test
+    fun `parts of the standard library that the installed app did not use`() {
+        assertPatchMatchesNative(
+            "fun result(): String = \"a\"",
+            """
+            import kotlin.time.Duration.Companion.minutes
+            import kotlin.time.TimeMark
+            import kotlin.time.TimeSource
+            fun result(): String {
+                val start: TimeMark = TimeSource.Monotonic.markNow() + 2.minutes
+                val none: TimeMark? = null
+                val left = listOfNotNull(start, none).maxOfOrNull { -it.elapsedNow() }
+                return "b" + left?.inWholeMinutes + kotlin.random.Random(1).nextInt(5) +
+                    kotlin.io.encoding.Base64.encode("text".encodeToByteArray())
             }
-        URLClassLoader(urls.toTypedArray(), ClassLoader.getPlatformClassLoader()).use { loader ->
-            if (patched) {
-                val host = loader.loadClass("sample.Host").getField("INSTANCE").get(null)
-                val type = loader.loadClass("at.quickme.overdub.Overdub")
-                val overdub = type.getField("INSTANCE").get(null)
-                val parse =
-                    type.getMethod(
-                        "parse",
-                        ByteArray::class.java,
-                        Int::class.java,
-                        loader.loadClass("at.quickme.overdub.OverdubHost"),
-                    )
-                val module = parse.invoke(overdub, patch.readBytes(), 0, host)
-                type.getMethod("install", module.javaClass).invoke(overdub, module)
-            }
-            return loader.loadClass("sample.AppKt").getMethod("result").invoke(null) as String
-        }
+            """,
+            Build.STDLIB,
+        )
     }
 
-    private fun pluginOptions(plugin: String, options: List<Pair<String, String>>) =
-        options.flatMap { (name, value) ->
-            listOf("-P", "plugin:$plugin:$name=$value")
-        }
+    @Test
+    fun `other combinations of optional parameters than in the installed app`() {
+        fun app(style: String, stroke: String) =
+            """
+            import androidx.compose.ui.graphics.Color
+            import androidx.compose.ui.graphics.StrokeCap
+            import androidx.compose.ui.graphics.drawscope.Stroke
+            import androidx.compose.ui.text.SpanStyle
+            import androidx.compose.ui.text.TextStyle
+            import androidx.compose.ui.text.font.FontStyle
+            import androidx.compose.ui.text.font.FontWeight
+            import androidx.compose.ui.text.style.TextAlign
+            import androidx.compose.ui.unit.sp
+            fun stroke(s: Stroke) = "" + s.width + s.miter + s.cap + s.join + s.pathEffect
+            fun result(): String = "" + $style + stroke($stroke)
+            """
+        assertPatchMatchesNative(
+            app("TextStyle(fontSize = 3.sp)", "Stroke(1f)"),
+            app(
+                """
+                TextStyle(color = Color.Red, fontWeight = FontWeight.Bold, lineHeight = 4.sp)
+                    .copy(fontSize = 5.sp, fontStyle = FontStyle.Italic, textAlign = TextAlign.End) +
+                    SpanStyle(fontSize = 6.sp, letterSpacing = 1.sp, background = Color.Blue)
+                """
+                    .trimIndent(),
+                "Stroke(miter = 2f, cap = StrokeCap.Round)",
+            ),
+            Build.surface("kotlin", "androidx.compose.ui"),
+        )
+    }
 
-    private companion object {
-        /** Library API that patches may use although version A does not. */
-        const val SURFACE =
-            "c androidx.compose.runtime/Composer\nf androidx.compose.runtime/remember\nf kotlin.collections/first\n"
-        val PLUGIN: String = System.getProperty("overdub.plugin")
-        val TEMPLATES: String = System.getProperty("overdub.templates")
-        val CLASSPATH: String = System.getProperty("overdub.classpath")
-        val COMPOSE_PLUGIN: String =
-            CLASSPATH.split(File.pathSeparator).single { "kotlin-compose-compiler-plugin" in it }
-        const val HEADER =
-            "package sample\nimport androidx.compose.runtime.*\nimport androidx.compose.runtime.snapshots.Snapshot\nimport kotlinx.coroutines.*\n"
-        const val HOST =
-            """package sample
-object Host : at.quickme.overdub.OverdubHost() {
-    override val hostId: String get() = ""
-    override val nFns: Int get() = 0
-    override fun call(id: Int, o: Array<Any?>, p: LongArray, b: Int) {}
-    override suspend fun callS(id: Int, o: Array<Any?>, p: LongArray, b: Int): Any? = null
-}
-"""
+    @Test
+    fun `start values that only read the time or the system can be removed`() {
+        assertPatchMatchesNative(
+            """
+            val started = System.nanoTime()
+            val system: String = checkNotNull(System.getProperty("os.version")) { "unknown" }
+            val number = kotlin.random.Random.nextInt()
+            fun result(): String = "a" + (started > 0) + system.isEmpty() + (number == number)
+            """,
+            """
+            val name: String = checkNotNull(System.getProperty("os.name")) { "unknown" }
+            fun result(): String = "b" + name.isEmpty()
+            """,
+        )
     }
 }
+
+/** What Overdub needs from the resource library of Compose. */
+private val TEXT_LIBRARY =
+    """
+    package org.jetbrains.compose.resources
+    annotation class ExperimentalResourceApi
+    annotation class InternalResourceApi
+    annotation class ResourceContentHash(val hash: Int)
+    class ResourceItem(val qualifiers: Set<String>, val path: String, val offset: Long, val size: Long)
+    class StringResource(val items: Set<ResourceItem>)
+    interface ResourceReader {
+        suspend fun read(path: String): ByteArray
+        suspend fun readPart(path: String, offset: Long, size: Long): ByteArray
+        fun getUri(path: String): String
+    }
+    object AppFiles : ResourceReader {
+        override suspend fun read(path: String) =
+            AppFiles::class.java.classLoader.getResourceAsStream(path)!!.readBytes()
+        override suspend fun readPart(path: String, offset: Long, size: Long) =
+            read(path).copyOfRange(offset.toInt(), (offset + size).toInt())
+        override fun getUri(path: String) = path
+    }
+    private val loaded = HashMap<String, String>()
+    internal suspend fun getStringItem(item: ResourceItem, reader: ResourceReader): String =
+        loaded.getOrPut(item.path + "/" + item.offset + "-" + item.size) {
+            reader.readPart(item.path, item.offset, item.size).decodeToString().substringAfterLast('|')
+        }
+    suspend fun getString(resource: StringResource): String = getStringItem(resource.items.first(), AppFiles)
+    """
+        .trimIndent()

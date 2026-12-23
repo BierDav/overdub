@@ -42,6 +42,8 @@ object Overdub {
         }
 
         fun ints(n: Int) = IntArray(n) { v() }
+
+        fun bytes(n: Int) = b.copyOfRange(i, i + n).also { i += n }
     }
 
     fun parse(b: ByteArray, off: Int, host: OverdubHost): Module {
@@ -72,10 +74,10 @@ object Overdub {
                 val pk = ByteArray(r.v()) { r.v().toByte() }
                 val ret = r.v()
                 val nr = r.v()
-                val s = r.v() == 1
+                val s = r.v()
                 val code = r.ints(r.v())
                 val h = r.ints(r.v() * 4)
-                Fn(n, pk, ret, nr, s, code, h)
+                Fn(n, pk, ret, nr, s and 1 != 0, code, h, s and 2 != 0)
             }
         val nk = r.v()
         val si = r.ints(r.v())
@@ -83,10 +85,12 @@ object Overdub {
         val k = r.ints(4)
         val re = r.ints(r.v() * 3)
         val lv = r.v()
+        val texts = List(r.v()) { Text(r.str(), r.long(), r.long(), r.bytes(r.v())) }
         return Module(hid, label, strs, longs, fns, cls, nk, si, en, host, k[0], k[1], k[2], k[3])
             .also {
                 it.reinit = re
                 it.live = lv
+                it.texts = texts
                 it.link()
             }
     }
@@ -101,6 +105,7 @@ object Overdub {
         if (live) liveProblem(m)?.let { throw NeedsRestart(it) }
         val t = arrayOfNulls<Fn>(m.host.nFns)
         for (i in m.entries.indices step 2) t[m.entries[i]] = m.fns[m.entries[i + 1]]
+        for (x in m.texts) m.host.text(x.path, x.offset, x.size, x.record)
         restore()
         active = m
         overdubTab = t

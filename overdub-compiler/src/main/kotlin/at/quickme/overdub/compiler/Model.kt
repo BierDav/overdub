@@ -9,6 +9,7 @@ import org.jetbrains.kotlin.ir.expressions.*
 import org.jetbrains.kotlin.ir.symbols.*
 import org.jetbrains.kotlin.ir.types.*
 import org.jetbrains.kotlin.ir.util.*
+import org.jetbrains.kotlin.name.FqName
 
 class Unsupported(msg: String) : RuntimeException(msg)
 
@@ -29,6 +30,15 @@ fun kindOf(t: IrType): Int =
         else -> 0
     }
 
+/** Composable or with a composable block as parameter, seen after the Compose plugin ran. */
+fun IrFunction.usesComposables() = parameters.any {
+    it.name.asString() == "\$composer" ||
+        it.type.hasAnnotation(COMPOSABLE) ||
+        it.type.classOrNull?.owner?.name?.asString()?.startsWith("ComposableFunction") == true
+}
+
+private val COMPOSABLE = FqName("androidx.compose.runtime.Composable")
+
 /**
  * A reference inside code that the linker resolves. N=native thunk, F=app function (patched or
  * native), I=own function, S=string, L=long, C=class, V=static, K=method key.
@@ -45,6 +55,9 @@ class GFn(val name: String, val pk: List<Int>, val ret: Int, val suspend: Boolea
     val deps = LinkedHashSet<String>()
     var capsList: List<Any> = emptyList()
     var bad: String? = null
+
+    /** JVM: runs while holding the monitor of its first argument (`@Synchronized`). */
+    var sync = false
 
     fun add(x: Int) {
         if (n == code.size) code = code.copyOf(n * 2)
@@ -93,6 +106,41 @@ fun IrFile.hasInit() = declarations.any {
  */
 const val COROCTX = "kotlin.coroutines.<get-coroutineContext>"
 
+/** A member of a Java class that Kotlin knows under a kotlin.collections name, such as `size`. */
+fun IrSimpleFunction.isJavaCollectionMember() =
+    origin == IrDeclarationOrigin.IR_EXTERNAL_JAVA_DECLARATION_STUB &&
+        allOverridden().any {
+            it.parentAsClass.kotlinFqName.asString().let { n ->
+                n.startsWith("kotlin.collections.") || n == "kotlin.CharSequence"
+            }
+        }
+
+/** Protected functions and fields that a class inherits from library classes. */
+fun IrClass.protectedLibraryMembers(isApp: (IrClass) -> Boolean): List<IrDeclaration> {
+    val r = LinkedHashSet<IrDeclaration>()
+    var c: IrClass? = this
+    while (c != null) {
+        if (!isApp(c))
+            for (d in c.declarations) for (x in
+                when (d) {
+                    is IrProperty -> listOfNotNull(d.getter, d.setter, d.backingField)
+                    else -> listOf(d)
+                }) if (
+                (x is IrSimpleFunction && !x.isFakeOverride && x.modality != Modality.ABSTRACT ||
+                    x is IrField && !x.isStatic) &&
+                    (x as IrDeclarationWithVisibility).visibility.name.let {
+                        it == "protected" || it == "protected_and_package"
+                    }
+            )
+                r.add(x)
+        c =
+            c.superTypes.firstNotNullOfOrNull { t ->
+                t.classOrNull?.owner?.takeIf { it.kind == ClassKind.CLASS }
+            }
+    }
+    return r.toList()
+}
+
 class Native(
     val key: String,
     val file: IrFile?,
@@ -104,6 +152,54 @@ class Native(
     val suspend: Boolean = false,
     val extra: Any? = null,
 )
+
+/**
+ * A class of the installed app whose fields or constructors are different in the patch. It stays
+ * the same class for everyone: its objects are real ones, and only what is new lives in the patch.
+ *
+ * @param added fields the installed class does not have; every object carries them in one extra
+ *   object of the patch
+ * @param entered constructors that the installed app has too. After the call of the super
+ *   constructor they continue in the patch. The others can only be called by the patch.
+ */
+class Extended(val c: IrClass, val added: List<IrField>, val entered: Set<IrConstructor>)
+
+/** Classes that a patch can extend; objects have their own way, see `Gen.newProps`. */
+private val STYLES =
+    setOf(
+        "androidx.compose.foundation.text.KeyboardActions",
+        "androidx.compose.foundation.text.KeyboardOptions",
+        "androidx.compose.ui.text.ParagraphStyle",
+        "androidx.compose.ui.text.SpanStyle",
+        "androidx.compose.ui.text.TextStyle",
+    )
+
+/**
+ * Whether the properties of an object have the values that a call of this library function omits:
+ * the object itself for `copy`, or one that was created without any arguments.
+ */
+fun IrFunction.hasDefaultsInProperties(): Boolean {
+    val c = parentClassOrNull ?: return false
+    val n = c.kotlinFqName.asString()
+    return if (this is IrConstructor) n in STYLES
+    else name.asString() == "copy" && (c.isData || n.startsWith("androidx.compose."))
+}
+
+fun IrClass.isExtendable() =
+    kind == ClassKind.CLASS && !isValue && !isExpect && !isExternal && !isInsideCode()
+
+fun IrClass.instanceFields(): List<IrField> =
+    declarations
+        .mapNotNull { d ->
+            (d as? IrProperty)?.takeIf { !it.isConst }?.backingField ?: d as? IrField
+        }
+        .filter { !it.isStatic }
+
+/** The call of the super constructor, or of another constructor of the same class. */
+fun IrConstructor.delegation(): org.jetbrains.kotlin.ir.expressions.IrDelegatingConstructorCall? =
+    (body as? org.jetbrains.kotlin.ir.expressions.IrBlockBody)?.statements?.firstNotNullOfOrNull {
+        it as? org.jetbrains.kotlin.ir.expressions.IrDelegatingConstructorCall
+    }
 
 object Keys {
     lateinit var isInterp: (IrClass) -> Boolean
@@ -264,3 +360,18 @@ fun sha(s: String): String =
     MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).take(8).joinToString("") {
         "%02x".format(it)
     }
+
+private val NATIVE_POINTED = FqName("kotlinx.cinterop.NativePointed")
+
+/** C structs, variables and the like, which are only addresses. */
+fun IrClass.isNativePointed(): Boolean =
+    kotlinFqName == NATIVE_POINTED ||
+        superTypes.any { it.classOrNull?.owner?.isNativePointed() == true }
+
+private val INTEROP =
+    listOf("ObjCMethod", "ObjCConstructor", "ObjCFactory", "internal.CCall").map {
+        FqName("kotlinx.cinterop.$it")
+    }
+
+/** A function of a C or Objective-C library. */
+fun IrFunction.isInterop(): Boolean = INTEROP.any { hasAnnotation(it) }
