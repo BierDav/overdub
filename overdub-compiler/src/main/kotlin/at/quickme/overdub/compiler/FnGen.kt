@@ -108,7 +108,7 @@ class FnGen(
 
     fun native(n: Native, b: Int) {
         if (n.key.endsWith(".\$stable") || n.key.endsWith("\$stableprop_getter():kotlin.Int"))
-            if (g.have?.invoke(n.key) == false) {
+            if (!g.offers(n)) {
                 emit(Op.LDI, b, 8)
                 return
             } // unknown stability: "unstable" is always safe, Compose then compares by identity
@@ -219,7 +219,7 @@ class FnGen(
         }
         start()
         (fn.parent as? IrFile)?.let { fi ->
-            if (cls == null && fi.hasInit() && g.have?.invoke(Keys.touch(fi)) != false) {
+            if (cls == null && g.startsFile(fi)) {
                 val t = tmp()
                 emit2(Op.GST, t, 'V', g.touchStatic(fi))
             }
@@ -773,6 +773,24 @@ class FnGen(
     }
 
     private fun long(r: Int, v: Long) = emit2(Op.LDJ, r, 'L', v)
+
+    /** Puts the `object` [c] into the register of `this` if [e] uses it. */
+    fun loadThis(c: IrClass, e: IrElement) {
+        val self = c.thisReceiver!!.symbol
+        var used = false
+        e.acceptVoid(
+            object : IrVisitorVoid() {
+                override fun visitElement(element: IrElement) {
+                    if (!used) element.acceptChildrenVoid(this)
+                }
+
+                override fun visitGetValue(expression: IrGetValue) {
+                    if (expression.symbol === self) used = true
+                }
+            }
+        )
+        if (used) emit(Op.MOVO, thisReg, obj(c, -1))
+    }
 
     private fun obj(c: IrClass, w: Int): Int {
         if (c.kotlinFqName.asString() == "kotlin.Unit") return d(w).also { emit(Op.UNT, it) }

@@ -613,6 +613,7 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
             return
         }
         val takesTexts = Texts.connect(m, pluginContext)
+        val absent = AbsentLibraries(m, absentPackages(o))
         val g =
             Gen(
                     jvm,
@@ -623,7 +624,10 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
                     rt,
                     pluginContext.irBuiltIns,
                 )
-                .also { it.refs = refs(pluginContext) }
+                .also {
+                    it.refs = refs(pluginContext)
+                    it.absent = absent
+                }
         for (t in templates) (g.templates as HashMap)[g.tkey(t)] = t
         findGlued(m, host)
         val its = items(m, host, g)
@@ -986,7 +990,6 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
             File(it + "-a")
                 .writeText(h.text.entries.joinToString("\n") { e -> e.key + "\t" + e.value })
         }
-        val absent = AbsentLibraries(m, absentPackages(o))
         g.natives.values.removeIf(absent::affects)
         val th = Thunks(pluginContext, g, host.file, jvm)
         val shapes =
@@ -1035,7 +1038,7 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
             },
             n,
         )
-        for (i in its) if (i.id >= 0) instrument(pluginContext, th, i)
+        for (i in its) if (i.id >= 0) instrument(pluginContext, th, g, i)
         val bad = its.filter { it.why != null }
         info(
             "release: ${its.size} functions, $n with entry check, ${bad.size} not translatable, ${th.ids.size}/$nativeN thunks, ${th.failed.size} failed, ${th.bridges.size} bridges, host $hostId"
@@ -1468,7 +1471,7 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
         c: IrExpression,
     ): IrExpression = irIfThenElse(ctx.irBuiltIns.booleanType, irCall(on), c, irFalse())
 
-    private fun instrument(ctx: IrPluginContext, th: Thunks, i: Item) {
+    private fun instrument(ctx: IrPluginContext, th: Thunks, g: Gen, i: Item) {
         val on =
             ctx.referenceProperties(
                     CallableId(FqName("at.quickme.overdub"), Name.identifier("overdubOn"))
@@ -1513,7 +1516,12 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
             with(DeclarationIrBuilder(ctx, sym)) {
                 irCall(call).also { c ->
                     c.arguments[0] = irInt(i.id)
-                    c.arguments[1] = irVararg(ctx.irBuiltIns.anyNType, i.params.map { irGet(it) })
+                    val self = i.owner.parentClassOrNull?.takeIf { g.loadsItself(it) }?.thisReceiver
+                    c.arguments[1] =
+                        irVararg(
+                            ctx.irBuiltIns.anyNType,
+                            i.params.map { if (it === self) irNull() else irGet(it) },
+                        )
                 } to guard(ctx, on, irCall(chk).also { it.arguments[0] = irInt(i.id) })
             }
         if (i.kind == "ctor") {

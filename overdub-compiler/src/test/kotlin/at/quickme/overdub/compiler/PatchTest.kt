@@ -3,6 +3,7 @@ package at.quickme.overdub.compiler
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 /**
  * Every test builds a small app in version A with the plugin, turns version B into a patch, loads
@@ -235,6 +236,56 @@ class PatchTest {
             }
             """
         assertPatchMatchesNative(a, b, Build.STDLIB)
+    }
+
+    @Test
+    fun `functions that differ only in the type arguments of their parameters`() {
+        fun app(mark: String, calls: String) =
+            """
+            class Artist(val name: String)
+            class Song(val title: String)
+            @JvmName("artists") fun Iterable<Artist>.names(): String = joinToString { it.name }
+            @JvmName("songs") fun Iterable<Song>.names(): String = joinToString { it.title }
+            @get:JvmName("firstArtist") val List<Artist>.first: String get() = this[0].name
+            @get:JvmName("firstSong") val List<Song>.first: String get() = this[0].title
+            object Texts {
+                @JvmName("a") fun of(list: List<Artist>): String = "$mark" + list.first
+                @JvmName("s") fun of(list: List<Song>): String = "-" + list.first
+            }
+            val artists = listOf(Artist("Ada"), Artist("Bo"))
+            val songs = listOf(Song("One"), Song("Two"))
+            fun result(): String = artists.names() + songs.names() + artists.first + songs.first + Texts.of(artists) + Texts.of(songs)$calls
+            """
+        val report =
+            assertPatchMatchesNative(
+                app("?", ""),
+                app(
+                    "!",
+                    " + listOf(1, 2).average() + listOf(1L, 4L).average() + listOf(1.5, 2.0).average() + arrayOf(3f, 4f).average()",
+                ),
+                Build.STDLIB,
+            )
+        assertFalse("~ sample/names" in report, report)
+        assertContains(report, "changed 2,")
+    }
+
+    @Test
+    fun `unchanged file that uses a library which the finished app may not contain`() {
+        fun source(mark: String) =
+            """
+            fun label() = "$mark"
+            fun result(): String = label() + sum()
+            // FILE: Sum.kt
+            private val sums = java.util.zip.CRC32()
+            fun sum(): Long = sums.value
+            class Sums(val all: List<java.util.zip.CRC32>)
+            """
+        val app = Build(source("a"), absent = listOf("java.util.zip"))
+        app.compileHost()
+        val report = app.compilePatch(source("b"))
+        assertContains(report, "label()")
+        assertFalse("sum" in report.lowercase(), report)
+        assertEquals("b0", app.run(app.host, patched = true))
     }
 
     @Test

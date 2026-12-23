@@ -2,7 +2,9 @@ package at.quickme.overdub.gradle
 
 import java.io.File
 import org.gradle.api.Project
+import org.gradle.api.artifacts.Configuration
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedArtifactResult
 import org.gradle.api.artifacts.result.ResolvedComponentResult
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
@@ -131,6 +133,8 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                         val present = componentsOf(root)
                         artifacts.filter { name(it) !in present }.map { it.file }
                     }
+                    // the graph of components does not have libraries that are plain files
+                    .zip(runtime.flatMap(::plainFiles)) { files, present -> files - present }
 
         kotlinCompilation.compileTaskProvider.configure {
             doFirst(WriteCompileOnlyPackages(absentPackages, compileOnly))
@@ -186,6 +190,18 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             }
         }
     }
+
+    /** Libraries that a build file adds with `files(…)`. */
+    private fun plainFiles(configuration: Configuration): Provider<Set<File>> =
+        configuration.incoming
+            .artifactView {
+                componentFilter {
+                    it !is ModuleComponentIdentifier && it !is ProjectComponentIdentifier
+                }
+            }
+            .artifacts
+            .resolvedArtifacts
+            .map { artifacts -> artifacts.mapTo(HashSet()) { it.file } }
 
     /** Every library that ends up in the app, without versions. */
     private fun componentsOf(root: ResolvedComponentResult): Set<String> {

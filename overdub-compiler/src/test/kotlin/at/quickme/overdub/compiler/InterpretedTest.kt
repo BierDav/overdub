@@ -1,8 +1,13 @@
 package at.quickme.overdub.compiler
 
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import org.jetbrains.org.objectweb.asm.ClassReader
+import org.jetbrains.org.objectweb.asm.ClassVisitor
+import org.jetbrains.org.objectweb.asm.MethodVisitor
+import org.jetbrains.org.objectweb.asm.Opcodes
 
 /** Runs an app natively and with every function interpreted; both have to give the same result. */
 class InterpretedTest {
@@ -69,6 +74,94 @@ class InterpretedTest {
         removed.compileHost()
         val messages = removed.compilePatch(app("", "!"), expectSuccess = false)
         assertContains(messages, "is no longer @Synchronized")
+    }
+
+    @Test
+    fun `start values of objects that use the object itself`() {
+        fun app(mark: String) =
+            """
+            val log = ArrayList<String>()
+            object Store {
+                private val first = load("a")
+                val second = { first + load("b") }
+                val self: Any = this
+                val third by lazy { second() + (self === this) }
+                init { log.add("init " + this.first + load("c")) }
+                private fun load(name: String): String { log.add("load " + name); return name + "$mark" }
+            }
+            class Page(val name: String) {
+                companion object { val all = listOf(create("x")); val self: Any = this; private fun create(n: String) = Page(n + "$mark") }
+            }
+            interface Named {
+                val name: String
+                companion object {
+                    val default = named("n")
+                    val self: Any = this
+                    private fun named(n: String): Named = object : Named { override val name = n + "$mark" }
+                }
+            }
+            fun result(): String =
+                Store.third + (Store.self === Store) + Page.all.map { it.name } + (Page.self === Page.Companion) +
+                    Named.default.name + (Named.self === Named.Companion) + log
+            """
+        assertPatchMatchesNative(app("?"), app("!"))
+        val force = Build(app("!"))
+        force.compile(force.host, "mode" to "force", "out" to force.patch.path)
+        assertEquals(force.run(force.host, patched = false), force.run(force.host, patched = true))
+    }
+
+    @Test
+    fun `entry checks for start values do not read the object that is being created`() {
+        // R8 moved such reads in front of the place where the field is set
+        val app =
+            Build(
+                """
+                var started = 0
+                object Store { val names = ArrayList<String>(); val lock = Any(); init { started++ } }
+                fun result(): String = Store.names.toString() + started
+                """
+            )
+        app.compileHost()
+        var reads = 0
+        var checks = 0
+        ClassReader(File(app.host, "sample/Store.class").readBytes())
+            .accept(
+                object : ClassVisitor(Opcodes.API_VERSION) {
+                    override fun visitMethod(
+                        access: Int,
+                        name: String,
+                        descriptor: String,
+                        signature: String?,
+                        exceptions: Array<out String>?,
+                    ): MethodVisitor? {
+                        if (name != "<clinit>") return null
+                        return object : MethodVisitor(Opcodes.API_VERSION) {
+                            override fun visitFieldInsn(
+                                opcode: Int,
+                                owner: String,
+                                name: String,
+                                descriptor: String,
+                            ) {
+                                if (opcode == Opcodes.GETSTATIC && descriptor == "Lsample/Store;")
+                                    reads++
+                            }
+
+                            override fun visitMethodInsn(
+                                opcode: Int,
+                                owner: String,
+                                name: String,
+                                descriptor: String,
+                                isInterface: Boolean,
+                            ) {
+                                if (name == "overdubCall") checks++
+                            }
+                        }
+                    }
+                },
+                0,
+            )
+        assertEquals(3, checks)
+        assertEquals(0, reads)
     }
 
     @Test

@@ -68,7 +68,7 @@ private fun libraryPackage(d: IrDeclaration): Pair<IrDeclaration, String>? {
  * @param packages the packages of these libraries
  */
 class AbsentLibraries(module: IrModuleFragment, private val packages: Set<String>) {
-    private val files =
+    private val files: Set<IrFile> =
         if (packages.isEmpty()) emptySet()
         else
             module.files.filterTo(HashSet()) { file ->

@@ -5,7 +5,7 @@ Over-the-air updates for Compose Multiplatform apps, written in nothing but Kotl
 Your app ships fully native. An update replaces only the functions you changed and runs them in a small interpreter; everything else stays native. In music, an overdub is a new part recorded over a finished track that itself stays untouched.
 
 > [!WARNING]
-> Overdub is an experiment. It has never run on a physical phone, and its Kotlin API, compiler options and patch format will change. Do not ship it in an app people rely on.
+> Overdub is an experiment. It has only been tried in test builds of a few apps, on Android on one physical phone and on iOS only in the simulator, and its Kotlin API, compiler options and patch format will change. Do not ship it in an app people rely on.
 
 ## How it works
 
@@ -53,7 +53,7 @@ To make an update, change the code, keep `release` at the version in the store, 
 ./gradlew :shared:compileKotlinDesktop -Poverdub.mode=patch
 ```
 
-The update is `build/overdub/<target>/patch.bin`, and `report.txt` next to it lists what it contains. The build fails if the change cannot be an update, for example after a library upgrade.
+The update is `build/overdub/<target>/patch.bin`, and `report.txt` next to it lists what it contains. The build fails if the change cannot be an update, for example after a library upgrade. If your build generates code that depends on how you call Gradle, such as a debug flag, make sure an update build generates the same code as the store build. Otherwise that code counts as changed.
 
 The app loads an update before its UI starts:
 
