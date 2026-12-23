@@ -1,0 +1,1905 @@
+@file:OptIn(
+    org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI::class,
+    org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi::class,
+    MessageCollectorAccess::class,
+)
+
+package at.quickme.overdub.compiler
+
+import java.io.File
+import org.jetbrains.kotlin.backend.common.extensions.*
+import org.jetbrains.kotlin.backend.common.lower.DeclarationIrBuilder
+import org.jetbrains.kotlin.cli.common.messages.*
+import org.jetbrains.kotlin.compiler.plugin.*
+import org.jetbrains.kotlin.config.*
+import org.jetbrains.kotlin.descriptors.*
+import org.jetbrains.kotlin.ir.*
+import org.jetbrains.kotlin.ir.builders.*
+import org.jetbrains.kotlin.ir.builders.declarations.*
+import org.jetbrains.kotlin.ir.declarations.*
+import org.jetbrains.kotlin.ir.expressions.*
+import org.jetbrains.kotlin.ir.expressions.impl.*
+import org.jetbrains.kotlin.ir.symbols.*
+import org.jetbrains.kotlin.ir.types.*
+import org.jetbrains.kotlin.ir.util.*
+import org.jetbrains.kotlin.ir.visitors.*
+import org.jetbrains.kotlin.name.*
+import org.jetbrains.kotlin.platform.jvm.isJvm
+
+class Opts {
+    val m = HashMap<String, String>()
+}
+
+val OPTS = CompilerConfigurationKey<Opts>("overdub options")
+
+class OverdubCli : CommandLineProcessor {
+    override val pluginId = "at.quickme.overdub"
+    override val pluginOptions =
+        listOf(
+                "mode",
+                "host",
+                "manifest",
+                "out",
+                "surface",
+                "label",
+                "report",
+                "names",
+                "also",
+                "cls",
+                "repl",
+                "full",
+                "keep",
+            )
+            .map { CliOption(it, "<v>", it, false, false) }
+
+    override fun processOption(
+        option: AbstractCliOption,
+        value: String,
+        configuration: CompilerConfiguration,
+    ) {
+        val m = configuration.get(OPTS) ?: Opts().also { configuration.put(OPTS, it) }
+        m.m[option.optionName] = value
+    }
+}
+
+class OverdubRegistrar : CompilerPluginRegistrar() {
+    override val pluginId = "at.quickme.overdub"
+    override val supportsK2 = true
+
+    override fun ExtensionStorage.registerExtensions(configuration: CompilerConfiguration) {
+        val o = configuration.get(OPTS)?.m ?: return
+        IrGenerationExtension.registerExtension(
+            OverdubExt(
+                o,
+                configuration.get(CommonConfigurationKeys.MESSAGE_COLLECTOR_KEY)
+                    ?: MessageCollector.NONE,
+            )
+        )
+    }
+}
+
+/**
+ * Separate plugin id, runs before Compose: puts calls to the chosen library composables into a
+ * scratch function, so that Compose itself rewrites them to its ABI.
+ */
+class SurfaceCli : CommandLineProcessor {
+    override val pluginId = "at.quickme.overdub.surface"
+    override val pluginOptions =
+        listOf("host", "surface").map { CliOption(it, "<v>", it, false, false) }
+
+    override fun processOption(
+        option: AbstractCliOption,
+        value: String,
+        configuration: CompilerConfiguration,
+    ) {
+        val m = configuration.get(SOPTS) ?: Opts().also { configuration.put(SOPTS, it) }
+        m.m[option.optionName] = value
+    }
+}
+
+val SOPTS = CompilerConfigurationKey<Opts>("overdub surface options")
+
+class SurfaceRegistrar : CompilerPluginRegistrar() {
+    override val pluginId = "at.quickme.overdub.surface"
+    override val supportsK2 = true
+
+    override fun ExtensionStorage.registerExtensions(configuration: CompilerConfiguration) {
+        val o = configuration.get(SOPTS)?.m ?: return
+        IrGenerationExtension.registerExtension(SurfaceExt(o))
+    }
+}
+
+class Item(
+    val key: String,
+    val kind: String,
+    val fn: IrFunction?,
+    val e: IrElement?,
+    val params: List<IrValueDeclaration>,
+    val owner: IrDeclaration,
+) {
+    /** Initializer of a static `val`: can be run again when a patch arrives in the running app. */
+    fun reinit() =
+        kind == "init" &&
+            params.isEmpty() &&
+            (owner as IrField).correspondingPropertySymbol?.owner.let {
+                it != null && !it.isVar && !it.isDelegated
+            }
+
+    var g: GFn? = null
+    var bad: String? = null
+    var hash = ""
+    var id = -1
+    /** Why some code of this item has no bytecode; its hash is then taken from the IR text. */
+    var why: String? = null
+    val loc: String
+        get() = at.quickme.overdub.compiler.loc(owner)
+}
+
+class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGenerationExtension {
+    private fun info(s: String) = log.report(CompilerMessageSeverity.WARNING, "[overdub] $s")
+
+    private fun appClasses(m: IrModuleFragment): List<IrClass> {
+        val r = ArrayList<IrClass>()
+        fun go(d: IrDeclaration) {
+            if (d is IrClass) {
+                r.add(d)
+                d.declarations.forEach { go(it) }
+            }
+            if (d is IrEnumEntry) d.correspondingClass?.let { go(it) }
+        }
+        for (f in m.files) f.declarations.forEach { go(it) }
+        return r
+    }
+
+    private fun skipFile(f: IrFile) = f.packageFqName.asString() == "at.quickme.overdub.templates"
+
+    /**
+     * Generated accessors of Compose resources, with everything the code knows about the file:
+     * path, offset, size, qualifiers, content hash.
+     */
+    private class Res(val p: IrProperty, val path: String, val text: String)
+
+    private fun resources(m: IrModuleFragment, t: Safety): Map<String, Res> {
+        val r = LinkedHashMap<String, Res>()
+        for (f in m.files) for (p in f.declarations.filterIsInstance<IrProperty>()) {
+            val sb = StringBuilder()
+            var path = ""
+            fun name(e: IrConstructorCall) = e.symbol.owner.parentAsClass.kotlinFqName.asString()
+            p.acceptVoid(
+                object : IrVisitorVoid() {
+                    override fun visitElement(element: IrElement) {
+                        element.acceptChildrenVoid(this)
+                    }
+
+                    override fun visitConstructorCall(expression: IrConstructorCall) {
+                        if (name(expression) != "org.jetbrains.compose.resources.ResourceItem")
+                            return super.visitConstructorCall(expression)
+                        sb.append(t.text(expression)).append(';')
+                        expression.acceptVoid(
+                            object : IrVisitorVoid() {
+                                override fun visitElement(element: IrElement) {
+                                    element.acceptChildrenVoid(this)
+                                }
+
+                                override fun visitConst(expression: IrConst) {
+                                    (expression.value as? String)?.let {
+                                        if ('/' in it || '.' in it)
+                                            path = it.substringAfter("generated.resources/")
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+            )
+            if (sb.isEmpty()) continue
+            for (a in
+                p.annotations +
+                    p.backingField?.annotations.orEmpty() +
+                    p.getter?.annotations.orEmpty()) if (
+                name(a) == "org.jetbrains.compose.resources.ResourceContentHash"
+            )
+                sb.append("hash ").append((a.arguments[0] as? IrConst)?.value)
+            r[Keys.prop(p)] =
+                Res(p, path, java.lang.Integer.toHexString(sb.toString().hashCode()) + sb.length)
+        }
+        return r
+    }
+
+    // ---- host glue: files and declarations that always stay native, also when a full patch swaps
+    // the rest of the module
+    private val keepRe = Regex(o["keep"] ?: "(Ios|Jvm|Android|Main|Host)\\.kt")
+
+    private fun kept(d: IrDeclaration): Boolean {
+        var x: IrDeclaration = d
+        while (true) {
+            val n =
+                when (x) {
+                    is IrClass -> x.kotlinFqName.asString()
+                    is IrProperty -> x.name.asString()
+                    is IrSimpleFunction ->
+                        (x.correspondingPropertySymbol?.owner?.name ?: x.name).asString()
+                    else -> null
+                }
+            if (n != null && (x.parent is IrFile || x is IrClass) && keepRe.matches(n)) return true
+            val p = x.parent
+            if (p is IrFile)
+                return keepRe.matches(p.fileEntry.name.substringAfterLast('/')) || skipFile(p)
+            x = p as? IrDeclaration ?: return false
+        }
+    }
+
+    private val glued = HashSet<IrFunction>()
+
+    /** Uses of swapped declarations in glue code: [f] gets the place, the used declaration. */
+    private fun glueUses(
+        m: IrModuleFragment,
+        host: IrClass,
+        f: (IrDeclaration, IrDeclaration) -> Unit,
+    ) {
+        for (fi in m.files) if (!skipFile(fi)) {
+            fun go(d: IrDeclaration) {
+                if (d === host) return
+                if (!kept(d)) {
+                    if (d is IrClass) d.declarations.forEach { go(it) }
+                    return
+                }
+                fun t(x: IrType?) {
+                    val c = x?.classOrNull?.owner ?: return
+                    if (c.outerFile()?.module === m && !c.isInsideCode() && !kept(c)) f(d, c)
+                } // type arguments do not matter: nobody checks them at run time
+                d.acceptVoid(
+                    object : IrVisitorVoid() {
+                        override fun visitElement(element: IrElement) {
+                            element.acceptChildrenVoid(this)
+                        }
+
+                        override fun visitClass(declaration: IrClass) {
+                            declaration.superTypes.forEach { t(it) }
+                            super.visitClass(declaration)
+                        }
+
+                        override fun visitFunction(declaration: IrFunction) {
+                            declaration.parameters.forEach {
+                                if (it.kind != IrParameterKind.DispatchReceiver) t(it.type)
+                            }
+                            t(declaration.returnType)
+                            super.visitFunction(declaration)
+                        }
+
+                        override fun visitConstructorCall(expression: IrConstructorCall) {
+                            t(expression.type)
+                            super.visitConstructorCall(expression)
+                        }
+
+                        override fun visitGetEnumValue(expression: IrGetEnumValue) {
+                            t(expression.type)
+                            super.visitGetEnumValue(expression)
+                        }
+
+                        override fun visitGetObjectValue(expression: IrGetObjectValue) {
+                            t(expression.type)
+                            super.visitGetObjectValue(expression)
+                        } // the object itself as a value, not only a call on it
+
+                        override fun visitCall(expression: IrCall) {
+                            val x = expression.symbol.owner.real()
+                            if (x.outerFile()?.module === m && !x.isInsideCode() && !kept(x))
+                                f(d, x)
+                            t(expression.type)
+                            for ((i, a) in expression.arguments.withIndex()) if (
+                                !(i == 0 &&
+                                    a is IrGetObjectValue &&
+                                    x.dispatchReceiverParameter != null)
+                            )
+                                a?.acceptVoid(this)
+                        }
+                    }
+                )
+            }
+            fi.declarations.forEach { go(it) }
+        }
+    }
+
+    private fun items(m: IrModuleFragment, host: IrClass, g: Gen): List<Item> {
+        val r = ArrayList<Item>()
+        fun fn(f: IrFunction) {
+            if (
+                f.body == null ||
+                    f.body is IrSyntheticBody ||
+                    f.isExpect ||
+                    (f is IrSimpleFunction && (f.isFakeOverride || f.isExternal))
+            )
+                return
+            if (f is IrConstructor) return
+            if (f is IrSimpleFunction && f.isDefaultAccessor() && f !in glued) return
+            r.add(Item(Keys.fn(f), "fn", f, null, f.parameters, f))
+        }
+        fun fld(fl: IrField, c: IrClass?) {
+            val i = fl.initializer?.expression ?: return
+            if (i is IrConst) return
+            if (fl.correspondingPropertySymbol?.owner?.isConst == true) return
+            r.add(
+                Item(
+                    "init:" + Keys.fld(fl),
+                    "init",
+                    null,
+                    i,
+                    if (c == null || fl.isStatic) emptyList()
+                    else listOf(c.thisReceiver!!) + c.primaryConstructor?.parameters.orEmpty(),
+                    fl,
+                )
+            )
+        }
+        fun decl(d: IrDeclaration, c: IrClass?) {
+            when (d) {
+                is IrFunction -> fn(d)
+                is IrProperty -> {
+                    d.backingField?.let { fld(it, c) }
+                    d.getter?.let { fn(it) }
+                    d.setter?.let { fn(it) }
+                }
+                is IrField -> fld(d, c)
+                is IrAnonymousInitializer ->
+                    r.add(
+                        Item(
+                            "init#" +
+                                Keys.cls(c!!) +
+                                "." +
+                                c.declarations
+                                    .filterIsInstance<IrAnonymousInitializer>()
+                                    .indexOf(d),
+                            "anon",
+                            null,
+                            d.body,
+                            listOf(c.thisReceiver!!) + c.primaryConstructor?.parameters.orEmpty(),
+                            d,
+                        )
+                    )
+                is IrClass ->
+                    if (
+                        d !== host &&
+                            d.kind != ClassKind.ANNOTATION_CLASS &&
+                            !d.isExpect &&
+                            !g.isInterp(d)
+                    )
+                        d.declarations.forEach { decl(it, d) }
+                is IrEnumEntry -> d.correspondingClass?.let { decl(it, c) }
+                else -> {}
+            }
+        }
+        for (f in m.files) if (!skipFile(f)) f.declarations.forEach { decl(it, null) }
+        return r
+    }
+
+    private fun constKey(f: IrFunction): String {
+        if (f !is IrSimpleFunction || !f.isDefaultAccessor()) return ""
+        val p = f.correspondingPropertySymbol?.owner ?: return ":D"
+        return ":D" + propSig(p)
+    }
+
+    private fun propSig(p: IrProperty): String {
+        val i = p.backingField?.initializer?.expression
+        return (p.backingField?.let { Keys.ty(it.type) } ?: "-") +
+            (if (i is IrConst) "=" + i.value else "") +
+            (if (p.isLateinit) "L" else "")
+    }
+
+    private var txt: Safety? = null
+
+    private fun shape(c: IrClass): String {
+        val sb = StringBuilder()
+        sb.append(c.kind)
+            .append(c.modality)
+            .append(c.isInner)
+            .append(c.isData)
+            .append(c.superTypes.map { Keys.tyFull(it) })
+        for (d in c.declarations) when (d) {
+            is IrProperty -> {
+                if (c.kind != ClassKind.OBJECT && d.backingField != null)
+                    sb.append(d.name).append(propSig(d))
+                listOfNotNull(d.getter, d.setter).forEach { mem(it, sb) }
+            }
+            is IrField -> sb.append(d.name).append(Keys.ty(d.type))
+            is IrSimpleFunction -> mem(d, sb)
+            is IrConstructor ->
+                sb.append(Keys.fn(d)).append(d.isPrimary).append(sha(txt!!.text(d.body)))
+            is IrEnumEntry -> sb.append(d.name).append(sha(txt!!.text(d.initializerExpression)))
+            is IrAnonymousInitializer -> {
+                if (c.kind != ClassKind.OBJECT) sb.append("{}")
+            }
+            else -> {}
+        }
+        return sha(sb.toString())
+    }
+
+    private fun mem(f: IrSimpleFunction, sb: StringBuilder) {
+        if (!f.isFakeOverride && (f.modality != Modality.FINAL || f.overriddenSymbols.isNotEmpty()))
+            sb.append(Keys.fn(f)).append(f.modality).append(';')
+    }
+
+    private fun statProps(cs: List<IrClass>, m: IrModuleFragment) =
+        m.files
+            .filter { !skipFile(it) }
+            .flatMap { it.declarations.filterIsInstance<IrProperty>() } +
+            cs.filter { it.kind == ClassKind.OBJECT }
+                .flatMap { it.declarations.filterIsInstance<IrProperty>() }
+
+    override fun generate(moduleFragment: IrModuleFragment, pluginContext: IrPluginContext) {
+        val m = moduleFragment
+        val mode = o["mode"] ?: return
+        val jvm = pluginContext.platform?.isJvm() == true
+        val classes = appClasses(m)
+        val host =
+            classes.firstOrNull { it.kotlinFqName.asString() == o["host"] }
+                ?: run {
+                    log.report(
+                        CompilerMessageSeverity.ERROR,
+                        "[overdub] host object ${o["host"] ?: "(option 'host' is missing)"} not found in this module",
+                    )
+                    return
+                }
+        val scratch =
+            host.file.declarations.filterIsInstance<IrSimpleFunction>().firstOrNull {
+                it.name.asString() == "overdub\$surface"
+            }
+        if (scratch != null) host.file.declarations.remove(scratch)
+        val surface = ArrayList<IrFunction>(SurfaceExt.plain)
+        SurfaceExt.plain.clear()
+        val zeros =
+            ArrayList<
+                Pair<IrExpression, Any?>
+            >() // placeholders Compose passes for omitted value-class arguments
+        scratch?.acceptVoid(
+            object : IrVisitorVoid() {
+                override fun visitElement(element: IrElement) {
+                    element.acceptChildrenVoid(this)
+                }
+
+                override fun visitCall(expression: IrCall) {
+                    val f = expression.symbol.owner
+                    if (f.name.asString() in SurfaceExt.names) surface.add(f)
+                    if (f.name.asString() == "<unsafe-coerce>")
+                        (expression.arguments[0] as? IrConst)?.let { c ->
+                            if (
+                                c.value != null &&
+                                    expression.type.classOrNull?.owner?.isValue == true
+                            )
+                                zeros.add(expression to c.value)
+                        }
+                    super.visitCall(expression)
+                }
+
+                override fun visitConstructorCall(expression: IrConstructorCall) {
+                    if (expression.symbol.owner.parentAsClass.isValue)
+                        surface.add(expression.symbol.owner)
+                    super.visitConstructorCall(expression)
+                } // Kotlin/Native form of the same placeholder
+
+                override fun visitContainerExpression(expression: IrContainerExpression) {
+                    if (expression.isZero()) zeros.add(expression to null)
+                    super.visitContainerExpression(expression)
+                }
+            }
+        )
+        val templates =
+            m.files
+                .filter { skipFile(it) }
+                .flatMap { it.declarations.filterIsInstance<IrSimpleFunction>() }
+        val rt = { n: String ->
+            pluginContext
+                .referenceFunctions(CallableId(FqName("at.quickme.overdub"), Name.identifier(n)))
+                .single()
+                .owner
+        }
+        val locals: (IrClass) -> Boolean = { it.isInsideCode() }
+        if (mode == "patch") {
+            patch(m, classes, host, templates, rt, jvm, pluginContext)
+            return
+        }
+        val g =
+            Gen(
+                    jvm,
+                    m,
+                    emptySet(),
+                    emptySet(),
+                    HashMap<String, IrSimpleFunction>(),
+                    rt,
+                    pluginContext.irBuiltIns,
+                )
+                .also { it.refs = refs(pluginContext) }
+        for (t in templates) (g.templates as HashMap)[g.tkey(t)] = t
+        findGlued(m, host)
+        val its = items(m, host, g)
+        for (i in its) build(g, i)
+        txt = Safety(g, ::constKey)
+        // a second translation where the whole module exists only in the patch: what it needs must
+        // be reachable for a full patch. Test mode cls=all runs it.
+        var full: Full? = null
+        if (o["repl"] != "off") {
+            val x = Full(m, classes, host, g.templates, rt, jvm, pluginContext, null)
+            full = x
+            for ((k, v) in x.g.natives) if ("'" !in k) g.natives.getOrPut(k) { v }
+            // and every class alone, as after a change of its layout: its app supertypes stay
+            // native
+            for (c in classes) if (
+                !c.isInsideCode() &&
+                    c !== host &&
+                    !skipFile(c.file) &&
+                    c.kind != ClassKind.ANNOTATION_CLASS &&
+                    c.kind != ClassKind.INTERFACE &&
+                    !c.isExpect
+            ) {
+                val y =
+                    Gen(jvm, m, setOf(c), emptySet(), g.templates, rt, pluginContext.irBuiltIns)
+                        .also { it.refs = refs(pluginContext) }
+                try {
+                    y.cls(c, emptyMap())
+                    for (k in c.constructors) y.ctorFn(k, emptyMap(), Unit)
+                    y.drain()
+                } catch (e: Exception) {
+                    try {
+                        y.drain()
+                    } catch (e2: Exception) {}
+                }
+                for ((k, v) in y.natives) if ("'" !in k) g.natives.getOrPut(k) { v }
+            }
+            Keys.isInterp = g::isInterp
+        }
+        // everything the app declares must be reachable for future patches
+        fun file(d: IrDeclaration) = d.outerFile()
+        fun reg(n: Native) {
+            g.native(n)
+        }
+        for (c in classes) {
+            if (
+                c === host || c.isInsideCode() || c.kind == ClassKind.ANNOTATION_CLASS || c.isExpect
+            )
+                continue
+            if (skipFile(c.outerFile() ?: continue)) {
+                for (d in c.declarations) if (d is IrConstructor)
+                    reg(Native("new:" + Keys.fn(d), file(c), "new", d))
+                continue
+            }
+            reg(Native("is:" + Keys.cls(c), file(c), "is", c))
+            if (c.kind == ClassKind.OBJECT) reg(Native("obj:" + Keys.cls(c), file(c), "obj", c))
+            for (d in c.declarations) {
+                if (d is IrEnumEntry)
+                    reg(Native("entry:" + Keys.cls(c) + "." + d.name, file(c), "entry", d))
+                if (
+                    d is IrConstructor &&
+                        c.modality != Modality.ABSTRACT &&
+                        c.modality != Modality.SEALED &&
+                        c.kind == ClassKind.CLASS
+                )
+                    reg(Native("new:" + Keys.fn(d), file(c), "new", d))
+            }
+        }
+        // a bridge for every open app class and interface, so that a patch may add implementations
+        // and subclasses
+        if (o["repl"] != "off")
+            for (c in classes) {
+                if (
+                    c === host ||
+                        c.isInsideCode() ||
+                        c.kind == ClassKind.ANNOTATION_CLASS ||
+                        c.isExpect ||
+                        skipFile(c.outerFile() ?: continue)
+                )
+                    continue
+                if (jvm)
+                    reg(
+                        Native(
+                            "arr:" + Keys.ty(c.symbol.starProjectedType),
+                            file(c),
+                            "arr",
+                            c.symbol.starProjectedType,
+                        )
+                    )
+                if (c.isValue) continue
+                if (c.kind == ClassKind.CLASS && c.modality != Modality.FINAL)
+                    for (d in c.declarations) for (x in
+                        when (d) {
+                            is IrSimpleFunction -> listOf(d)
+                            is IrProperty -> listOfNotNull(d.getter, d.setter)
+                            else -> emptyList()
+                        }) if (
+                        x.modality == Modality.OPEN &&
+                            !x.isSuspend &&
+                            x.real().let { it.body != null && !it.isFakeOverride && g.isApp(it) }
+                    )
+                        reg(
+                            Native(
+                                "super:bridge:" + Keys.cls(c) + "|." + Keys.fn(x.real()),
+                                file(c),
+                                "superB",
+                                x.real(),
+                                sup = c.symbol,
+                                extra = "bridge:" + Keys.cls(c) + "|",
+                            )
+                        )
+                if (c.kind == ClassKind.INTERFACE)
+                    reg(
+                        Native(
+                            "bridge:|" + Keys.cls(c),
+                            file(c),
+                            "bridge",
+                            null,
+                            extra = Pair(null as IrClass?, listOf(c)),
+                        )
+                    )
+                else if (c.kind == ClassKind.CLASS && c.modality != Modality.FINAL)
+                    for (ct in c.declarations.filterIsInstance<IrConstructor>()) if (
+                        ct.visibility != DescriptorVisibilities.PRIVATE
+                    )
+                        reg(
+                            Native(
+                                "bridge:" + Keys.cls(c) + "|#" + Keys.fn(ct),
+                                file(c),
+                                "bridge",
+                                ct,
+                                extra = Pair(c as IrClass?, emptyList<IrClass>()),
+                            )
+                        )
+            }
+        fun fnThunk(f: IrFunction) {
+            if (f !is IrSimpleFunction || f.isFakeOverride || f.isInline || f.isExpect) return
+            if (
+                f.parentClassOrNull?.isInsideCode() == true ||
+                    f.parentClassOrNull?.kind == ClassKind.ANNOTATION_CLASS
+            )
+                return
+            reg(Native("call:" + Keys.fn(f), file(f), "call", f, suspend = f.isSuspend))
+        }
+        fun walk(d: IrDeclaration) {
+            when (d) {
+                is IrSimpleFunction -> fnThunk(d)
+                is IrProperty -> {
+                    if (!d.isConst) {
+                        d.getter?.let { fnThunk(it) }
+                        d.setter?.let { fnThunk(it) }
+                    }
+                }
+                is IrClass -> if (d !== host) d.declarations.forEach { walk(it) }
+                is IrEnumEntry -> d.correspondingClass?.declarations?.forEach { walk(it) }
+                else -> {}
+            }
+        }
+        for (f in m.files) if (!skipFile(f)) f.declarations.forEach { walk(it) }
+        // serializers a later patch may put together
+        for ((p, n) in
+            listOf(
+                    "ListSerializer",
+                    "SetSerializer",
+                    "MapSerializer",
+                    "serializer",
+                    "<get-nullable>",
+                )
+                .flatMap { n ->
+                    refs(pluginContext)("kotlinx.serialization.builtins", n).map { it to n }
+                }) if (p.typeParameters.none { it.isReified }) {
+            reg(Native("call:" + Keys.fn(p), null, "call", p))
+            if (n == "serializer")
+                p.parameters
+                    .firstOrNull()
+                    ?.type
+                    ?.classOrNull
+                    ?.owner
+                    ?.takeIf { it.kind == ClassKind.OBJECT }
+                    ?.let { reg(Native("obj:" + Keys.cls(it), null, "obj", it)) }
+        }
+        pluginContext
+            .referenceClass(ClassId(FqName("kotlinx.serialization.json"), Name.identifier("Json")))
+            ?.owner
+            ?.functions
+            ?.filter {
+                it.name.asString() in setOf("encodeToString", "decodeFromString") &&
+                    !it.isInline &&
+                    !it.isFakeOverride
+            }
+            ?.forEach { reg(Native("call:" + Keys.fn(it), null, "call", it)) }
+        for (n in
+            listOf(
+                "ieeeEq",
+                "spreadNew",
+                "spreadAdd",
+                "spreadAll",
+                "spreadSize",
+                "spreadFill",
+                "unsignedArr",
+                "enumCopy",
+                "enumByName",
+                "enumList",
+            )) {
+            val s = rt(n)
+            reg(Native("call:" + Keys.fn(s), null, "call", s))
+        }
+        // what the compiler itself calls for an exhaustive `when` without `else`; an app without
+        // one could otherwise never get its first
+        for (f in refs(pluginContext)("kotlin.internal", "throwNoWhenBranchMatchedException")) reg(
+            Native("call:" + Keys.fn(f), null, "call", f)
+        )
+        pluginContext
+            .referenceProperties(
+                CallableId(FqName("kotlin.coroutines"), Name.identifier("coroutineContext"))
+            )
+            .singleOrNull()
+            ?.owner
+            ?.getter
+            ?.let { reg(Native("call:" + Keys.fn(it), null, "call", it, suspend = true)) }
+        for (f in m.files) if (!skipFile(f) && f.hasInit())
+            reg(Native(Keys.touch(f), f, "touch", null))
+        for (i in its) if (i.bad != null || i.g?.bad != null) harvest(g, i)
+        for (i in its) if (i.reinit()) {
+            val f = i.owner as IrField
+            reg(Native("sf:" + Keys.fld(f), f.outerFile(), "sf", f))
+            reg(Native("gf:" + Keys.fld(f), f.outerFile(), "gf", f))
+        }
+        // JVM/Android only: the bytecode inliner cannot take every library inline function in this
+        // form, so only the ones the app uses get a thunk there
+        for (f in surface) if (jvm && f.isInline) continue
+        else if (f is IrConstructor) {
+            if (
+                f.parentAsClass.modality != Modality.ABSTRACT &&
+                    f.parentAsClass.modality != Modality.SEALED
+            )
+                for (mk in masks(f)) reg(Native("new:" + Keys.fn(f) + ms(mk), null, "new", f, mk))
+        } else
+            for (mk in masks(f)) reg(
+                Native(
+                    "call:" + Keys.fn(f as IrSimpleFunction) + ms(mk),
+                    null,
+                    "call",
+                    f,
+                    mk,
+                    suspend = f.isSuspend,
+                )
+            )
+        for (c in SurfaceExt.bridges) reg(
+            Native(
+                "bridge:|" + Keys.cls(c),
+                null,
+                "bridge",
+                null,
+                extra = Pair(null as IrClass?, listOf(c)),
+            )
+        )
+        SurfaceExt.bridges.clear()
+        for ((e, v) in zeros) reg(
+            Native(
+                "zero:" + Keys.ty(e.type) + (if (v != null) "=$v" else ""),
+                null,
+                "zero",
+                e.type,
+                extra = e,
+            )
+        )
+        for (c in SurfaceExt.objs) reg(Native("obj:" + Keys.cls(c), null, "obj", c))
+        for (e in SurfaceExt.entries) reg(
+            Native("entry:" + Keys.cls(e.parentAsClass) + "." + e.name, null, "entry", e)
+        )
+        for (c in SurfaceExt.types) reg(Native("is:" + Keys.cls(c), null, "is", c))
+        SurfaceExt.objs.clear()
+        SurfaceExt.entries.clear()
+        SurfaceExt.types.clear()
+        val h = Hash(g, ::constKey)
+        hashes(h, its, txt!!)
+        val resOf = resources(m, txt!!)
+        val order = LinkedHashMap<String, String>()
+        for (f in m.files) if (!skipFile(f))
+            order[Keys.touch(f)] = txt!!.line(txt!!.seq(f.declarations))
+        for (c in classes) if (
+            c.kind == ClassKind.OBJECT && !c.isInsideCode() && c !== host && !skipFile(c.file)
+        )
+            order[Keys.cls(c)] = txt!!.line(txt!!.seq(c.declarations))
+        System.getenv("OVERDUB_SYM")?.let {
+            File(it + "-a")
+                .writeText(h.text.entries.joinToString("\n") { e -> e.key + "\t" + e.value })
+        }
+        val th = Thunks(pluginContext, g, host.file, jvm)
+        val shapes =
+            classes
+                .filter { !it.isInsideCode() && it !== host && !skipFile(it.file) }
+                .associate { Keys.cls(it) to shape(it) }
+        val props =
+            statProps(classes, m)
+                .filter { it.backingField != null }
+                .associate { Keys.prop(it) to propSig(it) }
+        var n = 0
+        for (i in its) if (
+            i.fn?.isInline != true &&
+                !(!jvm &&
+                    i.fn?.origin == IrDeclarationOrigin.DEFAULT_PROPERTY_ACCESSOR &&
+                    i.fn?.parentClassOrNull?.isValue == true)
+        )
+            i.id = n++
+        val nativeN = g.natives.size
+        var hostId = ""
+        th.generate(
+            g.natives.values.toList(),
+            host,
+            {
+                hostId = sha(th.ids.entries.joinToString() + its.joinToString { it.key + it.id })
+                hostId
+            },
+            n,
+        )
+        for (i in its) if (i.id >= 0) instrument(pluginContext, th, i)
+        val bad = its.filter { it.why != null }
+        info(
+            "release: ${its.size} functions, $n with entry check, ${bad.size} not translatable, ${th.ids.size}/$nativeN thunks, ${th.failed.size} failed, ${th.bridges.size} bridges, host $hostId"
+        )
+        o["manifest"]?.let { p ->
+            File(p).printWriter().use { w ->
+                w.println("H\t$hostId")
+                w.println("V\t" + toolchain)
+                for ((k, v) in th.ids) w.println("N\t$v\t$k")
+                for ((k, v) in th.bmIds) w.println("B\t$v\t$k")
+                for (i in its) w.println("F\t${i.id}\t${i.hash}\t${i.key}")
+                for ((k, v) in shapes) w.println("C\t$v\t$k")
+                for ((k, v) in props) w.println("P\t$v\t$k")
+                for ((k, v) in order) w.println("O\t$k\t$v")
+                for ((k, v) in resOf) w.println("R\t${v.text}\t$k")
+                for (i in bad) w.println("X\t${i.key}\t${i.loc} ${i.bad ?: i.g?.bad ?: i.why}")
+                for ((k, v) in th.failed) w.println("Y\t$k\t$v")
+            }
+        }
+        if (mode == "force") { // patch that contains every function, for differential tests
+            val x = full
+            if (o["cls"] != "all" || x == null) force(g, its, its, th, hostId, n)
+            else {
+                Keys.isInterp = x.g::isInterp
+                val l = Link(x.g, { th.ids[it] }, th.bmIds, { !kept(it) })
+                l.known = { "call:" + Keys.fn(it) in th.ids }
+                l.replaces = true
+                val en = x.entries(its.associate { it.key to it.id })
+                val bytes = l.write(hostId, o["label"] ?: "full", en)
+                if (l.errors.isNotEmpty()) info("full link: " + l.errors.take(8))
+                File(o["out"]!!).writeBytes(bytes)
+                File(o["out"]!! + ".info")
+                    .writeText(
+                        "entries=${en.size} of=$n\n" + l.errors.joinToString("\n") + "\n" + l.dump()
+                    )
+            }
+        }
+    }
+
+    /** Library functions by name; property getters as "<get-name>". */
+    private fun refs(ctx: IrPluginContext): (String, String) -> List<IrSimpleFunction> = { p, n ->
+        if (n.startsWith("<get-"))
+            ctx.referenceProperties(
+                    CallableId(FqName(p), Name.identifier(n.substring(5, n.length - 1)))
+                )
+                .mapNotNull { it.owner.getter }
+        else ctx.referenceFunctions(CallableId(FqName(p), Name.identifier(n))).map { it.owner }
+    }
+
+    private fun findGlued(m: IrModuleFragment, host: IrClass) {
+        glued.clear()
+        glueUses(m, host) { _, d ->
+            if (
+                d is IrSimpleFunction &&
+                    d.isDefaultAccessor() &&
+                    d.body != null &&
+                    d.parent.let { it is IrFile || (it as? IrClass)?.kind == ClassKind.OBJECT }
+            )
+                glued.add(d)
+        }
+    }
+
+    private fun hashes(h: Hash, its: List<Item>, t: Safety) {
+        for (i in its) {
+            val x = i.g
+            i.why = i.bad ?: if (x == null) "not translated" else t.bad(x)
+            i.hash = if (i.why == null) h.of(x!!) else "X" + sha(t.text(i.fn ?: i.e))
+        }
+    }
+
+    /**
+     * Full swap: the whole module except the host glue exists only in the patch, with file
+     * initializers that run in source order.
+     */
+    private inner class Full(
+        val m: IrModuleFragment,
+        classes: List<IrClass>,
+        host: IrClass,
+        templates: Map<String, IrSimpleFunction>,
+        rt: (String) -> IrSimpleFunction,
+        jvm: Boolean,
+        ctx: IrPluginContext,
+        have: ((String) -> Boolean)?,
+    ) {
+        val own =
+            classes
+                .filter {
+                    !it.isInsideCode() &&
+                        it !== host &&
+                        !skipFile(it.file) &&
+                        !kept(it) &&
+                        it.kind != ClassKind.ANNOTATION_CLASS
+                }
+                .toSet()
+        val np =
+            m.files
+                .filter { !skipFile(it) }
+                .flatMap { it.declarations.filterIsInstance<IrProperty>() }
+                .filter { it.backingField != null && !it.isConst && !kept(it) }
+                .toSet()
+        val g =
+            Gen(jvm, m, own, np, templates, rt, ctx.irBuiltIns).also { x ->
+                x.refs = refs(ctx)
+                x.have = have
+                x.moved = { d -> !kept(d) }
+                x.wholeFile = { f ->
+                    f.declarations
+                        .filterIsInstance<IrProperty>()
+                        .filter { it in np }
+                        .takeIf { it.isNotEmpty() }
+                }
+            }
+        val its: List<Item> =
+            items(m, host, g).also {
+                for (i in it) if (
+                    !kept(i.owner) &&
+                        !(i.kind == "init" &&
+                            (i.owner as IrField).correspondingPropertySymbol?.owner in np)
+                )
+                    build(g, i)
+            }
+
+        init {
+            for (c in own) try {
+                g.cls(c, emptyMap())
+                if (c.kind == ClassKind.OBJECT) g.objStatic(c)
+                for (k in c.constructors) g.ctorFn(k, emptyMap(), Unit)
+                g.drain()
+            } catch (e: Exception) {
+                try {
+                    g.drain()
+                } catch (e2: Exception) {}
+            }
+        }
+
+        val errs = ArrayList<String>()
+
+        /**
+         * Native function id to its replacement. Methods of objects ignore the native object and
+         * use the one of the patch.
+         */
+        fun entries(ids: Map<String, Int>): List<Pair<Int, GFn>> {
+            val r = ArrayList<Pair<Int, GFn>>()
+            for (i in its) if (
+                i.kind == "fn" && !kept(i.owner) && i.fn?.isInline != true && "'" !in i.key
+            ) {
+                val id = ids[i.key]?.takeIf { it >= 0 } ?: continue
+                val x = i.g
+                if (x == null) errs.add("${i.loc}: ${i.key}: ${i.bad}") else r.add(id to x)
+            }
+            for (c in own) if (c.kind == ClassKind.OBJECT)
+                for (f in
+                    c.declarations.flatMap { d ->
+                        when (d) {
+                            is IrSimpleFunction -> listOf(d)
+                            is IrProperty -> listOfNotNull(d.getter, d.setter)
+                            else -> emptyList()
+                        }
+                    }) {
+                    if (f.isFakeOverride || f.body == null) continue
+                    val k = Keys.cls(c)
+                    val key = Keys.fn(f).replace("$k.", k.removeSuffix("'") + ".")
+                    if ("'" in key) continue
+                    val id = ids[key]?.takeIf { it >= 0 } ?: continue
+                    r.add(id to g.forwarder(c, f))
+                }
+            // the glue may still create the native object: its init blocks belong to the old
+            // version and must not run
+            val names =
+                own.filter { it.kind == ClassKind.OBJECT }
+                    .map { Keys.cls(it).removeSuffix("'") }
+                    .toSet()
+            for ((k, id) in ids) if (
+                id >= 0 &&
+                    k.startsWith("init#") &&
+                    k.removePrefix("init#").substringBeforeLast('.') in names
+            )
+                r.add(
+                    id to
+                        GFn("nothing", listOf(0), 0, false).also {
+                            it.nregs = 1
+                            it.add(at.quickme.overdub.Op.RTU)
+                            it.code = it.code.copyOf(it.n)
+                        }
+                )
+            g.drain()
+            return r
+        }
+    }
+
+    private fun force(
+        g: Gen,
+        its: List<Item>,
+        all: List<Item>,
+        th: Thunks,
+        hostId: String,
+        n: Int,
+    ) {
+        val prob = HashMap<Any, String?>()
+        fun p(f: GFn): String? {
+            if (f in prob) return prob[f]
+            prob[f] = null
+            f.bad?.let {
+                prob[f] = it
+                return it
+            }
+            if (f.n == 0) return "empty ${f.name}".also { prob[f] = it }
+            fun pc(c: GCls): String? {
+                if (c in prob) return prob[c]
+                prob[c] = null
+                for (x in c.methods.values + c.bridge.values) p(x)?.let {
+                    prob[c] = it
+                    return it
+                }
+                c.sup?.let { s ->
+                    pc(s)?.let {
+                        prob[c] = it
+                        return it
+                    }
+                }
+                return null
+            }
+            for (x in f.fixes) {
+                val r =
+                    when (x.kind) {
+                        'N' ->
+                            if (x.v !in th.ids) "thunk failed: ${x.v} ${th.failed[x.v]}" else null
+                        'I' -> p(x.v as GFn)
+                        'C' -> pc(x.v as GCls)
+                        'V' -> p((x.v as GStatic).init!!)
+                        'F' -> {
+                            val t = x.v as IrFunction
+                            if (t.isInline) {
+                                try {
+                                    val q = g.function(t)
+                                    g.drain()
+                                    p(q)
+                                } catch (e: Unsupported) {
+                                    e.message
+                                }
+                            } else if ("call:" + Keys.fn(t) in th.ids) null
+                            else {
+                                val it2 = its.firstOrNull { it.fn === t }
+                                if (it2 == null)
+                                    "no thunk ${Keys.fn(t)} ${th.failed["call:" + Keys.fn(t)] ?: ""}"
+                                else it2.bad ?: it2.g?.let { q -> p(q) }
+                            }
+                        }
+                        else -> null
+                    }
+                if (r != null) {
+                    prob[f] = r
+                    return r
+                }
+            }
+            return null
+        }
+        repeat(3) {
+            val old = prob.filterValues { it != null }
+            prob.clear()
+            prob.putAll(old)
+            for (i in its) i.g?.let { p(it) }
+        }
+        // callers that stay native expect the native anonymous object
+        for (i in its) if (i.fn != null && anon(i.fn.returnType))
+            i.bad = i.bad ?: "returns an anonymous object without a declared type"
+        val good = its.filter {
+            it.id >= 0 && it.g != null && it.bad == null && prob[it.g!!] == null
+        }
+        val set = good.mapNotNull { it.fn }.toSet()
+        val l = Link(g, { th.ids[it] }, th.bmIds, { it in set })
+        l.known = { "call:" + Keys.fn(it) in th.ids }
+        val bytes = l.write(hostId, o["label"] ?: "force", good.map { it.id to it.g!! })
+        if (l.errors.isNotEmpty()) info("force link: " + l.errors.take(5))
+        File(o["out"]!!).writeBytes(bytes)
+        File(o["out"]!! + ".info")
+            .writeText(
+                "good=${good.size} of=$n\n" +
+                    its.filter { it.id >= 0 && it !in good }
+                        .joinToString("\n") {
+                            "NOT ${it.key}: ${it.bad ?: it.g?.let { g -> prob[g] }}"
+                        } +
+                    "\n" +
+                    l.dump()
+            )
+    }
+
+    /**
+     * A function that cannot be translated today may be fixed by a patch tomorrow: keep the library
+     * calls it uses reachable.
+     */
+    private fun harvest(g: Gen, i: Item) {
+        val el: IrElement = i.fn ?: i.e ?: return
+        el.acceptVoid(
+            object : IrVisitorVoid() {
+                override fun visitElement(element: IrElement) {
+                    element.acceptChildrenVoid(this)
+                }
+
+                override fun visitCall(expression: IrCall) {
+                    super.visitCall(expression)
+                    val f = expression.symbol.owner.real()
+                    if (
+                        g.isApp(f) ||
+                            f.typeParameters.any { it.isReified } ||
+                            f.hasAnnotation(FqName("kotlinx.cinterop.internal.CCall")) &&
+                                f.parameters.any { it.varargElementType != null }
+                    )
+                        return
+                    val p = (f.parent as? IrPackageFragment)?.packageFqName?.asString()
+                    if (
+                        p == "kotlin.internal.ir" ||
+                            p == "kotlinx.cinterop" ||
+                            f.parentClassOrNull
+                                ?.kotlinFqName
+                                ?.asString()
+                                ?.startsWith("kotlin.Function") == true
+                    )
+                        return
+                    var m = 0L
+                    for (k in f.parameters.indices) if (expression.arguments.getOrNull(k) == null)
+                        m = m or (1L shl k)
+                    val consts =
+                        if (g.jvm && f.isInline)
+                            f.parameters.indices
+                                .filter {
+                                    f.parameters[it].origin ==
+                                        IrDeclarationOrigin.MASK_FOR_DEFAULT_FUNCTION
+                                }
+                                .associateWith {
+                                    ((expression.arguments.getOrNull(it) as? IrConst)?.value
+                                        as? Int) ?: return
+                                }
+                        else emptyMap()
+                    g.native(
+                        Native(
+                            "call:" +
+                                Keys.fn(f) +
+                                ms(m) +
+                                (if (consts.isEmpty()) ""
+                                else
+                                    consts.entries.joinToString("", "#") {
+                                        "${it.key}=${it.value};"
+                                    }),
+                            null,
+                            "call",
+                            f,
+                            m,
+                            suspend = f.isSuspend,
+                            extra = consts,
+                        )
+                    )
+                }
+            }
+        )
+    }
+
+    private fun ms(m: Long) = if (m == 0L) "" else "-" + m.toString(16)
+
+    /**
+     * Which combinations of omitted default arguments get a thunk for library functions the app did
+     * not call.
+     */
+    private fun masks(f: IrFunction): List<Long> {
+        if (f.parameters.any { it.name.asString() == "\$composer" }) return listOf(0L)
+        val opt =
+            f.parameters.indices.filter {
+                f.parameters[it].defaultValue != null || f.parameters[it].varargElementType != null
+            }
+        if (opt.isEmpty()) return listOf(0L)
+        val r = LinkedHashSet<Long>()
+        r.add(0L)
+        if (opt.size <= 4) {
+            for (x in 0 until (1 shl opt.size)) r.add(
+                opt.indices
+                    .filter { x and (1 shl it) != 0 }
+                    .fold(0L) { a, i -> a or (1L shl opt[i]) }
+            )
+        } else {
+            val all = opt.fold(0L) { a, i -> a or (1L shl i) }
+            r.add(all)
+            for (i in opt) {
+                r.add(all and (1L shl i).inv())
+            }
+            var s = 0L
+            for (i in opt.reversed()) {
+                s = s or (1L shl i)
+                r.add(s)
+            }
+        }
+        return r.toList()
+    }
+
+    private fun build(g: Gen, i: Item) {
+        try {
+            i.g =
+                if (i.fn != null) g.function(i.fn)
+                else
+                    g.initFn(
+                        i.key,
+                        i.owner,
+                        i.e!!,
+                        i.params,
+                        if (i.kind == "init") kindOf((i.e as IrExpression).type) else 0,
+                    )
+            g.drain()
+        } catch (e: Unsupported) {
+            i.bad = e.message
+            try {
+                g.drain()
+            } catch (_: Unsupported) {}
+        } catch (e: Exception) {
+            i.bad = "internal: $e " + e.stackTrace.take(6)
+            try {
+                g.drain()
+            } catch (_: Exception) {}
+        }
+    }
+
+    /** `overdubOn && overdubCheck(id)`: without a patch this is one load and one branch. */
+    private fun IrBuilderWithScope.guard(
+        ctx: IrPluginContext,
+        on: IrSimpleFunction,
+        c: IrExpression,
+    ): IrExpression = irIfThenElse(ctx.irBuiltIns.booleanType, irCall(on), c, irFalse())
+
+    private fun instrument(ctx: IrPluginContext, th: Thunks, i: Item) {
+        val on =
+            ctx.referenceProperties(
+                    CallableId(FqName("at.quickme.overdub"), Name.identifier("overdubOn"))
+                )
+                .single()
+                .owner
+                .getter!!
+        val chk = th.rt("overdubCheck")
+        val call = th.rt("overdubCall")
+        val callS = th.rt("overdubCallS")
+        val f = i.fn
+        if (f != null) {
+            val bl = DeclarationIrBuilder(ctx, f.symbol, f.startOffset, f.startOffset)
+            val b = f.body!!
+            val stm =
+                with(bl) {
+                    val c = irCall(if (f.isSusp) callS else call)
+                    c.arguments[0] = irInt(i.id)
+                    c.arguments[1] =
+                        irVararg(ctx.irBuiltIns.anyNType, f.parameters.map { irGet(it) })
+                    irIfThen(
+                        ctx.irBuiltIns.unitType,
+                        guard(ctx, on, irCall(chk).also { it.arguments[0] = irInt(i.id) }),
+                        if (f.returnType.isUnit())
+                            irBlock {
+                                +c
+                                +irReturn(irUnit())
+                            }
+                        else if (f.returnType.isNothing()) irBlock { +c }
+                        else irReturn(castTo(c, f.returnType)),
+                    )
+                }
+            if (b is IrBlockBody) b.statements.add(0, stm)
+            else if (b is IrExpressionBody)
+                f.body = bl.irBlockBody {
+                    +stm
+                    +irReturn(b.expression)
+                }
+            return
+        }
+        fun run(sym: IrSymbol, t: IrType) =
+            with(DeclarationIrBuilder(ctx, sym)) {
+                irCall(call).also { c ->
+                    c.arguments[0] = irInt(i.id)
+                    c.arguments[1] = irVararg(ctx.irBuiltIns.anyNType, i.params.map { irGet(it) })
+                } to guard(ctx, on, irCall(chk).also { it.arguments[0] = irInt(i.id) })
+            }
+        if (i.kind == "init") {
+            val fl = i.owner as IrField
+            val old = fl.initializer!!.expression
+            with(DeclarationIrBuilder(ctx, fl.symbol)) {
+                val (c, k) = run(fl.symbol, old.type)
+                fl.initializer = irExprBody(irIfThenElse(fl.type, k, castTo(c, fl.type), old))
+            }
+        } else {
+            val an = i.owner as IrAnonymousInitializer
+            val body = an.body
+            with(DeclarationIrBuilder(ctx, an.symbol)) {
+                val (c, k) = run(an.symbol, ctx.irBuiltIns.unitType)
+                val olds = body.statements.toList()
+                body.statements.clear()
+                body.statements.add(
+                    irIfThenElse(
+                        ctx.irBuiltIns.unitType,
+                        k,
+                        irBlock(resultType = ctx.irBuiltIns.unitType) {
+                            +c
+                            +irUnit()
+                        },
+                        irBlock(resultType = ctx.irBuiltIns.unitType) { olds.forEach { +it } },
+                    )
+                )
+            }
+        }
+    }
+
+    /**
+     * Function hashes come from generated bytecode, so app and patch need the same compiler (the
+     * Compose compiler has the same version) and the same Overdub plugin.
+     */
+    private val toolchain by lazy {
+        "kotlin " +
+            org.jetbrains.kotlin.config.KotlinCompilerVersion.VERSION +
+            "\tplugin " +
+            (try {
+                java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(
+                        File(
+                                OverdubRegistrar::class
+                                    .java
+                                    .protectionDomain
+                                    .codeSource
+                                    .location
+                                    .toURI()
+                            )
+                            .readBytes()
+                    )
+                    .take(8)
+                    .joinToString("") { "%02x".format(it) }
+            } catch (e: Exception) {
+                "unknown"
+            })
+    }
+
+    private fun patch(
+        m: IrModuleFragment,
+        classes: List<IrClass>,
+        host: IrClass,
+        templates: List<IrSimpleFunction>,
+        rt: (String) -> IrSimpleFunction,
+        jvm: Boolean,
+        pluginContext: IrPluginContext,
+    ) {
+        val resOf = HashMap<String, String>()
+        val ids = HashMap<String, Int>()
+        val bm = HashMap<String, Int>()
+        val fns = HashMap<String, Pair<Int, String>>()
+        val shapes = HashMap<String, String>()
+        val props = HashMap<String, String>()
+        val order = HashMap<String, List<String>>()
+        var hostId = ""
+        var built = ""
+        for (l in File(o["manifest"]!!).readLines()) {
+            val p = l.split('\t')
+            when (p[0]) {
+                "H" -> hostId = p[1]
+                "N" -> ids[p[2]] = p[1].toInt()
+                "B" -> bm[p[2]] = p[1].toInt()
+                "F" -> fns[p[3]] = p[1].toInt() to p[2]
+                "C" -> shapes[p[2]] = p[1]
+                "P" -> props[p[2]] = p[1]
+                "R" -> resOf[p[2]] = p[1]
+                "O" -> order[p[1]] = p[2].split(';').filter { it.isNotEmpty() }
+                "V" -> built = p.drop(1).joinToString("\t")
+            }
+        }
+        if (built != "" && built != toolchain) {
+            File(o["out"]!!).delete()
+            log.report(
+                CompilerMessageSeverity.ERROR,
+                "[overdub] patch refused: the installed app was built with another toolchain. App: ${built.replace('\t', ' ')}, now: ${toolchain.replace('\t', ' ')}",
+            )
+            return
+        }
+        val tm = HashMap<String, IrSimpleFunction>()
+        fun gen(a: Set<IrClass>, b: Set<IrProperty>) =
+            Gen(jvm, m, a, b, tm, rt, pluginContext.irBuiltIns).also {
+                it.refs = refs(pluginContext)
+            }
+        gen(emptySet(), emptySet()).let { x -> for (t in templates) tm[x.tkey(t)] = t }
+        fun refuse(errs: Collection<String>) {
+            File(o["out"]!!).delete()
+            log.report(
+                CompilerMessageSeverity.ERROR,
+                "[overdub] patch refused:\n" + errs.joinToString("\n"),
+            )
+        }
+        findGlued(m, host)
+        // the code of a resource points into files of the installed app, and a patch carries no
+        // files
+        resources(m, Safety(gen(emptySet(), emptySet()), ::constKey))
+            .filter { (k, v) -> resOf[k] != v.text }
+            .values
+            .groupBy { it.path }
+            .map { (f, l) ->
+                val n =
+                    l.take(3).joinToString { it.p.name.asString() } +
+                        if (l.size > 3) " and ${l.size - 3} more" else ""
+                "resource file $f changed or is new ($n; ${loc(l[0].p)}). A patch carries code only, the installed app would read its old file: undo the change of the resource or ship it with the next store build"
+            }
+            .let { if (it.isNotEmpty()) return refuse(it) }
+        if (o["full"] == "1") {
+            val x = Full(m, classes, host, tm, rt, jvm, pluginContext) { it in ids }
+            val en = x.entries(fns.mapValues { it.value.first })
+            val errs = LinkedHashSet(x.errs)
+            val byId = en.map { it.first }.toSet()
+            // the glue stays as installed, so what it uses must lead into the patch, and an edit in
+            // it cannot be part of the patch
+            glueUses(m, host) { at, d ->
+                when (d) {
+                    is IrClass ->
+                        errs.add(
+                            "${loc(at)}: host glue uses ${d.name}, which a full patch replaces: keep that class or do not use it here"
+                        )
+                    is IrSimpleFunction ->
+                        if (
+                            (d.parent as? IrClass)?.kind.let {
+                                it != null && it != ClassKind.OBJECT
+                            }
+                        )
+                            errs.add(
+                                "${loc(at)}: host glue calls ${d.name} of ${(d.parent as IrClass).name}, which a full patch replaces"
+                            )
+                        else {
+                            val k = (d.parent as? IrClass)?.let { Keys.cls(it) }
+                            val key =
+                                if (k == null) Keys.fn(d)
+                                else Keys.fn(d).replace("$k.", k.removeSuffix("'") + ".")
+                            if (!d.isInline && !d.isConstGetter() && fns[key]?.first !in byId)
+                                errs.add(
+                                    "${loc(at)}: host glue uses ${d.name}, which has no entry in the installed app"
+                                )
+                        }
+                    else -> {}
+                }
+            }
+            val g0 = gen(emptySet(), emptySet())
+            val t0 = Safety(g0, ::constKey)
+            val i0 = items(m, host, g0).filter { kept(it.owner) }
+            for (i in i0) build(g0, i)
+            hashes(Hash(g0, ::constKey), i0, t0)
+            for (i in i0) if (fns[i.key]?.second != i.hash && i.fn?.isInline != true)
+                errs.add(
+                    "${i.loc}: ${i.key} is host glue and was changed or added; a full patch does not contain the glue"
+                )
+            Keys.isInterp = x.g::isInterp
+            val l = Link(x.g, { ids[it] }, bm, { !kept(it) })
+            l.known = { "call:" + Keys.fn(it) in ids }
+            l.debugNames = o["names"] != "false"
+            l.replaces = true
+            val lc = java.util.IdentityHashMap<GFn, String>()
+            for (i in x.its) i.g?.let { lc[it] = i.loc + ": " }
+            l.where = { lc[it] ?: "" }
+            val bytes = l.write(hostId, o["label"] ?: "patch", en)
+            errs.addAll(l.errors)
+            val rep =
+                "full swap: ${en.size} entries, ${x.own.size} classes, ${x.np.size} static properties, functions in patch ${l.fns.size}, bytes ${bytes.size}\n" +
+                    errs.joinToString("") { "  REFUSED $it\n" }
+            o["report"]?.let { File(it).writeText(rep + l.dump()) }
+            if (errs.isNotEmpty()) refuse(errs)
+            else {
+                File(o["out"]!!).writeBytes(bytes)
+                info("patch: $rep")
+            }
+            return
+        }
+
+        // classes whose layout changed are replaced by interpreted ones, together with everything
+        // that mentions them
+        val interp = HashSet<IrClass>()
+        val own = classes.filter { !it.isInsideCode() && it !== host && !skipFile(it.file) }
+        val errs = LinkedHashSet<String>()
+        val notes = LinkedHashSet<String>()
+        val s0 = Safety(gen(emptySet(), emptySet()), ::constKey)
+        txt = s0
+        val plain = own.associateWith { Keys.cls(it) }
+        Keys.isInterp = { it in interp || (it.isInsideCode() && it.outerFile()?.module === m) }
+        // a new value is computed when it is first read; where that is not the same as a start of
+        // the new version, an object is replaced as a whole and a file is refused
+        val anonNp = LinkedHashSet<IrProperty>()
+        lateinit var g: Gen
+        lateinit var its: List<Item>
+        lateinit var np: Set<IrProperty>
+        lateinit var t: Safety
+        val changed = ArrayList<Item>()
+        val fresh = ArrayList<Item>()
+        fun staticProp(i: Item) =
+            (i.owner as? IrField)?.correspondingPropertySymbol?.owner?.takeIf {
+                i.kind == "init" &&
+                    (i.owner.parent is IrFile ||
+                        i.owner.parentClassOrNull?.kind == ClassKind.OBJECT)
+            }
+        while (true) {
+            var ch = true
+            while (ch) {
+                ch = false
+                for (c in own) if (c !in interp) {
+                    if (
+                        shapes[plain[c]!!] != shape(c) ||
+                            (c.parent as? IrClass)?.let {
+                                it in interp && it.kind != ClassKind.OBJECT
+                            } == true
+                    ) {
+                        interp.add(c)
+                        ch = true
+                    }
+                }
+            }
+            np =
+                statProps(classes, m)
+                    .filter {
+                        it.backingField != null &&
+                            it.parentClassOrNull !in interp &&
+                            (it in anonNp || props[Keys.prop(it)] != propSig(it))
+                    }
+                    .toSet()
+            var again = false
+            for (c in own) if (c.kind == ClassKind.OBJECT && c !in interp)
+                order[plain[c]!!]?.let { old ->
+                    for ((_, w) in s0.initDiff(old, s0.seq(c.declarations)) { it.prop in np }) {
+                        again = interp.add(c) || again
+                        notes.add("object ${c.name} is replaced: $w")
+                    }
+                }
+            if (again) continue
+            g = gen(interp, np)
+            g.have = { it in ids }
+            t = Safety(g, ::constKey)
+            its = items(m, host, g)
+            for (i in its) build(g, i)
+            val h = Hash(g, ::constKey)
+            hashes(h, its, t)
+            changed.clear()
+            fresh.clear()
+            for (i in its) {
+                val old = fns[i.key]
+                if (old == null) {
+                    fresh.add(i)
+                    continue
+                }
+                if (old.second == i.hash || i.fn?.isInline == true || staticProp(i) in np) continue
+                i.id = old.first
+                changed.add(i)
+            }
+            System.getenv("OVERDUB_SYM")?.let {
+                File(it + "-b")
+                    .writeText(h.text.entries.joinToString("\n") { e -> e.key + "\t" + e.value })
+            }
+            // the type of a private member can be an anonymous object: if that object changes,
+            // everything that uses the member has to use the new one
+            for (i in changed) if (i.kind == "init" && anon((i.owner as IrField).type)) {
+                val p = staticProp(i)
+                if (p != null) again = anonNp.add(p) || again
+                else i.owner.parentClassOrNull?.let { again = interp.add(it) || again }
+            }
+            if (!again) break
+            Keys.isInterp = g::isInterp
+        }
+        for (f in m.files) if (!skipFile(f))
+            for ((d, w) in
+                s0.initDiff(order[Keys.touch(f)].orEmpty(), s0.seq(f.declarations)) {
+                    it.prop in np
+                }) errs.add(
+                "${if (d == null) f.fileEntry.name.substringAfterLast('/') else loc(d)}: $w. A patch cannot repeat the start of a file: use `by lazy { … }`, a function, or a full patch"
+            )
+        for (i in changed) if (i.fn != null && anon(i.fn.returnType))
+            errs.add(
+                "${i.loc}: ${i.fn.name} returns an anonymous object without a declared type; declare its return type, then it can be changed"
+            )
+        for (p in anonNp) t.effect(p.backingField!!.initializer!!.expression).impure?.let {
+            errs.add(
+                "${loc(p)}: ${p.name} is an anonymous object without a declared type, and its start value depends on when it is computed ($it); declare its type"
+            )
+        }
+        fun add(i: Item): Boolean {
+            val old = fns[i.key] ?: return false
+            if (i in changed || i.fn?.isInline == true || staticProp(i) in np) return false
+            i.id = old.first
+            changed.add(i)
+            return true
+        }
+        // `x::class` in unchanged native code would show the bridge class of an object that exists
+        // only in the patch
+        val named = interp.toList()
+        if (named.isNotEmpty())
+            for (i in its) {
+                var hit = false
+                (i.fn ?: i.e)!!.acceptVoid(
+                    object : IrVisitorVoid() {
+                        override fun visitElement(element: IrElement) {
+                            element.acceptChildrenVoid(this)
+                        }
+
+                        override fun visitGetClass(expression: IrGetClass) {
+                            val c = expression.argument.type.classOrNull?.owner
+                            if (c == null || c.isAny() || named.any { it.isSubclassOf(c) })
+                                hit = true
+                            super.visitGetClass(expression)
+                        }
+                    }
+                )
+                if (hit) add(i)
+            }
+        // static values computed from a changed one, so that they follow in a running app; at a
+        // start they are computed again anyway
+        val fresher = HashSet<IrProperty>(np)
+        changed.forEach { i -> staticProp(i)?.let { fresher.add(it) } }
+        var more = true
+        while (more) {
+            more = false
+            for (i in its) {
+                val p = staticProp(i) ?: continue
+                if (p in fresher || !i.reinit()) continue
+                val e = t.effect(i.e!!)
+                if (e.reads.any { it in fresher }) {
+                    if (e.impure != null) {
+                        notes.add(
+                            "${p.name} was computed from a changed value and keeps its old value in a running app (${e.impure})"
+                        )
+                        continue
+                    }
+                    if (i.why == null && add(i)) {
+                        fresher.add(p)
+                        more = true
+                    }
+                }
+            }
+        }
+        o["also"]?.let { r ->
+            val re = Regex(r)
+            for (i in its) if (i.g != null && re.containsMatchIn(i.key)) add(i)
+        } // benchmark: unchanged functions that shall run interpreted
+        changed.sortBy { its.indexOf(it) }
+        // nothing may be left out: every difference has to be in the patch, or the patch is refused
+        for (i in changed) if (i.why != null)
+            errs.add(
+                "${i.loc}: ${i.key} changed or uses something that changed, but cannot be translated: ${i.why}"
+            )
+        else if (i.id < 0)
+            errs.add("${i.loc}: ${i.key} changed, but the installed app has no entry for it")
+        val keys = its.mapTo(HashSet()) { it.key }
+        val alive =
+            own.filter { it !in interp && it.kind != ClassKind.OBJECT }.associateBy { Keys.cls(it) }
+        for ((k, v) in fns) if (v.first >= 0 && k !in keys && k.startsWith("init"))
+            alive[k.substringAfter(k[4]).substringBeforeLast('.')]?.let {
+                errs.add("${loc(it)}: the initializer $k is gone, but its class was not replaced")
+            }
+        val replaced = interp.filter { c -> shapes.containsKey(Keys.cls(c).dropLast(1)) }
+        val set = changed.mapNotNull { it.fn }.toSet()
+        val l = Link(g, { ids[it] }, bm, { it in set })
+        l.known = { "call:" + Keys.fn(it) in ids }
+        l.debugNames = o["names"] != "false"
+        l.replaces = replaced.isNotEmpty()
+        val lc = java.util.IdentityHashMap<GFn, String>()
+        for (i in changed) i.g?.let { lc[it] = i.loc + ": " }
+        l.where = { lc[it] ?: "" }
+        for (i in changed) if (
+            i.kind == "init" &&
+                (i.params.isEmpty() || i.owner.parentClassOrNull?.kind == ClassKind.OBJECT)
+        ) {
+            val f = i.owner as IrField
+            val sf = ids["sf:" + Keys.fld(f)]
+            if (i.reinit() && sf != null)
+                l.reinit.add(Triple(i.id, sf, ids["gf:" + Keys.fld(f)] ?: -1))
+            else
+                notes.add(
+                    "${i.key} keeps its current value in a running app, the new initial value counts from the next start"
+                )
+        }
+        val bytes =
+            l.write(
+                hostId,
+                o["label"] ?: "patch",
+                changed
+                    .filter { it.g != null && it.bad == null && it.id >= 0 }
+                    .map { it.id to it.g!! },
+            )
+        errs.addAll(l.errors)
+        val rep =
+            StringBuilder(
+                "changed ${changed.size}, new ${fresh.size}, replaced classes ${replaced.size}, new classes ${interp.size - replaced.size}, new/changed static properties ${np.size}, functions in patch ${l.fns.size}, bytes ${bytes.size}\n"
+            )
+        for (i in changed) rep.append("  ~ ${i.key}\n")
+        for (i in fresh) rep.append("  + ${i.key}\n")
+        for (c in replaced) rep.append("  replaced class ${c.name}\n")
+        for ((k, v) in fns) if (v.first >= 0 && k !in keys && !k.startsWith("init"))
+            rep.append("  - $k\n")
+        for (x in notes) rep.append("  note: $x\n")
+        for (e in errs) rep.append("  REFUSED $e\n")
+        o["report"]?.let { File(it).writeText(rep.toString() + l.dump()) }
+        if (errs.isNotEmpty()) {
+            refuse(errs)
+            return
+        }
+        File(o["out"]!!).writeBytes(bytes)
+        info("patch: " + rep)
+    }
+
+    private fun IrSimpleFunction.isConstGetter() =
+        isDefaultAccessor() && correspondingPropertySymbol?.owner?.isConst == true
+
+    private fun anon(t: IrType): Boolean =
+        t is IrSimpleType &&
+            ((t.classifier as? IrClassSymbol)?.owner?.isInsideCode() == true ||
+                t.arguments.any { (it as? IrTypeProjection)?.let { p -> anon(p.type) } == true })
+}
+
+class SurfaceExt(val o: Map<String, String>) : IrGenerationExtension {
+    companion object {
+        val plain = ArrayList<IrFunction>()
+        val names = HashSet<String>()
+        val objs = ArrayList<IrClass>()
+        val entries = ArrayList<IrEnumEntry>()
+        val types = ArrayList<IrClass>()
+        val bridges = ArrayList<IrClass>()
+    }
+
+    override fun generate(moduleFragment: IrModuleFragment, pluginContext: IrPluginContext) {
+        val f = File(o["surface"] ?: return)
+        if (!f.exists()) return
+        val hf =
+            moduleFragment.files.firstOrNull { x ->
+                x.declarations.any { it is IrClass && it.kotlinFqName.asString() == o["host"] }
+            } ?: return
+        plain.clear()
+        names.clear()
+        val comp =
+            pluginContext
+                .referenceConstructors(
+                    ClassId(FqName("androidx.compose.runtime"), Name.identifier("Composable"))
+                )
+                .firstOrNull()
+        val cs = ArrayList<IrSimpleFunction>()
+        fun isC(x: IrSimpleFunction) =
+            x.hasAnnotation(FqName("androidx.compose.runtime.Composable")) ||
+                x.correspondingPropertySymbol
+                    ?.owner
+                    ?.getter
+                    ?.hasAnnotation(FqName("androidx.compose.runtime.Composable")) == true
+        // a plain deprecation warning is still callable; HIDDEN and ERROR are not
+        fun gone(x: IrFunction) =
+            x.getAnnotation(FqName("kotlin.Deprecated"))?.arguments?.any {
+                it is IrGetEnumValue && it.symbol.owner.name.asString() != "WARNING"
+            } == true
+        fun ok(x: IrFunction): Boolean =
+            x.visibility == DescriptorVisibilities.PUBLIC &&
+                x.typeParameters.none { it.isReified } &&
+                !gone(x) &&
+                !(x is IrSimpleFunction &&
+                    x.isExternal &&
+                    (!x.hasAnnotation(FqName("kotlinx.cinterop.ObjCMethod")) ||
+                        x.parameters.any {
+                            it.varargElementType != null
+                        })) /* variadic Objective-C calls cannot be forwarded */
+        fun arr(t: IrType) =
+            t.classOrNull?.owner?.name?.asString()?.let {
+                it.endsWith("Array") && it != "Array" ||
+                    it in setOf("UInt", "ULong", "UByte", "UShort")
+            } == true
+        fun add(x: IrFunction) {
+            if (
+                !ok(x) ||
+                    x.parameters
+                        .firstOrNull { it.kind == IrParameterKind.ExtensionReceiver }
+                        ?.let { arr(it.type) } == true ||
+                    x.parameters.size > 60 ||
+                    x.name.asString() in
+                        setOf(
+                            "key",
+                            "typeOf",
+                            "<get-coroutineContext>",
+                            "<get-isInitialized>",
+                            "enumEntries",
+                            "invokeSuspend",
+                            "<get-javaClass>",
+                            "<get-java>",
+                            "suspendCoroutineUninterceptedOrReturn",
+                        )
+            )
+                return
+            if (x is IrSimpleFunction && isC(x)) {
+                cs.add(x)
+                names.add(x.name.asString())
+            } else plain.add(x)
+        }
+        fun cls(c: IrClass) {
+            if (
+                c.visibility != DescriptorVisibilities.PUBLIC ||
+                    c.kind == ClassKind.ANNOTATION_CLASS ||
+                    c.hasAnnotation(FqName("kotlin.Deprecated"))
+            )
+                return
+            types.add(c)
+            if (c.kind == ClassKind.OBJECT) objs.add(c)
+            for (d in c.declarations) when (d) {
+                is IrConstructor -> if (c.kind == ClassKind.CLASS) add(d)
+                is IrSimpleFunction -> if (!d.isFakeOverride) add(d)
+                is IrProperty ->
+                    if (
+                        !d.isFakeOverride &&
+                            !d.isConst &&
+                            !d.hasAnnotation(FqName("kotlin.Deprecated"))
+                    ) {
+                        d.getter?.let { add(it) }
+                        d.setter?.let { add(it) }
+                    }
+                is IrClass -> cls(d)
+                is IrEnumEntry -> entries.add(d)
+                else -> {}
+            }
+        }
+        for (l in f.readLines()) {
+            val t = l.trim()
+            if (t.isEmpty() || t.startsWith("#")) continue
+            if (t.startsWith("b ")) {
+                val n = t.removePrefix("b ")
+                pluginContext
+                    .referenceClass(
+                        ClassId(
+                            FqName(n.substringBeforeLast('/')),
+                            FqName(n.substringAfterLast('/')),
+                            false,
+                        )
+                    )
+                    ?.owner
+                    ?.let { bridges.add(it) }
+                continue
+            }
+            val isC = t.startsWith("c ")
+            val n = t.removePrefix("c ").removePrefix("f ")
+            val pk = FqName(n.substringBeforeLast('/').replace('/', '.'))
+            val nm = n.substringAfterLast('/')
+            try {
+                if (isC)
+                    pluginContext.referenceClass(ClassId(pk, FqName(nm), false))?.owner?.let {
+                        cls(it)
+                    }
+                else {
+                    val ci = CallableId(pk, Name.identifier(nm))
+                    for (s in pluginContext.referenceFunctions(ci)) add(s.owner)
+                    for (s in pluginContext.referenceProperties(ci)) if (!s.owner.isConst) {
+                        s.owner.getter?.let { add(it) }
+                        s.owner.setter?.let { add(it) }
+                    }
+                }
+            } catch (e: Exception) {
+                System.err.println("[overdub] surface $t: $e")
+            }
+        }
+        if (cs.isEmpty() || comp == null) return
+        val b = pluginContext.irBuiltIns
+        val sf =
+            pluginContext.irFactory.buildFun {
+                name = Name.identifier("overdub\$surface")
+                returnType = b.unitType
+                visibility = DescriptorVisibilities.INTERNAL
+            }
+        sf.parent = hf
+        hf.declarations.add(sf)
+        sf.annotations =
+            listOf(IrAnnotationImpl.fromSymbolOwner(comp.owner.parentAsClass.defaultType, comp))
+        sf.body =
+            DeclarationIrBuilder(pluginContext, sf.symbol).irBlockBody {
+                for (x in cs) {
+                    val c = irCall(x.symbol) as IrCall
+                    for (i in x.typeParameters.indices) c.typeArguments[i] = b.anyNType
+                    for ((i, p) in x.parameters.withIndex()) if (p.varargElementType != null)
+                        c.arguments[i] = irVararg(p.varargElementType!!, emptyList())
+                    else if (p.defaultValue == null)
+                        c.arguments[i] =
+                            irImplicitCast(
+                                irNull(),
+                                if (p.kind == IrParameterKind.DispatchReceiver)
+                                    x.parentAsClass.symbol.starProjectedType
+                                else p.type,
+                            )
+                    +c
+                }
+            }
+    }
+}
