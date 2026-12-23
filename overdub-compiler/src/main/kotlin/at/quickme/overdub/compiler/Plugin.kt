@@ -50,6 +50,7 @@ class OverdubCli : CommandLineProcessor {
                 "full",
                 "keep",
                 "resources",
+                "absent",
             )
             .map { CliOption(it, "<v>", it, false, false) }
 
@@ -86,7 +87,9 @@ class OverdubRegistrar : CompilerPluginRegistrar() {
 class SurfaceCli : CommandLineProcessor {
     override val pluginId = "at.quickme.overdub.surface"
     override val pluginOptions =
-        listOf("host", "surface", "libraries").map { CliOption(it, "<v>", it, false, false) }
+        listOf("host", "surface", "libraries", "absent").map {
+            CliOption(it, "<v>", it, false, false)
+        }
 
     override fun processOption(
         option: AbstractCliOption,
@@ -109,6 +112,9 @@ class SurfaceRegistrar : CompilerPluginRegistrar() {
         IrGenerationExtension.registerExtension(SurfaceExt(o))
     }
 }
+
+private fun absentPackages(o: Map<String, String>): Set<String> =
+    o["absent"]?.let { File(it).readLines().toSet() }.orEmpty()
 
 private val TEXTS =
     listOf("StringResource", "PluralStringResource", "StringArrayResource").map {
@@ -980,6 +986,8 @@ class OverdubExt(val o: Map<String, String>, val log: MessageCollector) : IrGene
             File(it + "-a")
                 .writeText(h.text.entries.joinToString("\n") { e -> e.key + "\t" + e.value })
         }
+        val absent = AbsentLibraries(m, absentPackages(o))
+        g.natives.values.removeIf(absent::affects)
         val th = Thunks(pluginContext, g, host.file, jvm)
         val shapes =
             classes
@@ -2269,7 +2277,7 @@ class SurfaceExt(val o: Map<String, String>) : IrGenerationExtension {
             }
         }
         if (o["libraries"] != "off") {
-            val used = LibraryUse(moduleFragment, listed)
+            val used = LibraryUse(moduleFragment, listed, absentPackages(o))
             val names = LibraryNames(pluginContext)
             for (p in used.packages.sorted()) {
                 val pk = FqName(p)

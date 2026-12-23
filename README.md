@@ -21,7 +21,7 @@ There is no JavaScript engine, no second heap and no downloaded native code. If 
 |---|---|
 | `overdub-gradle` | Gradle plugin that sets all of this up in an app |
 | `overdub-compiler` | Kotlin compiler plugin: instruments the store build, writes patches |
-| `overdub-runtime` | Interpreter and loader for JVM, iOS and macOS |
+| `overdub-runtime` | Interpreter and loader for JVM, Android, iOS and macOS |
 | `overdub-templates` | Sources compiled into the app, so that patches can inline small library functions |
 | `surface` | Library API that patches may use, one entry per line |
 
@@ -45,7 +45,7 @@ overdub { release = "1.4.0" } // the version in the store
 
 Every normal build is now a store build. It writes `overdub/<release>/<target>.manifest` and a list of the libraries. Commit both for every release.
 
-An update can only call library functions the store build has an entry point for. The plugin generates them for the lists in `surface/` and for the public API of every Kotlin library package the app already uses. Of Java, C and Objective-C libraries it takes only the classes that the app uses.
+An update can only call library functions the store build has an entry point for. The plugin generates them for the lists in `surface/` and for the public API of every Kotlin library package the app already uses. Of Java, C and Objective-C libraries it takes only the classes that the app uses. Libraries that the code is only compiled against (`compileOnly`) are left out, and so are the files of your app that use them, because the finished app may not contain them.
 
 To make an update, change the code, keep `release` at the version in the store, and compile with:
 
