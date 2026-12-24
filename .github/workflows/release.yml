@@ -12,8 +12,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
-        with: { distribution: temurin, java-version: 21 }
+      # The Mac comes with Java, so a release does not depend on the server it would be loaded from.
+      - run: echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
       - uses: gradle/actions/setup-gradle@v6
       - name: Use this version in small apps
         run: ./gradlew :overdub-gradle-plugin:test "-Poverdub.version=${GITHUB_REF_NAME#v}" --console=plain

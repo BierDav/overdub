@@ -54,7 +54,11 @@ jobs:
               :overdub-dev:compileKotlinIosSimulatorArm64 :overdub-gradle-plugin:test
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      # Macs come with it, so they do not depend on the server that it would be loaded from.
+      - if: runner.os == 'macOS'
+        run: echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
+      - if: runner.os != 'macOS'
+        uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v6
       - name: Test
