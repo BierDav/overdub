@@ -46,7 +46,7 @@ If a real app shows a mistake, make the smallest program that shows it, put it i
 
 ## What no test covers
 
-- **Phones.** Nothing here starts an app on Android or iOS. The tests of the runtime run in the iOS Simulator, but not an app. By hand, on 2026-12-24: going back after a crash and after a hang, and then a repair, on an iPhone 15 (iOS 27.2) and on a Pixel 11 Pro (Android 17, shrunk with R8), and hot reload on the iPhone. Test the store build of an app and an update on a real device before you ship it.
+- **Phones.** Nothing here starts an app on Android or iOS. The tests of the runtime run in the iOS Simulator, but not an app. By hand, on 2026-12-24: going back after a crash and after a hang, and then a repair, on an iPhone 15 (iOS 27.2) and on a Pixel 11 Pro (Android 17, shrunk with R8), and hot reload on the iPhone. On the same day with the [deployment server](../server/README.md), on the Pixel 11 Pro only: check-ins, a rollout by groups, signals, reports of crashes with the names of interpreted functions in a shrunk app, a rollout that paused by itself, taking one back and a newer one after that, damaged files, a server that is gone or says something else, and starts without a UI. Test the store build of an app and an update on a real device before you ship it.
 - **Shrunk apps.** A test lets R8 build an Android app and fails on its warnings about our classes. It does not run the result: R8's output for the JVM crashes in this setup, with and without Overdub.
 - **A real UI as machine code.** The test on macOS uses the Compose runtime without a window. Layout, drawing and touch are only used in the sample.
 - **Speed.** [`benchmarks`](benchmarks.md) measures it, but only when somebody runs it. No test fails if something gets slower.
