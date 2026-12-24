@@ -45,7 +45,7 @@ An accessor such as `Res.drawable.icon` computes its value once and keeps it. If
 - an image or a font that the app gives to a function of a library, also as `Any`, as image loaders take it
 - a member of a library that the app overrides and that returns one, such as `override val icon get() = Res.drawable.home`, and a lambda in the place of such an interface
 
-Libraries that do not know the resources of Compose, such as Kotlin's own and those of Android, may get images: a list or a `remember` shows nothing itself. The build also does not refuse a type parameter, as in `fun <T> show(model: T)`, because nearly every use of one is harmless. If `Res` is public and an image has changed, the report of the update says that other modules still show the old one.
+Libraries that do not know the resources of Compose, such as Kotlin's own and those of Android, may get images: a list or a `remember` shows nothing itself. The build also does not refuse a type parameter, as in `fun <T> show(model: T)`, or a `vararg` of `Any`, because nearly every use of them is harmless. If `Res` is public and an image has changed, the report of the update says that other modules still show the old one.
 
 ## Consequences
 
