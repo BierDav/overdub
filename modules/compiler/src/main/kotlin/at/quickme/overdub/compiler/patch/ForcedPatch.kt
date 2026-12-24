@@ -138,7 +138,7 @@ internal fun OverdubExtension.force(
     val out = File(o["out"]!!)
     if (g.others.name != "") {
         val patched = set.mapTo(HashSet()) { Keys.fn(it) }
-        PartFile.write(out, part, names, patched, emptySet())
+        PartFile.write(out, part, names, patched, emptySet(), g::codeOf)
         return File(out.path + ".info").writeText(info)
     }
     val l = Link(g, part, g.others.parts)

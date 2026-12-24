@@ -98,6 +98,19 @@ internal class Res(
 
 internal class Member(val sig: String, val overrides: List<String>)
 
+/**
+ * The files in an order that has nothing to do with the folder of the project. The numbers and with
+ * them the ID of a store build come from it, and updates are often built on another computer.
+ */
+internal fun IrModuleFragment.sources(): List<IrFile> = files.sortedWith(FILE_ORDER)
+
+internal val FILE_ORDER: Comparator<IrFile> =
+    compareBy(
+        { it.packageFqName.asString() },
+        { it.fileEntry.name.substringAfterLast('/') },
+        { it.fileEntry.name },
+    )
+
 internal const val TEMPLATES = "at.quickme.overdub.templates"
 
 class OverdubExtension(private val options: Options, internal val log: MessageCollector) :
@@ -119,7 +132,7 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
             }
             if (d is IrEnumEntry) d.correspondingClass?.let { go(it) }
         }
-        for (f in m.files) f.declarations.forEach { go(it) }
+        for (f in m.sources()) f.declarations.forEach { go(it) }
         return r
     }
 
@@ -142,7 +155,7 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
 
     internal fun resources(m: IrModuleFragment, t: Safety): Map<String, Res> {
         val r = LinkedHashMap<String, Res>()
-        for (f in m.files) for (p in f.declarations.filterIsInstance<IrProperty>()) {
+        for (f in m.sources()) for (p in f.declarations.filterIsInstance<IrProperty>()) {
             val sb = StringBuilder()
             val unmoved = StringBuilder()
             val items = ArrayList<IrConstructorCall>()
@@ -248,7 +261,7 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
         host: IrClass,
         f: (IrDeclaration, IrDeclaration) -> Unit,
     ) {
-        for (fi in m.files) if (!skipFile(fi)) {
+        for (fi in m.sources()) if (!skipFile(fi)) {
             fun go(d: IrDeclaration) {
                 if (d === host) return
                 if (!kept(d)) {
@@ -394,7 +407,7 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
                 else -> {}
             }
         }
-        for (f in m.files) if (!skipFile(f)) f.declarations.forEach { decl(it, null) }
+        for (f in m.sources()) if (!skipFile(f)) f.declarations.forEach { decl(it, null) }
         return r
     }
 

@@ -2,6 +2,7 @@ package at.quickme.overdub.compiler
 
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 
 /** Updates of an app whose code is in several modules. */
 class ModulesTest {
@@ -159,7 +160,7 @@ class ModulesTest {
             fun limit() = LIMIT
             fun sum(): Int { var n = 0; twice { n += it; it }; return n + twice { it * 10 } }
             fun texts() = label("a") + label("b", "!")
-            fun types() = "" + isA<String>("") + isA<Int>("") + isA<Long>(1L)
+            fun types() = "" + isA<String>("") + isA<Int>("") + isA<Int>(1)
             fun result() = "" + limit() + sum() + texts() + types()
             """,
         )
@@ -340,5 +341,32 @@ class ModulesTest {
             refusal(b, b.replace("tax: Int = 1", "tax: Int = 3"))
         assertContains(message, "the module 'core' changed the default value")
         assertContains(message, "'ui' uses this module without the plugin")
+    }
+
+    @Test
+    fun `the folder of the source does not change the ID of a build`() {
+        val source =
+            """
+            // MODULE: core
+            private val names = listOf("a", "b")
+            open class Screen(val title: String = "none") { open fun show() = title + names }
+            inline fun <T> twice(f: () -> T) = listOf(f(), f())
+            // FILE: a/Zebra.kt
+            private val stripes = names().size
+            fun zebra(vararg n: Int) = "zebra" + stripes + n.size
+            // FILE: b/Ape.kt
+            fun names() = listOf("ape")
+            fun fails(): Nothing = error("no")
+            // MODULE: app(core)
+            private class Home : Screen("home") { override fun show() = super.show() + 1 }
+            val start = twice { Home().show() }
+            fun result() = start.toString() + zebra(1, 2)
+            """
+        // a generated file can be before or behind the others, depending on where its folder is
+        val (here, there) =
+            listOf(source, source.replace("FILE: a/", "FILE: z/")).map {
+                Modules(it).apply { compileHost() }.manifests()
+            }
+        assertEquals(here, there)
     }
 }

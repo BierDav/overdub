@@ -33,7 +33,7 @@ internal fun refusal(a: String, b: String): String {
  *
  * `// MODULE: name(other, …)` starts a module that uses others, `// PLAIN: …` one without the
  * plugin. The last one starts the app and has a function `result()`. Everything is in the package
- * `sample`.
+ * `sample`. `// FILE: folder/Name.kt` starts another file of a module.
  */
 internal class Modules(source: String) {
     private val dir =
@@ -95,6 +95,8 @@ internal class Modules(source: String) {
 
     private fun manifest(m: Source) = File(dir, "${m.name}.manifest").path
 
+    fun manifests() = modules.filter { it.hasPlugin }.associate { it.name to File(manifest(it)).readText() }
+
     private fun part(mode: String, m: Source) = File(dir, "$mode/${m.name}.part").path
 
     /**
@@ -112,7 +114,11 @@ internal class Modules(source: String) {
         for (m in modules) {
             val behind = behind(m, modules)
             val sources = File(root, "${m.name}.src").apply { mkdirs() }
-            File(sources, "${m.file}.kt").writeText(Build.HEADER + m.code)
+            val files = m.code.split(Regex("(?m)^// FILE: "))
+            File(sources, "${m.file}.kt").writeText(Build.HEADER + files.first())
+            for (file in files.drop(1)) File(sources, file.substringBefore('\n'))
+                .also { it.parentFile.mkdirs() }
+                .writeText(Build.HEADER + file.substringAfter('\n'))
             var arguments = emptyList<String>()
             if (m.hasPlugin) {
                 generate(m, sources)
@@ -157,7 +163,7 @@ internal class Modules(source: String) {
             options + host + if (m.isApp) emptyList() else listOf("part" to m.name),
             host +
                 ("defaults" to "off") +
-                if (m.isApp) Build.API.map { "api" to it } else emptyList(),
+                if (m.isApp) API.map { "api" to it } else emptyList(),
         )
     }
 
@@ -181,6 +187,12 @@ internal class Modules(source: String) {
     }
 
     companion object {
+        /** Only the app offers it. The updates of the other modules use it as well. */
+        private val API =
+            Build.API +
+                listOf("kotlin/lazy", "kotlin/Lazy", "kotlin/String", "kotlinx.coroutines/yield") +
+                listOf("listOf", "joinToString", "plus", "take").map { "kotlin.collections/$it" }
+
         private val HEAD = Regex("""(MODULE|PLAIN): (\w+)(?:\((.*)\))?""")
 
         const val HOST =

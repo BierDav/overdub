@@ -12,6 +12,7 @@ import at.quickme.overdub.compiler.codegen.isInsideCode
 import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.patch.Hash
 import at.quickme.overdub.compiler.patch.Safety
+import at.quickme.overdub.compiler.sources
 import org.jetbrains.kotlin.descriptors.*
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.declarations.*
@@ -163,7 +164,7 @@ internal class Exporter(
 
     /** Everything outside of code in [m] except for what Overdub has generated. */
     fun addAll(m: IrModuleFragment, host: IrClass) {
-        for (f in m.files) if (!ext.skipFile(f)) for (d in f.declarations) if (
+        for (f in m.sources()) if (!ext.skipFile(f)) for (d in f.declarations) if (
             d !== host && !(d is IrClass && d.isInsideCode())
         )
             add(d)

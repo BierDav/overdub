@@ -664,9 +664,11 @@ private fun FnGen.closure(
 }
 
 internal fun FnGen.capRegs(cs: Collection<Any>): List<Pair<Int, Int>> = cs.map { s ->
-    val l = lookup(s)
-    if (l !is Loc) no("inline lambda parameter captured by a real lambda")
-    l.reg to (if (l.ref) 0 else l.k)
+    when (val l = lookup(s)) {
+        is Loc -> l.reg to (if (l.ref) 0 else l.k)
+        is SuspArg -> l.reg to 0
+        else -> no("inline lambda parameter captured by a real lambda")
+    }
 }
 
 private fun FnGen.child(fn: IrFunction, suspends: Boolean): GFn {
@@ -680,7 +682,9 @@ private fun FnGen.child(fn: IrFunction, suspends: Boolean): GFn {
             suspends,
         )
     r.capsList = caps
-    FnGen(g, r, fn, this, cls, curT, curInst).function(fn)
+    val x = FnGen(g, r, fn, this, cls, curT, curInst)
+    x.suspending = caps.filterTo(HashSet()) { vars[it] is SuspArg }
+    x.function(fn)
     return r
 }
 
