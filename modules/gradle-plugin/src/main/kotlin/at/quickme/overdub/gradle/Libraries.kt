@@ -6,35 +6,91 @@ import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 import org.gradle.api.Action
 import org.gradle.api.GradleException
+import org.gradle.api.Project
 import org.gradle.api.Task
+import org.gradle.api.file.Directory
+import org.gradle.api.file.FileCollection
 import org.gradle.api.file.RegularFile
 import org.gradle.api.provider.Provider
 
-/** Records the libraries of a store build next to its manifest. */
-internal class WriteLibraries(
-    private val file: Provider<RegularFile>,
+/**
+ * Lists what is in the app besides the Kotlin code of this module. The compiler makes the list a
+ * part of the ID of a store build, so it has to be there before.
+ *
+ * @param files Java sources and resources, see [linesOf]
+ * @param project the names of the files start from its folder
+ */
+internal class WriteContents(
+    private val out: Provider<RegularFile>,
     private val libraries: Provider<List<Library>>,
+    private val files: FileCollection,
+    project: Project,
 ) : Action<Task> {
+    private val folder = project.projectDir
+    // Modules do not have to lie below the project, and builds can include each other. Gradle does
+    // not tell which builds an included one includes itself.
+    private val sources =
+        generateSequence(project.gradle) { it.parent }
+            .flatMap { build ->
+                build.rootProject.allprojects.map { it.projectDir } +
+                    build.includedBuilds.map { it.projectDir }
+            }
+            .toSet()
+
     override fun execute(task: Task) {
-        val out = file.get().asFile
-        out.parentFile.mkdirs()
-        out.writeText(linesOf(libraries.get()).joinToString("") { it + "\n" })
+        val others =
+            files
+                .filter { it.isFile }
+                .map { Library("$FILE${it.relativeTo(folder).invariantSeparatorsPath}'", it) }
+        val file = out.get().asFile
+        file.parentFile.mkdirs()
+        val lines = linesOf(libraries.get() + others, SourceFolders(sources))
+        file.writeText(lines.joinToString("") { it + "\n" })
     }
 }
 
-/** Refuses an update that was compiled against other libraries than the installed app contains. */
-internal class CompareLibraries(
-    private val file: Provider<RegularFile>,
-    private val libraries: Provider<List<Library>>,
+/** Puts the list next to the manifest. Before, the compile task would have deleted it there. */
+internal class KeepContents(
+    private val contents: Provider<RegularFile>,
+    private val kept: Provider<RegularFile>,
 ) : Action<Task> {
     override fun execute(task: Task) {
-        val changes = libraryChanges(file.get().asFile.readLines(), linesOf(libraries.get()))
-        if (changes.isNotEmpty())
+        contents.get().asFile.copyTo(kept.get().asFile, overwrite = true)
+    }
+}
+
+/**
+ * Refuses an update if the installed app contains other libraries, Java classes or resources.
+ *
+ * @param output of the compile task. It gets the reasons, see [CheckUpdate]. Without it, for hot
+ *   reload, the build fails at once, but not because of a file: the running app keeps its old one.
+ */
+internal class CompareContents(
+    private val installed: Provider<RegularFile>,
+    private val contents: Provider<RegularFile>,
+    private val output: Provider<Directory>?,
+) : Action<Task> {
+    override fun execute(task: Task) {
+        val dir = output?.get()?.asFile
+        fun lines(file: Provider<RegularFile>) =
+            file.get().asFile.readLines().filter { dir != null || !it.startsWith(FILE) }
+        val changes = libraryChanges(lines(installed), lines(contents))
+        if (changes.isEmpty()) return
+        if (dir == null)
             throw GradleException(
-                "Overdub: libraries changed since the store build. An update contains only code " +
-                    "of this module, so undo the change or ship a new store build:\n" +
+                "Overdub: libraries changed since the store build:\n" +
                     changes.joinToString("\n") { "  $it" }
             )
+        File(dir, CheckUpdate.UPDATE).delete()
+        val refused = File(dir, CheckUpdate.REFUSED)
+        // the compiler may have found more, often because of the libraries
+        val others = if (refused.exists()) refused.readText() else ""
+        refused.writeText(
+            changes.joinToString("") {
+                val what = if (it.startsWith(FILE)) "files" else "libraries"
+                "$what changed since the store build: $it\n"
+            } + others
+        )
     }
 }
 
@@ -81,31 +137,49 @@ internal fun packagesOf(library: File): Set<String> {
 }
 
 /**
- * Something that the code is compiled against.
+ * Something that is in the app besides the Kotlin code of the module.
  *
- * @property name like `group:name:version`, `project ':name'` or `plain.jar`
+ * @property name like `group:name:version`, `project ':name'`, `plain.jar` or `file 'src/…'`
  * @property file what is in it, if [name] does not say so: another module of the build, or a file
  */
 internal class Library(val name: String, val file: File?) : java.io.Serializable
 
 /** One line for every library, with a digest of those whose name stays the same if they change. */
-internal fun linesOf(libraries: List<Library>): List<String> =
+internal fun linesOf(
+    libraries: List<Library>,
+    folders: SourceFolders = SourceFolders(),
+): List<String> =
     libraries.groupBy({ it.name }, { it.file }).toSortedMap().map { (name, files) ->
-        val contents = files.filterNotNull().map(::digestOf).sorted()
+        val contents =
+            files
+                .filterNotNull()
+                .map { if (name.startsWith(FILE)) digestOfFile(it) else digestOf(it, folders) }
+                .sorted()
         if (contents.isEmpty()) name else name + DIGEST + sha256(contents.joinToString())
     }
 
+/** The app gets a resource as it is, so every byte counts, also of a ZIP file. */
+private fun digestOfFile(file: File): String =
+    // Git may have changed the line ends, and Java does not care.
+    if (file.extension == "java") sha256(file.readText().replace("\r\n", "\n"))
+    else file.inputStream().buffered().use(::sha256)
+
 /**
- * What is in a JAR, AAR or KLIB file or a directory. The same code gives the same digest on every
- * computer: when a file was packed and where the source was does not count.
+ * What is in a JAR, AAR, KLIB or ZIP file or a directory. The same code gives the same digest on
+ * every computer: when a file was packed and where the source was does not count.
  */
-internal fun digestOf(library: File): String {
+internal fun digestOf(library: File, folders: SourceFolders = SourceFolders()): String {
+    fun digest(path: String, content: InputStream): String {
+        if (!isTextTable(path)) return sha256(content)
+        val table = content.readBytes()
+        return sha256((textsWithoutRoot(table, folders) ?: table).inputStream())
+    }
     fun names(zip: ZipInputStream): List<String> = buildList {
         for (entry in generateSequence { zip.nextEntry }) if (counts(entry.name))
             add(
                 entry.name +
                     if (entry.name.endsWith(".jar")) names(ZipInputStream(zip)).sorted().toString()
-                    else sha256(zip)
+                    else digest(entry.name, zip)
             )
     }
     return sha256(
@@ -116,10 +190,12 @@ internal fun digestOf(library: File): String {
                         .filter { it.isFile }
                         .map { it.relativeTo(library).invariantSeparatorsPath to it }
                         .filter { (path, _) -> counts(path) }
-                        .map { (path, file) -> path + file.inputStream().buffered().use(::sha256) }
+                        .map { (path, file) ->
+                            path + file.inputStream().buffered().use { digest(path, it) }
+                        }
                         .toList()
                 !library.exists() -> emptyList()
-                library.extension in setOf("jar", "aar", "klib") ->
+                library.extension in setOf("jar", "aar", "klib", "zip") ->
                     library.inputStream().buffered().use { names(ZipInputStream(it)) }
                 else -> listOf(library.inputStream().buffered().use(::sha256))
             }
@@ -129,14 +205,14 @@ internal fun digestOf(library: File): String {
 }
 
 /**
- * Not directories and manifests. In a KLIB, `manifest` has the versions of its libraries, and
- * `files.knf` the paths of the source on the computer that built it.
+ * Not directories and manifests. In a KLIB, `manifest` has the versions of its libraries, and the
+ * files `*.knf` say where the source was.
  */
 private fun counts(path: String) =
     !path.endsWith("/") &&
         !path.endsWith("META-INF/MANIFEST.MF") &&
-        path.substringAfterLast('/') != "manifest" &&
-        !path.endsWith(".knf")
+        path != "default/manifest" &&
+        !(path.startsWith("default/") && path.endsWith(".knf"))
 
 private fun sha256(text: String) = sha256(text.byteInputStream())
 
@@ -151,6 +227,7 @@ private fun sha256(content: InputStream): String {
 }
 
 private const val DIGEST = " sha256:"
+private const val FILE = "file '"
 
 /** Both lists have entries like `group:name:version` or `project ':name' sha256:…`. */
 internal fun libraryChanges(old: List<String>, new: List<String>): List<String> {
@@ -172,7 +249,8 @@ internal fun libraryChanges(old: List<String>, new: List<String>): List<String> 
             x == y -> null
             x == null -> "$name${shown(y.orEmpty())} is new"
             y == null -> "$name${shown(x)} was removed"
-            DIGEST in x && DIGEST in y -> "$name has other code"
+            DIGEST in x && DIGEST in y ->
+                "$name has other ${if (name.startsWith("project ")) "code" else "content"}"
             else -> "$name: ${x.removePrefix(":")} -> ${y.removePrefix(":")}"
         }
     }

@@ -51,8 +51,11 @@ The application at the provider needs the scope `identities` and refresh tokens,
 3. Publish. In GitHub Actions no token is needed, only `permissions: id-token: write`:
 
 ```sh
-overdub publish build/overdub/patch/*/update.ovd --key overdub.key --server https://overdub.example.com/shop
+overdub update    # builds them for every release and target
+overdub publish shared/build/overdub/updates/*/*.ovd --key overdub.key --server https://overdub.example.com/shop
 ```
+
+`shared` is the module with the plugin. If two computers build the updates, for example a Mac those for iOS, bring the files together and publish them with one command: that makes one rollout.
 
 Taking a rollout back returns to the app as it was shipped, also without earlier updates. If you have published some, pass the last one with `--before old/update.ovd`, one for each build.
 
