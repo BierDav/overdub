@@ -10,6 +10,7 @@ import org.gradle.api.artifacts.result.ResolvedComponentResult
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.api.artifacts.type.ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE
 import org.gradle.api.provider.Provider
+import org.gradle.api.tasks.PathSensitivity
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.plugin.KotlinCompilation
 import org.jetbrains.kotlin.gradle.plugin.KotlinCompilerPluginSupportPlugin
@@ -61,7 +62,10 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         if (project.plugins.hasPlugin("org.jetbrains.kotlin.plugin.compose")) add("Compose.kt")
         if (project.plugins.hasPlugin("org.jetbrains.kotlin.plugin.serialization"))
             add("Serialization.kt")
-        if (usesComposeResources(project)) add("Resources.kt")
+        if (usesComposeResources(project)) {
+            add("Resources.kt")
+            add("ResourceFiles.kt")
+        }
     }
 
     private fun usesComposeResources(project: Project) =
@@ -149,10 +153,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         val updateClasses = build.dir("overdub/classes/${mode.name.lowercase()}/${target.name}")
         val patch = output.map { it.file("update.ovd") }
         val report = output.map { it.file("report.txt") }
-        val resources =
-            project.layout.buildDirectory.dir(
-                "generated/compose/resourceGenerator/preparedResources"
-            )
+        val resources = composeResources(kotlinCompilation)
         val libraryList = installed("libraries")
         val libraries = librariesOf(kotlinCompilation)
 
@@ -188,6 +189,12 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 .files(libraries.map { all -> all.mapNotNull { it.file } })
                 .withPropertyName("overdub.modules")
             inputs.property("overdub.libraries", libraries.map { all -> all.map { it.name } })
+            // The generated code does not tell about a change in `files/`.
+            inputs
+                .files(resources.map { it.values })
+                .withPropertyName("overdub.resources")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+            dependsOn(resources.map { all -> all.keys.filter { it in project.tasks.names } })
             if (isUpdate) {
                 inputs.file(libraryList).withPropertyName("overdub.libraryList")
                 doFirst(CompareLibraries(libraryList, libraries))
@@ -248,16 +255,43 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 add(SubpluginOption("mode", mode.name.lowercase()))
                 add(SubpluginOption("host", GenerateOverdubSources.HOST_NAME))
                 add(SubpluginOption("manifest", manifest.get().asFile.path))
+                add(
+                    SubpluginOption(
+                        "resources",
+                        resources.get().values.joinToString(File.pathSeparator),
+                    )
+                )
                 overdub.keep.orNull?.let { add(SubpluginOption("keep", it)) }
                 if (mode != OverdubMode.HOST) add(SubpluginOption("out", patch.get().asFile.path))
                 if (isUpdate) {
                     add(SubpluginOption("label", overdub.release.get()))
                     add(SubpluginOption("report", report.get().asFile.path))
                     if (overdub.full.get()) add(SubpluginOption("full", "1"))
-                    // The accessors contain a hash of every text, so they are the task's input.
-                    add(SubpluginOption("resources", resources.get().asFile.path))
                 }
             }
+        }
+    }
+
+    /**
+     * What Compose prepares for every source set of the target: the name of its task and the folder
+     * that the task writes. Neither is there in a module without resources.
+     */
+    private fun composeResources(
+        kotlinCompilation: KotlinCompilation<*>
+    ): Provider<Map<String, File>> {
+        val project = kotlinCompilation.target.project
+        val prepared =
+            project.layout.buildDirectory.dir(
+                "generated/compose/resourceGenerator/preparedResources"
+            )
+        return prepared.map { directory ->
+            kotlinCompilation.allKotlinSourceSets
+                .map { it.name }
+                .sorted()
+                .associate { name ->
+                    "prepareComposeResourcesTaskFor${name.replaceFirstChar(Char::uppercase)}" to
+                        directory.dir("$name/composeResources").asFile
+                }
         }
     }
 

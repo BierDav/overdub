@@ -178,7 +178,7 @@ Of Java, C and Objective-C libraries it takes only the classes that the app uses
 - **New overridable members of a class or an interface:** the class stays as well. Only the update calls them, and it finds the right version for every object.
 - **Other changes to a class:** if its supertypes or the type of a field change, or it now overrides a function that it only inherited before, an interpreted class replaces it, together with all code that mentions it. That works, but the update gets larger. The same goes for a `fun interface` with other members.
 - **Start values of top-level properties and objects:** they are computed when the update first reads them. Overdub refuses an update where that could give another result than a start of the new version.
-- **Texts:** new and changed ones.
+- **Resources of Compose:** new and changed texts, images, fonts and files from `files/`, also those for a language, for dark mode or for a density. Native code that has not changed shows the new image, too. An update contains only the files that differ, and `Res.readBytes` no longer finds a file that you removed.
 
 ### Test an app
 
@@ -208,7 +208,7 @@ The Gradle plugin sets these. Plugin ID `at.quickme.overdub`, ordered after `and
 | `report` | Optional text file that lists what the update contains |
 | `keep` | Regular expression for files and classes that always stay native |
 | `full` | `1` puts the whole module into the update instead of only the changes |
-| `resources` | Directory with the text files that Compose prepares, for updates |
+| `resources` | Directories with the files that Compose prepares, one for each source set and separated like a class path |
 | `absent` | File with packages that the finished app may not contain |
 
 Plugin ID `at.quickme.overdub.surface`, ordered before the Compose compiler, takes `host`, `absent`, `api` (a package, or `package/Name`; can be given more than once) and `libraries`. With `libraries=off`, updates can use only the packages that every store build offers and what the app already calls, which makes the store build smaller.
@@ -247,7 +247,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 6
 - An iOS app links every Objective-C class that your code names, also if it is only the type of a parameter, and those that offered functions of Kotlin libraries use. If a class is newer than the oldest iOS you support, the app may not start there.
 - One Gradle module per app. Code in other modules is treated as a library: if it has changed, the update is refused, and the message names the module.
 - The update build needs the same Kotlin version and plugin as the store build.
-- An update can contain new and changed Compose texts, but no other resources and no libraries or native code. Texts have to be read through the accessors that Compose generates, and the installed app needs a version of Compose with the internal function `getStringItem` (1.13 has it). Otherwise the update is refused.
+- An update cannot contain libraries or native code, nor resources that are not from Compose, such as `R.drawable` on Android or an asset catalog on iOS. Changes in those are not noticed.
+- Resources of Compose have to be read through the accessors that Compose generates or with `Res.readBytes`. The installed app needs a version of Compose with the internal functions `getStringItem` and `getResourceItemByEnvironment` (1.13 has them). Otherwise the update is refused.
+- `Res.getUri` always leads to a file of the installed app. If you change a file whose address the app asks for, or one next to a web page with such an address, the update is refused. The same goes for an image or a font that the app gives to a function of a library, and for every file if the app has a `ResourceReader` of its own.
+- Code outside of the module does not find the images, fonts and files of an update. If such code, for example in the Android app module, uses `Res.drawable.logo` of your module, do not change that image in an update: showing it would be an error.
+- The files of an update stay in memory while the app runs, and they are not compressed. Think of that before you send a font with thousands of characters.
 - An update can call the public functions of the packages that the store build offers, not those of others. Of Apple's frameworks these are only the classes that your app uses, and it cannot add a new subclass of one ([native views on iOS](docs/proposals/hot-reload.md#native-views-on-ios)). Of library functions with more than six optional parameters, only the most common combinations are available, except for `copy` and the text styles of Compose. Otherwise the update is refused, and the message names the function.
 - Installing into a running app (`live = true`) can lose the entries of a changed top-level list. Prefer the next start.
 - A class that an update replaces cannot be a type argument of a library function such as Koin's `single<T>()`. Such an update is refused.

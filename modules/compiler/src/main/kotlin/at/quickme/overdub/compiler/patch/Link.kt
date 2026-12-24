@@ -238,7 +238,7 @@ class Link(
             (if (replaces) 1 else 0) or
                 (if (
                     classes.any { c -> c.ir?.isInsideCode() == false } ||
-                        statics.any { !it.key.startsWith("touch:") }
+                        statics.any { !it.key.startsWith("touch:") && it.key !in stateless }
                 )
                     2
                 else 0)
@@ -268,10 +268,21 @@ class Link(
                 }
             }
         }
+        v(files.size)
+        for (x in files) {
+            str(x.path)
+            str(x.name)
+            v(x.content.size)
+            o.write(x.content)
+        }
         return o.toByteArray()
     }
 
+    /** Static values that a running app can lose, because they always come out the same. */
+    var stateless: Set<String> = emptySet()
+
     var texts: Collection<PatchText> = emptyList()
+    internal var files: Collection<PatchFile> = emptyList()
 
     var debugNames = true
     /**

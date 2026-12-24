@@ -14,7 +14,7 @@ private val X509_START =
     )
 
 internal actual fun verify(
-    payload: ByteArray,
+    parts: List<ByteArray>,
     signature: ByteArray,
     publicKey: ByteArray,
 ): Boolean =
@@ -23,7 +23,7 @@ internal actual fun verify(
             KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(X509_START + publicKey))
         with(Signature.getInstance("SHA256withECDSA")) {
             initVerify(key)
-            update(payload)
+            parts.forEach(::update)
             verify(signature)
         }
     } catch (_: GeneralSecurityException) {

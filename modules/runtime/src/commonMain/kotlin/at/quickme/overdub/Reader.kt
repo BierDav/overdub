@@ -49,6 +49,14 @@ internal class Reader(private val b: ByteArray) {
 
     fun bytes(n: Int): ByteArray = b.copyOfRange(i, i + checked(n)).also { i += n }
 
+    /** It stays in the update, because a font can be large. */
+    fun file(): ResourceFile {
+        val path = str()
+        val name = str()
+        val size = size()
+        return ResourceFile(path, name, b, i, size).also { i += size }
+    }
+
     private fun checked(n: Int): Int {
         if (n < 0 || n > left) throw PatchError("the update is damaged: $n parts, $left bytes left")
         return n

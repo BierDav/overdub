@@ -63,8 +63,10 @@ internal class Inspect : CliktCommand(name = "inspect") {
         echo("size        ${update.payload.size} bytes")
         echo("replaces    ${m.entries.size / 2} functions of the app")
         echo(
-            "contains    ${m.fns.size} functions, ${m.classes.size} classes, ${m.texts.size} texts"
+            "contains    ${m.fns.size} functions, ${m.classes.size} classes, " +
+                "${m.texts.size} texts, ${m.files.size} files"
         )
+        for (f in m.files) echo("  ${f.path}, " + if (f.isRemoved) "removed" else "${f.size} bytes")
         echo("takes over  ${takesOver(m)}")
         if (functions) for (f in m.fns) echo("  ${f.name}")
     }

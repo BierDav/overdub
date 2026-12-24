@@ -119,7 +119,7 @@ Two things about glass that have nothing to do with hot reload:
 - **Rows of lazy lists** and everything else with a composition of its own start anew, too.
 - **The whole UI starts anew** if a class gets another supertype or an existing field gets another type.
 - One Gradle module, like every update. Changes in other modules need a normal build.
-- New images and fonts need a normal build. Texts work.
+- A changed file in `files/` is read when the app asks for it the next time. If it keeps what it has read, start it again.
 - After a change to libraries, start the app again.
 
 ## Android and iOS
