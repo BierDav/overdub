@@ -270,7 +270,7 @@ internal fun FnGen.tryExpr(e: IrTry, d: Int, k: Int) {
         for (s in catchSegs) f.handlers.add(intArrayOf(s[0], s[1], h, ex))
         c.fopen = f.n
         emit(Op.GRD, ex)
-        // forgetLeaving()
+        forgetLeaving()
         for (x in e.catches) {
             val next = Label()
             val p = x.catchParameter
@@ -308,6 +308,7 @@ internal fun FnGen.tryExpr(e: IrTry, d: Int, k: Int) {
         val h = f.n
         val ex = tmp()
         for (s in c.fsegs) f.handlers.add(intArrayOf(s[0], s[1], h, ex))
+        forgetLeaving()
         c.finally!!()
         emit(Op.THR, ex)
     }
@@ -317,8 +318,8 @@ internal fun FnGen.tryExpr(e: IrTry, d: Int, k: Int) {
 }
 
 /**
- * Another exception, such as one from a `finally`, has taken the place of a return or jump out of a
- * lambda. The code after the `try` must not go on with that jump.
+ * In native code, another exception can take the place of a return or jump out of a lambda, such as
+ * one from its `finally`. The code after the handler must not go on with that jump.
  */
 private fun FnGen.forgetLeaving() {
     val tokens = vars.filterKeys { it is Token }.values
