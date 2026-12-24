@@ -8,6 +8,7 @@ An update has to behave exactly like a new native version. These are the tests t
 | `./gradlew :overdub-compiler:conformanceTest` | Runs the tests of the Kotlin compiler three times: without Overdub, as a store build, and completely interpreted ([ADR 0004](decisions/0004-kotlins-own-tests.md)). | 3 min on a fast laptop |
 | `./gradlew :overdub-runtime:allTests` | Loading, signatures, damaged files and going back to an older update, on the JVM and as machine code. The latter needs a Mac and includes the iOS Simulator. | under 1 min |
 | `./gradlew :overdub-gradle-plugin:test` | A project of its own uses the published plugin: store build, `overdubRelease`, update, start with the update. Then updates that crash, hang and repair, published with `overdub` and downloaded from a web server, with a process for every start. On a Mac all of it also as an executable, together with hot reload. | 2 to 4 min |
+| `cd server && ./gradlew :backend:test -Pconsole=off` | The [deployment server](../server/README.md) over HTTP: steps, limits, groups, signals, taking back, rights and sign-in, and one rollout with the real command line and runtime. With `OVERDUB_TEST_DATABASE` also against PostgreSQL. | under 1 min |
 | `./gradlew :overdub-cli:test` | Every command, and the server of `overdub dev`. | seconds |
 
 The times are from an Apple laptop with a warm Gradle daemon.
@@ -16,6 +17,7 @@ The times are from an Apple laptop with a warm Gradle daemon.
 
 - **Code generator, bridges, interpreter or opcodes:** `:overdub-compiler:test` **and** `conformanceTest`.
 - **Anything in `modules/runtime`:** its own tests, and on a Mac the ones of the Gradle plugin. After a change to the interpreter also the [benchmarks](benchmarks.md), before and after.
+- **`Reports.kt`, `CrashTrace.kt` or anything else that the app sends:** also the tests of the server.
 - **`modules/dev` or `HotReload.kt`:** `:overdub-compiler:test --tests '*HotReloadTest*'`. Then try it in [`samples/counter`](../samples/counter) and look at the window: keep a counter above zero and check that it survives.
 
 ## Work with the conformance suite

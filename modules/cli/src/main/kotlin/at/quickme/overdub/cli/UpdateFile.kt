@@ -21,7 +21,7 @@ import kotlin.io.path.readBytes
 internal class UpdateFile(private val signed: SignedUpdate) {
     val payload: ByteArray = signed.payload
     val isSigned = signed.signature.isNotEmpty()
-    val published: Instant = Instant.ofEpochMilli(signed.number)
+    val published: Instant = Instant.ofEpochMilli(signed.order)
     val build: String = Overdub.describe(payload).first
     val module: Module = Overdub.parse(payload, AnyApp(build))
 

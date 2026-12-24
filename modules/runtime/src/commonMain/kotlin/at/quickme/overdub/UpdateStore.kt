@@ -14,6 +14,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * - `<number>.ovd`: the current update, and the last one before it that worked.
  * - `next`: an update that arrived while the app was running. Only downloads write it.
  * - `latest`: what the server had to offer last, so that nothing is fetched twice.
+ * - `id`, `failed`, `crash`, `signals`: only for a deployment server, see [Reports].
  */
 internal class UpdateStore(
     private val folder: Folder,
@@ -37,6 +38,8 @@ internal class UpdateStore(
     private var strikes = 0
 
     private val isDownloading = AtomicBoolean(false)
+
+    private val reports = Reports(folder)
 
     @Volatile
     var problem: String? = null
@@ -81,25 +84,34 @@ internal class UpdateStore(
     }
 
     /** An exception that nobody has caught. */
-    fun crashed() {
+    fun crashed(exception: Throwable) {
         val update = memory.current
         if (!isRunning || update == null) return
         isEnding = UNCAUGHT_ENDS_APP
         if (!update.worked) note(LIMIT_NEW) else if (UNCAUGHT_ENDS_APP) note(strikes + 1)
+        reports.crash(update.number, exception)
     }
 
-    fun download(server: String): Boolean {
+    fun signal(name: String) {
+        if (!isReady) return
+        try {
+            // without it, the next start would think that all files are from another version
+            if (folder.read(MEMORY) == null) save()
+            val update = memory.current?.number.takeIf { isRunning }
+            if (!reports.signal(update, name))
+                report("'$name' is no name for a signal: use a-z, 0-9 and -, at most 40 of them")
+        } catch (_: Unreadable) {
+            // The phone is locked. An app must not crash because something could not be counted.
+        }
+    }
+
+    fun download(server: String, groups: Set<String> = emptySet()): Boolean {
         if (!isReady || !isDownloading.compareAndSet(expectedValue = false, newValue = true))
             return false
         return try {
-            val directory = "${server.trimEnd('/')}/${host.hostId}"
-            val name = overdubFetch("$directory/$LATEST")?.decodeToString()?.trim().orEmpty()
-            // Whatever else a server says, such as the login page of a hotel, is no name.
-            if (!NAME.matches(name) || folder.read(LATEST)?.decodeToString() == name) return false
-            val answer = overdubFetch("$directory/$name")?.let(::check) ?: return false
-            // A damaged one may be whole next time.
-            if (answer != Answer.REFUSED) folder.write(LATEST, name.encodeToByteArray())
-            answer == Answer.TAKEN
+            fetch("${server.trimEnd('/')}/${host.hostId}", groups)
+            // also one that an earlier download has brought
+            (folder.read(NEXT)?.let(::numberOf) ?: 0) > memory.newest
         } catch (_: Unreadable) {
             false
         } finally {
@@ -107,31 +119,58 @@ internal class UpdateStore(
         }
     }
 
+    private fun fetch(directory: String, groups: Set<String>) {
+        val latest = ask("$directory/$LATEST")
+        var name = latest?.text
+        if (name == Reports.CHECK_IN) name = checkIn("$directory/check-in", groups)
+        else if (latest == null || latest.status !in setOf(Answer.OK, Answer.NOT_FOUND))
+            offline("no answer from the server", latest)
+        // Whatever else a server says, such as the login page of a hotel, is no name.
+        if (name == null || !NAME.matches(name)) return
+        if (folder.read(LATEST)?.decodeToString() == name) return
+        val answer = ask("$directory/$name")
+        if (answer?.status != Answer.OK)
+            return offline("the update could not be downloaded", answer)
+        // A damaged one may be whole next time.
+        if (check(answer.body) != Answers.REFUSED) folder.write(LATEST, name.encodeToByteArray())
+    }
+
+    /** The server answers with the name of the update for this installation, if there is one. */
+    private fun checkIn(address: String, groups: Set<String>): String? {
+        val current = memory.current?.takeIf { isRunning }
+        val sent = reports.checkIn(current, groups) ?: return null
+        val answer = ask(address, sent.text.encodeToByteArray())
+        val name = answer?.text
+        if (name == null) offline("the server did not take the check-in", answer)
+        else reports.arrived(sent)
+        return name
+    }
+
     fun accept(update: ByteArray): Boolean =
         try {
-            isReady && check(update) == Answer.TAKEN
+            isReady && check(update) == Answers.TAKEN
         } catch (_: Unreadable) {
             false
         }
 
-    private enum class Answer {
+    private enum class Answers {
         TAKEN,
         OLD,
         REFUSED,
     }
 
-    private fun check(update: ByteArray): Answer {
+    private fun check(update: ByteArray): Answers {
         try {
             Overdub.open(update, publicKey, host)
         } catch (e: PatchError) {
             report("refused an update: ${e.message}")
-            return Answer.REFUSED
+            return Answers.REFUSED
         }
         val waiting = folder.read(NEXT)?.let(::numberOf) ?: 0
-        if (numberOf(update) <= maxOf(memory.newest, waiting)) return Answer.OLD
+        if (numberOf(update) <= maxOf(memory.newest, waiting)) return Answers.OLD
         val isKept = (folder.read(MEMORY) != null || save()) && folder.write(NEXT, update)
         if (!isKept) report("cannot write to the folder for updates")
-        return if (isKept) Answer.TAKEN else Answer.REFUSED
+        return if (isKept) Answers.TAKEN else Answers.REFUSED
     }
 
     private fun remembered(): Memory {
@@ -140,7 +179,7 @@ internal class UpdateStore(
         if (old?.build == host.hostId) return old
         // There were no updates yet, or only for another version of the app, or the file is damaged
         // after a power failure. Whatever else is there is of no use.
-        folder.keepOnly(emptySet())
+        folder.keepOnly(setOf(Reports.ID))
         return Memory(host.hostId)
     }
 
@@ -148,6 +187,7 @@ internal class UpdateStore(
         val update = memory.current ?: return
         if (update.strikes < if (update.worked) LIMIT_WORKED else LIMIT_NEW) return
         report("went back from update ${update.number}, because the app did not run well with it")
+        reports.failed(update.number)
         goBack()
     }
 
@@ -164,7 +204,10 @@ internal class UpdateStore(
         if (new.number > memory.newest) {
             // if the disk is full, it can stay where it is
             if (!folder.write(new.file, next)) return
-            val last = memory.current?.takeIf { it.worked }?.number ?: memory.previous
+            val isBack = SignedUpdate.of(next).isBack
+            val last =
+                if (isBack) null
+                else memory.current?.takeIf { it.worked }?.number ?: memory.previous
             memory = memory.copy(newest = new.number, current = new, previous = last)
         }
         // It was whole when it arrived, so it may come again.
@@ -206,7 +249,7 @@ internal class UpdateStore(
     private fun settle(): Boolean {
         if (!save()) return false
         val updates = listOfNotNull(memory.current?.number, memory.previous).map(::fileOf)
-        folder.keepOnly(updates.toSet() + MEMORY + LATEST + NEXT)
+        folder.keepOnly(updates.toSet() + MEMORY + LATEST + NEXT + Reports.FILES)
         return true
     }
 
@@ -215,9 +258,14 @@ internal class UpdateStore(
         println("[overdub] $text")
     }
 
+    /** Less important than why the app went back, which only this start knows. */
+    private fun offline(text: String, answer: Answer?) {
+        if (problem == null) report(text + answer?.run { ": $status" }.orEmpty())
+    }
+
     private fun numberOf(update: ByteArray): Long =
         try {
-            SignedUpdate.of(update).number
+            SignedUpdate.of(update).order
         } catch (_: PatchError) {
             0
         }

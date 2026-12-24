@@ -189,7 +189,10 @@ object Interp {
                 println(
                     "OVERDUB-DEBUG ${t::class.simpleName}: ${t.message} in ${g.fn.name} pc=${g.pc} code=${g.fn.code.drop(g.pc).take(8)}"
                 )
-            if (g === root) throw t
+            if (g === root) {
+                CrashTrace.leaves(t, root)
+                throw t
+            }
             g = g.up!!
         }
     }

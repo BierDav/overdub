@@ -1,0 +1,142 @@
+package at.quickme.overdub.server
+
+import at.quickme.overdub.console.App
+import at.quickme.overdub.console.AppSettings
+import at.quickme.overdub.console.Name
+import com.auth0.jwt.JWT
+import com.auth0.jwt.algorithms.Algorithm
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpStatusCode
+import java.util.Date
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
+import kotlinx.serialization.json.Json
+
+/** Who may do what, and with which app. */
+internal class AccessTest : TestServer() {
+    @Test
+    fun `nothing of a disconnected app is left`() = test {
+        connect()
+        val update = publish()
+        device(1, "failed $update", "crash $update", "trace")
+        val token = ask<Name>("POST", "/apps/shop/tokens", """{"name": "old"}""").name
+        assertEquals(HttpStatusCode.NoContent, send("DELETE", "/apps/shop").status)
+        val app = connect()
+        assertEquals("shop", app.id)
+        assertEquals(listOf(0, 0, 0), listOf(app.devices, app.rollouts.size, app.tokens.size))
+        assertEquals(HttpStatusCode.Unauthorized, publish(listOf(signed(BUILD, 9)), token).status)
+    }
+
+    @Test
+    fun `when GitHub does not answer, nobody is told that the app does not exist`() = test {
+        connect()
+        time += 1.hours.inWholeMilliseconds
+        isDown = true
+        val answer = send("GET", "/apps/shop")
+        assertEquals(HttpStatusCode.ServiceUnavailable, answer.status)
+        assertContains(answer.bodyAsText(), "github.com does not answer")
+        isDown = false
+        assertEquals("shop", ask<App>("GET", "/apps/shop").id, "a failure is not remembered")
+    }
+
+    @Test
+    fun `whoever can push to the repository manages the app, and nobody else sees it`() = test {
+        val app = connect()
+        assertEquals("shop", app.id)
+        assertEquals(listOf("1.4"), app.releases.map { it.name })
+        assertEquals(BUILD, app.releases.single().build)
+        publish()
+        val id = rollout().id
+        assertContains(send("GET", "/repositories").bodyAsText(), "\"app\":\"shop\"")
+        for (id in listOf("cafe-menu", "cafe-menu-2")) assertEquals(
+            id,
+            ask<App>("POST", "/apps", Json.encodeToString(AppSettings("Café menu!", "", everybody)))
+                .id,
+        )
+        send("DELETE", "/apps/cafe-menu")
+        send("DELETE", "/apps/cafe-menu-2")
+
+        signIn("joe")
+        assertEquals("[]", send("GET", "/apps").bodyAsText())
+        assertEquals(HttpStatusCode.NotFound, send("GET", "/apps/shop").status)
+        assertEquals(HttpStatusCode.NotFound, send("DELETE", "/apps/shop").status)
+        assertEquals(
+            HttpStatusCode.NotFound,
+            send("POST", "/apps/shop/tokens", """{"name": "x"}""").status,
+        )
+        assertEquals(HttpStatusCode.NotFound, send("POST", "/rollouts/$id/undo").status)
+        assertEquals(HttpStatusCode.NotFound, send("GET", "/rollouts/$id").status)
+        val settings = Json.encodeToString(AppSettings("Mine", publicKey, everybody, REPOSITORY))
+        assertEquals(HttpStatusCode.Forbidden, send("POST", "/apps", settings).status)
+
+        session = ""
+        assertEquals(HttpStatusCode.Unauthorized, send("GET", "/apps").status)
+        assertEquals(
+            HttpStatusCode.Unauthorized,
+            send("POST", "/auth/token", """{"name": "wrong"}""").status,
+        )
+        session =
+            send("POST", "/auth/token", """{"name": "admin-token"}""")
+                .headers["Set-Cookie"]
+                .orEmpty()
+                .substringBefore(';')
+        assertEquals(1, ask<List<App>>("GET", "/apps").size)
+        assertEquals(HttpStatusCode.NoContent, send("POST", "/auth/logout").status)
+        assertEquals(HttpStatusCode.Unauthorized, send("GET", "/apps").status)
+    }
+
+    @Test
+    fun `whoever connected an app and leaves the repository loses it`() = test {
+        connect()
+        pusher = "joe"
+        signIn("joe")
+        assertEquals("shop", ask<App>("GET", "/apps/shop").id)
+        signIn("jane")
+        assertEquals(1, ask<List<App>>("GET", "/apps").size, "GitHub was asked a moment ago")
+        time += 1.hours.inWholeMilliseconds
+        assertEquals("[]", send("GET", "/apps").bodyAsText())
+    }
+
+    @Test
+    fun `a sign-in that somebody else began does not work`() = test {
+        val answer = get("/api/auth/callback?code=jane&state=made-up")
+        assertTrue(answer.headers.getAll("Set-Cookie").orEmpty().none { "overdub_session=" in it })
+        assertEquals("", session)
+    }
+
+    @Test
+    fun `GitHub Actions publishes for its own repository without a token`() = test {
+        connect()
+        fun job(
+            repository: String,
+            audience: String = settings.address,
+            until: Long = System.currentTimeMillis() + 60_000,
+        ) =
+            JWT.create()
+                .withKeyId("1")
+                .withIssuer("https://token.actions.githubusercontent.com")
+                .withAudience(audience)
+                .withClaim("repository", repository)
+                .withExpiresAt(Date(until))
+                .sign(
+                    Algorithm.RSA256(null, github.private as java.security.interfaces.RSAPrivateKey)
+                )
+        val file = listOf(signed(BUILD, 5))
+        assertEquals(HttpStatusCode.Forbidden, publish(file, job("joe/shop")).status)
+        assertEquals(
+            HttpStatusCode.Unauthorized,
+            publish(file, job("jane/shop", audience = "https://other.test")).status,
+        )
+        assertEquals(
+            HttpStatusCode.Unauthorized,
+            publish(file, job("jane/shop", until = 1_000)).status,
+        )
+        assertEquals(HttpStatusCode.Unauthorized, publish(file, "overdub_wrong").status)
+        assertEquals(HttpStatusCode.Unauthorized, publish(file, "nonsense").status)
+        assertEquals(HttpStatusCode.OK, publish(file, job("jane/shop")).status)
+        assertEquals("GitHub Actions", rollout().createdBy)
+    }
+}
