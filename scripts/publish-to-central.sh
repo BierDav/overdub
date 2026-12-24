@@ -22,6 +22,7 @@ printf 'Authorization: Bearer %s\n' "$token" > "$work/header"
 
 # In a file, because curl does not take back what it has printed before it tries again.
 request() {
+    : > "$work/answer"
     curl --silent --show-error --fail-with-body --header "@$work/header" --output "$work/answer" "$@" ||
         { cat "$work/answer" >&2 && return 1; }
     cat "$work/answer"
@@ -33,7 +34,7 @@ name=$(basename "$archive" .zip)
 component="namespace=at.quickme.overdub&name=overdub-runtime&version=${name#overdub-maven-}"
 published=$(ask "$api/published?$component")
 if [[ $(jq .published <<< "$published") == true ]]; then
-    echo "$name is on Maven Central already"
+    echo "::warning::$name is on Maven Central already, so nothing was uploaded. Changed code needs a new version."
     exit
 fi
 
