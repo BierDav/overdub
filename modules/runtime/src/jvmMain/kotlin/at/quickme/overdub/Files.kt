@@ -38,14 +38,19 @@ internal actual class Folder actual constructor(path: String) {
 /** On Android. On the desktop the other threads go on. */
 internal actual val UNCAUGHT_ENDS_APP: Boolean = System.getProperty("java.vm.name") == "Dalvik"
 
-internal actual fun onCrash(note: () -> Unit) {
+internal actual fun onCrash(note: (Throwable) -> Unit) {
     val others = Thread.getDefaultUncaughtExceptionHandler()
     Thread.setDefaultUncaughtExceptionHandler { thread, exception ->
         try {
-            note()
+            note(exception)
         } finally {
             if (others != null) others.uncaughtException(thread, exception)
             else exception.printStackTrace()
         }
     }
 }
+
+internal actual val PLATFORM: String = if (UNCAUGHT_ENDS_APP) "android" else "desktop"
+
+internal actual fun placesOf(exception: Throwable): List<String> =
+    exception.stackTrace.map { it.toString() }

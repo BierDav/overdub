@@ -1,0 +1,279 @@
+package at.quickme.overdub.server
+
+import at.quickme.overdub.Overdub
+import at.quickme.overdub.SignedUpdate
+import at.quickme.overdub.console.App
+import at.quickme.overdub.console.AppSettings
+import at.quickme.overdub.console.Name
+import at.quickme.overdub.console.Plan
+import at.quickme.overdub.console.Rollout
+import at.quickme.overdub.console.Seen
+import at.quickme.overdub.console.Step
+import at.quickme.overdub.console.Stop
+import com.auth0.jwk.Jwk
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.request
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsBytes
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.server.testing.ApplicationTestBuilder
+import io.ktor.server.testing.testApplication
+import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.security.interfaces.RSAPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.util.Base64
+import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.hours
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+
+internal const val BUILD = "00112233445566aa"
+internal const val OTHER = "00112233445566bb"
+internal const val REPOSITORY = "github.com/jane/shop"
+
+/** Set it to run all of this against PostgreSQL. Its tables are deleted. */
+private val postgres: String? = System.getenv("OVERDUB_TEST_DATABASE")
+
+/** The whole server, with devices and people who use it. Every test gets a new one. */
+internal abstract class TestServer {
+    var time = 1_800_000_000_000L
+    var number = 1_700_000_000_000L
+    private val keys =
+        KeyPairGenerator.getInstance("EC")
+            .apply { initialize(ECGenParameterSpec("secp256r1")) }
+            .generateKeyPair()
+    val publicKey =
+        Base64.getEncoder().encodeToString(keys.public.encoded.takeLast(65).toByteArray())
+    val github = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+    val settings =
+        Settings(
+            mapOf(
+                "OVERDUB_URL" to "https://overdub.test",
+                "OVERDUB_ADMIN_TOKEN" to "admin-token",
+                "OAUTH_PROVIDER" to "quickme",
+                "OAUTH_CLIENT_ID" to "overdub",
+                "OAUTH_CLIENT_SECRET" to "secret",
+            )
+        )
+    private val url =
+        postgres?.let(Settings::jdbc)
+            ?: "jdbc:sqlite:${Files.createTempDirectory("overdub-server")}/test.db"
+    private val db =
+        Database(url).also { db ->
+            runBlocking {
+                db.use {
+                    run("DELETE FROM apps")
+                    run("DELETE FROM sessions")
+                }
+            }
+        }
+    val rollouts = Rollouts(db) { time++ }
+
+    var pusher = "jane"
+    var isDown = false
+
+    /**
+     * The provider, GitHub and Gitea. The [pusher] can push to the shop, and others can only read
+     * it.
+     */
+    private val outside =
+        HttpClient(
+            MockEngine { request ->
+                val path = request.url.encodedPath
+                val who =
+                    request.headers["Authorization"]
+                        .orEmpty()
+                        .substringAfterLast(' ')
+                        .substringAfter('-')
+                val shop =
+                    """{"full_name": "jane/shop", "default_branch": "main", "permissions": {"push": ${who == pusher}}}"""
+                val answer =
+                    when {
+                        path.endsWith("openid-configuration") ->
+                            """{"authorization_endpoint": "https://id.test/auth", "token_endpoint": "https://id.test/token", "userinfo_endpoint": "https://id.test/me"}"""
+                        path == "/token" -> {
+                            val form =
+                                (request.body as io.ktor.client.request.forms.FormDataContent)
+                                    .formData
+                            val name = form["code"] ?: form["refresh_token"]?.substringAfter('-')
+                            """{"access_token": "id-$name", "refresh_token": "refresh-$name", "expires_in": 3600}"""
+                        }
+                        path == "/me" ->
+                            """{"sub": "$who", "name": "${who.replaceFirstChar(Char::uppercase)}", "identities": {"github": {"details": {"rawData": {"login": "$who"}}}}}"""
+                        path == "/api/my-account/identities/github/access-token" ->
+                            """{"access_token": "git-$who"}"""
+                        path == "/user/repos" -> "[$shop]"
+                        isDown -> return@MockEngine respond("", HttpStatusCode.BadGateway)
+                        path == "/repos/jane/shop" -> shop
+                        path.startsWith("/repos/jane/shop/git/trees/") ->
+                            """{"tree": [{"path": "README.md"}, {"path": "app/overdub/1.4/android.manifest"}]}"""
+                        path == "/repos/jane/shop/contents/app/overdub/1.4/android.manifest" ->
+                            "H\t$BUILD\nF\t0\tmain"
+                        else -> return@MockEngine respond("no", HttpStatusCode.NotFound)
+                    }
+                respond(answer)
+            }
+        )
+    private val auth = Auth(settings, db, outside) { time++ }
+    private val apps = Apps(db, Git(auth, outside) { time }, rollouts) { time++ }
+    private val actions =
+        GitHubActions(settings.address) {
+            val key = github.public as RSAPublicKey
+            fun text(n: java.math.BigInteger) =
+                Base64.getUrlEncoder().withoutPadding().encodeToString(n.toByteArray())
+            Jwk.fromValues(
+                mapOf(
+                    "kid" to "1",
+                    "kty" to "RSA",
+                    "alg" to "RS256",
+                    "use" to "sig",
+                    "n" to text(key.modulus),
+                    "e" to text(key.publicExponent),
+                )
+            )
+        }
+
+    fun test(action: suspend Server.() -> Unit) = testApplication {
+        application { overdub(settings, auth, apps, rollouts, actions) }
+        try {
+            Server(this).action()
+        } finally {
+            db.close()
+        }
+    }
+
+    fun signed(
+        build: String,
+        number: Long,
+        payload: ByteArray = Overdub.nothing(build),
+    ): ByteArray {
+        val signature =
+            Signature.getInstance("SHA256withECDSA").run {
+                initSign(keys.private)
+                update(SignedUpdate.signedPart(number, payload))
+                sign()
+            }
+        return SignedUpdate(signature, number, payload).toByteArray()
+    }
+
+    inner class Server(private val test: ApplicationTestBuilder) {
+        var session = ""
+
+        suspend fun signIn(name: String) {
+            val client = test.createClient { followRedirects = false }
+            val begin = client.get("/api/auth/login")
+            val attempt = begin.headers["Set-Cookie"].orEmpty().substringBefore(';')
+            val state =
+                begin.headers["Location"].orEmpty().substringAfter("state=").substringBefore('&')
+            val end =
+                client.get("/api/auth/callback?code=$name&state=$state") {
+                    header("Cookie", attempt)
+                }
+            assertEquals("/", end.headers["Location"])
+            session =
+                end.headers
+                    .getAll("Set-Cookie")
+                    .orEmpty()
+                    .single { it.startsWith("overdub_session=") }
+                    .substringBefore(';')
+        }
+
+        suspend fun send(method: String, path: String, body: String? = null) =
+            test.client.request("/api$path") {
+                this.method = HttpMethod(method)
+                header("Cookie", session)
+                if (body != null) {
+                    contentType(ContentType.Application.Json)
+                    setBody(body)
+                }
+            }
+
+        suspend inline fun <reified T> ask(method: String, path: String, body: String? = null): T {
+            val answer = send(method, path, body)
+            assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
+            return Json.decodeFromString(answer.bodyAsText())
+        }
+
+        suspend fun connect(plan: Plan = everybody): App {
+            signIn("jane")
+            return ask(
+                "POST",
+                "/apps",
+                Json.encodeToString(AppSettings("Shop", publicKey, plan, REPOSITORY)),
+            )
+        }
+
+        suspend fun publish(files: List<ByteArray>, token: String? = null) =
+            test.client.post("/shop/rollouts?title=Fix") {
+                header(
+                    "Authorization",
+                    "Bearer ${token ?: ask<Name>("POST", "/apps/shop/tokens", Json.encodeToString(Name("CI"))).name}",
+                )
+                setBody(
+                    files
+                        .map { ByteBuffer.allocate(4).putInt(it.size).array() + it }
+                        .reduce(ByteArray::plus)
+                )
+            }
+
+        /** @return its number */
+        suspend fun publish(vararg builds: String = arrayOf(BUILD)): Long {
+            number += 10
+            val answer =
+                publish(
+                    builds.flatMap {
+                        listOf(signed(it, number), signed(it, number + 1 or SignedUpdate.BACK))
+                    }
+                )
+            assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
+            return number
+        }
+
+        suspend fun rollout(): Rollout =
+            ask("GET", "/rollouts/" + ask<App>("GET", "/apps/shop").rollouts.first().id)
+
+        suspend fun act(action: String): Rollout =
+            rollout().let {
+                val seen = Json.encodeToString(Seen(it.step, it.plan, it.reason))
+                ask("POST", "/rollouts/${it.id}/$action", seen)
+            }
+
+        /** @return the number of the update that the device gets, null for none */
+        suspend fun device(id: Int, vararg says: String, build: String = BUILD): Long? {
+            val body =
+                listOf("check-in 1", "id ${id.toString().padStart(32, '0')}", "platform android") +
+                    says
+            val answer =
+                test.client.post("/shop/$build/check-in") { setBody(body.joinToString("\n")) }
+            assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
+            val name =
+                answer.bodyAsText().ifEmpty {
+                    return null
+                }
+            return SignedUpdate.of(test.client.get("/shop/$build/$name").bodyAsBytes()).number
+        }
+
+        suspend fun get(path: String) = test.client.get(path)
+
+        suspend fun post(path: String, body: String) = test.client.post(path) { setBody(body) }
+    }
+
+    val everybody = Plan(listOf(Step(100, hours = 1)), Stop(devices = 0))
+
+    suspend fun pass(hours: Int) {
+        time += hours.hours.inWholeMilliseconds + 1
+        rollouts.tick()
+    }
+}

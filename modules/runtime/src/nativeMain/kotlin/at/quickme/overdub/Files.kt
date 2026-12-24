@@ -38,16 +38,18 @@ internal actual class Folder actual constructor(private val path: String) {
 
 internal actual val UNCAUGHT_ENDS_APP: Boolean = true
 
-internal actual fun onCrash(note: () -> Unit) {
+internal actual fun onCrash(note: (Throwable) -> Unit) {
     var others: ReportUnhandledExceptionHook? = null
     others = setUnhandledExceptionHook { exception ->
         try {
-            note()
+            note(exception)
         } finally {
             others?.invoke(exception) ?: terminateWithUnhandledException(exception)
         }
     }
 }
+
+internal actual val PLATFORM: String = if (Platform.osFamily == OsFamily.IOS) "ios" else "macos"
 
 internal fun NSData.toByteArray(): ByteArray {
     val bytes = ByteArray(length.toInt())
@@ -55,6 +57,10 @@ internal fun NSData.toByteArray(): ByteArray {
     return bytes
 }
 
-private fun ByteArray.toNSData(): NSData =
+internal fun ByteArray.toNSData(): NSData =
     if (isEmpty()) NSData()
     else usePinned { NSData.create(bytes = it.addressOf(0), length = size.toULong()) }
+
+@OptIn(kotlin.experimental.ExperimentalNativeApi::class)
+internal actual fun placesOf(exception: Throwable): List<String> =
+    exception.getStackTrace().map { it.trim() }

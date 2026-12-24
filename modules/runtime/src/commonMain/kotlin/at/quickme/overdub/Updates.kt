@@ -46,12 +46,29 @@ object Updates {
     /**
      * Asks for the current update and keeps it for the next start. Takes as long as the network
      * does, so call it on a background thread, and early: an update that repairs a crash has to
-     * arrive before the crash.
+     * arrive before the crash. An app that runs for days should ask again from time to time.
      *
-     * @param server the address of the folder that `overdub publish` writes. Use HTTPS.
-     * @return whether there is something new
+     * A deployment server also wants to know how this installation does. It then gets a random ID,
+     * the update that runs and whether it [worked], the last crash without its message, the
+     * [groups] and every [signal]. A folder of files gets none of that.
+     *
+     * @param server the folder that `overdub publish` writes, or an app of a deployment server. Use
+     *   HTTPS.
+     * @param groups who may get an update before others, such as `staff`. Use words that say
+     *   nothing about a person: a-z, 0-9 and `-`.
+     * @return whether an update waits for the next start. An app that never ends by itself can
+     *   restart when nobody uses it.
      */
-    fun download(server: String): Boolean = store?.download(server) ?: false
+    fun download(server: String, groups: Set<String> = emptySet()): Boolean =
+        store?.download(server, groups) ?: false
+
+    /**
+     * Counts something that says whether the app does its job, such as `checkout-done`. A
+     * deployment server compares devices with and without an update, and can stop a rollout.
+     */
+    fun signal(name: String) {
+        store?.signal(name)
+    }
 
     /**
      * Like [download] for apps that fetch the file of an update in their own way.
@@ -60,7 +77,10 @@ object Updates {
      */
     fun accept(update: ByteArray): Boolean = store?.accept(update) ?: false
 
-    /** Why the app went back or refused an update, for your logs. Null if all is well. */
+    /**
+     * Why the app went back, refused an update or got no answer from the server, for your logs.
+     * Null if all is well.
+     */
     val problem: String?
         get() = store?.problem
 }

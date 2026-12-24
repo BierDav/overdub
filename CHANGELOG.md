@@ -6,6 +6,10 @@ Nothing is released yet. Until 1.0 every version can break the format of updates
 
 ### Added
 
+- **An optional deployment server** in [`server`](server/README.md): gives an update to more and more devices, pauses by itself if it crashes or a signal of the app gets worse, takes it back, and shows all of it on the web and on the desktop. Whoever can push to the repository manages the app.
+- `overdub publish --server` sends one rollout for all builds. It takes several updates now, also with `--to`.
+- `Updates.download` returns whether an update waits for the next start, and can name `groups`. `Updates.signal` counts what matters to you. Both are only sent to a server that asks for them.
+- Crash reports name the interpreted functions, and leave out messages.
 - **Updates that do not work go away by themselves:** `Updates` downloads and stores updates in the app, and goes back to the last one that worked if one crashes or hangs.
 - **Old updates cannot be offered again:** every signed update has a number that grows.
 - **Benchmarks** for updates, hot reload and the interpreter in `benchmarks`, with [the results](docs/benchmarks.md).
@@ -35,6 +39,8 @@ Nothing is released yet. Until 1.0 every version can break the format of updates
 
 ### Fixed
 
+- **Changes in other modules were lost without a word:** an update contains only the module with the plugin, but the build succeeded when another module had changed as well. It is refused now and names the module, also if your app uses it only through another module. The same goes for the versions of their libraries.
+- An Android app that consists of several modules could not be built with Overdub: Gradle did not know in which form to compare them.
 - An iOS app with a native view of its own, such as `class Dot : UIView(…)`, could not be built with Overdub.
 - The sample did not start on iOS 27, which requires apps to use scenes.
 - About a dozen differences between interpreted and native code, found by Kotlin's tests. Among them: suspend functions that return a value class or `Nothing`, `fun interface` with a value class, empty `vararg` of unsigned numbers, nested arrays, and methods that appeared twice in a generated class.

@@ -10,9 +10,18 @@ import kotlin.io.encoding.Base64
  * Both Android and iOS bring this algorithm along, on every version that Compose runs on.
  *
  * @property number grows with every update that is published. An app takes no update with a smaller
- *   one than it has already seen, so nobody can offer it an old update again.
+ *   one than it has already seen, so nobody can offer it an old update again. The highest of its
+ *   bytes is for flags, see [BACK].
  */
 class SignedUpdate(val signature: ByteArray, val number: Long, val payload: ByteArray) {
+    /** It takes others back, so an app must not return to what it had before. */
+    val isBack: Boolean
+        get() = number and BACK != 0L
+
+    /** To compare with other updates. */
+    val order: Long
+        get() = orderOf(number)
+
     /** @param publicKey the point of the key, uncompressed, in Base64 */
     fun isFrom(publicKey: String): Boolean {
         val key =
@@ -38,6 +47,12 @@ class SignedUpdate(val signature: ByteArray, val number: Long, val payload: Byte
         private const val NUMBER = 8
         private const val KEY_SIZE = 65
         private const val UNCOMPRESSED = 4
+
+        /** Added to the number of an update that takes others back. */
+        const val BACK = 1L shl 56
+
+        /** The number without flags. */
+        fun orderOf(number: Long): Long = number and (BACK - 1)
 
         /** What the signature is made for. */
         fun signedPart(number: Long, payload: ByteArray): ByteArray =

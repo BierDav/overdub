@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-23
-- **Changed:** 2026-12-24 by [ADR 0009](0009-updates-go-back-by-themselves.md): updates have a number, and the app stores them and goes back by itself.
+- **Changed:** 2026-12-24 by [ADR 0009](0009-updates-go-back-by-themselves.md): updates have a number, and the app stores them and goes back by itself. And by [ADR 0010](0010-optional-deployment-server.md): there is an optional server for rollouts.
 
 ## Context
 
@@ -30,7 +30,7 @@ An app asks for the folder of its own build ID. It can never see an update that 
 ## Consequences
 
 - There is nothing to operate, and nothing that knows your users.
-- What needs a server is missing: updates for 10 % of the users, statistics, a list of devices. Such a service can be built on top of the same files.
+- What needs a server is missing: updates for 10 % of the users, statistics, a list of devices. [ADR 0010](0010-optional-deployment-server.md) adds it on top of the same files, for those who want it.
 - **An old update stays valid, but only for an app that has never seen a newer one.** Its signature never expires. The signed part contains a number that grows, and the app remembers the highest one. So whoever controls the web server can offer an old update only to an app that has just been installed, and never one of their own. They can also keep new ones away. Use HTTPS.
 - Whoever loses the private key cannot send updates to released apps any more. Whoever has it can change all of them.
 - To take an update back, `overdub withdraw` publishes a signed update without content. That needs the key: whoever only controls the web server cannot do it.
