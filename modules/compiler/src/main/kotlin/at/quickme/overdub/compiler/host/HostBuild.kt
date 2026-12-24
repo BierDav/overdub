@@ -536,7 +536,8 @@ internal fun OverdubExtension.hostBuild(
                     (layout + overridable + its.map { "${it.id} ${it.hash} ${it.key}" })
                         .joinToString("\n") +
                     composeFiles.hashes +
-                    toolchain
+                    toolchain +
+                    o["contents"]?.let { File(it).readText() }.orEmpty()
             hostId = sha(content)
             hostId
         },

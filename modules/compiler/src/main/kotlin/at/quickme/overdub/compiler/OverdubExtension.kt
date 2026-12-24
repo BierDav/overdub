@@ -580,10 +580,10 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
         }
         if (mode == "patch" || mode == "dev") {
             patch(m, classes, host, templates, rt, jvm, pluginContext)
-            // The update is written, and nobody uses the classes of this build. On the JVM this
-            // saves
-            // the compiler the second half of its work, and the next save does not have to wait.
-            if (jvm) for (f in m.files) f.declarations.clear()
+            // The update is written, and nobody uses the classes of this build. For hot reload this
+            // saves the compiler the second half of its work on the JVM, and the next save does not
+            // have to wait. Some mistakes are only found there, so a real update needs it.
+            if (jvm && mode == "dev") for (f in m.files) f.declarations.clear()
         } else hostBuild(m, classes, host, templates, rt, jvm, pluginContext, mode, options)
     }
 }

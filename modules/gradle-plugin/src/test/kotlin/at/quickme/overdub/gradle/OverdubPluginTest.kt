@@ -158,6 +158,20 @@ class OverdubPluginTest {
         price("currency() + cents")
         app.run("overdubUpdateDesktop", "-Poverdub.mode=patch")
 
+        // what the app is compiled against does not have to contain it
+        app.write("data/src/commonMain/resources/names.txt", "new")
+        assertContains(
+            app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output,
+            "project ':data' has other code",
+        )
+        File(dir, "data/src/commonMain/resources/names.txt").delete()
+        app.write("core/src/commonMain/resources/names.txt", "new")
+        assertContains(
+            app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output,
+            "project ':core' has other code",
+        )
+        File(dir, "core/src/commonMain/resources/names.txt").delete()
+
         currency("EUR ")
         assertContains(
             app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output,
@@ -168,6 +182,61 @@ class OverdubPluginTest {
         assertContains(
             app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output,
             "com.google.code.gson:gson: 2.11.0 -> 2.12.1",
+        )
+        app.delete()
+    }
+
+    @Test
+    fun `an included build counts by its content and not by its folder`() {
+        app.write("gradle.properties", "org.gradle.jvmargs=-Xmx1g\n")
+        app.write("libs/readme.txt", "")
+        write(File(dir, "libs/plain.jar"))
+        val libraries = """implementation(project(":core")); implementation("test:lib:1")"""
+        app.write("build.gradle.kts", build("1.11.0", libraries))
+        app.write(
+            "core/build.gradle.kts",
+            "plugins { kotlin(\"multiplatform\") }\nkotlin { jvm(\"desktop\") }\n",
+        )
+        app.write("src/desktopMain/kotlin/Main.kt", MAIN)
+        app.write("src/commonMain/kotlin/App.kt", code("\"count \" + count"))
+        val original = File(dir, "settings.gradle.kts").readText()
+        val settings = "$original\ninclude(\":core\")"
+        val repositories = original.substringBefore("rootProject")
+        app.write(
+            "first/settings.gradle.kts",
+            repositories + "rootProject.name = \"lib\"\ninclude(\":core\")",
+        )
+        app.write(
+            "first/build.gradle.kts",
+            """
+            plugins { kotlin("jvm") version "2.5.0" }
+            group = "test"
+            version = "1"
+            dependencies { implementation(project(":core")) }
+            """,
+        )
+        // The app has a module of this name too, and is not compiled against this one.
+        app.write("first/core/build.gradle.kts", "plugins { kotlin(\"jvm\") }\ngroup = \"test\"")
+        app.write("first/core/src/main/kotlin/Tax.kt", "fun tax() = 1")
+        app.write("first/src/main/kotlin/Lib.kt", "fun lib() = 1")
+        app.write("first/src/main/resources/names.txt", "a")
+        app.write("settings.gradle.kts", settings + "\nincludeBuild(\"first\")\n")
+        app.run("overdubRelease")
+
+        assertTrue(File(dir, "first").renameTo(File(dir, "second")))
+        app.write("settings.gradle.kts", settings + "\nincludeBuild(\"second\")\n")
+        app.run("overdubRelease") // refuses another build
+
+        app.write("second/src/main/resources/names.txt", "b")
+        assertContains(
+            app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output,
+            "project ':lib' has other code",
+        )
+        app.write("second/src/main/resources/names.txt", "a")
+        app.write("second/core/src/main/kotlin/Tax.kt", "fun tax() = 2")
+        assertContains(
+            app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output,
+            "project ':core' has other code",
         )
         app.delete()
     }
@@ -213,6 +282,24 @@ class OverdubPluginTest {
         )
         fun price(text: String) =
             app.write("core/src/commonMain/kotlin/Core.kt", "fun price() = \"$text\"")
+        fun files(name: String) {
+            app.write("core/src/commonMain/resources/plain.txt", name)
+            app.write("core/src/androidMain/assets/a.txt", name)
+            app.write("core/src/androidMain/jniLibs/arm64-v8a/liba.so", name)
+            val text = "<resources><string name=\"a\">$name</string></resources>"
+            app.write("core/src/androidMain/res/values/names.xml", text)
+            val permission = "<uses-permission android:name=\"test.$name\" />"
+            val schema = "http://schemas.android.com/apk/res/android"
+            app.write(
+                "core/src/androidMain/AndroidManifest.xml",
+                "<manifest xmlns:android=\"$schema\">$permission</manifest>",
+            )
+        }
+        files("a")
+        app.append(
+            "core/build.gradle.kts",
+            "kotlin { android { androidResources { enable = true } } }",
+        )
         price("3 EUR")
         app.write("src/commonMain/kotlin/App.kt", "fun tea() = \"tea \" + price()")
         app.run("overdubReleaseAndroid")
@@ -224,6 +311,16 @@ class OverdubPluginTest {
         app.write("src/commonMain/kotlin/App.kt", "fun tea() = \"green tea \" + price()")
         app.run("overdubUpdateAndroid", "-Poverdub.mode=patch")
         assertTrue(File(dir, "build/overdub/patch/android/update.ovd").exists())
+
+        files("b")
+        val refused =
+            app.runner("overdubUpdateAndroid", "-Poverdub.mode=patch").buildAndFail().output
+        for (part in listOf("java-res", "res", "assets", "jni", "manifest")) assertContains(
+            refused,
+            "android-$part of project ':core' has other content",
+        )
+        files("a")
+        app.run("overdubUpdateAndroid", "-Poverdub.mode=patch")
 
         price("4 EUR")
         assertContains(
@@ -271,9 +368,33 @@ class OverdubPluginTest {
         val other = jar("c.klib", 0, "default/ir/bodies.knb" to "other")
         assertEquals(digestOf(first), digestOf(again))
         assertNotEquals(digestOf(first), digestOf(other))
+        // Compose packs the resources of a module this way.
+        val resources = listOf(0L, 9_000_000L).map { jar("$it.zip", it, "files/a.txt" to "a") }
+        assertEquals(digestOf(resources[0]), digestOf(resources[1]))
         val classes = File(dir, "classes/default/ir").apply { mkdirs() }
         File(classes, "bodies.knb").writeText("code")
         assertEquals(digestOf(first), digestOf(File(dir, "classes")))
+        app.delete()
+    }
+
+    @Test
+    fun `every byte of a resource counts, also if it is called ZIP`() {
+        fun line(name: String, content: ByteArray): String {
+            val file = File(dir, name).apply { writeBytes(content) }
+            return linesOf(listOf(Library("file 'src/$name'", file))).single()
+        }
+        for (name in listOf("data.zip", "data.jar", "data.txt")) assertNotEquals(
+            line(name, "a format of its own".encodeToByteArray()),
+            line(name, "a format of its own!".encodeToByteArray()),
+        )
+        val zip = File(dir, "data.zip").also(::write).readBytes()
+        val encrypted = zip.copyOf().also { it[6] = (it[6].toInt() or 1).toByte() }
+        assertNotEquals(line("data.zip", zip), line("data.zip", encrypted))
+        // Git may have changed the line ends
+        assertEquals(
+            line("A.java", "class A {\n}\n".encodeToByteArray()),
+            line("A.java", "class A {\r\n}\r\n".encodeToByteArray()),
+        )
         app.delete()
     }
 

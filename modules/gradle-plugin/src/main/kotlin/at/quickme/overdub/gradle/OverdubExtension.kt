@@ -9,7 +9,10 @@ interface OverdubExtension {
     /** What the build produces, see [OverdubMode]. Also settable with `-Poverdub.mode=patch`. */
     val mode: Property<OverdubMode>
 
-    /** The version in the store: `overdubRelease` keeps it, and an update is made for it. */
+    /**
+     * The version in the store: `overdubRelease` keeps it, and an update is made for it.
+     * `-Poverdub.release=1.3.0` goes before it.
+     */
     val release: Property<String>
 
     /** Holds what updates need of every release. Keep this directory in Git. */

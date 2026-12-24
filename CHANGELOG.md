@@ -14,6 +14,9 @@ Until 1.0 every version can break the format of updates and manifests: build the
 - Crash reports name the interpreted functions, and leave out messages.
 - **Updates that do not work go away by themselves:** `Updates` downloads and stores updates in the app, and goes back to the last one that worked if one crashes or hangs.
 - **Old updates cannot be offered again:** every signed update has a number that grows.
+- **`overdub update`** builds the updates for every release that you keep and every target that the computer can build, and says which of them need a store release and why. `overdub publish` takes all of them as one rollout.
+- **A check for pull requests:** `uses: BierDav/overdub/check@v0.1.0` in GitHub Actions, or `overdub update --check`, says whether a change can go out as an update.
+- `./gradlew overdubUpdate` builds the updates of one release for all targets, and `-Poverdub.release=1.3.0` goes before `release` in the build file.
 - **Benchmarks** for updates, hot reload and the interpreter in `benchmarks`, with [the results](docs/benchmarks.md).
 - `overdub dev` says how long the app took to show a change.
 - **`overdub`, a command line tool:** makes keys, signs and publishes updates, takes them back, shows what is in them.
@@ -28,6 +31,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 - Updates have another format, and the manifest of a store build lists the files of Compose. Make a new store build before you update resources.
 - `overdub withdraw` says so if the published update has another format than it writes. The apps would refuse it and keep their update.
+- If a change cannot be an update, `overdubUpdate<Target>` fails and not the compile task before it. The reasons are in `refused.txt`. With other libraries the code is compiled first, so a mistake in it is found as well.
 - `overdub withdraw` needs `--key`. It publishes a signed update without content instead of an empty file `latest`.
 - Signed updates have another format. Publish updates again that you signed with an older version.
 - `overdub-gradle` is now `overdub-gradle-plugin`. The plugin ID stays the same.
@@ -45,6 +49,11 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 - **A changed or removed file in `files/` was lost without a word:** the update build succeeded, and the app went on to read its old file.
 - Hot reload did not show a changed text if the function that shows it had not changed.
+- **Two releases that differ only in a library or another module had the same ID,** so an app could take the update of the other one. The ID of a build covers its libraries now.
+- **Changes in Java sources and resources were lost without a word:** the update is refused now and names the file. On Android this includes `res`, `assets`, `jniLibs` and the manifest of the module.
+- **An app for iOS or macOS with several modules could only get updates from the folder where its release was built:** Kotlin writes the paths of the source into the other modules, and they counted as a change. The folder name of an included build counted, too.
+- On Android, changed resources, assets, native libraries and manifests of other modules were lost without a word. The same went for their `composeResources` on iOS and macOS.
+- On the JVM and Android, an update was built from code with a mistake that Kotlin only finds at the end, such as two functions with the same signature for Java.
 - **Changes in other modules were lost without a word:** an update contains only the module with the plugin, but the build succeeded when another module had changed as well. It is refused now and names the module, also if your app uses it only through another module. The same goes for the versions of their libraries.
 - An Android app that consists of several modules could not be built with Overdub: Gradle did not know in which form to compare them.
 - An iOS app with a native view of its own, such as `class Dot : UIView(…)`, could not be built with Overdub.
