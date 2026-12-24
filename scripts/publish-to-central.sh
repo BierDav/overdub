@@ -20,19 +20,33 @@ zip --quiet --delete "$work/bundle.zip" '*/maven-metadata.xml*'
 token=$(printf '%s:%s' "$MAVEN_CENTRAL_USERNAME" "$MAVEN_CENTRAL_PASSWORD" | base64 | tr -d '\n')
 printf 'Authorization: Bearer %s\n' "$token" > "$work/header"
 
-request() { curl --silent --show-error --fail-with-body --header "@$work/header" --request POST "$@"; }
+# In a file, because curl does not take back what it has printed before it tries again.
+request() {
+    curl --silent --show-error --fail-with-body --header "@$work/header" --output "$work/answer" "$@" ||
+        { cat "$work/answer" >&2 && return 1; }
+    cat "$work/answer"
+}
+# Only for questions. A second upload would be a second deployment.
+ask() { request --retry 10 --retry-all-errors --retry-delay "${RETRY_DELAY:-10}" "$@"; }
 
 name=$(basename "$archive" .zip)
+component="namespace=at.quickme.overdub&name=overdub-runtime&version=${name#overdub-maven-}"
+published=$(ask "$api/published?$component")
+if [[ $(jq .published <<< "$published") == true ]]; then
+    echo "$name is on Maven Central already"
+    exit
+fi
+
 id=$(request --form "bundle=@$work/bundle.zip" "$api/upload?name=$name&publishingType=AUTOMATIC")
 echo "Uploaded $name as deployment $id"
 
 while true; do
-    status=$(request "$api/status?id=$id")
+    status=$(ask --request POST "$api/status?id=$id")
     state=$(jq --raw-output .deploymentState <<< "$status")
     echo "$state"
     case $state in
         PUBLISHING | PUBLISHED) exit ;;
-        PENDING | VALIDATING | VALIDATED) sleep 10 ;;
+        PENDING | VALIDATING | VALIDATED) sleep "${RETRY_DELAY:-10}" ;;
         *)
             jq . <<< "$status" >&2
             exit 1

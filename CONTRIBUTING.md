@@ -36,9 +36,9 @@ An idea that is not decided yet belongs into [docs/proposals](docs/proposals).
 1. In `CHANGELOG.md`, rename *Unreleased* to the version with the date, and put a new, empty *Unreleased* above it. Change the version in "Use it in an app" in `README.md`. Merge that.
 2. Wait until CI has passed on `main`. Then push a tag on that commit: `git tag v0.1.0 && git push origin v0.1.0`. A version for trying out looks like `v0.2.0-beta.1`.
 
-[`release.yml`](.github/workflows/release.yml) does the rest: it uses this version in small apps, publishes it on Maven Central, and makes a GitHub release with `overdub-cli-<version>.zip` and `overdub-maven-<version>.zip`. If a step fails, nothing after it happens. Run the failed jobs again, or if the code has to change, delete the tag and push it on the new commit. A version on Maven Central stays there forever.
+[`release.yml`](.github/workflows/release.yml) does the rest: it uses this version in small apps, publishes it on Maven Central, and makes a GitHub release with `overdub-cli-<version>.zip` and `overdub-maven-<version>.zip`. If a step fails, nothing after it happens. Then run the failed jobs again, or all jobs after a change to the signing key. If the code has to change, delete the tag and push it on the new commit. That only works as long as the version is not on Maven Central: there it stays forever, and changed code needs a new version.
 
-To see the same files without a release, run `./gradlew releaseFiles -Poverdub.version=0.1.0`. They are in `build/release`.
+To see the files without a release, run `./gradlew releaseFiles -Poverdub.version=0.1.0` on a Mac. They are in `build/release`, without signatures. Other computers leave out the parts for iOS and macOS.
 
 ### Secrets for Maven Central
 
