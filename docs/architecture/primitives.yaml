@@ -63,6 +63,24 @@ primitives:
     adrs:
       - docs/decisions/0001-interpret-updates-on-the-apps-heap.md
 
+  - id: resources
+    group: build
+    name: Resources of Compose
+    summary: Finds new and changed texts, images, fonts and files, puts them into the update, and leads the app's calls of Compose to them.
+    code:
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/ComposeFiles.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/host/ResourceCalls.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/Resources.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/ResourceUses.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/Texts.kt
+      - modules/compiler/src/templates/kotlin/Resources.kt
+      - modules/compiler/src/templates/kotlin/ResourceFiles.kt
+      - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/UpdateResources.kt
+    docs:
+      - README.md
+    adrs:
+      - docs/decisions/0012-files-through-composes-own-reader.md
+
   - id: runtime
     group: device
     name: Runtime

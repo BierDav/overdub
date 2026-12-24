@@ -133,5 +133,5 @@ object Op {
 
     /** Like LDI, for the flags of a call that hot reload may have to change. */
     const val LDF = 128
-    const val FORMAT = 4
+    const val FORMAT = 5
 }

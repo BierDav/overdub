@@ -7,6 +7,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 ### Added
 
 - **Use Overdub without a checkout:** from version 0.1.0 on, the plugin and the libraries are made for Maven Central, and every GitHub release has them as a Maven repository in a ZIP file, next to the command line tool.
+- **Images, fonts and files in updates:** an update brings the new and changed files of Compose resources, not only texts, and native code shows them as well. Going back shows the old ones again. Hot reload shows a changed image, too. What an update cannot do right is refused with the name of the file, for example `Res.getUri` of a changed file.
 - **An optional deployment server** in [`server`](server/README.md): gives an update to more and more devices, pauses by itself if it crashes or a signal of the app gets worse, takes it back, and shows all of it on the web and on the desktop. It sends a message to Slack, Mattermost, Discord, Matrix or your own program when a rollout has paused by itself or waits for approval. Whoever can push to the repository manages the app.
 - `overdub publish --server` sends one rollout for all builds. It takes several updates now, also with `--to`.
 - `Updates.download` returns whether an update waits for the next start, and can name `groups`. `Updates.signal` counts what matters to you. Both are only sent to a server that asks for them.
@@ -28,6 +29,8 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ### Changed
 
+- Updates have another format, and the manifest of a store build lists the files of Compose. Make a new store build before you update resources.
+- `overdub withdraw` says so if the published update has another format than it writes. The apps would refuse it and keep their update.
 - If a change cannot be an update, `overdubUpdate<Target>` fails and not the compile task before it. The reasons are in `refused.txt`. With other libraries the code is compiled first, so a mistake in it is found as well.
 - `overdub withdraw` needs `--key`. It publishes a signed update without content instead of an empty file `latest`.
 - Signed updates have another format. Publish updates again that you signed with an older version.
@@ -44,6 +47,8 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ### Fixed
 
+- **A changed or removed file in `files/` was lost without a word:** the update build succeeded, and the app went on to read its old file.
+- Hot reload did not show a changed text if the function that shows it had not changed.
 - **Two releases that differ only in a library or another module had the same ID,** so an app could take the update of the other one. The ID of a build covers its libraries now.
 - **Changes in Java sources and resources were lost without a word:** the update is refused now and names the file. On Android this includes `res`, `assets`, `jniLibs` and the manifest of the module.
 - **An app for iOS or macOS with several modules could only get updates from the folder where its release was built:** Kotlin writes the paths of the source into the other modules, and they counted as a change. The folder name of an included build counted, too.

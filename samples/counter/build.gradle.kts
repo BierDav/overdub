@@ -15,6 +15,8 @@ kotlin {
         namespace = "at.quickme.overdub.counter.shared"
         compileSdk { version = release(37) { minorApiLevel = 1 } }
         minSdk = 26
+        // for the images of Compose
+        androidResources { enable = true }
     }
     iosArm64 { binaries.executable { entryPoint = "main" } }
     iosSimulatorArm64 { binaries.executable { entryPoint = "main" } }
@@ -23,6 +25,7 @@ kotlin {
         commonMain.dependencies {
             implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
             implementation("org.jetbrains.compose.ui:ui:1.13.0")
+            implementation("org.jetbrains.compose.components:components-resources:1.13.0")
             // Only for hot reload. A real app adds it to its debug build.
             implementation("at.quickme.overdub:overdub-dev:0.1.0-SNAPSHOT")
         }
@@ -31,6 +34,8 @@ kotlin {
 }
 
 compose.desktop.application { mainClass = "MainKt" }
+
+compose.resources { packageOfResClass = "counter.resources" }
 
 /** Where a phone finds `overdub dev --lan`, such as `http://192.168.1.20:4280`. */
 val server = providers.gradleProperty("server").orElse("http://127.0.0.1:4280")
@@ -48,6 +53,9 @@ fun packIosApp(task: String, target: String, description: String) =
         inputs.property("server", address)
         from("src/iosMain/app") { filter { it.replace("http://127.0.0.1:4280", address) } }
         from(executable.linkTaskProvider.map { it.outputFile.get() }) { rename { "Counter" } }
+        // in a project with Xcode the plugin of Compose does this
+        val resources = "assemble${target.replaceFirstChar(Char::uppercase)}MainResources"
+        from(tasks.named(resources)) { into("compose-resources") }
         into(layout.buildDirectory.dir(if (task == "iosApp") "iphone/Counter.app" else "Counter.app"))
     }
 

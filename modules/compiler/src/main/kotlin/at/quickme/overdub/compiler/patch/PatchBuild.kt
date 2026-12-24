@@ -6,6 +6,7 @@
 
 package at.quickme.overdub.compiler.patch
 
+import at.quickme.overdub.compiler.ComposeFiles
 import at.quickme.overdub.compiler.Item
 import at.quickme.overdub.compiler.Member
 import at.quickme.overdub.compiler.OverdubExtension
@@ -52,7 +53,7 @@ internal fun OverdubExtension.patch(
     pluginContext: IrPluginContext,
 ) {
     o["refused"]?.let { File(it).delete() }
-    val resOf = HashMap<String, Pair<String, String>>()
+    val installed = InstalledResources()
     val ids = HashMap<String, Int>()
     val bm = HashMap<String, Int>()
     val fns = HashMap<String, Pair<Int, String>>()
@@ -65,7 +66,6 @@ internal fun OverdubExtension.patch(
     val fields = HashMap<String, String>()
     val delegations = HashMap<String, String>()
     val olds = HashMap<String, HashMap<String, Member>>()
-    var takesTexts = false
     var hostId = ""
     var built = ""
     for (l in File(o["manifest"]!!).readLines()) {
@@ -77,7 +77,8 @@ internal fun OverdubExtension.patch(
             "F" -> fns[p[3]] = p[1].toInt() to p[2]
             "C" -> shapes[p[2]] = p[1]
             "P" -> props[p[2]] = p[1]
-            "R" -> resOf[p[2]] = p[1] to p[3]
+            "R" -> installed.accessors[p[2]] = p[1] to p[3]
+            "U" -> installed.files[p[2]] = p[1]
             "M" -> sync.add(p[1])
             "G" -> bases[p[2]] = p[1]
             "E" -> olds.getOrPut(p[1]) { HashMap() }[p[3]] = Member(p[2], p.drop(4))
@@ -85,7 +86,8 @@ internal fun OverdubExtension.patch(
             "K" -> delegations[p[2]] = p[1]
             "O" -> order[p[1]] = p[2].split(';').filter { it.isNotEmpty() }
             "S" -> slots[p[4]] = installedSlots(p)
-            "T" -> takesTexts = true
+            // An older version of Overdub wrote only the letter. See `built` below.
+            "T" -> p.getOrNull(1)?.let(installed.takes::add)
             "V" -> built = p.drop(1).joinToString("\t")
         }
     }
@@ -103,28 +105,15 @@ internal fun OverdubExtension.patch(
         }
     gen(emptySet(), emptySet()).let { x -> for (t in templates) tm[x.tkey(t)] = t }
     findGlued(m, host)
-    // The code of a resource points into files of the installed app. A patch can carry texts,
-    // but
-    // no other files.
+    // The code of a resource points into files of the installed app, so a patch has to carry those
+    // that are new or changed.
     val resources = resources(m, Safety(gen(emptySet(), emptySet()), ::constKey))
     val full = o["full"] == "1"
-    val files = o["resources"]?.takeIf { takesTexts }?.let { TextFiles(File(it), pluginContext) }
-    val (carried, stuck) =
-        resources
-            .filter { (k, v) ->
-                if (full) resOf[k]?.second != v.code else resOf[k]?.first != v.content
-            }
-            .values
-            .partition { it.isText && files?.carry(it.items, it.hash) == true }
-    stuck
-        .groupBy { it.path }
-        .map { (f, l) ->
-            val n =
-                l.take(3).joinToString { it.p.name.asString() } +
-                    if (l.size > 3) " and ${l.size - 3} more" else ""
-            "resource ${if (f.isEmpty()) "" else "file $f "}changed or is new ($n; ${loc(l[0].p)}). This patch cannot carry it, and the installed app would read its old file: undo the change of the resource or ship it with the next store build"
-        }
-        .let { if (it.isNotEmpty()) return refuse(it) }
+    val prepared = ComposeFiles(o["resources"], m)
+    val brought = Resources(m, resources, installed, prepared, pluginContext, full)
+    if (brought.problems.isNotEmpty()) return refuse(brought.problems)
+    val carried = brought.carried
+    val notes = LinkedHashSet(brought.notes)
     if (full) {
         val x = FullSwap(this, m, classes, host, tm, rt, jvm, pluginContext) { it in ids }
         val en = x.entries(fns.mapValues { it.value.first })
@@ -174,7 +163,8 @@ internal fun OverdubExtension.patch(
         l.known = { "call:" + Keys.fn(it) in ids }
         l.debugNames = o["names"] != "false"
         l.replaces = true
-        l.texts = files?.texts?.values.orEmpty()
+        l.texts = brought.patchTexts
+        l.files = brought.patchFiles
         val lc = java.util.IdentityHashMap<GFn, String>()
         for (i in x.its) i.g?.let { lc[it] = i.loc + ": " }
         l.where = { lc[it] ?: "" }
@@ -182,6 +172,7 @@ internal fun OverdubExtension.patch(
         errs.addAll(l.errors)
         val rep =
             "full swap: ${en.size} entries, ${x.own.size} classes, ${x.np.size} static properties, functions in patch ${l.fns.size}, bytes ${bytes.size}\n" +
+                notes.joinToString("") { "  note: $it\n" } +
                 errs.joinToString("") { "  REFUSED $it\n" }
         o["report"]?.let { File(it).writeText(rep + l.dump()) }
         if (errs.isNotEmpty()) refuse(errs)
@@ -199,7 +190,6 @@ internal fun OverdubExtension.patch(
     val own = classes.filter { !it.isInsideCode() && it !== host && !skipFile(it.file) }
     fun isOwn(d: IrDeclaration) = d.outerFile()?.module === m
     val errs = LinkedHashSet<String>()
-    val notes = LinkedHashSet<String>()
     val s0 = Safety(gen(emptySet(), emptySet()), ::constKey)
     txt = s0
     val plain = own.associateWith { Keys.cls(it) }
@@ -215,7 +205,12 @@ internal fun OverdubExtension.patch(
     val changed = ArrayList<Item>()
     val fresh = ArrayList<Item>()
     // these have the content that the installed app knows
-    val accessors = resources.values.mapTo(HashSet()) { it.p } - carried.map { it.p }.toSet()
+    val ownAccessors = carried.map { it.p }.toSet()
+    val accessors = resources.values.mapTo(HashSet()) { it.p } - ownAccessors
+    val enteredAccessors =
+        ownAccessors.filterTo(HashSet()) { p ->
+            p.getter?.let { fns[Keys.fn(it)] }.let { it != null && it.first >= 0 }
+        }
     fun ofResource(i: Item): Boolean {
         var d: IrDeclaration = i.owner
         while (true) {
@@ -321,7 +316,10 @@ internal fun OverdubExtension.patch(
                         // Compose: whether it can compare objects of a class with equals. The
                         // installed app keeps its answer.
                         !(it.name.asString().endsWith("\$stableprop") && Keys.prop(it) in props) &&
-                        (it in anonNp || props[Keys.prop(it)] != staticSig(it))
+                        // A running app would keep the value that an accessor has already loaded.
+                        (it in anonNp ||
+                            it in ownAccessors ||
+                            props[Keys.prop(it)] != staticSig(it))
                 }
                 .toSet()
         var again = false
@@ -337,6 +335,7 @@ internal fun OverdubExtension.patch(
         g.offered = { it in ids }
         g.extended = extended.toMap()
         g.newMembers = newMembers.toSet()
+        g.enteredProps = enteredAccessors
         val inherited = HashMap<IrSimpleFunction, ArrayList<Pair<IrClass, IrSimpleFunction>>>()
         if (newMembers.isNotEmpty())
             for (c in own) if (c !in interp)
@@ -434,6 +433,10 @@ internal fun OverdubExtension.patch(
         changed.add(i)
         return true
     }
+    for (i in its) if (
+        (i.fn as? IrSimpleFunction)?.correspondingPropertySymbol?.owner in enteredAccessors
+    )
+        add(i)
     // `x::class` in unchanged native code would show the bridge class of an object that exists
     // only in the patch
     val named = interp.toList()
@@ -515,8 +518,10 @@ internal fun OverdubExtension.patch(
     val l = Link(g, { ids[it] }, bm, { it in set })
     l.known = { "call:" + Keys.fn(it) in ids }
     l.debugNames = o["names"] != "false"
+    l.stateless = ownAccessors.mapTo(HashSet()) { "prop:" + Keys.prop(it) }
     l.replaces = replaced.isNotEmpty() || extended.values.any { it.added.isNotEmpty() }
-    l.texts = files?.texts?.values.orEmpty()
+    l.texts = brought.patchTexts
+    l.files = brought.patchFiles
     reload?.let { r ->
         l.throughApp = true
         l.groups = r.dirty((changed + fresh).toSet()) { fns[it.key]?.first ?: -1 }
@@ -558,7 +563,10 @@ internal fun OverdubExtension.patch(
         v.first >= 0 && k !in keys && !k.startsWith("init") && !k.startsWith("ctor:")
     )
         rep.append("  - $k\n")
-    for (x in carried) rep.append("  text ${x.p.name}\n")
+    for (x in carried) if (x.isText) rep.append("  text ${x.p.name}\n")
+    for (x in brought.patchFiles) rep.append(
+        if (x.isRemoved) "  - file ${x.label}\n" else "  file ${x.label}, ${x.content.size} bytes\n"
+    )
     for (x in notes) rep.append("  note: $x\n")
     for (e in errs) rep.append("  REFUSED $e\n")
     o["report"]?.let { File(it).writeText(rep.toString() + l.dump()) }

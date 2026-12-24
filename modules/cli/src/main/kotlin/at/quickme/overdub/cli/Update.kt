@@ -154,14 +154,14 @@ internal class KeptApp(root: File, module: File, val release: String, val target
         keep(file, "ovd")
         keep(File(built, "report.txt"), "txt")
         val size = (update.payload.size + KB - 1) / KB
-        val functions = update.module.entries.size / 2
-        val texts = update.module.texts.size
+        fun count(n: Int, what: String) = "$n $what${if (n == 1) "" else "s"}".takeIf { n > 0 }
         val content =
             listOfNotNull(
                 "update",
                 "$size KB",
-                "$functions ${if (functions == 1) "function" else "functions"}",
-                "$texts ${if (texts == 1) "text" else "texts"}".takeIf { texts > 0 },
+                count(update.module.entries.size / 2, "function"),
+                count(update.module.texts.size, "text"),
+                count(update.module.files.size, "file"),
             )
         return Result(this, Kind.UPDATE, content.joinToString())
     }
