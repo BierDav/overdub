@@ -24,7 +24,28 @@ Three things make several modules harder than one:
 - The ID of the app's build contains the IDs of all its modules. The module that starts the app has the list of libraries ([ADR 0006](0006-releases-are-kept-on-purpose.md)) for all of them, and a module with the plugin is not in it. That module has its own Java sources and resources in its manifest and compares them itself.
 - If a module cannot be updated, its part file contains the reasons instead of code. The last step collects them, so `refused.txt` has those of all modules, each with the name of its module.
 
-What a module without the plugin contains cannot change, also if it uses one that has it. So an update is refused if such a module would keep an old constant, default value or inline function.
+What a module without the plugin contains cannot change, also if it uses one that has it. So an update is refused if such a module would keep an old constant, default value or inline function, or if a function that it calls has moved to another module. **Java code is the same:** no update can change it, and it contains the values of Kotlin's constants. That goes for Java code in another module and in the module itself.
+
+### How a name gets its module
+
+Parts refer to each other by name, so a name must never fit two things. Kotlin allows two modules to have the same function in the same package, and a library can have one with that name, too. The package and the signature are not enough.
+
+- **Outside of classes, a name contains its place.** This is what the module that is being compiled calls a function `price()` in the package `shop`:
+
+  | The function belongs to | Name |
+  | --- | --- |
+  | this module | `shop/price()` |
+  | the module `:core` with the plugin | `shop/':core'/price()` |
+  | a library or a module without the plugin | `shop/PricesKt/price()` on the JVM, with the class of its file; `shop/app:prices/price()` on iOS and macOS, with the name of the KLIB |
+  | nobody that the compiler knows | `kotlin/_/arrayOf()`: Kotlin itself makes such functions |
+
+- **The place comes from the compiler, never from the name.** For every declaration it knows the JAR, the folder or the KLIB in which it found it. A module with the plugin is the place that has its generated host object. If the compiler does not say it and a module with the plugin has a function with that name, code that uses it cannot be in an update.
+- **Each module writes its own things without its name.** Whoever reads them adds it, in one place in the code: `Keys.of`. The linker looks for `shop/':core'/price()` only in `:core`.
+- **The hash of a function contains the names of what it calls.** So its callers change if a function moves to another module, and also if another module gets into the place of one with the same function.
+- **Classes and their members have no module in their name.** An app can have only one class with a name, on every platform. If two modules have the same class and one of them changes, the update is refused.
+- **On iOS and macOS the same goes for public functions.** There Kotlin takes only one of two that have the same name and signature, for all callers, and the order of the libraries decides which one. An update that knows better would not be the same as a new version.
+- **An internal member of a class has the module in its name.** Nobody in another module can see it, so a member with the same name in a subclass there does not override it.
+- Names that are only compared inside of one module, such as private functions with their file, stay as they are.
 
 ## Rejected
 
@@ -36,6 +57,7 @@ What a module without the plugin contains cannot change, also if it uses one tha
 
 - A change in one module compiles all modules that use it once more. Gradle does that for parts that do not depend on each other at the same time.
 - Entry points for the libraries that every app gets are only in the module that starts the app. Another module adds those for packages that it uses and that no module below it has yet. So three modules are as large as one: the APK of a small app has 3.5 MB both ways, and the start takes the same time ([Benchmarks](../benchmarks.md#what-overdub-adds-to-the-app)).
-- Two modules with the same public function in the same package are allowed, but a third one that calls it cannot be updated.
+- `-Poverdub.app=:shop` says for which app an update is, if two apps of a build share a module. `overdub update` starts Gradle once for each of them.
+- An app can have up to 127 modules with the plugin besides the one that starts it. That is what fits into a number next to 16 million entry points. More are refused in the store build.
 - An update calls the inline functions of other modules, it does not copy them. For lambdas that suspend, the module of the function adds a second version of it. With a `reified` type there is nothing to call. So if such a function has changed and another module calls it, the update is refused.
 - Updates of releases that were made before a module got the plugin stay refused. That module has no entry points in the installed app.

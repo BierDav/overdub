@@ -18,7 +18,7 @@ The times are from an Apple laptop with a warm Gradle daemon.
 ## Which one do I need?
 
 - **Code generator, bridges, interpreter or opcodes:** `:overdub-compiler:test` **and** `conformanceTest`.
-- **The package `parts`, `Neighbors.kt` or `Link.kt`:** `:overdub-compiler:test --tests '*ModulesTest*'`, and the programs of two modules: `conformanceTest -Poverdub.conformance=boxInline`.
+- **The package `parts`, `Neighbors.kt` or `Link.kt`:** `:overdub-compiler:test --tests '*ModulesTest*' --tests '*NamesTest*'`, and the programs of two modules: `conformanceTest -Poverdub.conformance=boxInline`.
 - **Anything in `modules/runtime`:** its own tests, and on a Mac the ones of the Gradle plugin. After a change to the interpreter also the [benchmarks](benchmarks.md), before and after.
 - **`Reports.kt`, `CrashTrace.kt` or anything else that the app sends:** also the tests of the server.
 - **`modules/dev` or `HotReload.kt`:** `:overdub-compiler:test --tests '*HotReloadTest*'`. Then try it in [`samples/counter`](../samples/counter) and look at the window: keep a counter above zero and check that it survives.

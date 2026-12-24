@@ -660,7 +660,8 @@ private fun FnGen.closure(
     f.add(capRegs.size)
     f.add(arity)
     f.add(if (susp) 1 else 0)
-    if (key == null) f.add(-1) else fix('S', key, p)
+    // two references to the same function are equal, also if they come from two modules
+    if (key == null) f.add(-1) else fix('S', Keys.forAll(key), p)
 }
 
 internal fun FnGen.capRegs(cs: Collection<Any>): List<Pair<Int, Int>> = cs.map { s ->

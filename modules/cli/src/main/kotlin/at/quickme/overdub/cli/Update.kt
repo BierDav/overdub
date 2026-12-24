@@ -38,7 +38,8 @@ internal class Update : CliktCommand(name = "update") {
                 .groupBy { it.release }
                 .flatMap { (release, targets) ->
                     echo("building the updates for $release")
-                    build(release, targets)
+                    val runs = runsFor(targets)
+                    for (run in runs) build(release, run, run[0].path.takeIf { runs.size > 1 })
                     targets.map { it.result(seen) }
                 }
         echo()
@@ -69,11 +70,23 @@ internal class Update : CliktCommand(name = "update") {
     }
 
     /**
+     * One run of Gradle makes the update of a module for one app. So apps that share a module need
+     * a run each. All others are in one run, which is faster.
+     */
+    private fun runsFor(targets: List<KeptApp>): List<List<KeptApp>> {
+        val apps = targets.groupBy { it.module }.values.toList()
+        val parts = apps.flatMap { app -> app.flatMapTo(HashSet()) { it.parts } }
+        return if (parts.size == parts.distinct().size) listOf(targets) else apps
+    }
+
+    /**
      * With `overdub.refused=ok`, Gradle fails only if something is wrong: the code does not
      * compile, or the build itself is broken. A change that needs a store release is a file with
      * the reasons.
+     *
+     * @param app its path if Gradle has to know which app the modules are for
      */
-    private fun build(release: String, apps: List<KeptApp>) {
+    private fun build(release: String, apps: List<KeptApp>, app: String?) {
         // What is there afterwards is from this run, also for a target that is no longer built.
         apps.forEach { it.built.deleteRecursively() }
         val gradle =
@@ -81,6 +94,7 @@ internal class Update : CliktCommand(name = "update") {
                 project.toFile().canonicalFile,
                 apps.map { it.task }.distinct() +
                     listOf("-Poverdub.mode=patch", "-Poverdub.release=$release") +
+                    listOfNotNull(app?.let { "-Poverdub.app=:$it" }) +
                     listOf("-Poverdub.refused=ok", "--continue", "--console=plain"),
             )
         gradle.outputStream.close()
@@ -119,8 +133,17 @@ internal class Update : CliktCommand(name = "update") {
 }
 
 /** A target of a release that is kept in Git, so that it can get updates. */
-internal class KeptApp(root: File, module: File, val release: String, val target: String) {
-    private val path = pathOf(module, root)
+internal class KeptApp(root: File, val module: File, val release: String, val target: String) {
+    val path = pathOf(module, root)
+
+    /** The other modules in the app that updates can change, as folders below the release. */
+    val parts: Set<String> by lazy {
+        val folder = File(module, "overdub/$release")
+        folder
+            .walk()
+            .filter { it.name.endsWith(".manifest") && it.parentFile != folder }
+            .mapTo(HashSet()) { it.parentFile.relativeTo(folder).invariantSeparatorsPath }
+    }
     val name = listOf(path, target).filter { it.isNotEmpty() }.joinToString(" ")
     val task = taskOf(path, "overdubUpdate")
 

@@ -167,6 +167,54 @@ class UpdateCommandTest {
         app.delete()
     }
 
+    /** The data of `:core` is different in the two: each release has its own file of it. */
+    @Test
+    fun `two apps that share a module`() {
+        app.append("settings.gradle.kts", "include(\":core\", \":one\", \":two\")\n")
+        app.write(
+            "build.gradle.kts",
+            """
+            plugins {
+                kotlin("multiplatform") version "2.5.0" apply false
+                kotlin("plugin.compose") version "2.5.0" apply false
+                id("at.quickme.overdub") version "${app.version}" apply false
+            }
+            """,
+        )
+        fun core(name: String) =
+            app.write("core/src/commonMain/kotlin/Core.kt", "fun currency(): String = \"$name\"")
+        val plugins = "kotlin(\"multiplatform\"); id(\"at.quickme.overdub\")"
+        app.write("core/build.gradle.kts", "plugins { $plugins }\nkotlin { jvm(\"desktop\") }")
+        for (name in listOf("one", "two")) {
+            app.write(
+                "$name/build.gradle.kts",
+                """
+                plugins { $plugins; kotlin("plugin.compose") }
+                overdub { release = "1.0" }
+                kotlin {
+                    jvm("desktop")
+                    sourceSets.commonMain.dependencies {
+                        implementation(project(":core"))
+                        implementation("org.jetbrains.compose.runtime:runtime:1.13.0")
+                        implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+                    }
+                }
+                """,
+            )
+            app.write("$name/src/commonMain/kotlin/App.kt", "fun text() = \"$name \" + currency()")
+        }
+        for ((name, currency) in listOf("one" to "EUR", "two" to "USD")) {
+            core(currency)
+            app.run(":$name:overdubRelease")
+        }
+        core("CHF")
+        val result = update()
+        assertEquals(0, result.exit, result.output)
+        assertContains(result.output, "1.0      one desktop  update, ")
+        assertContains(result.output, "1.0      two desktop  update, ")
+        app.delete()
+    }
+
     @Test
     fun `what is not Kotlin counts as well`() {
         build(coroutines = "1.11.0")
@@ -177,10 +225,17 @@ class UpdateCommandTest {
             )
             app.write("src/desktopMain/resources/prices.txt", content)
         }
+        fun limit(n: Int) = app.write("src/desktopMain/kotlin/Limit.kt", "const val LIMIT = $n")
         files("")
+        limit(1)
         source(text = "first", price = "\"EUR\"")
         app.run("overdubRelease")
         assertContains(update().output, "nothing changed")
+
+        // Java copies the value of a constant
+        limit(2)
+        assertContains(update().output, "Java code in the module that starts the app would keep")
+        limit(1)
 
         val java = File(dir, "src/desktopMain/java/shop/Names.java")
         java.writeText(java.readText().replace("\n", "\r\n"))

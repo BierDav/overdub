@@ -99,10 +99,20 @@ internal class AppModules(private val project: Project) {
     }
 
     /** What the modules behind [compilation] offer, by path. */
-    fun usedBy(compilation: KotlinCompilation<*>): Provider<Map<String, File>> {
-        val configuration = project.configurations.named(runtimeOf(compilation))
+    fun usedBy(compilation: KotlinCompilation<*>): Provider<Map<String, File>> =
+        offered(runtimeOf(compilation))
+
+    /** The same for `compileOnly(project(…))`: another module has to put these into the app. */
+    fun onlyToCompile(compilation: KotlinCompilation<*>): Provider<Map<String, File>> =
+        offered(compilation.compileDependencyConfigurationName).zip(usedBy(compilation)) { all, used
+            ->
+            all - used.keys
+        }
+
+    private fun offered(configuration: String): Provider<Map<String, File>> {
         val usage = project.objects.named(Usage::class.java, USAGE)
-        return configuration
+        return project.configurations
+            .named(configuration)
             .flatMap {
                 it.incoming
                     .artifactView {
@@ -128,14 +138,28 @@ internal class AppModules(private val project: Project) {
         project.configurations.named(runtimeOf(compilation)).flatMap { configuration ->
             configuration.incoming.resolutionResult.rootComponent.map { root ->
                 val users = sortedMapOf<String, MutableList<String>>()
+                // it can also see one through `api` of another
                 for (component in allOf(root)) if (component != root && !isPart(component.id))
-                    for (used in component.uses()) if (isPart(used.id))
+                    for (used in allOf(component)) if (isPart(used.id))
                         users
                             .getOrPut((used.id as ProjectComponentIdentifier).projectPath) {
                                 mutableListOf()
                             }
                             .add(component.id.displayName)
                 users.mapValues { it.value.sorted().distinct() }
+            }
+        }
+
+    /** Modules in the app of this one that also have a release, so that they count as apps. */
+    fun otherStarters(compilation: KotlinCompilation<*>): Provider<List<String>> =
+        project.configurations.named(runtimeOf(compilation)).flatMap { configuration ->
+            configuration.incoming.resolutionResult.rootComponent.map { root ->
+                (allOf(root) - root)
+                    .map { it.id }
+                    .filterIsInstance<ProjectComponentIdentifier>()
+                    .filter { it.build.buildPath == ":" && it.projectPath in apps }
+                    .map { it.projectPath }
+                    .sorted()
             }
         }
 
@@ -178,6 +202,7 @@ internal class AppModules(private val project: Project) {
 internal class WriteModules(
     private val file: Provider<RegularFile>,
     private val modules: Provider<Map<String, File>>,
+    private val compileOnly: Provider<Map<String, File>>,
     private val users: Provider<Map<String, List<String>>>,
 ) : Action<Task> {
     override fun execute(task: Task) {
@@ -187,7 +212,22 @@ internal class WriteModules(
             modules.get().toSortedMap().map { (path, data) ->
                 // Kotlin skips targets that this computer cannot build
                 "${data.path}\t${users.get()[path].orEmpty().joinToString(",")}\n"
-            }
+            } + compileOnly.get().toSortedMap().map { (_, data) -> "${data.path}\t\tcompileOnly\n" }
         out.writeText(lines.joinToString(""))
+    }
+}
+
+/** With a release in a second module, that one would be a library for the app: never in updates. */
+internal class CheckStarter(
+    private val app: String,
+    private val others: Provider<List<String>>,
+) : Action<Task> {
+    override fun execute(task: Task) {
+        val all = others.get().ifEmpty { null } ?: return
+        throw GradleException(
+            "Overdub: '$app' and ${all.joinToString(" and ") { "'$it'" }} both have overdub { " +
+                "release = … }, but '$app' uses the other. Set it only in the module that starts " +
+                "the app. If a convention plugin does it, take the line out of that."
+        )
     }
 }

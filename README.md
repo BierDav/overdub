@@ -264,7 +264,7 @@ The Gradle plugin sets these. Plugin ID `at.quickme.overdub`, ordered after `and
 | `resources` | Directory with the text files that Compose prepares, for updates |
 | `absent` | File with packages that the finished app may not contain |
 | `part` | Name of the module, if another one starts the app. `out` is then a part of the update |
-| `modules` | File that names the data of the other modules, one path in each line: their manifests, or for an update their parts. After a tab come the modules without the plugin that use it |
+| `modules` | File that names the data of the other modules, one path in each line: their manifests, or for an update their parts. After a tab come the modules without the plugin that use it, and after another one `compileOnly`, if only another module brings it into the app |
 
 Plugin ID `at.quickme.overdub.surface`, ordered before the Compose compiler, takes `host`, `absent`, `modules`, `api` (a package, or `package/Name`; can be given more than once), `defaults` and `libraries`. `defaults=off` leaves out what every store build offers, for the modules that do not start the app. With `libraries=off`, updates can use only the packages that every store build offers and what the app already calls, which makes the store build smaller.
 
@@ -300,7 +300,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 7
 - Whoever controls your web server can keep new updates away from the apps, and offer an old one to an app that has just been installed. Use HTTPS.
 - The app goes back after a crash, not after a mistake. An update that shows wrong prices stays until you publish the next one or withdraw it. The [deployment server](server/README.md) can pause it because of a signal of your app.
 - An iOS app links every Objective-C class that your code names, also if it is only the type of a parameter, and those that offered functions of Kotlin libraries use. If a class is newer than the oldest iOS you support, the app may not start there.
-- An update changes only modules with the plugin. Those without it are treated like libraries: if one has changed, the update is refused, and the message names it. That also goes for a module without the plugin that contains a constant, a default value or an inline function that has changed in another one.
+- An update changes only modules with the plugin. Those without it are treated like libraries: if one has changed, the update is refused, and the message names it. That also goes for a module without the plugin that contains a constant, a default value or an inline function that has changed in another one, and for Java code that uses one.
 - An inline function with a `reified` type that other modules call cannot be changed. The update is refused, and the message names the function.
 - The modules have to belong to the same Gradle build. Those of an included build are libraries.
 - Overdub does not notice every change in what surrounds these modules: not a library with other content but the same version, for example from `mavenLocal`, and not a text in a module without the plugin that is nothing but the absolute path of one of your source files.

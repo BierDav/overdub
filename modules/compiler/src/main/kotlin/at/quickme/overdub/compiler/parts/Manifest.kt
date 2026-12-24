@@ -39,11 +39,11 @@ internal class Manifest(val lines: List<String>) {
     var takesTexts = false
         private set
 
-    /** Library packages of which every public declaration has an entry point. */
-    val packages = HashSet<String>()
-
     /** Files of the module besides its Kotlin code, only if it does not start the app. */
     val contents = ArrayList<String>()
+
+    /** Like [Exports] for the other modules, what the Java code of this module can use. */
+    val forJava = ArrayList<String>()
 
     /** The other modules that updates can change, by name, with the ID of their build. */
     val uses = LinkedHashMap<String, String>()
@@ -72,8 +72,8 @@ internal class Manifest(val lines: List<String>) {
             "P" -> properties[p[2]] = p[1]
             "R" -> resources[p[2]] = p[1] to p[3]
             "M" -> synchronized.add(p[1])
-            "c" -> packages.add(p[1])
             "I" -> contents.add(p.drop(1).joinToString("\t"))
+            "j" -> forJava.add(p.drop(1).joinToString("\t"))
             else -> readClass(p)
         }
     }

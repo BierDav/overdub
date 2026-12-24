@@ -121,10 +121,12 @@ class AbsentLibraries(module: IrModuleFragment, private val packages: Set<String
  * the app already has, so the store build offers all public API of these packages.
  *
  * @param absent packages that the finished app may not contain
+ * @param isOther whether something belongs to a module that updates can change
  */
 class LibraryUse(
     module: IrModuleFragment,
     private val absent: Set<String>,
+    private val isOther: (IrDeclaration) -> Boolean,
 ) {
     /** Packages of Kotlin libraries. */
     val packages = HashSet<String>()
@@ -145,6 +147,7 @@ class LibraryUse(
     private fun declaration(d: IrDeclaration) {
         val (x, name) = libraryPackage(d) ?: return
         if (name in absent || SKIPPED.any { name == it || name.startsWith("$it.") }) return
+        if (isOther(x)) return
         if (x.isFromC() || name.startsWith("platform.")) interop.add(name)
         if (
             x is IrClass &&

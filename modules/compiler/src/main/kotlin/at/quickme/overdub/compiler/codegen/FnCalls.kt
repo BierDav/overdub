@@ -13,6 +13,11 @@ import org.jetbrains.kotlin.ir.types.*
 import org.jetbrains.kotlin.ir.util.*
 import org.jetbrains.kotlin.ir.visitors.*
 
+/** Functions of Kotlin that the compiler replaces itself. */
+private val SPECIAL =
+    listOf("arrayOf", "arrayOfNulls", "emptyArray", "enumValues", "enumValueOf", "reflect.typeOf")
+        .mapTo(HashSet()) { "kotlin.$it" } + "kotlinx.cinterop.staticCFunction"
+
 private val CCALL = org.jetbrains.kotlin.name.FqName("kotlinx.cinterop.internal.CCall")
 
 private val skip =
@@ -446,7 +451,9 @@ internal fun FnGen.invoke(
     }
     if (fn.hasAnnotation(CCALL) && ps.any { it.varargElementType != null })
         no("variadic C function ${fn.name}")
-    if (fn.name.asString() in setOf("staticCFunction", "typeOf"))
+    // a library can have a function with such a name, too
+    val special = fn.kotlinFqName.asString().takeIf { it in SPECIAL }?.substringAfterLast('.')
+    if (special == "staticCFunction" || special == "typeOf")
         no("${fn.name} needs a compile-time argument")
     // copy of a data class: an omitted value is the one that the object has
     val kept = filler(fn, peek)
@@ -464,22 +471,22 @@ internal fun FnGen.invoke(
         native(it, b)
         return b to rk
     }
-    if (fn.name.asString() == "arrayOfNulls" && ps.size == 1) {
+    if (special == "arrayOfNulls" && ps.size == 1) {
         newArr(b, b, 0, targs.single() ?: no("unknown type argument"))
         return b to 0
     }
     // the array of the arguments is already the result
-    if (fn.name.asString() == "arrayOf" && ps.size == 1 && mask == 0L) return b to 0
+    if (special == "arrayOf" && ps.size == 1 && mask == 0L) return b to 0
     val reif =
         if (
             fn.typeParameters.any { it.isReified } ||
-                fn.name.asString() in setOf("arrayOf", "emptyArray", "enumValues", "enumValueOf")
+                special in setOf("arrayOf", "emptyArray", "enumValues", "enumValueOf")
         )
             targs
                 .map { it ?: no("unknown type argument") }
                 .map { t ->
                     if (
-                        fn.name.asString() in setOf("arrayOf", "emptyArray") &&
+                        special in setOf("arrayOf", "emptyArray") &&
                             t.classifierOrNull is IrClassSymbol
                     )
                         t.classOrNull!!.starProjectedType.let { x ->
@@ -490,17 +497,17 @@ internal fun FnGen.invoke(
         else emptyList() // an array only knows the class of its elements
     for (t in reif) {
         val c = t.classifierOrNull
-        if (c is IrTypeParameterSymbol && fn.name.asString() !in setOf("arrayOf", "emptyArray"))
+        if (c is IrTypeParameterSymbol && special !in setOf("arrayOf", "emptyArray"))
             no("reified type parameter")
         if (c is IrClassSymbol && g.isInterp(c.owner))
             no("reified ${fn.name}<${c.owner.name}> with a class that only exists in the patch")
     }
     if (
-        fn.name.asString() in setOf("arrayOf", "emptyArray") &&
+        special in setOf("arrayOf", "emptyArray") &&
             (reif.any { it.classifierOrNull is IrTypeParameterSymbol })
     ) {
-        if (fn.name.asString() == "arrayOf") return b to 0
-        if (fn.name.asString() == "emptyArray") emit(Op.LDI, b, 0)
+        if (special == "arrayOf") return b to 0
+        if (special == "emptyArray") emit(Op.LDI, b, 0)
         emit(Op.NAR, b, b, 0)
         return b to 0
     }

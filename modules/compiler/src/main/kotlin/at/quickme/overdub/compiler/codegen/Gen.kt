@@ -294,8 +294,17 @@ internal constructor(
         val f = e.symbol.owner.real()
         // nobody but its own module sees the code of an inline function
         if (!f.isInline || isOther(f)) return null
-        val t = if (isApp(f) && f.body != null) f else templates[tkey(f)] ?: return null
+        val t = if (isApp(f) && f.body != null) f else template(f) ?: return null
         return if (canInline(t)) t else null
+    }
+
+    /**
+     * Our copy of an inline function of Kotlin or Compose. A library or a module without the plugin
+     * can have one with the same name.
+     */
+    private fun template(f: IrSimpleFunction): IrSimpleFunction? {
+        val from = (f.parent as? IrPackageFragment)?.packageFqName?.asString() ?: return null
+        return if (COPIED.any { "$from.".startsWith(it) }) templates[tkey(f)] else null
     }
 
     fun tkey(f: IrSimpleFunction) =
@@ -750,6 +759,10 @@ internal constructor(
          * [at.quickme.overdub.compiler.parts.OtherFunction.sig] of what the installed app lacks.
          */
         const val PATCH_ONLY = ":new"
+
+        /** The packages of the functions in our templates start with one of these. */
+        private val COPIED =
+            listOf("kotlin.", "kotlinx.", "androidx.compose.", "org.jetbrains.compose.")
     }
 
     val methodFns = LinkedHashMap<Any, GFn>()

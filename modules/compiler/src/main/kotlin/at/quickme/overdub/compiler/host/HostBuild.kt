@@ -39,6 +39,7 @@ import at.quickme.overdub.compiler.parts.Exporter
 import at.quickme.overdub.compiler.parts.Exports
 import at.quickme.overdub.compiler.parts.Manifest
 import at.quickme.overdub.compiler.parts.Part
+import at.quickme.overdub.compiler.parts.forJava
 import at.quickme.overdub.compiler.patch.FullSwap
 import at.quickme.overdub.compiler.patch.Hash
 import at.quickme.overdub.compiler.patch.Link
@@ -47,6 +48,7 @@ import at.quickme.overdub.compiler.patch.Texts
 import at.quickme.overdub.compiler.patch.force
 import at.quickme.overdub.compiler.patch.slots
 import at.quickme.overdub.compiler.sources
+import at.quickme.overdub.op.Op
 import java.io.File
 import org.jetbrains.kotlin.backend.common.extensions.*
 import org.jetbrains.kotlin.backend.common.lower.DeclarationIrBuilder
@@ -419,9 +421,8 @@ internal fun OverdubExtension.hostBuild(
         reg(Native("sf:" + Keys.fld(f), f.outerFile(), "sf", f))
         reg(Native("gf:" + Keys.fld(f), f.outerFile(), "gf", f))
     }
-    // JVM/Android only: the bytecode inliner cannot take library inline functions that suspend
-    // or
-    // that have to do with composables in this form, so only the ones the app uses get a thunk
+    // JVM/Android only: the bytecode inliner cannot take library inline functions in this form if
+    // they suspend or have to do with composables, so only the ones the app uses get a thunk
     for (f in calls) if (jvm && f.isInline && (f.isSuspend || f.usesComposables())) continue
     else if (f is IrConstructor) {
         if (
@@ -497,8 +498,14 @@ internal fun OverdubExtension.hostBuild(
     val everything = { _: IrFunction -> true }
     val exporter = Exporter(this, g, h, txt!!, exports, everything.takeIf { mode == "force" })
     if (others.name != "") exporter.addAll(m, host)
+    val forJava = forJava(g, h, txt!!, m, host)
     g.natives.values.removeIf(absent::affects)
     val neighbors = Neighbors(others, g, pluginContext)
+    if (neighbors.uses.size > MOST_MODULES)
+        return log.report(
+            CompilerMessageSeverity.ERROR,
+            "[overdub] the app has ${neighbors.uses.size} other modules with the plugin, and an update can change no more than $MOST_MODULES. Leave out the plugin at.quickme.overdub in some of them",
+        )
     neighbors.leaveOut(g.natives.values)
     val isPart = others.name != ""
     val th =
@@ -559,7 +566,9 @@ internal fun OverdubExtension.hostBuild(
                     (layout + overridable + its.map { "${it.id} ${it.hash} ${it.key}" })
                         .joinToString("\n") +
                     toolchain +
-                    neighbors.uses.joinToString("") { it.exports.name + it.installed.hostId } +
+                    (neighbors.uses + neighbors.cutOff).joinToString("") {
+                        it.exports.name + it.installed.hostId
+                    } +
                     contents.joinToString("") { it + "\n" }
             hostId = sha(content)
             hostId
@@ -605,7 +614,7 @@ internal fun OverdubExtension.hostBuild(
         )
         if (takesTexts) add("T")
         if (isPart) for (c in contents) add("I\t$c")
-        if (isPart) for (p in surface.packages) add("c\t$p")
+        for (line in forJava?.lines().orEmpty()) add("j\t$line")
         for (i in bad) add("X\t${i.key}\t${i.loc} ${i.bad ?: i.g?.bad ?: i.why}")
         for ((k, v) in th.failed) add("Y\t$k\t$v")
     }
@@ -631,6 +640,9 @@ internal fun OverdubExtension.hostBuild(
         }
     }
 }
+
+/** The numbers of the modules have to fit in front of [Op.PART], and 0 starts the app. */
+private const val MOST_MODULES = Int.MAX_VALUE ushr Op.PART
 
 /**
  * A function that cannot be translated today may be fixed by a patch tomorrow: keep the library
