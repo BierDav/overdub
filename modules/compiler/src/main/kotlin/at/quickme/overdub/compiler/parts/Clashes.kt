@@ -7,11 +7,17 @@ import at.quickme.overdub.compiler.codegen.Keys
  * is true for functions as well: Kotlin takes one of them for all callers, and which one depends on
  * the order of the libraries. So nobody can say what a change in one of them would do.
  *
- * @param own functions outside of classes in the module that starts the app, and whether they are
- *   others than in the installed app
+ * @param app the module that starts the app
+ * @param own its functions outside of classes, and whether they are others than in the installed
+ *   app
  * @return why such a change cannot be in the update
  */
-internal fun clashes(parts: List<Part>, own: Map<String, Boolean>, jvm: Boolean): List<String> {
+internal fun clashes(
+    app: Part,
+    parts: List<Part>,
+    own: Map<String, Boolean>,
+    jvm: Boolean,
+): List<String> {
     val modules = LinkedHashMap<String, ArrayList<String>>()
     val different = HashSet<String>()
     fun add(name: String, module: String, isDifferent: Boolean) {
@@ -19,19 +25,16 @@ internal fun clashes(parts: List<Part>, own: Map<String, Boolean>, jvm: Boolean)
         if (isDifferent) different.add(name)
     }
     if (!jvm) for ((name, isDifferent) in own) add(name, "", isDifferent)
-    for (p in parts) {
-        val functions = p.exports.functions.keys + p.shipped.functions.keys
-        val changed = functions.filterTo(HashSet(), p::isDifferent)
-        for (c in p.exports.classes.keys) {
-            val name = c.removeSuffix("'")
-            add(
-                "the class $name",
-                p.exports.name,
-                c != name || changed.any { it.startsWith("$name.") },
-            )
-        }
-        if (!jvm) for (f in functions) if (f.isForWholeApp()) add(f, p.exports.name, f in changed)
-    }
+    for (p in listOf(app) + parts) for ((name, isDifferent) in p.ownClasses) add(
+        "the class $name",
+        p.exports.name,
+        isDifferent,
+    )
+    if (!jvm)
+        for (p in parts) for (f in p.exports.functions.keys + p.shipped.functions.keys) if (
+            f.isForWholeApp()
+        )
+            add(f, p.exports.name, p.isDifferent(f))
     return modules
         .filter { (name, all) -> all.size > 1 && name in different }
         .map { (name, all) ->

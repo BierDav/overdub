@@ -521,6 +521,17 @@ internal fun OverdubExtension.patch(
     part.isPatched = { _, f -> f in set }
     part.isDirect = { _, f -> f in direct }
     part.classes = named
+    // a constructor is only among the items if its class is extended
+    val gone = fns.filter { (k, v) -> v.first >= 0 && k !in keys && !k.startsWith("ctor:") }.keys
+    val different = its.filter { fns[it.key]?.second != it.hash }.map { it.key } + gone
+    part.ownClasses =
+        own.filter { it.isDeclared() && !it.isExpect }
+            .associate { c ->
+                val name = c.kotlinFqName.asString()
+                // the names of constructors and start values begin with what they are
+                val inside = Regex("(ctor:|init:|init#)?" + Regex.escape(name) + "\\.")
+                name to (c in interp || c in extended || different.any { inside.matchesAt(it, 0) })
+            }
     part.looks = looks
     part.replaces = replaced.isNotEmpty() || extended.values.any { it.added.isNotEmpty() }
     part.texts = files?.texts?.values.orEmpty()
@@ -610,6 +621,7 @@ internal fun OverdubExtension.patch(
     val parts = neighborsOf(part, others.parts, errs, contents().any(::isJava))
     errs +=
         clashes(
+            part,
             parts,
             its.filter { it.isVisible() }.associate { it.key to (fns[it.key]?.second != it.hash) },
             jvm,

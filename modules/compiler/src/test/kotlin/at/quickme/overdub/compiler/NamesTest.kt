@@ -418,6 +418,72 @@ class NamesTest {
         )
     }
 
+    @Test
+    fun `a class that is also in the module that starts the app`() {
+        fun app(core: Int, own: Int) =
+            """
+            // MODULE: core
+            class Tax { fun rate() = $core }
+            fun total() = Tax().rate()
+            // MODULE: app(core)
+            class Tax { fun rate() = $own }
+            fun result() = "" + total() + Tax().rate() + $core$own
+            """
+        val message = "the module that starts the app and 'core' both have the class sample.Tax"
+        assertContains(refusal(app(1, 1), app(1, 2)), message)
+        assertContains(refusal(app(1, 1), app(2, 1)), message)
+    }
+
+    /** Other modules do not see these changes, but they are in the class as well. */
+    @Test
+    fun `something private changes in a class that is in two modules`() {
+        fun app(rate: Int, start: Int, isPrivate: String = "") =
+            """
+            // MODULE: alpha
+            ${isPrivate}class Tax {
+                private val start = $start
+                private fun secret() = $rate
+                fun rate() = secret() + start
+            }
+            fun alpha() = Tax().rate()
+            // MODULE: core
+            ${isPrivate}class Tax {
+                private val start = 1
+                private fun secret() = 1
+                fun rate() = secret() + start
+            }
+            fun core() = Tax().rate()
+            // MODULE: app(alpha, core)
+            fun result() = "" + alpha() + core()
+            """
+        val message = "'alpha' and 'core' both have the class sample.Tax"
+        assertContains(refusal(app(1, 1), app(2, 1)), message)
+        assertContains(refusal(app(1, 1), app(1, 2)), message)
+        assertContains(refusal(app(1, 1, "private "), app(2, 1, "private ")), message)
+    }
+
+    /** The update uses the class with the entry points of the module that it was compiled with. */
+    @Test
+    fun `code uses an unchanged class that is in two modules`() {
+        fun app(n: Int) =
+            """
+            // MODULE: core
+            open class Tax(start: Int) {
+                protected val value = start + 1
+                init { println(value) }
+            }
+            // MODULE: app(core)
+            open class Tax(start: Int) {
+                protected val value = start + 1
+                init { println(value) }
+                protected fun more() = 2
+            }
+            class Own : Tax(3) { fun total() = value + more() + $n }
+            fun result() = "" + Own().total()
+            """
+        assertUpdateMatchesNative(app(1), app(2))
+    }
+
     /** The number of a module has seven bits in front of the number of an entry point. */
     @Test
     fun `too many modules are refused in the store build`() {
