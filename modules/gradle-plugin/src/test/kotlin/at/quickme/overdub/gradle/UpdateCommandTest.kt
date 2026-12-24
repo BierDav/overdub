@@ -120,7 +120,6 @@ class UpdateCommandTest {
                 "package shop;\nclass Names { $content }\n",
             )
             app.write("src/desktopMain/resources/prices.txt", content)
-            app.write("src/commonMain/resources/composeResources/app/files/a.txt", content)
         }
         files("")
         source(text = "first", price = "\"EUR\"")
@@ -137,7 +136,6 @@ class UpdateCommandTest {
         val changed = "files changed since the store build: file 'src/desktopMain/"
         assertContains(result.output, "${changed}java/shop/Names.java' has other content")
         assertContains(result.output, "${changed}resources/prices.txt' has other content")
-        assertFalse("composeResources" in result.output, "the compiler looks after those")
         // the running app keeps its files, and hot reload goes on
         app.run("overdubUpdateDesktop", "-Poverdub.mode=dev")
 

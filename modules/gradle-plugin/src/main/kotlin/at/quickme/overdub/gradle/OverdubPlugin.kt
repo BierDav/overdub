@@ -11,6 +11,7 @@ import org.gradle.api.artifacts.result.ResolvedArtifactResult
 import org.gradle.api.artifacts.result.ResolvedComponentResult
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.api.artifacts.type.ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE
+import org.gradle.api.attributes.Usage
 import org.gradle.api.file.Directory
 import org.gradle.api.file.FileCollection
 import org.gradle.api.file.RegularFile
@@ -127,7 +128,9 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             artifactsOf(compilation, compilation.compileDependencyConfigurationName)
                 .map(::toLibraries)
         // What another module uses with `implementation` is not there while this one is compiled.
-        val runtime = compilation.runtimeDependencyConfigurationName ?: return libraries
+        val runtime =
+            compilation.runtimeDependencyConfigurationName
+                ?: return libraries.zip(composeResourcesOf(compilation)) { a, b -> a + b }
         fun modules(type: String) =
             artifactsOf(compilation, runtime, type) { it !is ModuleComponentIdentifier }
         val modules =
@@ -149,8 +152,31 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             }
         return libraries.zip(modules.zip(versions) { a, b -> a + b }) { all, hidden ->
             val names = all.map { it.name }.toSet()
-            all + hidden.filter { it.name !in names }
+            // Of modules both: two can have the same name, and one can offer several parts.
+            (all + hidden.filter { it.file != null || it.name !in names }).distinctBy {
+                it.name to it.file
+            }
         }
+    }
+
+    /** For iOS and macOS: a KLIB has only code, so other modules offer these files on their own. */
+    private fun composeResourcesOf(compilation: KotlinCompilation<*>): Provider<List<Library>> {
+        val project = compilation.target.project
+        val usage = project.objects.named(Usage::class.java, "kotlin-multiplatformresources")
+        return project.configurations
+            .named(compilation.compileDependencyConfigurationName)
+            .flatMap {
+                it.incoming
+                    .artifactView {
+                        withVariantReselection()
+                        componentFilter { id -> id is ProjectComponentIdentifier }
+                        attributes.attribute(Usage.USAGE_ATTRIBUTE, usage)
+                    }
+                    .artifacts
+                    .resolvedArtifacts
+            }
+            .map(::toLibraries)
+            .map { all -> all.map { Library("composeResources of ${it.name}", it.file) } }
     }
 
     private fun toLibraries(artifacts: Set<ResolvedArtifactResult>): List<Library> = artifacts.map {
@@ -338,8 +364,9 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
 
     /**
      * What this module puts into the app besides Kotlin code and what Java adds. No update can
-     * change these files. Those of Compose are not here: an update can contain texts, and the
-     * compiler refuses the others.
+     * change these files. Those of Compose are not here: the compiler compares them by the hash in
+     * their accessors. Files in `composeResources/files` have none, so nobody notices their
+     * changes.
      */
     private fun otherFiles(compilation: KotlinCompilation<*>, compile: Task): FileCollection {
         val project = compilation.target.project
