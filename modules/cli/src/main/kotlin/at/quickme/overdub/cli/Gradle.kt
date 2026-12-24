@@ -1,0 +1,54 @@
+package at.quickme.overdub.cli
+
+import com.github.ajalt.clikt.core.PrintMessage
+import java.io.File
+import java.io.IOException
+import kotlin.concurrent.thread
+
+/** Starts the wrapper of the project, or the Gradle of this computer. It ends with this command. */
+internal fun startGradle(root: File, arguments: List<String>): Process {
+    val windows = System.getProperty("os.name").startsWith("Windows")
+    val wrapper = File(root, if (windows) "gradlew.bat" else "gradlew")
+    val command = if (wrapper.exists()) wrapper.path else "gradle"
+    val gradle =
+        try {
+            ProcessBuilder(listOf(command) + arguments)
+                .directory(root)
+                .redirectErrorStream(true)
+                .start()
+        } catch (e: IOException) {
+            throw PrintMessage("cannot start Gradle: ${e.message}", 1, true)
+        }
+    Runtime.getRuntime().addShutdownHook(thread(start = false) { gradle.destroy() })
+    return gradle
+}
+
+/** What Gradle calls a [module], empty for the project itself. */
+internal fun pathOf(module: File, root: File) =
+    module.relativeTo(root).invariantSeparatorsPath.replace('/', ':')
+
+internal fun taskOf(path: String, name: String) = (if (path.isEmpty()) ":" else ":$path:") + name
+
+/** The manifests of store builds, those that were kept and those in the build folders. */
+internal fun manifestsIn(root: File): Sequence<File> =
+    root
+        .walkTopDown()
+        .onEnter {
+            it == root || !it.name.startsWith(".") && it.name !in setOf("node_modules", "src")
+        }
+        .maxDepth(MODULE_DEPTH)
+        .filter { it.name.endsWith(".manifest") }
+
+private const val MODULE_DEPTH = 8
+
+/** Leaves only what is wrong with the code. */
+internal class GradleLog(private val verbose: Boolean, private val out: (String) -> Unit) {
+    private var inError = false
+
+    fun line(line: String) {
+        if (line.startsWith("e: ")) inError = true
+        else if (line.isBlank() || line.startsWith("> Task") || line.startsWith("FAILURE"))
+            inError = false
+        if (verbose || inError) out(line)
+    }
+}

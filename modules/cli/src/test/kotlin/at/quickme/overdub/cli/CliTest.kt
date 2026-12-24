@@ -194,7 +194,7 @@ class CliTest {
         assertFalse(shown.any { "FAILURE" in it })
     }
 
-    private companion object {
+    internal companion object {
         /** The same as in the tests of the runtime. */
         const val UPDATE =
             "4f5644310804686f737405312e342e3002077061746368656400000200000002000a0a0000e80100" +

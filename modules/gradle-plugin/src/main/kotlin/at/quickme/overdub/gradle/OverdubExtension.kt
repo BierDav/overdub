@@ -11,7 +11,7 @@ interface OverdubExtension {
 
     /**
      * The version in the store: `overdubRelease` keeps it, and an update is made for it. Only the
-     * module that starts the app has one.
+     * module that starts the app has one. `-Poverdub.release=1.3.0` goes before it.
      */
     val release: Property<String>
 
