@@ -84,7 +84,7 @@ Each app has one address for messages in its settings. It gets one when a rollou
 
 `event` is `paused`, `waiting` or `test`. A test has only `text`, `event` and `app`.
 
-If nobody answers within ten seconds, or with something else than 200 to 299, the server tries it five more times, the last time after more than five hours. The console shows at the rollout that a message has not arrived. If the server is stopped just while it sends one, it can arrive twice, with the same `id`.
+If nobody answers within ten seconds, or with something else than 200 to 299, the server tries it five more times, the last time after more than five hours. It stops as soon as somebody has dealt with the rollout. The console shows at the rollout that a message has not arrived. If the server is stopped just while it sends one, it can arrive twice, with the same `id`.
 
 Whoever can push to the repository can enter an address. So it has to begin with `https://` and lead to the public internet, and redirects are not followed. If your chat is in your own network, allow it with `OVERDUB_INTERNAL_HOOKS`: the beginning of its address, up to the port. The address often contains a secret. Only those who manage the app see it, but it is readable in the database.
 

@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -25,6 +26,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okio.BufferedSink
+import org.slf4j.LoggerFactory
 
 /**
  * Tells people that a rollout needs them: a POST with JSON to the address in the settings of its
@@ -60,6 +62,13 @@ class Messages(
 
     private class Due(val address: String, val id: String, val tries: Int, val message: Message)
 
+    /**
+     * Threads of their own, because the other side can keep them waiting. The database needs those
+     * of [Dispatchers.IO] for the devices. People who try out an address do not delay messages.
+     */
+    private val sending = Dispatchers.IO.limitedParallelism(MAX_DUE)
+    private val trying = Dispatchers.IO.limitedParallelism(MAX_TRYING)
+
     /** OkHttp only connects to what this returns, so nothing can change after the check. */
     private val publicDns = Dns { host ->
         dns.lookup(host).filter { it.isPublic() }.ifEmpty { throw UnknownHostException(host) }
@@ -81,7 +90,7 @@ class Messages(
             query(
                     """SELECT m.*, h.address, r.title, a.id AS app, a.name FROM messages m
                     JOIN rollouts r ON r.id = m.rollout JOIN apps a ON a.id = r.app
-                    JOIN hooks h ON h.app = a.id WHERE m.next_at <= ? ORDER BY m.next_at LIMIT 20""",
+                    JOIN hooks h ON h.app = a.id WHERE m.next_at <= ? ORDER BY m.next_at LIMIT $MAX_DUE""",
                     now(),
                 ) {
                     val event = it.getString("event")
@@ -119,18 +128,22 @@ class Messages(
         }
         coroutineScope {
             for (one in due) launch {
-                val problem = post(one.address, one.message)
-                db.use {
-                    if (problem != null)
-                        run("UPDATE messages SET problem = ? WHERE id = ?", problem, one.id)
-                    else
-                        run(
-                            "UPDATE messages SET problem = NULL, next_at = NULL WHERE id = ?",
-                            one.id,
-                        )
+                val problem = withContext(sending) { post(one.address, one.message) }
+                try {
+                    note(one.id, problem)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // it must not keep the others from being noted, or they are sent again
+                    log.warn("could not note what became of a message", e)
                 }
             }
         }
+    }
+
+    private suspend fun note(id: String, problem: String?) = db.use {
+        if (problem != null) run("UPDATE messages SET problem = ? WHERE id = ?", problem, id)
+        else run("UPDATE messages SET problem = NULL, next_at = NULL WHERE id = ?", id)
     }
 
     /** Refused if it does not arrive, with the reason. */
@@ -147,15 +160,16 @@ class Messages(
             } ?: throw Refused("Enter an address first.")
         val text =
             "This is a test of Overdub. When a rollout of $name pauses by itself or waits for approval, you read it here."
-        post(address, Message(text.plain(), "test", app))?.let {
-            throw Refused("The test message has not arrived. $it")
-        }
+        withContext(trying) { post(address, Message(text.plain(), "test", app)) }
+            ?.let {
+                throw Refused("The test message has not arrived. $it")
+            }
     }
 
     /** Refused if nothing may be sent there. */
     suspend fun check(address: String) {
         if (address.length > MAX_ADDRESS) throw Refused("The address for messages is too long.")
-        withContext(Dispatchers.IO) { way(address) }
+        withContext(trying) { way(address) }
     }
 
     private fun way(address: String): Pair<OkHttpClient, HttpUrl> {
@@ -179,21 +193,22 @@ class Messages(
      * @return what went wrong, null if it has arrived. People read it, so neither the address is in
      *   it, nor anything that the other side has said.
      */
-    private suspend fun post(address: String, message: Message): String? =
-        withContext(Dispatchers.IO) {
-            try {
-                val (http, url) = way(address)
-                val body = Once(Json.encodeToString(message).toByteArray())
-                http.newCall(Request.Builder().url(url).post(body).build()).execute().use {
-                    if (it.isSuccessful) null else "The other side answered with ${it.code}."
-                }
-            } catch (e: Refused) {
-                e.message
-            } catch (_: SSLException) {
-                "The other side has no valid certificate."
-            } catch (_: IOException) {
-                "The other side does not answer."
+    private fun post(address: String, message: Message): String? =
+        try {
+            val (http, url) = way(address)
+            val body = Once(Json.encodeToString(message).toByteArray())
+            http.newCall(Request.Builder().url(url).post(body).build()).execute().use {
+                if (it.isSuccessful) null else "The other side answered with ${it.code}."
             }
+        } catch (e: Refused) {
+            e.message
+        } catch (_: SSLException) {
+            "The other side has no valid certificate."
+        } catch (_: IOException) {
+            "The other side does not answer."
+        } catch (_: Exception) {
+            // OkHttp has others for an answer that breaks the rules of HTTP
+            "The other side gave an answer that makes no sense."
         }
 
     /** OkHttp does not send it a second time when it does not know whether it has arrived. */
@@ -214,6 +229,9 @@ class Messages(
         const val WAITING = "waiting"
         private const val TIMEOUT = 10L
         private const val MAX_ADDRESS = 2_000
+        private const val MAX_DUE = 20
+        private const val MAX_TRYING = 8
+        private val log = LoggerFactory.getLogger(Messages::class.java)
 
         /** After each time that it has not arrived. Then it is over. */
         private val WAITS = listOf(1.minutes, 5.minutes, 15.minutes, 1.hours, 4.hours)
@@ -243,6 +261,10 @@ internal fun Transaction.tell(rollout: Row, event: String, reason: String, time:
         rollout.app,
     )
 
+/** Somebody has dealt with the rollout, so what was still to be said is no longer true. */
+internal fun Transaction.untell(rollout: String) =
+    run("DELETE FROM messages WHERE rollout = ? AND next_at IS NOT NULL", rollout)
+
 /** Why the last message about it has not arrived. Null if it has, or if there was none. */
 internal fun Transaction.undelivered(rollout: String): String? =
     query(
@@ -262,7 +284,8 @@ internal fun Transaction.hook(app: String): String =
         .orEmpty()
 
 internal fun Transaction.setHook(app: String, address: String) {
-    if (address == hook(app)) return
+    val before = hook(app)
+    if (address == before) return
     if (address.isEmpty()) run("DELETE FROM hooks WHERE app = ?", app)
     else
         run(
@@ -273,9 +296,10 @@ internal fun Transaction.setHook(app: String, address: String) {
         )
     // The new one gets what is still to be sent. What did not arrive says something about the old.
     run(
-        """DELETE FROM messages WHERE (next_at IS NULL OR ? = '')
+        """DELETE FROM messages WHERE (next_at IS NULL OR ? = '' OR ? = '')
         AND rollout IN (SELECT id FROM rollouts WHERE app = ?)""",
         address,
+        before,
         app,
     )
 }

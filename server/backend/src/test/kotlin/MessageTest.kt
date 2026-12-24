@@ -14,6 +14,7 @@ import java.net.ServerSocket
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -21,10 +22,15 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 
 private const val PUBLIC = "93.184.215.14"
@@ -155,8 +161,8 @@ internal class MessageTest : TestServer() {
     fun `a message survives when the server stops, also in the middle`() = test {
         val update = begin()
         crash(update)
-        names["localhost"] = { error("the server stops here") }
-        assertFailsWith<IllegalStateException> { messages.send() }
+        names["localhost"] = { throw AssertionError("the server stops here") }
+        assertFailsWith<AssertionError> { messages.send() }
         names.clear()
         val db = Database(url)
         val restarted = messages(db)
@@ -193,6 +199,65 @@ internal class MessageTest : TestServer() {
         // a device that had to wait would have waited until the request has given up
         assertNull(rollout().undelivered)
         assertEquals(1, hook.got.size)
+    }
+
+    @Test
+    fun `a broken answer does not stop the messages of others`() = test {
+        begin()
+        db.use {
+            val rollout = query("SELECT * FROM rollouts", row = ::Row).single()
+            for (reason in listOf("one", "two")) tell(rollout, Messages.PAUSED, reason, time)
+        }
+        // no HTTP client expects such a number
+        hook.before = { hook.status = if (hook.paths.size == 1) -12 else 200 }
+        messages.send()
+        assertEquals(listOf(2, 1), listOf(hook.paths.size, hook.got.size))
+        val problem = db.use {
+            query("SELECT problem FROM messages WHERE next_at IS NOT NULL") { it.getString(1) }
+        }
+        assertEquals(listOf("The other side gave an answer that makes no sense."), problem)
+        wait(600)
+        wait(600)
+        assertEquals(setOf<String?>("one", "two"), hook.all("reason").toSet())
+        assertEquals(2, hook.got.size)
+    }
+
+    @Test
+    fun `no device waits for people who try out an address that hangs`() = test {
+        val update = begin()
+        val asked = AtomicInteger()
+        val answer = CountDownLatch(1)
+        names["localhost"] = {
+            asked.incrementAndGet()
+            answer.await()
+            "127.0.0.1"
+        }
+        coroutineScope {
+            // more than there are threads for the database
+            repeat(80) { launch { send("POST", "/apps/shop/message") } }
+            try {
+                withContext(Dispatchers.Default) {
+                    withTimeout(20.seconds) { while (asked.get() == 0) delay(10) }
+                    delay(500)
+                    assertEquals(update, withTimeoutOrNull(10.seconds) { device(1) })
+                }
+            } finally {
+                answer.countDown()
+            }
+        }
+    }
+
+    @Test
+    fun `nobody hears of something that somebody has dealt with`() = test {
+        val update = begin()
+        hook.status = 503
+        crash(update)
+        messages.send()
+        act("undo")
+        assertNull(rollout().undelivered)
+        hook.status = 200
+        wait(600)
+        assertEquals(0, hook.got.size)
     }
 
     @Test
