@@ -40,9 +40,11 @@ tasks.test {
     outputs.upToDateWhen { false }
     outputs.doNotCacheIf("it tests the other modules, too") { true }
     // the same files as in a release, as far as this computer can build them
-    dependsOn(":publishStaticRepository", ":overdub-cli:installDist")
+    dependsOn(":releaseFiles", ":overdub-cli:installDist")
     val repository = rootProject.layout.buildDirectory.dir("static-repository").get().asFile
     systemProperty("overdub.repository", repository.path)
+    val release = rootProject.layout.buildDirectory.dir("release").get().asFile
+    systemProperty("overdub.release", release.path)
     systemProperty("overdub.version", project.version.toString())
     val cli = project(":overdub-cli").layout.buildDirectory.file("install/overdub/bin/overdub")
     systemProperty("overdub.cli", cli.get().asFile.path)

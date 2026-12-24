@@ -11,8 +11,11 @@ application {
     mainClass = "at.quickme.overdub.cli.MainKt"
 }
 
-// overdub-cli-<version>.zip is a file of every release, see `releaseFiles`.
-tasks.distZip { destinationDirectory = rootProject.layout.buildDirectory.dir("release") }
+// A file of every release, see `releaseFiles`. Others download it by this name.
+tasks.distZip {
+    archiveFileName = "overdub-cli-$version.zip"
+    destinationDirectory = rootProject.layout.buildDirectory.dir("release")
+}
 
 dependencies {
     implementation(project(":overdub-runtime"))
