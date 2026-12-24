@@ -149,17 +149,21 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             }
         return libraries.zip(modules.zip(versions) { a, b -> a + b }) { all, hidden ->
             val names = all.map { it.name }.toSet()
-            // of a module both, because what it is compiled against may lack its resources
-            (all + hidden.filter { it.file != null || it.name !in names }).distinctBy {
-                it.name to it.file
-            }
+            all + hidden.filter { it.name !in names }
         }
     }
 
     private fun toLibraries(artifacts: Set<ResolvedArtifactResult>): List<Library> = artifacts.map {
         val id = it.id.componentIdentifier
         // its version stands for the content
-        Library(id.displayName, it.file.takeIf { id !is ModuleComponentIdentifier })
+        Library(nameOf(id), it.file.takeIf { id !is ModuleComponentIdentifier })
+    }
+
+    /** Gradle calls a build that is included like its folder, which can have any name. */
+    private fun nameOf(id: ComponentIdentifier): String {
+        if (id !is ProjectComponentIdentifier) return id.displayName
+        val path = id.projectPath.takeIf { it != ":" } ?: ":${id.projectName}"
+        return "project '$path'"
     }
 
     override fun applyToCompilation(
