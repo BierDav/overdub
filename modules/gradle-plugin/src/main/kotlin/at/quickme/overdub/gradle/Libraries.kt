@@ -7,6 +7,7 @@ import java.util.zip.ZipInputStream
 import org.gradle.api.Action
 import org.gradle.api.GradleException
 import org.gradle.api.Task
+import org.gradle.api.file.Directory
 import org.gradle.api.file.RegularFile
 import org.gradle.api.provider.Provider
 
@@ -22,19 +23,33 @@ internal class WriteLibraries(
     }
 }
 
-/** Refuses an update that was compiled against other libraries than the installed app contains. */
+/**
+ * Refuses an update that was compiled against other libraries than the installed app contains.
+ *
+ * @param output of the compile task. It gets the reasons, see [CheckUpdate]; without it, the build
+ *   fails at once.
+ */
 internal class CompareLibraries(
     private val file: Provider<RegularFile>,
     private val libraries: Provider<List<Library>>,
+    private val output: Provider<Directory>?,
 ) : Action<Task> {
     override fun execute(task: Task) {
         val changes = libraryChanges(file.get().asFile.readLines(), linesOf(libraries.get()))
-        if (changes.isNotEmpty())
+        if (changes.isEmpty()) return
+        val dir = output?.get()?.asFile
+        if (dir == null)
             throw GradleException(
-                "Overdub: libraries changed since the store build. An update contains only code " +
-                    "of this module, so undo the change or ship a new store build:\n" +
+                "Overdub: libraries changed since the store build:\n" +
                     changes.joinToString("\n") { "  $it" }
             )
+        File(dir, CheckUpdate.UPDATE).delete()
+        val refused = File(dir, CheckUpdate.REFUSED)
+        // the compiler may have found more, often because of the libraries
+        val others = if (refused.exists()) refused.readText() else ""
+        refused.writeText(
+            changes.joinToString("") { "libraries changed since the store build: $it\n" } + others
+        )
     }
 }
 

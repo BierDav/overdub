@@ -13,6 +13,9 @@ Until 1.0 every version can break the format of updates and manifests: build the
 - Crash reports name the interpreted functions, and leave out messages.
 - **Updates that do not work go away by themselves:** `Updates` downloads and stores updates in the app, and goes back to the last one that worked if one crashes or hangs.
 - **Old updates cannot be offered again:** every signed update has a number that grows.
+- **`overdub update`** builds the updates for every release that you keep and every target that the computer can build, and says which of them need a store release and why. `overdub publish` takes all of them as one rollout.
+- **A check for pull requests:** `uses: BierDav/overdub/check@v0.1.0` in GitHub Actions, or `overdub update --check`, says whether a change can go out as an update.
+- `./gradlew overdubUpdate` builds the updates of one release for all targets, and `-Poverdub.release=1.3.0` goes before `release` in the build file.
 - **Benchmarks** for updates, hot reload and the interpreter in `benchmarks`, with [the results](docs/benchmarks.md).
 - `overdub dev` says how long the app took to show a change.
 - **`overdub`, a command line tool:** makes keys, signs and publishes updates, takes them back, shows what is in them.
@@ -25,6 +28,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ### Changed
 
+- If a change cannot be an update, `overdubUpdate<Target>` fails and not the compile task before it. The reasons are in `refused.txt`. With other libraries the code is compiled first, so a mistake in it is found as well.
 - `overdub withdraw` needs `--key`. It publishes a signed update without content instead of an empty file `latest`.
 - Signed updates have another format. Publish updates again that you signed with an older version.
 - `overdub-gradle` is now `overdub-gradle-plugin`. The plugin ID stays the same.

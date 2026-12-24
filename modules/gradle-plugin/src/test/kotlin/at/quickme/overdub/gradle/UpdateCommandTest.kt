@@ -1,0 +1,191 @@
+package at.quickme.overdub.gradle
+
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+
+/** `overdub update` in a project with two versions in the store. */
+class UpdateCommandTest {
+    private val app = TestApp()
+    private val dir = app.dir
+    private val cli: String = System.getProperty("overdub.cli")
+    private val updates = File(dir, "build/overdub/updates")
+    private val summary = File(dir, "summary.md")
+
+    init {
+        // no daemon may stay for hours after the test
+        app.write(
+            "gradle.properties",
+            "org.gradle.jvmargs=-Xmx1g\norg.gradle.workers.max=2\n" +
+                "org.gradle.daemon.idletimeout=60000\norg.gradle.configuration-cache=true\n",
+        )
+        val gradle = File("../../gradlew").canonicalPath
+        app.write("gradlew", "#!/bin/sh\nexec \"$gradle\" -p \"\$PWD\" \"\$@\"\n")
+        File(dir, "gradlew").setExecutable(true)
+        app.write("src/desktopMain/kotlin/Main.kt", MAIN)
+    }
+
+    @Test
+    fun `one command builds the updates for all versions in the store`() {
+        build(coroutines = "1.10.2")
+        source(text = "first", price = "\"EUR\"")
+        app.run("overdubRelease", "classpath")
+        install("1.0")
+        source(text = "second", price = CURRENCY)
+        app.run("overdubRelease", "-Poverdub.release=1.1")
+        install("1.1")
+
+        // only the second version has an entry for the class Currency
+        val unchanged = update("--check")
+        assertEquals(0, unchanged.exit, unchanged.output)
+        assertContains(unchanged.output, "1.0      desktop  needs a store release")
+        assertContains(unchanged.output, "Price.kt:1: ")
+        assertContains(unchanged.output, "1.1      desktop  nothing changed")
+        assertContains(
+            summary.readText(),
+            "| <code>desktop</code> | needs a store release<br><code>",
+        )
+        assertFalse(File(updates, "1.1").exists(), "there is nothing to publish")
+
+        source(text = "now", price = "\"EUR\"")
+        val both = update()
+        assertEquals(0, both.exit, both.output)
+        assertContains(both.output, "This can go out as an update.")
+        val first = File(updates, "1.0/desktop.ovd")
+        val second = File(updates, "1.1/desktop.ovd")
+        assertEquals("first EUR", start("1.0"))
+        assertEquals("now EUR", start("1.0", first))
+        assertEquals("second EUR", start("1.1"))
+        assertEquals("now EUR", start("1.1", second))
+        assertNotEquals(first.readBytes().toList(), second.readBytes().toList())
+        app.output(cli, "keygen", "overdub.key")
+        app.output(cli, "publish", first.path, second.path, "--key", "overdub.key", "--to", "site")
+        assertEquals(2, File(dir, "site").list()?.size)
+
+        source(text = "now", price = "$CURRENCY + \"!\"")
+        val one = update()
+        assertEquals(1, one.exit, one.output)
+        assertContains(one.output, "1.0      desktop  needs a store release")
+        assertContains(one.output, "1.1      desktop  update, ")
+        assertFalse(first.exists(), "the update of the last run does not have this change")
+        assertEquals("now EUR!", start("1.1", second))
+        app.delete()
+    }
+
+    @Test
+    fun `code that does not compile is never a store release`() {
+        build(coroutines = "1.10.2")
+        source(text = "first", price = "\"EUR\"")
+        app.run("overdubRelease")
+
+        // Both at once: the libraries alone would only need a store release.
+        build(coroutines = "1.11.0")
+        source(text = "now", price = "5")
+        val broken = update("--check")
+        assertEquals(1, broken.exit, broken.output)
+        assertContains(broken.output, "e: file://")
+        assertContains(broken.output, "Price.kt:1:")
+        assertFalse("store release" in broken.output, broken.output)
+
+        source(text = "now", price = "\"EUR\"")
+        val libraries = update("--check")
+        assertEquals(0, libraries.exit, libraries.output)
+        assertContains(libraries.output, "1.0      desktop  needs a store release")
+        assertContains(libraries.output, "kotlinx-coroutines-core-jvm: 1.10.2 -> 1.11.0")
+
+        val gradle = app.runner("overdubUpdate", "-Poverdub.mode=patch").buildAndFail().output
+        assertContains(gradle, "this change cannot be an update for desktop")
+        assertContains(
+            app.runner("overdubUpdate").buildAndFail().output,
+            "updates need -Poverdub.mode=patch",
+        )
+        val unknown = arrayOf("-Poverdub.mode=patch", "-Poverdub.release=2.0")
+        assertContains(
+            app.runner("overdubUpdate", *unknown).buildAndFail().output,
+            "An update needs the files that `overdubRelease` has kept",
+        )
+        app.delete()
+    }
+
+    private class Run(val exit: Int, val output: String)
+
+    private fun update(vararg arguments: String): Run {
+        val command = ProcessBuilder(cli, "update", *arguments).directory(dir)
+        command.environment()["GITHUB_STEP_SUMMARY"] = summary.path
+        val process = command.redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        return Run(process.waitFor(), output)
+    }
+
+    /** Copies the app: the next store build writes to the same place. */
+    private fun install(release: String) {
+        val classes = File(dir, "build/classes/kotlin/desktop/main")
+        assertTrue(classes.copyRecursively(File(dir, "installed/$release")))
+        assertTrue(File(dir, "overdub/$release/desktop.manifest").exists())
+    }
+
+    private fun start(release: String, update: File? = null): String {
+        val classes = File(dir, "installed/$release").path
+        val libraries = File(dir, "build/classpath.txt").readText()
+        val java = File(System.getProperty("java.home"), "bin/java").path
+        val classpath = classes + File.pathSeparator + libraries
+        return app.output(
+            java,
+            "-cp",
+            classpath,
+            "MainKt",
+            *listOfNotNull(update?.path).toTypedArray(),
+        )
+    }
+
+    private fun source(text: String, price: String) {
+        app.write("src/commonMain/kotlin/App.kt", "fun text(): String = \"$text\"")
+        app.write("src/desktopMain/kotlin/Price.kt", "fun price(): String = $price")
+    }
+
+    private fun build(coroutines: String) =
+        app.write(
+            "build.gradle.kts",
+            """
+            plugins {
+                kotlin("multiplatform") version "2.5.0"
+                kotlin("plugin.compose") version "2.5.0"
+                id("at.quickme.overdub") version "${app.version}"
+            }
+            overdub { release = "1.0" }
+            kotlin {
+                jvm("desktop")
+                sourceSets.commonMain.dependencies {
+                    implementation("org.jetbrains.compose.runtime:runtime:1.13.0")
+                    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core") { version { strictly("$coroutines") } }
+                }
+            }
+            tasks.register("classpath") {
+                val file = layout.buildDirectory.file("classpath.txt")
+                val files = files(configurations.named("desktopRuntimeClasspath"))
+                inputs.files(files)
+                outputs.file(file)
+                doLast { file.get().asFile.writeText(files.asPath) }
+            }
+            """,
+        )
+
+    private companion object {
+        const val CURRENCY = "java.util.Currency.getInstance(\"EUR\").currencyCode"
+        const val MAIN =
+            """
+            import at.quickme.overdub.Overdub
+            import at.quickme.overdub.app.OverdubApp
+            import java.io.File
+
+            fun main(arguments: Array<String>) {
+                arguments.firstOrNull()?.let { Overdub.install(Overdub.parse(File(it).readBytes(), OverdubApp)) }
+                println(text() + " " + price())
+            }
+            """
+    }
+}

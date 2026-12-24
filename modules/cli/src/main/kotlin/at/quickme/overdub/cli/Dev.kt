@@ -47,7 +47,6 @@ internal class Dev : CliktCommand(name = "dev") {
         server.start()
         echo("waiting for changes of ${apps.joinToString { it.name }}, apps ask port $port")
         val gradle = continuousBuild(root, apps)
-        Runtime.getRuntime().addShutdownHook(thread(start = false) { gradle.destroy() })
         val log = GradleLog(verbose) { echo(it) }
         thread(isDaemon = true) { gradle.inputStream.bufferedReader().forEachLine(log::line) }
         while (gradle.isAlive) {
@@ -79,24 +78,14 @@ internal class Dev : CliktCommand(name = "dev") {
         echo("${app.name}: $text")
     }
 
-    private fun continuousBuild(root: File, apps: List<InstalledApp>): Process {
-        val windows = System.getProperty("os.name").startsWith("Windows")
-        val wrapper = File(root, if (windows) "gradlew.bat" else "gradlew")
-        val command = if (wrapper.exists()) wrapper.path else "gradle"
+    private fun continuousBuild(root: File, apps: List<InstalledApp>): Process =
         // its input stays open, because Gradle stops when it ends
-        return try {
-            ProcessBuilder(
-                    listOf(command, "--continuous", "--console=plain", "-Poverdub.mode=dev") +
-                        "-Dorg.gradle.continuous.quietperiod=$QUIET" +
-                        apps.map { it.task }
-                )
-                .directory(root)
-                .redirectErrorStream(true)
-                .start()
-        } catch (e: IOException) {
-            throw PrintMessage("cannot start Gradle: ${e.message}", 1, true)
-        }
-    }
+        startGradle(
+            root,
+            listOf("--continuous", "--console=plain", "-Poverdub.mode=dev") +
+                "-Dorg.gradle.continuous.quietperiod=$QUIET" +
+                apps.map { it.task },
+        )
 
     private companion object {
         const val PORT = 4280
@@ -112,12 +101,9 @@ internal class Dev : CliktCommand(name = "dev") {
 
 /** A target of a module that was built, so an app of it may be running. */
 internal class InstalledApp(root: File, private val module: File, val target: String) {
-    private val path = module.relativeTo(root).invariantSeparatorsPath.replace('/', ':')
+    private val path = pathOf(module, root)
     val name = listOf(path, target).filter { it.isNotEmpty() }.joinToString(" ")
-    val task =
-        (if (path.isEmpty()) ":" else ":$path:") +
-            "overdubUpdate" +
-            target.replaceFirstChar(Char::uppercase)
+    val task = taskOf(path, "overdubUpdate" + target.replaceFirstChar(Char::uppercase))
     private val update = File(module, "build/overdub/dev/$target/update.ovd")
     private var last = 0L to 0L
 
@@ -139,15 +125,8 @@ internal class InstalledApp(root: File, private val module: File, val target: St
 }
 
 internal fun installedApps(root: File): List<InstalledApp> =
-    root
-        .walkTopDown()
-        .onEnter {
-            it == root || !it.name.startsWith(".") && it.name !in setOf("node_modules", "src")
-        }
-        .maxDepth(MODULE_DEPTH)
-        .filter {
-            it.name.endsWith(".manifest") && it.parentFile.endsWith("build/overdub/installed")
-        }
+    manifestsIn(root)
+        .filter { it.parentFile.endsWith("build/overdub/installed") }
         .map {
             InstalledApp(
                 root,
@@ -156,17 +135,3 @@ internal fun installedApps(root: File): List<InstalledApp> =
             )
         }
         .toList()
-
-private const val MODULE_DEPTH = 8
-
-/** Leaves only what is wrong with the code. */
-internal class GradleLog(private val verbose: Boolean, private val out: (String) -> Unit) {
-    private var inError = false
-
-    fun line(line: String) {
-        if (line.startsWith("e: ")) inError = true
-        else if (line.isBlank() || line.startsWith("> Task") || line.startsWith("FAILURE"))
-            inError = false
-        if (verbose || inError) out(line)
-    }
-}

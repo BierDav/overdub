@@ -118,10 +118,11 @@ private fun HowTo(client: Client, app: App) {
                 """
                 permissions: { contents: read, id-token: write }
                 steps:
-                  # …build the updates and the overdub command, then:
+                  # …get the code, Java and the overdub command, then:
+                  - run: overdub update
                   - run: |
                       printenv OVERDUB_KEY > overdub.key
-                      overdub publish build/overdub/patch/*/update.ovd --key overdub.key --server $address
+                      overdub publish shared/build/overdub/updates/*/*.ovd --key overdub.key --server $address
                     env: { OVERDUB_KEY: "${'$'}{{ secrets.OVERDUB_KEY }}" }
                 """
                     .trimIndent()
