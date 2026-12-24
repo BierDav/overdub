@@ -35,6 +35,17 @@ class PublishedFilesTest {
         assertEquals(emptyList(), poms.flatMap(::problems))
     }
 
+    /** Others download it by this name and expect this folder in it. */
+    @Test
+    fun `the command line tool starts from its archive`() {
+        val app = TestApp()
+        val name = "overdub-cli-${app.version}"
+        val archive = File(System.getProperty("overdub.release"), "$name.zip")
+        assertEquals("", app.output("unzip", "-q", archive.path))
+        assertContains(app.output("$name/bin/overdub", "--help"), "Usage: overdub")
+        app.delete()
+    }
+
     private fun problems(pom: File): List<String> {
         val document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(pom)
         val xpath = XPathFactory.newInstance().newXPath()

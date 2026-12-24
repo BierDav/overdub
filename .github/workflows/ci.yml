@@ -36,7 +36,7 @@ jobs:
           - name: Conformance
             tasks: :overdub-compiler:conformanceTest
           - name: Runtime, plugin and CLI
-            tasks: :overdub-runtime:jvmTest :overdub-gradle-plugin:test :overdub-cli:test releaseFiles
+            tasks: :overdub-runtime:jvmTest :overdub-gradle-plugin:test :overdub-cli:test :overdub-cli:installDist
           - name: Sample
             directory: samples/counter
             tasks: compileKotlinDesktop overdubRelease :androidApp:assembleDebug
