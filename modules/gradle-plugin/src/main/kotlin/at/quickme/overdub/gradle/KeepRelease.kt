@@ -44,13 +44,7 @@ abstract class KeepRelease : DefaultTask() {
             )
             return
         }
-        val keptLibraries = File(dir, "${target.get()}.libraries")
-        val newLibraries = libraries.get().asFile
-        if (
-            kept.exists() &&
-                (buildOf(kept) != buildOf(new) ||
-                    keptLibraries.exists() && keptLibraries.readLines() != newLibraries.readLines())
-        )
+        if (kept.exists() && buildOf(kept) != buildOf(new))
             throw GradleException(
                 "Overdub: $kept belongs to another build of ${release.get()}. If that one is in " +
                     "the store, its updates need this file: set a new `release`. If nobody has " +
@@ -58,7 +52,7 @@ abstract class KeepRelease : DefaultTask() {
             )
         dir.mkdirs()
         new.copyTo(kept, overwrite = true)
-        newLibraries.copyTo(keptLibraries, overwrite = true)
+        libraries.get().asFile.copyTo(File(dir, "${target.get()}.libraries"), overwrite = true)
         logger.lifecycle("Overdub: keep $dir in Git, updates of ${release.get()} need it")
     }
 
