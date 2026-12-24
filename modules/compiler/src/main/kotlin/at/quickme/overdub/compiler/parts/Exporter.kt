@@ -6,11 +6,9 @@ import at.quickme.overdub.compiler.OverdubExtension
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
-import at.quickme.overdub.compiler.codegen.LEAVES_FINALLY
 import at.quickme.overdub.compiler.codegen.Unsupported
 import at.quickme.overdub.compiler.codegen.ctorFn
 import at.quickme.overdub.compiler.codegen.isInsideCode
-import at.quickme.overdub.compiler.codegen.leavesFinally
 import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.patch.Hash
 import at.quickme.overdub.compiler.patch.Safety
@@ -119,11 +117,10 @@ internal class Exporter(
         } else if (hasCode && (f.isInline || onlyInUpdate || direct?.invoke(f) == true)) {
             val (c, b) = code("fn:$key", f) { g.function(f) }
             if (f.isInline) content = c
-            val leaves = LEAVES_FINALLY.takeIf { f.isInline && f.leavesFinally() }
-            bad = b ?: leaves
+            bad = b
             if (f.parameters.indices.any { g.inlinesLambda(f, it) }) {
                 val name = "susp:$key"
-                val why = code(name, f) { g.suspending(f) }.second ?: leaves
+                val why = code(name, f) { g.suspending(f) }.second
                 exports.functions[name] = OtherFunction("", c, why, UNUSED)
             }
         }

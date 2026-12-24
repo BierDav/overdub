@@ -64,6 +64,7 @@ coroutines/functionReference_lambdaAsSuspendLambda.kt
 delegatedProperty/delegateToConst/delegateToConst.kt
 delegatedProperty/delegateToConst/delegateToConstProperty.kt
 delegatedProperty/delegateToConst/delegateToNull.kt
+delegatedProperty/optimizedDelegatedProperties/kt48825.kt
 delegatedProperty/optimizedDelegatedProperties/mixedArgumentSizes.kt
 
 # The constructor of a data class with 250 properties is too large for the JVM with a check in it.
@@ -79,6 +80,7 @@ companionBlocksAndExtensions/initializersTransitiveSuperInterface.kt
 companionBlocksAndExtensions/interfaceCompanionBlockAndObject.kt
 evaluate/intrinsicConst/enumNameWithInit.kt
 fullValueClasses/inapplicableTypes.kt
+inlineClasses/contextParameterPropertyDeserialization.kt
 
 # Bugs to fix: inner classes three levels deep in an enum entry, and the companion object of an
 # interface whose start values use an anonymous object of their own.

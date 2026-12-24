@@ -285,9 +285,10 @@ object Keys {
                     when (c) {
                         is IrClassSymbol -> cls(c.owner)
                         is IrTypeParameterSymbol ->
+                            // functions can differ in one of several bounds only
                             "T:" +
-                                ty(c.owner.superTypes.firstOrNull() ?: t.makeNotNull())
-                                    .take(80)
+                                c.owner.superTypes
+                                    .joinToString("&") { ty(it).take(80) }
                                     .let { if (it.contains("T:T:T:")) "T" else it }
                         else -> "?"
                     }

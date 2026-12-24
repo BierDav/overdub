@@ -270,7 +270,7 @@ internal fun FnGen.tryExpr(e: IrTry, d: Int, k: Int) {
         for (s in catchSegs) f.handlers.add(intArrayOf(s[0], s[1], h, ex))
         c.fopen = f.n
         emit(Op.GRD, ex)
-        forgetLeaving()
+        // forgetLeaving()
         for (x in e.catches) {
             val next = Label()
             val p = x.catchParameter
@@ -326,54 +326,6 @@ private fun FnGen.forgetLeaving() {
     val none = tmp()
     emit(Op.LDI, none, 0)
     for (l in tokens) emit(Op.RSP, (l as Loc).reg, none)
-}
-
-internal const val LEAVES_FINALLY =
-    "an inline function with a return or jump in `finally`, which can only be copied to its callers"
-
-/**
- * Whether a `finally` in this function can end in a return or jump. In an inline function that
- * takes the place of a return in the lambda. A call of the function does not know which of them
- * won.
- */
-internal fun IrFunction.leavesFinally(): Boolean {
-    var found = false
-    val inside = ArrayList<Any>()
-    body?.acceptVoid(
-        object : IrVisitorVoid() {
-            private var depth = 0
-
-            override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
-
-            override fun visitFunction(declaration: IrFunction) {
-                inside.add(declaration.symbol)
-                super.visitFunction(declaration)
-            }
-
-            override fun visitLoop(loop: IrLoop) {
-                if (depth > 0) inside.add(loop)
-                super.visitLoop(loop)
-            }
-
-            override fun visitTry(aTry: IrTry) {
-                aTry.tryResult.acceptVoid(this)
-                aTry.catches.forEach { it.acceptVoid(this) }
-                depth++
-                aTry.finallyExpression?.acceptVoid(this)
-                depth--
-            }
-
-            override fun visitReturn(expression: IrReturn) {
-                if (depth > 0 && expression.returnTargetSymbol !in inside) found = true
-                super.visitReturn(expression)
-            }
-
-            override fun visitBreakContinue(jump: IrBreakContinue) {
-                if (depth > 0 && jump.loop !in inside) found = true
-            }
-        }
-    )
-    return found
 }
 
 // ---- for loops over ranges and arrays without iterator objects
