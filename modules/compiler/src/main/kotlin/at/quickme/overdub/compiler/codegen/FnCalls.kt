@@ -415,7 +415,6 @@ internal fun FnGen.invoke(
     val other = g.isOther(fn)
     if (other && fn.isInline && fn.typeParameters.any { it.isReified })
         return reifiedOfOther(fn, targs, b, peek, arg) to rk
-    if (fn.isInline && g.isApp(fn) && fn.leavesFinally()) no(LEAVES_FINALLY)
     if ((other || g.isApp(fn)) && ps.indices.any { suspends(fn, it, peek?.invoke(it)) }) {
         suspendingCall(fn, b, peek!!, arg)
         return b to 0

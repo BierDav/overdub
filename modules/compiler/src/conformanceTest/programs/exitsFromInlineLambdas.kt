@@ -19,6 +19,20 @@ inline fun <T> catching(block: () -> T): T? =
         null
     }
 
+inline fun ending(block: () -> Unit, end: () -> Unit) {
+    try {
+        block()
+    } finally {
+        end()
+    }
+}
+
+// the last lambda leaves this function, so nothing is left of what `block` wanted
+inline fun stopping(block: () -> Unit): String {
+    ending(block) { return "stopped" }
+    return "not stopped"
+}
+
 inline fun repeating(block: (Int) -> Unit) {
     for (i in 1..3) runCatching { block(i) }
 }
@@ -35,6 +49,29 @@ fun exceptionWins(): String {
     }
     closing(false) { log += "." }
     return "end"
+}
+
+class Failing : AutoCloseable {
+    override fun close() = throw IllegalStateException("closed")
+}
+
+// the same with an inline function of the standard library
+fun exceptionOfLibraryWins(): String {
+    try {
+        Failing().use {
+            return "returned"
+        }
+    } catch (e: IllegalStateException) {
+        log += e.message
+    }
+    listOf(1).forEach { if (it > 1) return "later" }
+    return "end"
+}
+
+fun otherReturnWins(): String {
+    val result = stopping { return "returned" }
+    closing(false) { log += ";" }
+    return result
 }
 
 fun nested(): String {
@@ -74,6 +111,9 @@ fun inLoop(): Int {
 }
 
 fun box(): String {
-    val result = listOf(exceptionWins(), nested(), returnWins(), inLoop(), log).toString()
-    return if (result == "[end, caught, 1, 3, cclose.ccc,c]") "OK" else result
+    val results = listOf(exceptionWins(), nested(), returnWins(), inLoop())
+    val others = listOf(exceptionOfLibraryWins(), otherReturnWins(), log)
+    val result = "$results $others"
+    return if (result == "[end, caught, 1, 3] [end, stopped, cclose.ccc,cclosed;c]") "OK"
+    else result
 }
