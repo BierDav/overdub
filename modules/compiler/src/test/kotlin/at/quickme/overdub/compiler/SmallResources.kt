@@ -119,6 +119,10 @@ internal object SmallResources {
         fun load(model: Any?) = model.toString().length
         interface Tab { val icon: DrawableResource }
         fun interface Source { fun icon(): DrawableResource }
+        interface Entry { val icon: DrawableResource? }
+        class Header { var icon: DrawableResource? = null }
+        fun button(text: String, icon: DrawableResource? = null) = text.length
+        @Composable fun Button(text: String, icon: DrawableResource? = null) { remember(icon) { text } }
         @Composable fun <T> textOf(value: T) = (painterResource(value as DrawableResource) as Picture).text
         @Composable fun Font(
             resource: FontResource, weight: FontWeight = FontWeight.Normal, style: FontStyle = FontStyle.Normal,

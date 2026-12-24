@@ -128,6 +128,9 @@ class ResourceFilesTest {
         refused(version("two", "val address: (String) -> String = Res::getUri"))
         app.compilePatch(version("two", "fun address() = Res.getUri(\"files/film.mp4\")"))
         app.compilePatch(version("two", "fun address(n: Int) = Res.getUri(\"files/${'$'}n.mp4\")"))
+        // and a sound, a subtitle or an image finds nothing
+        for (name in listOf("ding.caf", "film.srt", "film.vtt", "logo.svg", "move.lottie")) app
+            .compilePatch(version("two", "fun address() = Res.getUri(\"files/$name\")"))
         // a page finds what is next to it
         val site = "fun address() = Res.getUri(\"files/site/index.html\")"
         assertContains(refused(version("one", site, page = "b")), "file files/site/style.css")
@@ -250,6 +253,117 @@ class ResourceFilesTest {
         app.compilePatch(version("two", "fun use() = load(Res.drawable.other)"))
         app.compilePatch(
             version("two", "fun use() = java.util.Objects.hashCode(Res.drawable.icon)")
+        )
+    }
+
+    @Test
+    fun `a library without an image does not refuse the update`() {
+        fun version(icon: String, more: String) =
+            app(
+                "import androidx.compose.runtime.Composable\n$USE_ALL\n$more",
+                accessor("drawable", "icon", icon),
+                accessor("drawable", "other", "other"),
+            )
+        val app = Build(version("one", ""))
+        app.compileHost()
+        app.compilePatch(
+            version(
+                "two",
+                """
+                class Plain : Entry { override val icon: DrawableResource? = null }
+                class Late : Entry { override val icon: DrawableResource? get() = null }
+                @Composable fun Screen() { Button("OK"); Button("OK", null) }
+                fun use(header: Header, dark: Boolean): Int {
+                    header.icon = null
+                    header.icon = if (dark) Res.drawable.other else null
+                    return button("OK") + button("OK", null) + button("OK", if (dark) error("no") else null)
+                }
+                """,
+            )
+        )
+        fun refused(more: String) = app.compilePatch(version("two", more), expectSuccess = false)
+        assertContains(
+            refused("fun use() = button(\"OK\", Res.drawable.icon)"),
+            "gives it to org.jetbrains.compose.resources.button, which",
+        )
+        refused("fun use(dark: Boolean) = button(\"OK\", if (dark) Res.drawable.icon else null)")
+        refused("fun use(header: Header) { header.icon = Res.drawable.icon }")
+        refused("@Composable fun Screen() { Button(\"OK\", Res.drawable.icon) }")
+    }
+
+    @Test
+    fun `an image that is only one of the possible values refuses the update`() {
+        fun version(icon: String, more: String) =
+            app(
+                "$USE_ALL\n$more",
+                accessor("drawable", "icon", icon),
+                accessor("drawable", "other", "other"),
+            )
+        val app = Build(version("one", ""))
+        app.compileHost()
+        fun refused(value: String) =
+            assertContains(
+                app.compilePatch(
+                    version("two", "fun use(url: String?, any: Any?) = load($value)"),
+                    expectSuccess = false,
+                ),
+                "gives it to org.jetbrains.compose.resources.load, which",
+            )
+        refused("url ?: Res.drawable.icon")
+        refused("if (url != null) url else Res.drawable.icon")
+        refused("when (url) { null -> 1; \"a\" -> url; else -> { url.trim(); Res.drawable.icon } }")
+        refused("try { url!! } catch (_: Exception) { Res.drawable.icon }")
+        refused("Res.drawable.icon as Any")
+        refused("if (any is DrawableResource) any else url")
+        for (value in
+            listOf("url", "any", "url ?: Res.drawable.other", "any is DrawableResource")) app
+            .compilePatch(version("two", "fun use(url: String?, any: Any?) = load($value)"))
+    }
+
+    @Test
+    fun `a first file for the dark theme is an error in other modules, and the report says so`() {
+        fun version(dark: Boolean, light: String = "light", visibility: String = "") =
+            app(
+                """
+                import androidx.compose.runtime.Composable
+                val offered = setOf(1, 2)
+                $USE_ALL
+                """,
+                """
+                // FILE: icon.kt
+                import org.jetbrains.compose.resources.*
+                @delegate:ResourceContentHash(${light.hashCode() + if (dark) 1 else 0})
+                ${visibility}val Res.drawable.icon: DrawableResource by lazy {
+                    DrawableResource("drawable:icon", setOf(
+                        ${if (dark) "ResourceItem(setOf(\"dark\"), \"composeResources/sample/drawable-dark/icon.png\", -1, -1)," else ""}
+                        ResourceItem(setOf(), "composeResources/sample/drawable/icon.png", -1, -1),
+                    ))
+                }
+                """
+                    .trimIndent(),
+                *(if (dark)
+                    arrayOf(
+                        file("drawable-dark/icon.png", "dark"),
+                        accessor("drawable", "added", "added"),
+                    )
+                else emptyArray()),
+                // always at the end, because the next file would add a line break to it
+                file("drawable/icon.png", light),
+            )
+        val app = Build(version(dark = false))
+        app.compileHost()
+        val outside = "note: Res is public, and code outside of this module"
+        val report = app.compilePatch(version(dark = true))
+        assertContains(report, "$outside fails when it needs the new drawable-dark/icon.png\n")
+        assertFalse("shows the old" in report, "the light one has not changed")
+        val both = app.compilePatch(version(dark = true, light = "lighter"))
+        assertContains(both, "$outside still shows the old drawable/icon.png\n")
+        assertContains(both, "$outside fails when it needs the new drawable-dark/icon.png\n")
+
+        val internal = Build(version(dark = false, visibility = "internal "))
+        internal.compileHost()
+        assertFalse(
+            outside in internal.compilePatch(version(dark = true, visibility = "internal "))
         )
     }
 

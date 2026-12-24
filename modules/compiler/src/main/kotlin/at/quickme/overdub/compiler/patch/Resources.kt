@@ -4,6 +4,7 @@ package at.quickme.overdub.compiler.patch
 
 import at.quickme.overdub.compiler.ComposeFiles
 import at.quickme.overdub.compiler.Res
+import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.loc
 import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.index
@@ -99,13 +100,25 @@ internal class Resources(
     /** What the update does right, but maybe not as expected. */
     val notes: List<String>
         get() {
-            val old =
-                carried.filter { !it.isText && it.p.visibility.isPublicAPI }.flatMap { it.paths() }
-            val labels = old.distinct().mapNotNull { changed[it]?.label }
-            if (labels.isEmpty()) return emptyList()
-            return listOf(
-                "Res is public, and code outside of this module still shows the old " +
-                    labels.joinToString()
+            val seen =
+                carried
+                    .filter { !it.isText && it.p.visibility.isPublicAPI }
+                    .filter { Keys.prop(it.p) in installed.accessors }
+                    .flatMap { it.paths() }
+                    .distinct()
+            val names = changed.values.associateBy { it.name }
+            fun note(what: String, files: List<PatchFile>) =
+                files
+                    .takeIf { it.isNotEmpty() }
+                    ?.joinToString(
+                        prefix = "Res is public, and code outside of this module $what "
+                    ) {
+                        it.label
+                    }
+            return listOfNotNull(
+                note("still shows the old", seen.mapNotNull { changed[it] }),
+                // The accessor leads there, and the installed app has no such file.
+                note("fails when it needs the new", seen.mapNotNull { names[it] }),
             )
         }
 
