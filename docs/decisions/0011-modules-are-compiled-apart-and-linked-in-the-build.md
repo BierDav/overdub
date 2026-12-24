@@ -21,7 +21,8 @@ Three things make several modules harder than one:
 - The manifest also says what others have to know about the module: for every public function and class whether callers depend on its inside, with a hash of that, and whether an initializer may call it.
 - An update build writes a **part file**: bytecode in which everything of another module is a name, not a number. The next module reads what changed from it. If a function depends on something that changed, it changes as well.
 - The last step knows all of them. It replaces names by numbers, finds the versions of new overridable members in all modules, and refuses if anything is missing. **The device gets one update with numbers only**, as before. The upper bits of a number say which module it belongs to.
-- The ID of the app's build contains the IDs of all its modules.
+- The ID of the app's build contains the IDs of all its modules. The module that starts the app has the list of libraries ([ADR 0006](0006-releases-are-kept-on-purpose.md)) for all of them, and a module with the plugin is not in it. That module has its own Java sources and resources in its manifest and compares them itself.
+- If a module cannot be updated, its part file contains the reasons instead of code. The last step collects them, so `refused.txt` has those of all modules, each with the name of its module.
 
 What a module without the plugin contains cannot change, also if it uses one that has it. So an update is refused if such a module would keep an old constant, default value or inline function.
 

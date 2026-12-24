@@ -616,7 +616,8 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
             patch(m, classes, host, templates, rt, jvm, pluginContext)
             // The update is written, and nobody uses the classes of this build. For hot reload this
             // saves the compiler the second half of its work on the JVM, and the next save does not
-            // have to wait. Some mistakes are only found there, so a real update needs it, and so do
+            // have to wait. Some mistakes are only found there, so a real update needs it, and so
+            // do
             // the modules that are compiled against this one.
             if (jvm && mode == "dev" && others.name == "") for (f in m.files) f.declarations.clear()
         } else hostBuild(m, classes, host, templates, rt, jvm, pluginContext, mode, options)

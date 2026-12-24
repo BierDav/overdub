@@ -11,7 +11,7 @@ An update has to behave exactly like a new native version. These are the tests t
 | `cd server && ./gradlew :backend:test -Pconsole=off` | The [deployment server](../server/README.md) over HTTP: steps, limits, groups, signals, taking back, messages, rights and sign-in, and one rollout with the real command line and runtime. With `OVERDUB_TEST_DATABASE` also against PostgreSQL. | under 1 min |
 | `server/try-image.sh <image>` | Starts the image of the server and looks at it from outside: health, console, sign-in, data after a new container, and its end. Needs Docker. | seconds |
 | `./gradlew :overdub-cli:test` | Every command, and the server of `overdub dev`. | seconds |
-| `./gradlew :overdub-gradle-plugin:test --tests '*UpdateCommandTest*'` | A part of the tests of the plugin: `overdub update` for two releases, with good and refused updates and code that does not compile. | 1 to 2 min |
+| `./gradlew :overdub-gradle-plugin:test --tests '*UpdateCommandTest*'` | A part of the tests of the plugin: `overdub update` for two releases and for an app of two modules, with good and refused updates and code that does not compile. | 1 to 2 min |
 
 The times are from an Apple laptop with a warm Gradle daemon.
 

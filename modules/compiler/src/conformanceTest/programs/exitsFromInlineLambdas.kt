@@ -29,7 +29,9 @@ inline fun ending(block: () -> Unit, end: () -> Unit) {
 
 // the last lambda leaves this function, so nothing is left of what `block` wanted
 inline fun stopping(block: () -> Unit): String {
-    ending(block) { return "stopped" }
+    ending(block) {
+        return "stopped"
+    }
     return "not stopped"
 }
 
@@ -69,7 +71,9 @@ fun exceptionOfLibraryWins(): String {
 }
 
 fun otherReturnWins(): String {
-    val result = stopping { return "returned" }
+    val result = stopping {
+        return "returned"
+    }
     closing(false) { log += ";" }
     return result
 }

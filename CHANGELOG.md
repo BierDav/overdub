@@ -51,6 +51,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 - **Changes in Java sources and resources were lost without a word:** the update is refused now and names the file. On Android this includes `res`, `assets`, `jniLibs` and the manifest of the module.
 - **An app for iOS or macOS with several modules could only get updates from the folder where its release was built:** Kotlin writes the paths of the source into the other modules, and they counted as a change. The folder name of an included build counted, too.
 - On Android, changed resources, assets, native libraries and manifests of other modules were lost without a word. The same went for their `composeResources` on iOS and macOS.
+- A changed file in `composeResources/files` was lost without a word. The update is refused now.
 - On the JVM and Android, an update was built from code with a mistake that Kotlin only finds at the end, such as two functions with the same signature for Java.
 - **Changes in other modules were lost without a word:** an update contains only modules with the plugin, but the build succeeded when another one had changed as well. It is refused now and names the module, also if your app uses it only through another module. The same goes for the versions of their libraries.
 - An Android app that consists of several modules could not be built with Overdub: Gradle did not know in which form to compare them.
