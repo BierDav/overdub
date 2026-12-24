@@ -4,8 +4,8 @@ import at.quickme.overdub.compiler.Member
 import at.quickme.overdub.compiler.patch.InstalledSlots
 
 /**
- * What the store build has written about one module of the app: a line for everything that an update
- * has to know, with tabs between the columns. The first column says what it is.
+ * What the store build has written about one module of the app: a line for everything that an
+ * update has to know, with tabs between the columns. The first column says what it is.
  */
 internal class Manifest(val lines: List<String>) {
     var hostId = ""

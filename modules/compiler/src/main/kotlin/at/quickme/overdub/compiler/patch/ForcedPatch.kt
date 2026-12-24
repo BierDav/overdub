@@ -79,7 +79,8 @@ internal fun OverdubExtension.force(
                 when (x.kind) {
                     'N' ->
                         if (x.v !in th.ids && x.v !in offered)
-                            "thunk failed: ${x.v} ${th.failed[x.v]}" else null
+                            "thunk failed: ${x.v} ${th.failed[x.v]}"
+                        else null
                     'I' -> p(x.v as GFn)
                     'C' -> pc(x.v as GCls)
                     'V' -> (x.v as GStatic).init?.let { p(it) }

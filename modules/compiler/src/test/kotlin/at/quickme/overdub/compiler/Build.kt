@@ -134,7 +134,10 @@ internal class Build(
         }
         val takesTexts = ".cvr\n" in source
         File(sources, "Host.kt").writeText(if (takesTexts) HOST.replace("\n}\n", TEXTS) else HOST)
-        for (name in listOf("Stdlib.kt", "Coroutines.kt", "Compose.kt")) File(Compiler.TEMPLATES, name)
+        for (name in listOf("Stdlib.kt", "Coroutines.kt", "Compose.kt")) File(
+                Compiler.TEMPLATES,
+                name,
+            )
             .copyTo(File(sources, name), overwrite = true)
 
         val overdub =

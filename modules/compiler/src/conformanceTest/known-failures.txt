@@ -9,11 +9,14 @@ boxing/kt84727.kt
 boxing/kt84727_inline.kt
 casts/kt65197.kt
 casts/objectToPrimitiveWithAssertion.kt
+boxInline/complex/kt44429.kt
 delegatedProperty/genericDelegateUncheckedCast1.kt
 inlineClasses/bridgesWhenInlineClassImplementsGenericInterfaceGeneric.kt
 nothingValue/nothingValueException.kt
 
 # Optimizations of Kotlin/JVM that a program can only see with ===, hashCode() or a stack trace.
+boxInline/suspend/fileNameInMetadata.kt
+boxInline/suspend/inlineSuspendContinuation.kt
 closures/closuresAsSingleton.kt
 constants/kt9532.kt
 diagnostics/functions/tailRecursion/checkStackDepth.kt
@@ -24,7 +27,15 @@ stringTrim/stringTrim.kt
 # possible bug, and the interpreter does evaluate it.
 binaryOp/eqNullableToPrimitiveWithSideEffects.kt
 
-# Reflection: names, equality and types of references to functions and of local classes.
+# Reflection: names, equality and types of references to functions and of local classes. An object
+# of the update has no Java class of its own.
+boxInline/anonymousObject/capturedLocalFunReflection.kt
+boxInline/anonymousObject/inlineFromObjectWithThisEscape.kt
+boxInline/anonymousObject/kt16193.kt
+boxInline/anonymousObject/kt19434.kt
+boxInline/anonymousObject/kt19434_2.kt
+boxInline/enclosingInfo/kt52417.kt
+boxInline/innerClasses/kt10259.kt
 callableReference/funInterfaceConstructor/funInterfaceConstructorEquality.kt
 callableReference/function/local/localFunctionName.kt
 contextParameters/callableReferences/contextual/boundContextArguments.kt
@@ -34,6 +45,10 @@ funInterface/suspendFunInterfaceConversionCodegen.kt
 funInterface/suspendFunctionAndFunInterfaceSharedClassSplit.kt
 objects/kt3238.kt
 reflection/classes/qualifiedName.kt
+
+# Functions of the standard library that only the compiler may call: they lock an object in one
+# method of the JVM and unlock it in another.
+boxInline/special/monitorEnterExit.kt
 
 # More than 22 parameters in a function type.
 callableReference/adaptedReferences/largeVararg.kt

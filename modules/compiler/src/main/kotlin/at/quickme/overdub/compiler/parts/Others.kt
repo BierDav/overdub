@@ -70,8 +70,7 @@ internal class Others(
         val name =
             when (x) {
                 is IrProperty -> "<get-${x.name}>"
-                is IrField ->
-                    "<get-${x.correspondingPropertySymbol?.owner?.name ?: return false}>"
+                is IrField -> "<get-${x.correspondingPropertySymbol?.owner?.name ?: return false}>"
                 is IrDeclarationWithName -> x.name.asString()
                 else -> return false
             }

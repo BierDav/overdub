@@ -77,5 +77,9 @@ internal class Neighbors(others: Others, private val g: Gen, context: IrPluginCo
 
     private fun classes(t: IrType): List<IrClass> =
         listOfNotNull(t.classOrNull?.owner) +
-            (t as? IrSimpleType)?.arguments.orEmpty().mapNotNull { it.typeOrNull }.flatMap(::classes)
+            (t as? IrSimpleType)
+                ?.arguments
+                .orEmpty()
+                .mapNotNull { it.typeOrNull }
+                .flatMap(::classes)
 }

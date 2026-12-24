@@ -82,7 +82,9 @@ internal fun OverdubExtension.patch(
     val fields = installed.fields
     val olds = installed.overridable
     val offered =
-        others.parts.flatMapTo(HashSet(ids.keys)) { it.installed.natives.keys - it.installed.hidden }
+        others.parts.flatMapTo(HashSet(ids.keys)) {
+            it.installed.natives.keys - it.installed.hidden
+        }
     fun refuse(reasons: Collection<String>) = refuse(installed, reasons)
     if (built != "" && built != toolchain) {
         val app = built.replace('\t', ' ')
@@ -107,7 +109,8 @@ internal fun OverdubExtension.patch(
     // but
     // no other files.
     val resources = resources(m, Safety(gen(emptySet(), emptySet()), ::constKey))
-    val files = o["resources"]?.takeIf { installed.takesTexts }?.let { TextFiles(File(it), pluginContext) }
+    val files =
+        o["resources"]?.takeIf { installed.takesTexts }?.let { TextFiles(File(it), pluginContext) }
     val (carried, stuck) =
         resources
             .filter { (k, v) ->
@@ -284,8 +287,7 @@ internal fun OverdubExtension.patch(
                 return false
         }
         return old.all { (k, o) ->
-            k in now ||
-                o.overrides.all { it in oldKeys && it !in newKeys && !others.isKnown(it) }
+            k in now || o.overrides.all { it in oldKeys && it !in newKeys && !others.isKnown(it) }
         }
     }
     for (c in own) if (plain[c]!! !in shapes) interp.add(c)
@@ -447,8 +449,7 @@ internal fun OverdubExtension.patch(
     val named = interp.filter { it.isDeclared() }.associate { Keys.cls(it) to superNames(it) }
     // the code of an inline function belongs to its callers
     val looks =
-        its.filter { it.fn?.isInline != true }
-            .mapNotNull { i -> look(i, fns[i.key]?.first ?: -1) }
+        its.filter { it.fn?.isInline != true }.mapNotNull { i -> look(i, fns[i.key]?.first ?: -1) }
     for (l in looks) if (named.values.any(l::sees)) add(its.first { it.key == l.key })
     // static values computed from a changed one, so that they follow in a running app; at a
     // start they are computed again anyway
@@ -695,9 +696,7 @@ private fun look(i: Item, id: Int): Look? {
 
             override fun visitGetClass(expression: IrGetClass) {
                 val c = expression.argument.type.classOrNull?.owner
-                types.add(
-                    if (c == null || c.isAny()) Look.ANY else c.kotlinFqName.asString()
-                )
+                types.add(if (c == null || c.isAny()) Look.ANY else c.kotlinFqName.asString())
                 super.visitGetClass(expression)
             }
         }

@@ -1000,7 +1000,9 @@ class Thunks(
             c
         }
 
-    /** The number of a member of bridge classes. An update has to tell those of two modules apart. */
+    /**
+     * The number of a member of bridge classes. An update has to tell those of two modules apart.
+     */
     private fun IrBuilderWithScope.irMember(id: Int): IrExpression =
         if (part == null) irInt(id)
         else

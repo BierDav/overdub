@@ -114,7 +114,13 @@ internal constructor(
     private val foreign = HashMap<String, GFn>()
 
     /** Stands for a function that another module contributes to the update. */
-    private fun other(name: String, pk: List<Int>, ret: Int, suspend: Boolean, member: String = "") =
+    private fun other(
+        name: String,
+        pk: List<Int>,
+        ret: Int,
+        suspend: Boolean,
+        member: String = "",
+    ) =
         foreign.getOrPut(name) {
             GFn(name.substringAfter(':'), pk, ret, suspend).also { it.ext = Ext(name, member) }
         }
@@ -517,8 +523,7 @@ internal constructor(
      */
     fun create(c: IrConstructor): GFn =
         when {
-            isOther(c) ->
-                other("new:" + Keys.fn(c), c.parameters.map { kindOf(it.type) }, 0, false)
+            isOther(c) -> other("new:" + Keys.fn(c), c.parameters.map { kindOf(it.type) }, 0, false)
             isInterp(c.parentAsClass) -> ctorOf(c, "make", false) { make(c) }
             else -> ctorOf(c, "new", false) { create(c) }
         }
@@ -533,8 +538,8 @@ internal constructor(
 
     /**
      * The inline function [f] for calls with a lambda that suspends. Kotlin allows that because it
-     * copies the code of [f] to the call. Where that is not possible, such as in another module, the
-     * call goes to this version, in which all lambdas are suspend functions.
+     * copies the code of [f] to the call. Where that is not possible, such as in another module,
+     * the call goes to this version, in which all lambdas are suspend functions.
      */
     fun suspending(f: IrFunction): GFn =
         suspending.getOrPut(f) {
@@ -545,14 +550,18 @@ internal constructor(
             val g = GFn(name, pk, 0, true)
             gen(g) {
                 val x = FnGen(this, g, f, null, null)
-                x.suspending = f.parameters.indices.filter { inlinesLambda(f, it) }
-                    .mapTo(HashSet()) { f.parameters[it].symbol }
+                x.suspending =
+                    f.parameters.indices
+                        .filter { inlinesLambda(f, it) }
+                        .mapTo(HashSet()) { f.parameters[it].symbol }
                 x.function(f)
             }
             g
         }
 
-    /** Whether the parameter [i] takes a lambda that may suspend although its type does not say so. */
+    /**
+     * Whether the parameter [i] takes a lambda that may suspend although its type does not say so.
+     */
     fun inlinesLambda(f: IrFunction, i: Int) =
         f.isInline &&
             inlinableParam(f, i) &&
@@ -562,8 +571,8 @@ internal constructor(
     private val defaultFns = HashMap<Pair<IrFunction, Int>, GFn>()
 
     /**
-     * The value of a parameter that a call leaves out, as a function of all parameters. Modules that
-     * call [f] do not see its default values.
+     * The value of a parameter that a call leaves out, as a function of all parameters. Modules
+     * that call [f] do not see its default values.
      */
     fun defaultFn(f: IrFunction, i: Int): GFn =
         defaultFns.getOrPut(f to i) {
@@ -737,7 +746,9 @@ internal constructor(
     val bridgeInfo = LinkedHashMap<String, Pair<IrClass?, List<IrClass>>>()
 
     internal companion object {
-        /** [at.quickme.overdub.compiler.parts.OtherFunction.sig] of what the installed app lacks. */
+        /**
+         * [at.quickme.overdub.compiler.parts.OtherFunction.sig] of what the installed app lacks.
+         */
         const val PATCH_ONLY = ":new"
     }
 
@@ -750,17 +761,18 @@ internal constructor(
         inst: Any,
     ): GFn =
         if (isOther(f)) otherFn(f)
-        else methodFns.getOrPut(if (ts.isEmpty()) f else inst to f) {
-            val g =
-                GFn(
-                    Keys.fn(f),
-                    f.parameters.map { kindOf(it.type) },
-                    if (f.isSuspend) 0 else kindOf(f.returnType),
-                    f.isSuspend,
-                )
-            gen(g) { FnGen(this, g, f, null, c, ts, inst).function(f) }
-            g
-        }
+        else
+            methodFns.getOrPut(if (ts.isEmpty()) f else inst to f) {
+                val g =
+                    GFn(
+                        Keys.fn(f),
+                        f.parameters.map { kindOf(it.type) },
+                        if (f.isSuspend) 0 else kindOf(f.returnType),
+                        f.isSuspend,
+                    )
+                gen(g) { FnGen(this, g, f, null, c, ts, inst).function(f) }
+                g
+            }
 
     private fun methods(g: GCls, c: IrClass, ts: Map<IrTypeParameterSymbol, IrType>, inst: Any) {
         val fs =

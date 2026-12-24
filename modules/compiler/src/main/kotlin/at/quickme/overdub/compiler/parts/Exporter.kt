@@ -6,9 +6,11 @@ import at.quickme.overdub.compiler.OverdubExtension
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
+import at.quickme.overdub.compiler.codegen.LEAVES_FINALLY
 import at.quickme.overdub.compiler.codegen.Unsupported
 import at.quickme.overdub.compiler.codegen.ctorFn
 import at.quickme.overdub.compiler.codegen.isInsideCode
+import at.quickme.overdub.compiler.codegen.leavesFinally
 import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.patch.Hash
 import at.quickme.overdub.compiler.patch.Safety
@@ -42,10 +44,8 @@ internal fun IrDeclaration.isForOthers(): Boolean {
 
 private fun IrDeclaration.isPublished() =
     hasAnnotation(PUBLISHED) ||
-        (this as? IrSimpleFunction)
-            ?.correspondingPropertySymbol
-            ?.owner
-            ?.hasAnnotation(PUBLISHED) == true
+        (this as? IrSimpleFunction)?.correspondingPropertySymbol?.owner?.hasAnnotation(PUBLISHED) ==
+            true
 
 /** Names of all classes and interfaces above [c], and its own. */
 internal fun superNames(c: IrClass): Set<String> {
@@ -91,8 +91,7 @@ internal class Exporter(
         val replaced = g.isInterp(c)
         val key = Keys.cls(c)
         val code = if (replaced) g.cls(c, emptyMap()).also { g.drain() } else null
-        exports.classes[key] =
-            OtherClass(replaced, code?.nf ?: 0, code?.flags ?: 0, superNames(c))
+        exports.classes[key] = OtherClass(replaced, code?.nf ?: 0, code?.flags ?: 0, superNames(c))
         if (c.kind == ClassKind.OBJECT)
             exports.functions[Others.OBJECT + c.kotlinFqName.asString()] =
                 OtherFunction("", "", null, safety.effectOfObject(c))
@@ -112,17 +111,19 @@ internal class Exporter(
         var bad: String? = null
         val hasCode = f.body.let { it != null && it !is IrSyntheticBody }
         if (f is IrConstructor) {
-            if (onlyInUpdate) constructor(f, key).let { (c, b) ->
-                content = c
-                bad = b
-            }
+            if (onlyInUpdate)
+                constructor(f, key).let { (c, b) ->
+                    content = c
+                    bad = b
+                }
         } else if (hasCode && (f.isInline || onlyInUpdate || direct?.invoke(f) == true)) {
             val (c, b) = code("fn:$key", f) { g.function(f) }
             if (f.isInline) content = c
-            bad = b
+            val leaves = LEAVES_FINALLY.takeIf { f.isInline && f.leavesFinally() }
+            bad = b ?: leaves
             if (f.parameters.indices.any { g.inlinesLambda(f, it) }) {
                 val name = "susp:$key"
-                val why = code(name, f) { g.suspending(f) }.second
+                val why = code(name, f) { g.suspending(f) }.second ?: leaves
                 exports.functions[name] = OtherFunction("", c, why, UNUSED)
             }
         }
@@ -164,9 +165,7 @@ internal class Exporter(
 
     /** Everything outside of code in [m] except for what Overdub has generated. */
     fun addAll(m: IrModuleFragment, host: IrClass) {
-        for (f in m.sources()) if (!ext.skipFile(f)) for (d in f.declarations) if (
-            d !== host && !(d is IrClass && d.isInsideCode())
-        )
-            add(d)
+        for (f in m.sources()) if (!ext.skipFile(f))
+            for (d in f.declarations) if (d !== host && !(d is IrClass && d.isInsideCode())) add(d)
     }
 }

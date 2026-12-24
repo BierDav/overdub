@@ -178,8 +178,7 @@ internal class ReloadItem(
             val entry = i.readInt()
             val shape = i.text()
             val installedShape = i.text().ifEmpty { null }
-            val (calls, installedCalls) =
-                List(2) { i.many { i.readInt() to i.readInt() }.toMap() }
+            val (calls, installedCalls) = List(2) { i.many { i.readInt() to i.readInt() }.toMap() }
             val group = DirtyGroup(key, entry, "", shape, installedShape, calls, installedCalls)
             return ReloadItem(names, uses, reason, group)
         }
@@ -201,27 +200,27 @@ internal class ReloadItem(
             byName: Map<String, List<ReloadItem>>,
             part: Part,
         ): DirtyGroup? {
-                val own = item.group ?: return null
-                val behind = LinkedHashSet<ReloadItem>()
-                val open = ArrayDeque(listOf(item))
-                while (open.isNotEmpty()) {
-                    val i = open.removeFirst()
-                    // another composable function with a group runs again on its own
-                    if (i !== item && i.group != null || !behind.add(i)) continue
-                    for (n in i.uses) byName[n]?.let(open::addAll)
-                }
-                val reasons = behind.mapNotNull { it.reason }.sorted()
-                return if (reasons.isEmpty()) null
-                else
-                    DirtyGroup(
-                        own.key,
-                        if (own.entry < 0) -1 else part.at(own.entry),
-                        sha(reasons.joinToString("\n")),
-                        own.shape,
-                        own.installedShape,
-                        own.calls,
-                        own.installedCalls,
-                    )
+            val own = item.group ?: return null
+            val behind = LinkedHashSet<ReloadItem>()
+            val open = ArrayDeque(listOf(item))
+            while (open.isNotEmpty()) {
+                val i = open.removeFirst()
+                // another composable function with a group runs again on its own
+                if (i !== item && i.group != null || !behind.add(i)) continue
+                for (n in i.uses) byName[n]?.let(open::addAll)
+            }
+            val reasons = behind.mapNotNull { it.reason }.sorted()
+            return if (reasons.isEmpty()) null
+            else
+                DirtyGroup(
+                    own.key,
+                    if (own.entry < 0) -1 else part.at(own.entry),
+                    sha(reasons.joinToString("\n")),
+                    own.shape,
+                    own.installedShape,
+                    own.calls,
+                    own.installedCalls,
+                )
         }
     }
 }

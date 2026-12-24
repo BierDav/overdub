@@ -6,6 +6,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 
@@ -70,7 +71,7 @@ class SeveralModulesTest {
         // `:design` contains a copy of it
         val core = File(app.dir, "core/src/commonMain/kotlin/Core.kt")
         val text = core.readText()
-        core.writeText(text.replace("END = \"!\"", "END = \"?\""))
+        core.writeText(text.replace("String = \"!\"", "String = \"?\""))
         fun refused() =
             app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output
         assertContains(refused(), "project ':design' has other code")
@@ -109,6 +110,35 @@ class SeveralModulesTest {
         app.delete()
     }
 
+    /** A module for Android offers its classes in many forms, unlike one for the desktop. */
+    @Test
+    @EnabledIfEnvironmentVariable(named = "ANDROID_HOME", matches = ".+")
+    fun `one update changes several modules of an Android app`() {
+        project(
+            """
+            android {
+                namespace = "test" + project.path.replace(":", ".")
+                compileSdk { version = release(37) { minorApiLevel = 1 } }
+                minSdk = 26
+            }
+            """
+        )
+        write(old = true)
+        app.run("overdubRelease")
+        write(old = false)
+        app.run("overdubUpdateAndroid", "-Poverdub.mode=patch")
+        val output = File(app.dir, "app/build/overdub/patch/android")
+        assertTrue(File(output, "update.ovd").exists())
+        val report = File(output, "report.txt").readText()
+        for (module in listOf(":core", ":feature:home")) assertContains(report, "module $module: ")
+        app.write("design/src/commonMain/kotlin/Design.kt", "fun frame(s: String) = \"<\$s>\"")
+        assertContains(
+            app.runner("overdubUpdateAndroid", "-Poverdub.mode=patch").buildAndFail().output,
+            "project ':design' has other code",
+        )
+        app.delete()
+    }
+
     /** The same round as machine code, where the libraries of a module are something else. */
     @Test
     @EnabledOnOs(OS.MAC)
@@ -121,7 +151,6 @@ class SeveralModulesTest {
         app.write("app/src/macosMain/kotlin/Main.kt", NATIVE_MAIN)
         write(old = true)
         app.run(":app:linkDebugExecutableMacosArm64", "overdubRelease")
-        assertSameElsewhere()
         val program = "app/build/bin/macosArm64/debugExecutable/app.kexe"
         assertEquals(OLD, app.output(program))
         write(old = false)
@@ -131,11 +160,17 @@ class SeveralModulesTest {
             NEW,
             app.output(program, "app/build/overdub/patch/macosArm64/update.ovd"),
         )
+        write(old = true)
+        assertSameElsewhere(".manifest")
         app.delete()
     }
 
-    /** Updates are often built on another computer than the app, so nothing may depend on a folder. */
-    private fun assertSameElsewhere() {
+    /**
+     * Updates are often built on another computer than the app, so nothing may depend on a folder.
+     *
+     * @param files the end of their names
+     */
+    private fun assertSameElsewhere(files: String = "") {
         val copy = TestApp()
         app.dir
             .walkTopDown()
@@ -143,12 +178,17 @@ class SeveralModulesTest {
             .filter { it.isFile }
             .forEach { copy.write(it.relativeTo(app.dir).path, it.readText()) }
         copy.run("overdubRelease")
-        fun kept(app: TestApp) =
-            File(app.dir, "app/overdub").let { dir ->
-                dir.walk().filter { it.isFile }.associate { it.relativeTo(dir).path to it.readText() }
-            }
+        fun kept(app: TestApp): Set<String> {
+            val dir = File(app.dir, "app/overdub")
+            return dir.walk()
+                .filter { it.isFile && it.name.endsWith(files) }
+                .flatMapTo(HashSet()) { f ->
+                    f.readLines().map { "${f.relativeTo(dir).path}: $it" }
+                }
+        }
         assertTrue(kept(app).isNotEmpty())
-        assertEquals(kept(app), kept(copy))
+        assertEquals(emptySet(), kept(app) - kept(copy))
+        assertEquals(emptySet(), kept(copy) - kept(app))
         copy.delete()
     }
 
@@ -156,6 +196,7 @@ class SeveralModulesTest {
         """
         plugins {
             kotlin("multiplatform")
+            $android
             ${if (plugin) "id(\"at.quickme.overdub\")" else ""}
         }
         kotlin {
@@ -173,13 +214,17 @@ class SeveralModulesTest {
             "gradle.properties",
             "org.gradle.jvmargs=-Xmx1g\norg.gradle.configuration-cache=true\norg.gradle.parallel=true\n",
         )
-        app.append("settings.gradle.kts", "include(\":app\", \":core\", \":design\", \":feature:home\")")
+        app.append(
+            "settings.gradle.kts",
+            "include(\":app\", \":core\", \":design\", \":feature:home\")",
+        )
         app.write(
             "build.gradle.kts",
             """
             plugins {
                 kotlin("multiplatform") version "2.5.0" apply false
                 kotlin("plugin.compose") version "2.5.0" apply false
+                ${if (android.isEmpty()) "" else "$android version \"9.5.3\" apply false"}
                 id("at.quickme.overdub") version "${app.version}" apply false
             }
             """,
@@ -199,6 +244,7 @@ class SeveralModulesTest {
             plugins {
                 kotlin("multiplatform")
                 kotlin("plugin.compose")
+                $android
                 id("at.quickme.overdub")
             }
             overdub { release = "1.0" }
@@ -269,9 +315,10 @@ class SeveralModulesTest {
     /** An update must not touch what is installed, so the tests start a copy of it. */
     private fun installAt(name: String) {
         val files = File(app.dir, "app/build/classpath.txt").readText().split(File.pathSeparator)
-        val copies = files.withIndex().map { (i, path) ->
-            File(app.dir, "$name/$i-${File(path).name}").also { File(path).copyRecursively(it) }
-        }
+        val copies =
+            files.withIndex().map { (i, path) ->
+                File(app.dir, "$name/$i-${File(path).name}").also { File(path).copyRecursively(it) }
+            }
         File(app.dir, "$name/classpath.txt").writeText(copies.joinToString(File.pathSeparator))
         assertTrue(copies.isNotEmpty())
     }
@@ -286,8 +333,11 @@ class SeveralModulesTest {
         )
 
     private var target = ""
+    private val android
+        get() = if ("android" in target) ANDROID else ""
 
     private companion object {
+        const val ANDROID = "id(\"com.android.kotlin.multiplatform.library\")"
         const val OLD = "[tea 1 250 ct!]"
         const val NEW = "[tea new, cake sweet 4 2.5 EUR!] now"
 

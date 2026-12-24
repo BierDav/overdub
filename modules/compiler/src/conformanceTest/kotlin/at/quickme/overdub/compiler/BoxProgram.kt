@@ -71,14 +71,15 @@ internal class BoxProgram(val path: String, private val source: String) {
             directive("OPT_IN").sorted().map { "-opt-in=$it" }
 
     private fun isPair(): Boolean {
-        val heads = Regex("(?m)^// *MODULE: *(.*)$").findAll(source).map { it.groupValues[1].trim() }
+        val heads =
+            Regex("(?m)^// *MODULE: *(.*)$").findAll(source).map { it.groupValues[1].trim() }
         val (first, second) = heads.toList().takeIf { it.size == 2 } ?: return false
         return second.replace(" ", "").substringAfter('(', "") == "$first)"
     }
 
     /**
-     * Writes the source files into [dir], those of the other module into [library]. With [inPackage] all of it moves into that package, so
-     * that many programs fit into one module.
+     * Writes the source files into [dir], those of the other module into [library]. With
+     * [inPackage] all of it moves into that package, so that many programs fit into one module.
      *
      * @return the name of the class that contains `box`
      */
