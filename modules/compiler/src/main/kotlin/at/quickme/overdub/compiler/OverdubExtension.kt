@@ -140,6 +140,9 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
     internal fun skipFile(f: IrFile) =
         f.packageFqName.asString().let { it == TEMPLATES || it.startsWith("$TEMPLATES.") }
 
+    /** What is in the app besides the Kotlin code, one thing in each line. */
+    internal fun contents(): List<String> = o["contents"]?.let { File(it).readLines() }.orEmpty()
+
     /** The other modules that updates can change. */
     internal val others by lazy { Others(o["part"].orEmpty(), options.modules) }
 
@@ -611,11 +614,12 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
         }
         if (mode == "patch" || mode == "dev") {
             patch(m, classes, host, templates, rt, jvm, pluginContext)
-            // The update is written, and nobody uses the classes of this build. On the JVM this
-            // saves
-            // the compiler the second half of its work, and the next save does not have to wait.
-            // Other modules are compiled against those of a module that does not start the app.
-            if (jvm && others.name == "") for (f in m.files) f.declarations.clear()
+            // The update is written, and nobody uses the classes of this build. For hot reload this
+            // saves the compiler the second half of its work on the JVM, and the next save does not
+            // have to wait. Some mistakes are only found there, so a real update needs it, and so
+            // do
+            // the modules that are compiled against this one.
+            if (jvm && mode == "dev" && others.name == "") for (f in m.files) f.declarations.clear()
         } else hostBuild(m, classes, host, templates, rt, jvm, pluginContext, mode, options)
     }
 }

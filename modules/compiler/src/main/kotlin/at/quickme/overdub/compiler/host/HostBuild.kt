@@ -123,6 +123,7 @@ internal fun OverdubExtension.hostBuild(
         }
     )
     val takesTexts = Texts.connect(m, pluginContext)
+    val contents = contents()
     val absent = AbsentLibraries(m, options.absentPackages)
     val g =
         Gen(
@@ -558,7 +559,8 @@ internal fun OverdubExtension.hostBuild(
                     (layout + overridable + its.map { "${it.id} ${it.hash} ${it.key}" })
                         .joinToString("\n") +
                     toolchain +
-                    neighbors.uses.joinToString("") { it.exports.name + it.installed.hostId }
+                    neighbors.uses.joinToString("") { it.exports.name + it.installed.hostId } +
+                    contents.joinToString("") { it + "\n" }
             hostId = sha(content)
             hostId
         },
@@ -600,6 +602,7 @@ internal fun OverdubExtension.hostBuild(
                 .joinToString("\t")
         )
         if (takesTexts) add("T")
+        if (isPart) for (c in contents) add("I\t$c")
         if (isPart) addAll(exports.lines())
         if (isPart) for (p in surface.packages) add("c\t$p")
         for (i in bad) add("X\t${i.key}\t${i.loc} ${i.bad ?: i.g?.bad ?: i.why}")

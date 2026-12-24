@@ -19,7 +19,7 @@ primitives:
   - id: gradle-plugin
     group: build
     name: Gradle plugin
-    summary: Sets up compiler plugin, runtime and generated sources in an app, keeps releases, and refuses updates with other libraries.
+    summary: Sets up compiler plugin, runtime and generated sources in an app, keeps releases, builds the updates of a release, and refuses those with other libraries.
     code:
       - modules/gradle-plugin/
       - samples/counter/
@@ -121,9 +121,10 @@ primitives:
   - id: cli
     group: delivery
     name: Command line
-    summary: Makes keys, signs and publishes updates as static files, takes them back, looks into them, and runs hot reload.
+    summary: Builds the updates for all releases, makes keys, signs and publishes updates as static files, takes them back, looks into them, and runs hot reload. Also as a check for pull requests.
     code:
       - modules/cli/
+      - check/action.yml
     docs:
       - README.md
     adrs:

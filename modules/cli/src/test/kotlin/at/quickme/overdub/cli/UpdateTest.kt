@@ -1,0 +1,210 @@
+package at.quickme.overdub.cli
+
+import at.quickme.overdub.Overdub
+import com.github.ajalt.clikt.testing.CliktCommandTestResult
+import com.github.ajalt.clikt.testing.test
+import java.io.File
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** `overdub update` with a script instead of Gradle. The tests of the plugin use a real one. */
+class UpdateTest {
+    private val dir = kotlin.io.path.createTempDirectory("overdub-update").toFile()
+    private val updates = File(dir, "shared/build/overdub/updates")
+    private val summary = File(dir, "summary.md")
+
+    init {
+        // copies what a test has prepared for a release to where the plugin puts it
+        write(
+            "gradlew",
+            """
+            #!/bin/sh
+            echo "${'$'}*" >> calls.txt
+            for a in "${'$'}@"; do case "${'$'}a" in -Poverdub.release=*) release="${'$'}{a#*=}" ;; esac; done
+            mkdir -p shared/build/overdub/patch
+            cp -R "gradle/${'$'}release/." shared/build/overdub/patch/
+            if [ -f "gradle/${'$'}release.log" ]; then cat "gradle/${'$'}release.log"; exit 1; fi
+            """
+                .trimIndent()
+                .toByteArray(),
+        )
+        File(dir, "gradlew").setExecutable(true)
+    }
+
+    @AfterTest
+    fun clean() {
+        dir.deleteRecursively()
+    }
+
+    private fun write(path: String, content: ByteArray) =
+        File(dir, path).also { it.parentFile.mkdirs() }.writeBytes(content)
+
+    /** Keeps a release and prepares what Gradle builds for it. */
+    private fun release(
+        name: String,
+        target: String,
+        file: String = "",
+        content: ByteArray? = null,
+    ) {
+        write("shared/overdub/$name/$target.manifest", byteArrayOf())
+        File(dir, "gradle/$name").mkdirs()
+        if (content == null) return
+        write("gradle/$name/$target/$file", content)
+        write("gradle/$name/$target/report.txt", "changed 1".toByteArray())
+    }
+
+    private fun run(vararg arguments: String): CliktCommandTestResult =
+        overdub()
+            .test(
+                listOf("update", "--project", dir.path) + arguments,
+                envvars = mapOf("GITHUB_STEP_SUMMARY" to summary.path),
+            )
+
+    @Test
+    fun `every release has a row, and only updates are collected`() {
+        release("1.2.0", "desktop", "refused.txt", "App.kt:3: no entry\n".toByteArray())
+        release("1.3.0", "desktop", "update.ovd", Overdub.nothing("other"))
+        release("1.4.0", "desktop", "update.ovd", UPDATE)
+        release("1.4.0", "iosArm64")
+        // of the last build on this computer, not a release
+        write("shared/build/overdub/installed/desktop.manifest", byteArrayOf())
+
+        val result = run()
+        assertContains(
+            result.stdout,
+            """
+            release  target           result
+            1.2.0    shared desktop   needs a store release
+                App.kt:3: no entry
+            1.3.0    shared desktop   nothing changed
+            1.4.0    shared desktop   update, 1 KB, 1 function
+            1.4.0    shared iosArm64  not built, not possible here or no longer a target
+
+            This can go out as an update for some apps. The others need a store release. Not every target was built.
+            """
+                .trimIndent(),
+        )
+        assertEquals(1, result.statusCode, "nobody may publish half of a rollout by accident")
+        assertEquals(0, run("--check").statusCode)
+        assertEquals(
+            setOf("1.2.0/desktop.txt", "1.4.0/desktop.ovd", "1.4.0/desktop.txt"),
+            updates.walk().filter { it.isFile }.map { it.relativeTo(updates).path }.toSet(),
+        )
+        assertContentEquals(UPDATE, File(updates, "1.4.0/desktop.ovd").readBytes())
+    }
+
+    @Test
+    fun `only the releases that were asked for`() {
+        release("1.3.0", "desktop", "update.ovd", Overdub.nothing("other"))
+        release("1.4.0", "desktop", "update.ovd", UPDATE)
+        release("1.4.0", "android", "update.ovd", Overdub.nothing("android"))
+        assertEquals(0, run("--release", "1.4.0").statusCode)
+        assertEquals(
+            ":shared:overdubUpdate -Poverdub.mode=patch -Poverdub.release=1.4.0 " +
+                "-Poverdub.refused=ok --continue --console=plain",
+            File(dir, "calls.txt").readText().trim(),
+        )
+        val unknown = run("--release", "2.0.0")
+        assertEquals(1, unknown.statusCode)
+        assertContains(unknown.output, "there is no release 2.0.0, only 1.3.0, 1.4.0")
+    }
+
+    @Test
+    fun `nothing of an earlier run is left`() {
+        release("1.4.0", "desktop", "update.ovd", UPDATE)
+        run()
+        File(dir, "gradle/1.4.0/desktop").deleteRecursively()
+        val result = run("--check")
+        assertContains(result.stdout, "not built, not possible here or no longer a target")
+        assertContains(result.stderr, "none of the targets was built")
+        assertEquals(1, result.statusCode)
+        assertFalse(updates.exists())
+    }
+
+    @Test
+    fun `nothing is left of other releases and modules, or if a later release fails`() {
+        release("1.3.0", "desktop", "update.ovd", UPDATE)
+        release("1.4.0", "desktop", "update.ovd", Overdub.nothing("other"))
+        write("other/overdub/1.3.0/desktop.manifest", byteArrayOf())
+        write("other/build/overdub/updates/1.3.0/desktop.ovd", UPDATE)
+        run("--release", "1.4.0")
+        assertFalse(File(dir, "other/build/overdub/updates").exists())
+
+        write("gradle/1.4.0.log", "FAILURE: Build failed.".toByteArray())
+        val result = run()
+        assertContains(result.stderr, "Gradle failed, so there are no updates for 1.4.0")
+        assertFalse(updates.exists(), "the update for 1.3.0 is only a half of the rollout")
+    }
+
+    @Test
+    fun `an update that was published before stays until it is taken back`() {
+        release("1.4.0", "desktop", "update.ovd", Overdub.nothing("f00d"))
+        val back = "overdub withdraw and the build: f00d (shared desktop 1.4.0)"
+        assertContains(run().stdout, back)
+        assertContains(summary.readText(), "and the build&#58; f00d &#40;shared desktop")
+        release("1.4.0", "desktop", "update.ovd", UPDATE)
+        assertFalse("withdraw" in run().stdout)
+    }
+
+    @Test
+    fun `two releases with the same build get one update`() {
+        release("1.4.0", "desktop", "update.ovd", UPDATE)
+        release("1.4.1", "desktop", "update.ovd", UPDATE)
+        assertContains(run().stdout, "same app as shared desktop 1.4.0, same update")
+        assertContains(summary.readText(), "same app as shared desktop 1&#46;4&#46;0, same update")
+        assertTrue(File(updates, "1.4.0/desktop.ovd").exists())
+        assertFalse(File(updates, "1.4.1").exists(), "`publish` takes one update for each build")
+    }
+
+    @Test
+    fun `if Gradle fails, the check fails and says why`() {
+        release("1.4.0", "desktop", "refused.txt", "App.kt:3: no entry\n".toByteArray())
+        val log = "> Task :a\ne: App.kt:1 wrong type\n\nFAILURE: Build failed.\n* What went wrong:"
+        write("gradle/1.4.0.log", log.toByteArray())
+        val result = run("--check")
+        assertEquals(1, result.statusCode)
+        assertContains(result.stdout, "e: App.kt:1 wrong type")
+        assertContains(result.stdout, "* What went wrong:")
+        assertFalse("> Task" in result.stdout)
+        assertFalse("store release" in result.output, "the code does not even compile")
+        assertContains(summary.readText(), "could not be built")
+    }
+
+    @Test
+    fun `a project without a release is a mistake`() {
+        assertContains(run("--check").stderr, "found no release")
+        assertEquals(1, run("--check").statusCode)
+    }
+
+    @Test
+    fun `text of a pull request stays text on GitHub`() {
+        val nasty = "a|b <img src=x> [c](https://d.e) `f` @g"
+        val reasons = (listOf(nasty) + (1..6).map { "reason $it" }).joinToString("\n")
+        release("1.4.0", "desktop", "refused.txt", reasons.toByteArray())
+        run("--check")
+        val markdown = summary.readText()
+        assertContains(markdown, "### Overdub\n\nThis needs a store release.\n\n| Release |")
+        assertContains(
+            markdown,
+            "| <code>1&#46;4&#46;0</code> | <code>shared desktop</code> | needs",
+        )
+        val row = markdown.lines().single { "needs a store release<br>" in it }
+        assertContains(
+            row,
+            "<code>a&#124;b &#60;img src&#61;x&#62; &#91;c&#93;&#40;https&#58;&#47;",
+        )
+        assertContains(row, "&#96;f&#96; &#64;g</code>")
+        assertEquals(4, row.count { it == '|' }, "three columns")
+        assertContains(row, "and 2 more")
+        assertFalse("reason 5" in markdown)
+    }
+
+    private companion object {
+        val UPDATE = CliTest.UPDATE.hexToByteArray()
+    }
+}
