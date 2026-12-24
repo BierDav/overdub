@@ -293,6 +293,18 @@ internal class Link(
             }
     }
 
+    /** What the update says about itself, see [Op]. */
+    private fun flags(): Int {
+        val hasOwn =
+            classes.any { it.isDeclared } ||
+                statics.any {
+                    !it.key.startsWith("touch:") && it.key !in (it.init!!.part ?: own).stateless
+                }
+        return (if (parts.any { it.replaces }) Op.REPLACES else 0) or
+            (if (hasOwn) Op.HAS_OWN else 0) or
+            (if (own.installed.uses.isNotEmpty()) Op.HAS_PARTS else 0)
+    }
+
     fun write(label: String): ByteArray {
         val hostId = own.installed.hostId
         val entries = parts.flatMap { p -> p.entries.map { p to it } } + looks()
@@ -388,12 +400,7 @@ internal class Link(
             v(p.at(b))
             v(if (c < 0) c else p.at(c))
         }
-        val hasOwn = classes.any { it.isDeclared } || statics.any { !it.key.startsWith("touch:") }
-        v(
-            (if (parts.any { it.replaces }) Op.REPLACES else 0) or
-                (if (hasOwn) Op.HAS_OWN else 0) or
-                (if (own.installed.uses.isNotEmpty()) Op.HAS_PARTS else 0)
-        )
+        v(flags())
         val texts = parts.flatMap { it.texts }
         v(texts.size)
         for (t in texts) {
@@ -420,6 +427,15 @@ internal class Link(
                     v(arguments)
                 }
             }
+        }
+        val files = parts.flatMap { it.files }
+        v(files.size)
+        for (x in files) {
+            str(x.path)
+            str(x.name)
+            v(if (x.needsDisk) 1 else 0)
+            v(x.content.size)
+            o.write(x.content)
         }
         if (own.installed.uses.isNotEmpty()) {
             v(own.installed.uses.size)

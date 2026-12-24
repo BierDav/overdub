@@ -15,3 +15,4 @@ Durable decisions that shape Overdub, each with its reasons. When you add or sup
 | [0009](0009-updates-go-back-by-themselves.md) | The app keeps its updates and goes back by itself | accepted | 2026-12-24 |
 | [0010](0010-optional-deployment-server.md) | An optional server for rollouts, without the key | accepted | 2026-12-24 |
 | [0011](0011-modules-are-compiled-apart-and-linked-in-the-build.md) | Modules are compiled apart and linked in the build | accepted | 2026-12-24 |
+| [0012](0012-files-through-composes-own-reader.md) | Compose reads the files of an update through its own reader | accepted | 2026-12-24 |

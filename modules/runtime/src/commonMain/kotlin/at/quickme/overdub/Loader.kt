@@ -55,8 +55,8 @@ object Overdub {
         text(hostId)
         text("nothing")
         // Texts, long numbers, classes, functions, keys, static values and entries, then the keys
-        // of four well-known functions, then what to set again, live, texts and groups.
-        repeat(15) { number(0) }
+        // of four well-known functions, then what to set again, live, texts, groups and files.
+        repeat(16) { number(0) }
         return out.toByteArray()
     }
 
@@ -85,9 +85,23 @@ object Overdub {
             throw PatchError("the update is damaged: $e")
         }
 
-    private fun header(r: Reader): Pair<String, String> {
+    /** The format of an update, which may be another one than [Op.FORMAT]. Null if it is none. */
+    fun formatOf(update: ByteArray): Int? =
+        try {
+            format(Reader(SignedUpdate.of(update).payload))
+        } catch (_: PatchError) {
+            null
+        } catch (_: IndexOutOfBoundsException) {
+            null
+        }
+
+    private fun format(r: Reader): Int {
         if (r.left < 5 || r.bytes(4).decodeToString() != MAGIC) throw PatchError("not an update")
-        val format = r.v()
+        return r.v()
+    }
+
+    private fun header(r: Reader): Pair<String, String> {
+        val format = format(r)
         if (format != Op.FORMAT)
             throw PatchError("the update has format $format, this app reads ${Op.FORMAT}")
         return r.str() to r.str()
@@ -138,6 +152,7 @@ object Overdub {
             List(r.size()) {
                 Group(r.v(), r.v(), r.long(), r.long(), r.long(), calls(r), calls(r))
             }
+        val files = List(r.size()) { r.file() }
         val parts =
             if (lv and Op.HAS_PARTS == 0) emptyList() else List(r.size()) { r.str() to r.str() }
         if (r.left != 0) throw PatchError("the update is damaged: ${r.left} bytes too many")
@@ -156,6 +171,7 @@ object Overdub {
                 it.texts = texts
                 it.groups = groups
                 it.parts = parts.map { (name, _) -> name }
+                it.files = files
                 it.link()
             }
     }
@@ -188,6 +204,7 @@ object Overdub {
         // Compose keeps the texts of all modules in one place, so any of them can add one.
         val reader = parts.firstOrNull { it.takesTexts } ?: m.host
         for (x in m.texts) reader.text(x.path, x.offset, x.size, x.record)
+        UpdateResources.show(m.files)
         restore()
         active = m
         overdubTabs = t
@@ -266,6 +283,7 @@ object Overdub {
     fun uninstall(force: Boolean = false) {
         if (!force) liveProblem(null)?.let { throw NeedsRestart(it) }
         restore()
+        UpdateResources.show(emptyList())
         overdubOn = false
         overdubTab = null
         overdubTabs = null

@@ -113,6 +113,10 @@ internal val FILE_ORDER: Comparator<IrFile> =
 
 internal const val TEMPLATES = "at.quickme.overdub.templates"
 
+/** Whether it is one of our templates. Every module has them in a package of its own. */
+internal fun IrFile.isTemplate() =
+    packageFqName.asString().let { it == TEMPLATES || it.startsWith("$TEMPLATES.") }
+
 class OverdubExtension(private val options: Options, internal val log: MessageCollector) :
     IrGenerationExtension {
     internal val o: Map<String, String>
@@ -137,8 +141,7 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
     }
 
     /** The generated files. Every module has its own copy, in a package below this one. */
-    internal fun skipFile(f: IrFile) =
-        f.packageFqName.asString().let { it == TEMPLATES || it.startsWith("$TEMPLATES.") }
+    internal fun skipFile(f: IrFile) = f.isTemplate()
 
     /** What is in the app besides the Kotlin code, one thing in each line. */
     internal fun contents(): List<String> = o["contents"]?.let { File(it).readLines() }.orEmpty()

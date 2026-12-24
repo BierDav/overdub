@@ -104,7 +104,7 @@ internal class Modules(source: String) {
         }
         compile("host", failed = { messages = it }) { m ->
             if (m.isApp)
-                File(dir, "core.manifest").appendText(others.joinToString("") { "U\t$it\t$it\n" })
+                File(dir, "core.manifest").appendText(others.joinToString("") { "Q\t$it\t$it\n" })
             listOf("mode" to "host", "manifest" to manifest(m))
         }
         return messages

@@ -6,6 +6,7 @@
 
 package at.quickme.overdub.compiler.host
 
+import at.quickme.overdub.compiler.ComposeFiles
 import at.quickme.overdub.compiler.Item
 import at.quickme.overdub.compiler.Options
 import at.quickme.overdub.compiler.OverdubExtension
@@ -126,6 +127,9 @@ internal fun OverdubExtension.hostBuild(
     )
     val takesTexts = Texts.connect(m, pluginContext)
     val contents = contents()
+    val resourceCalls = ResourceCalls(m, pluginContext)
+    val takesFiles = resourceCalls.connect()
+    val composeFiles = ComposeFiles(o["resources"], m)
     val absent = AbsentLibraries(m, options.absentPackages)
     val g =
         Gen(
@@ -565,6 +569,7 @@ internal fun OverdubExtension.hostBuild(
                     .joinToString("\n") { it.entries.joinToString() } +
                     (layout + overridable + its.map { "${it.id} ${it.hash} ${it.key}" })
                         .joinToString("\n") +
+                    composeFiles.hashes +
                     toolchain +
                     (neighbors.uses + neighbors.cutOff).joinToString("") {
                         it.exports.name + it.installed.hostId
@@ -580,6 +585,7 @@ internal fun OverdubExtension.hostBuild(
         i.fn?.let { slots(it) { e -> txt!!.text(e) } }?.let { i.key to it }
     }
     for (i in its) if (i.id >= 0) instrument(pluginContext, th, g, i, host.takeIf { isPart })
+    if (takesFiles) resourceCalls.redirect()
     val bad = its.filter { it.why != null }
     info(
         "release: ${its.size} functions, $n with entry check, ${bad.size} not translatable, ${th.ids.size}/$nativeN thunks, ${th.failed.size} failed, ${th.bridges.size} bridges, host $hostId"
@@ -589,7 +595,7 @@ internal fun OverdubExtension.hostBuild(
         add("V\t" + toolchain)
         // First its name, so that `overdub` sees at once that this is not an app.
         if (isPart) addAll(exports.lines())
-        for (p in neighbors.uses) add("U\t${p.exports.name}\t${p.installed.hostId}")
+        for (p in neighbors.uses) add("Q\t${p.exports.name}\t${p.installed.hostId}")
         for (p in neighbors.cutOff) add("Z\t${p.exports.name}\t${p.installed.hostId}")
         for ((k, v) in th.ids) add(
             "${if (neighbors.isHidden(g.natives.getValue(k))) "n" else "N"}\t$v\t$k"
@@ -612,7 +618,10 @@ internal fun OverdubExtension.hostBuild(
                 )
                 .joinToString("\t")
         )
-        if (takesTexts) add("T")
+        for ((k, v) in composeFiles.hashes) add("U\t$v\t$k")
+        if (takesTexts) add("T\ttexts")
+        if (takesFiles) add("T\tfiles")
+        if (resourceCalls.needsFontFiles) add("T\tfontFiles")
         if (isPart) for (c in contents) add("I\t$c")
         for (line in forJava?.lines().orEmpty()) add("j\t$line")
         for (i in bad) add("X\t${i.key}\t${i.loc} ${i.bad ?: i.g?.bad ?: i.why}")

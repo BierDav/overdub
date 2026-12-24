@@ -7,7 +7,8 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
-import platform.CoreFoundation.CFDataCreate
+import platform.CoreFoundation.CFDataAppendBytes
+import platform.CoreFoundation.CFDataCreateMutable
 import platform.CoreFoundation.CFDataRef
 import platform.CoreFoundation.CFDictionaryCreateMutable
 import platform.CoreFoundation.CFDictionarySetValue
@@ -23,11 +24,11 @@ import platform.Security.kSecAttrKeyTypeECSECPrimeRandom
 import platform.Security.kSecKeyAlgorithmECDSASignatureMessageX962SHA256
 
 internal actual fun verify(
-    payload: ByteArray,
+    parts: List<ByteArray>,
     signature: ByteArray,
     publicKey: ByteArray,
 ): Boolean {
-    if (signature.isEmpty() || payload.isEmpty()) return false
+    if (signature.isEmpty()) return false
     val attributes =
         CFDictionaryCreateMutable(
             null,
@@ -37,13 +38,13 @@ internal actual fun verify(
         )
     CFDictionarySetValue(attributes, kSecAttrKeyType, kSecAttrKeyTypeECSECPrimeRandom)
     CFDictionarySetValue(attributes, kSecAttrKeyClass, kSecAttrKeyClassPublic)
-    val point = publicKey.toCFData()
+    val point = listOf(publicKey).toCFData()
     val key = SecKeyCreateWithData(point, attributes, null)
     CFRelease(point)
     CFRelease(attributes)
     if (key == null) return false
-    val signed = payload.toCFData()
-    val sign = signature.toCFData()
+    val signed = parts.toCFData()
+    val sign = listOf(signature).toCFData()
     val valid =
         SecKeyVerifySignature(
             key,
@@ -58,6 +59,11 @@ internal actual fun verify(
     return valid
 }
 
-private fun ByteArray.toCFData(): CFDataRef? = usePinned {
-    CFDataCreate(null, it.addressOf(0).reinterpret(), size.toLong())
+private fun List<ByteArray>.toCFData(): CFDataRef? {
+    val data = CFDataCreateMutable(null, 0)
+    for (part in this) if (part.isNotEmpty())
+        part.usePinned {
+            CFDataAppendBytes(data, it.addressOf(0).reinterpret(), part.size.toLong())
+        }
+    return data
 }

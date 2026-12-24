@@ -43,7 +43,7 @@ internal class WriteContents(
                 .filter { it.isFile }
                 .map {
                     val path = it.relativeTo(folder).invariantSeparatorsPath
-                    Library("$FILE${path.substringAfter("/${OverdubPlugin.PREPARED}/")}'", it)
+                    Library("$FILE$path'", it)
                 }
         val file = out.get().asFile
         file.parentFile.mkdirs()

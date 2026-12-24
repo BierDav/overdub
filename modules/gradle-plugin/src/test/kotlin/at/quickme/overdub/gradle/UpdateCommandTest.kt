@@ -258,6 +258,48 @@ class UpdateCommandTest {
     }
 
     @Test
+    fun `an image and a file of Compose come with an update`() {
+        build(
+            coroutines = "1.11.0",
+            COMPOSE_LIBRARIES,
+            "id(\"org.jetbrains.compose\") version \"1.13.0\"",
+        )
+        source(text = "", price = "\"EUR\"")
+        app.write("src/commonMain/kotlin/App.kt", SHOW)
+        fun resources(color: String, rate: String) {
+            val files = "src/commonMain/composeResources"
+            app.write("$files/drawable/logo.xml", "<vector><path fillColor=\"$color\"/></vector>")
+            app.write("$files/files/rates.json", rate)
+        }
+        resources(color = "red", rate = "1.1")
+        app.run("overdubRelease", "classpath", "desktopProcessResources")
+        install("1.0")
+        val shipped = File(dir, "build/processedResources/desktop/main")
+        assertTrue(shipped.copyRecursively(File(dir, "installed/1.0"), overwrite = true))
+        assertEquals("red 1.1 EUR", start("1.0"))
+        assertContains(update("--check").output, "1.0      desktop  nothing changed")
+
+        // no line of Kotlin has changed
+        resources(color = "red", rate = "1.2")
+        assertContains(update().output, Regex("1\\.0      desktop  update, \\d+ KB, 1 file\\n"))
+        val update = File(updates, "1.0/desktop.ovd")
+        assertEquals("red 1.2 EUR", start("1.0", update))
+        resources(color = "blue", rate = "1.2")
+        assertContains(update().output, "1.0      desktop  update, ")
+        assertEquals("blue 1.2 EUR", start("1.0", update))
+        assertEquals("red 1.1 EUR", start("1.0"))
+
+        val address = "\"\" + app.generated.resources.Res.getUri(\"files/rates.json\")"
+        app.write("src/desktopMain/kotlin/Price.kt", "fun price(): String = $address")
+        val refused = update()
+        assertEquals(1, refused.exit, refused.output)
+        assertContains(refused.output, "1.0      desktop  needs a store release")
+        assertContains(refused.output, "file files/rates.json changed or is new, but Price.kt:1 ")
+        assertFalse(update.exists())
+        app.delete()
+    }
+
+    @Test
     fun `code that does not compile is never a store release`() {
         build(coroutines = "1.10.2")
         source(text = "first", price = "\"EUR\"")
@@ -328,13 +370,14 @@ class UpdateCommandTest {
         app.write("src/desktopMain/kotlin/Price.kt", "fun price(): String = $price")
     }
 
-    private fun build(coroutines: String, library: String = "") =
+    private fun build(coroutines: String, library: String = "", plugin: String = "") =
         app.write(
             "build.gradle.kts",
             """
             plugins {
                 kotlin("multiplatform") version "2.5.0"
                 kotlin("plugin.compose") version "2.5.0"
+                $plugin
                 id("at.quickme.overdub") version "${app.version}"
             }
             overdub { release = "1.0" }
@@ -357,6 +400,23 @@ class UpdateCommandTest {
         )
 
     private companion object {
+        const val COMPOSE_LIBRARIES =
+            """
+                    implementation("org.jetbrains.compose.components:components-resources:1.13.0")
+                    implementation(compose.desktop.currentOs)
+            """
+        const val SHOW =
+            """
+            import app.generated.resources.*
+            import kotlinx.coroutines.runBlocking
+            import org.jetbrains.compose.resources.*
+
+            fun text(): String = runBlocking {
+                val logo = getDrawableResourceBytes(getSystemResourceEnvironment(), Res.drawable.logo)
+                val color = logo.decodeToString().substringAfter('"').substringBefore('"')
+                color + " " + Res.readBytes("files/rates.json").decodeToString()
+            }
+            """
         const val CURRENCY = "java.util.Currency.getInstance(\"EUR\").currencyCode"
         const val CORE =
             """

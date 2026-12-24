@@ -33,6 +33,8 @@ internal actual class Folder actual constructor(path: String) {
     }
 
     actual fun names(): List<String> = directory.list().orEmpty().toList()
+
+    actual fun placeOf(name: String): String = File(directory, name).path
 }
 
 /** On Android. On the desktop the other threads go on. */
