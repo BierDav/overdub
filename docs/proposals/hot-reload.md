@@ -1,6 +1,6 @@
 # Proposal: hot reload on every platform
 
-Status: a prototype works in this repository. It was tried with an app on the desktop and once on a phone (Pixel 11 Pro, Android 17). A test also runs it as machine code on macOS, which is what iOS uses. Not yet tried on iOS itself. The decision is [ADR 0008](../decisions/0008-hot-reload-sends-updates.md).
+Status: it works in this repository. It was tried with a small app on the desktop, on an Android phone (Pixel 11 Pro, Android 17) and on an iPhone (iPhone 15, iOS 27.2). A test also runs it as machine code on macOS. The decision is [ADR 0008](../decisions/0008-hot-reload-sends-updates.md).
 
 In one sentence: save a file and see the change in the running app, with its state, on the phone as well as on the desktop.
 
@@ -11,7 +11,7 @@ In one sentence: save a file and see the change in the running app, with its sta
 | Desktop | yes | yes | no | yes |
 | Android | experiment | yes | no | yes, tried once |
 | iOS Simulator | no | yes | experiment | not tried |
-| A real iPhone | no | no | no | not tried, nothing speaks against it |
+| A real iPhone | no | no | no | yes |
 | How | exchanges classes | exchanges classes; on iOS loads a small library | links new machine code into the app | installs an update |
 | `remember` | stays on the desktop, is lost on Android | stays; limited on iOS | stays if only the body of a function changed | stays if the `remember` calls of a function stay the same |
 | Several modules | yes | see there | yes | no |
@@ -47,7 +47,7 @@ React Fast Refresh and Vite set the bar for how it should feel: a component keep
 ./gradlew :overdub-cli:installDist
 cd samples/counter
 ./gradlew run                                                        # first terminal
-../../overdub-cli/build/install/overdub/bin/overdub dev               # second terminal
+../../modules/cli/build/install/overdub/bin/overdub dev                       # second terminal
 ```
 
 Then change a text or a colour in `App.kt` and save.
@@ -57,8 +57,17 @@ On an Android phone:
 ```sh
 ./gradlew :androidApp:installDebug
 adb reverse tcp:4280 tcp:4280            # the phone finds this computer
-../../overdub-cli/build/install/overdub/bin/overdub dev --target android
+../../modules/cli/build/install/overdub/bin/overdub dev --target android
 ```
+
+On an iPhone in the same Wi-Fi, with the address of your computer:
+
+```sh
+./gradlew iosApp -Pserver=http://192.168.1.20:4280                    # packs build/iphone/Counter.app
+../../modules/cli/build/install/overdub/bin/overdub dev --target iosArm64 --lan
+```
+
+The sample has no Xcode project, so you sign and install the app with `codesign` and `xcrun devicectl`. In an app with an Xcode project, Xcode does that. The first time, iOS asks whether the app may use the local network.
 
 In the iOS Simulator (this builds, but nobody has started it yet):
 
@@ -66,20 +75,43 @@ In the iOS Simulator (this builds, but nobody has started it yet):
 ./gradlew iosSimulatorApp
 xcrun simctl install booted build/Counter.app
 xcrun simctl launch booted at.quickme.overdub.counter
-../../overdub-cli/build/install/overdub/bin/overdub dev --target iosSimulatorArm64
+../../modules/cli/build/install/overdub/bin/overdub dev --target iosSimulatorArm64
 ```
 
 ## Measured
 
-With `samples/counter` on an Apple laptop that was busy with other builds, from saving the file to the new frame:
+Fourteen changes in a row to `samples/counter` on an iPhone 15 over Wi-Fi, from saving the file to the new picture: **1.3 to 3.7 seconds, 1.7 in the middle**. The computer was an Apple M5 Pro that was very busy with other builds. With a less busy Mac mini it took 0.7 to 1.8 seconds, 1.2 in the middle, in another small app. The changes were a text, a colour, logic, a new button, sizes, a new function, and all of it back.
 
-- usually **0.8 to 2.5 seconds**
-- once 8 seconds, because the first build in the mode `dev` was still running
-- once 17 seconds, right after a compile error. The reason is not known yet.
+- 0.1 seconds until Gradle notices the change.
+- 1.1 to 3.5 seconds until the compiler has written the update.
+- 0.06 to 0.25 seconds to the phone and onto the screen.
 
-Almost all of that is Gradle and the Kotlin compiler. Overdub has to see the whole module, so incremental compilation is off, and the time grows with the module. A large app will wait clearly longer; that has not been measured.
+Overdub has to see the whole module, so incremental compilation is off, and the time grows with the module. With 18,000 lines a change takes about 4.5 seconds on the desktop. [Benchmarks](../benchmarks.md) has more numbers and shows how to repeat them.
 
-On the phone only one change was tried, the colour of the button. It appeared, and the counter kept its value. The time was not measured.
+`overdub dev` says for every change how long the app took to show it.
+
+## Native views on iOS
+
+Tried on an iPhone 15 with a button and a view of our own inside of Compose, and a navigation bar and a tab bar around it. All of them are Liquid Glass and written in Kotlin. A change took 0.7 to 1.8 seconds, the first one after the start up to 3.
+
+| Change | What happens |
+| --- | --- |
+| `update` of a `UIKitView`: texts, colours, another style of glass | The view shows it and stays. |
+| `factory` of a `UIKitView` | The view is made again, with all of the function around it. |
+| What a tap does | The next tap does the new thing. |
+| Title and buttons of the bar, set by Compose in a `SideEffect` | The bar shows it. A button stays there after its code is gone, unless a `DisposableEffect` removes it. |
+| Code that makes the frame, such as the `UINavigationController` | Nothing. It ran when the app started, and `overdub dev` still says that the change is on the screen. |
+| A method that iOS calls, such as `layoutSubviews` | iOS uses the new one when it calls it the next time. |
+| A UIKit class that the installed app does not use yet | The update is refused, with the name of the function. Offer the class to updates: `overdub { api.add("platform.UIKit/UISwitch") }`, and once more with `Meta` at the end for functions of the class itself. |
+| A new subclass of a UIKit class, a new delegate, or one more overridden method | The update is refused. iOS needs machine code for that, so make a normal build. |
+| Swift and SwiftUI | Overdub does not see them. |
+
+So keep the frame small, and let Compose set whatever may change: title, buttons, colours.
+
+Two things about glass that have nothing to do with hot reload:
+
+- Compose draws in front of native views and cuts a hole for them, so there is nothing but the empty window behind the glass. With `UIKitInteropProperties(placedAsOverlay = true)` the view is in front, and the glass shows what Compose draws. Compose then cannot draw anything over it.
+- The classes for glass are there since iOS 26. An app that names them does not start on an older one.
 
 ## Limits
 
@@ -93,8 +125,9 @@ On the phone only one change was tried, the colour of the button. It appeared, a
 ## Android and iOS
 
 - **Android:** `adb reverse tcp:4280 tcp:4280` leads the phone to your computer. The debug build has to allow plain HTTP, see `androidApp/src/debug` in the sample.
-- **iOS Simulator, not tried:** it shares the network of the Mac. The app may need `NSAllowsLocalNetworking` in its `Info.plist`.
-- **A phone over Wi-Fi, not tried:** `overdub dev --lan`, and pass the address of your computer as `server`. Everyone in the network can then read your updates.
+- **iOS Simulator, not tried:** it shares the network of the Mac.
+- **A phone over Wi-Fi:** `overdub dev --lan`, and pass the address of your computer as `server`. Everyone in the network can then read your updates.
+- **iPhone:** the debug build needs `NSLocalNetworkUsageDescription` and `NSAllowsLocalNetworking` in its `Info.plist`, see `src/iosMain/app` in the sample.
 
 ## Security
 
@@ -102,8 +135,8 @@ On the phone only one change was tried, the colour of the button. It appeared, a
 
 ## Next steps
 
-1. Try it in the iOS Simulator and on an iPhone, and correct what is wrong there.
-2. Measure a large app. If the compiler takes too long, keep it running and compare only the files that changed.
+1. Try it in the iOS Simulator.
+2. Make it faster for large apps: compare only the files that changed.
 3. Show errors in the app as well, like Vite does, and a small sign that a change has arrived.
 4. Keep the state of lazy lists.
 5. A button in the Gradle plugin (`./gradlew overdubDev`) that starts the app and `overdub dev` together.

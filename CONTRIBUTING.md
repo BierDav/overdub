@@ -20,7 +20,7 @@ python3 scripts/check-docs.py         # do the documents match the code?
 
 ## Decisions
 
-Write an ADR if a change is expensive to take back or if someone will ask "why is it like this?". Copy the headings of an existing one: *Context*, *Decision*, *Consequences*. Add it to the index and to the map of parts. An accepted ADR is not rewritten later: a new one replaces it and says so.
+Write an ADR if a change is expensive to take back or if someone will ask "why is it like this?". Copy the headings of an existing one: *Context*, *Decision*, *Consequences*. Add it to the index and to the map of parts. If a decision changes, change its ADR and say in a line *Changed* when and what. If another decision replaces it, write a new ADR.
 
 An idea that is not decided yet belongs into [docs/proposals](docs/proposals).
 
@@ -35,4 +35,4 @@ An idea that is not decided yet belongs into [docs/proposals](docs/proposals).
 
 - One topic each, with a line in `CHANGELOG.md` if users notice it.
 - New tests have to fail without your change. Say in the pull request that you saw it.
-- Entries in `config/detekt/baseline-*.xml` may only be removed.
+- Entries in `config/detekt/baseline-*.xml` may only be removed, or get another file name when their code moves.

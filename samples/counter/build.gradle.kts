@@ -16,6 +16,7 @@ kotlin {
         compileSdk { version = release(37) { minorApiLevel = 1 } }
         minSdk = 26
     }
+    iosArm64 { binaries.executable { entryPoint = "main" } }
     iosSimulatorArm64 { binaries.executable { entryPoint = "main" } }
 
     sourceSets {
@@ -31,11 +32,25 @@ kotlin {
 
 compose.desktop.application { mainClass = "MainKt" }
 
-val executable = kotlin.iosSimulatorArm64().binaries.getExecutable("DEBUG")
+/** Where a phone finds `overdub dev --lan`, such as `http://192.168.1.20:4280`. */
+val server = providers.gradleProperty("server").orElse("http://127.0.0.1:4280")
 
-tasks.register<Copy>("iosSimulatorApp") {
-    description = "Packs build/Counter.app for the iOS Simulator."
-    from("src/iosMain/app")
-    from(executable.linkTaskProvider.map { it.outputFile.get() }) { rename { "Counter" } }
-    into(layout.buildDirectory.dir("Counter.app"))
-}
+/** An app without an Xcode project. For a phone it still has to be signed. */
+fun packIosApp(task: String, target: String, description: String) =
+    tasks.register<Copy>(task) {
+        this.description = description
+        val executable =
+            kotlin.targets
+                .getByName<org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget>(target)
+                .binaries
+                .getExecutable("DEBUG")
+        val address = server.get()
+        inputs.property("server", address)
+        from("src/iosMain/app") { filter { it.replace("http://127.0.0.1:4280", address) } }
+        from(executable.linkTaskProvider.map { it.outputFile.get() }) { rename { "Counter" } }
+        into(layout.buildDirectory.dir(if (task == "iosApp") "iphone/Counter.app" else "Counter.app"))
+    }
+
+packIosApp("iosSimulatorApp", "iosSimulatorArm64", "Packs build/Counter.app for the iOS Simulator.")
+
+packIosApp("iosApp", "iosArm64", "Packs build/iphone/Counter.app for an iPhone.")

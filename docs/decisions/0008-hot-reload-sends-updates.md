@@ -1,6 +1,6 @@
 # ADR 0008: Hot reload sends updates to the running app
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-23
 
 ## Context
@@ -19,8 +19,8 @@ There is no second mechanism. Whatever hot reload shows is what users will get, 
 
 ## Consequences
 
-- It needs no special JVM, no debugger and no new machine code, so nothing speaks against real iPhones. So far it was tried on the desktop, once on an Android phone, and as machine code in a test on macOS, but **not on iOS**.
+- It needs no special JVM, no debugger and no new machine code, so it works on real iPhones. It was tried on the desktop, on an Android phone, and on an iPhone 15 with iOS 27.
 - On the desktop and on Android other tools are more mature: they know several modules and belong to the IDE. Whoever builds only for those should use them.
 - Every reload compiles the whole module, because Overdub compares all of it. That is most of the waiting time.
 - `overdub-dev` runs any code that the server sends, without a signature. It must never be part of a store build.
-- The status stays *proposed* until it has been tried on an iPhone, the main reason to have it.
+- The status was *proposed* until 2026-12-24, when it was tried on an iPhone, the main reason to have it.

@@ -1,0 +1,121 @@
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+    id("overdub.kotlin")
+    id("overdub.publish")
+}
+
+description = "Kotlin compiler plugin of Overdub: instruments the store build and writes updates"
+
+kotlin {
+    compilerOptions {
+        optIn.add("org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi")
+    }
+    // The instruction set is shared source, so that the plugin and the interpreter always agree on
+    // it.
+    sourceSets.main {
+        kotlin.srcDir("../runtime/src/commonMain/kotlin/at/quickme/overdub/op")
+    }
+}
+
+publishing { publications.create<MavenPublication>("maven") { from(components["java"]) } }
+
+// Kotlin sources that are compiled into every app. The Gradle plugin takes them along.
+val templates = layout.projectDirectory.dir("src/templates/kotlin")
+
+configurations.consumable("templates") {
+    attributes { attribute(Usage.USAGE_ATTRIBUTE, objects.named("overdub-templates")) }
+    outgoing.artifact(templates)
+}
+
+val fixtureClasspath = configurations.create("fixtureClasspath")
+
+dependencies {
+    compileOnly(libs.kotlin.compiler)
+
+    testImplementation(kotlin("test"))
+    testImplementation(libs.kotlin.compiler)
+    testImplementation(libs.r8)
+
+    // What the small apps in the tests are compiled against.
+    fixtureClasspath(project(":overdub-dev"))
+    fixtureClasspath(project(":overdub-runtime"))
+    fixtureClasspath(libs.compose.runtime.desktop)
+    fixtureClasspath(libs.compose.ui.text.desktop)
+    fixtureClasspath(libs.coroutines.core.jvm)
+    fixtureClasspath(libs.compose.compiler)
+}
+
+/** What the test harness needs to know, see `Compiler.kt`. */
+fun Test.useHarness(classpath: FileCollection) {
+    val plugin = tasks.jar.flatMap { it.archiveFile }
+    val templateFiles = templates
+    inputs.files(plugin, templateFiles, classpath)
+    maxHeapSize = "3g"
+    doFirst {
+        systemProperty("overdub.plugin", plugin.get().asFile.path)
+        systemProperty("overdub.templates", templateFiles.asFile.path)
+        systemProperty("overdub.classpath", classpath.asPath)
+    }
+}
+
+tasks.test {
+    useHarness(fixtureClasspath)
+    // One warm compiler for all tests, used by several threads like in a Kotlin daemon. Every
+    // compilation needs several hundred megabytes, so more threads would only collect garbage.
+    systemProperty("junit.jupiter.execution.parallel.enabled", "true")
+    systemProperty("junit.jupiter.execution.parallel.mode.default", "concurrent")
+    systemProperty("junit.jupiter.execution.parallel.config.strategy", "fixed")
+    systemProperty("junit.jupiter.execution.parallel.config.fixed.parallelism", "4")
+}
+
+// The programs that JetBrains tests the Kotlin compiler with, see docs/testing.md.
+val conformanceTest = sourceSets.create("conformanceTest")
+
+kotlin.target.compilations.named("conformanceTest").configure {
+    associateWith(kotlin.target.compilations["test"])
+}
+
+val conformanceClasspath = configurations.create("conformanceClasspath")
+
+dependencies {
+    // Only the JAR: with its dependencies it looks for JUnit inside of the programs.
+    conformanceClasspath("org.jetbrains.kotlin:kotlin-test:${libs.versions.kotlin.get()}@jar")
+}
+
+val fetchKotlinTests =
+    tasks.register<FetchKotlinTests>("fetchKotlinTests") {
+        version = libs.versions.kotlin
+        directory = layout.buildDirectory.dir("kotlin-tests")
+    }
+
+tasks.register<Test>("conformanceTest") {
+    description = "Runs the tests of the Kotlin compiler natively and interpreted."
+    group = LifecycleBasePlugin.VERIFICATION_GROUP
+    testClassesDirs = conformanceTest.output.classesDirs
+    classpath = conformanceTest.runtimeClasspath
+    useHarness(fixtureClasspath + conformanceClasspath)
+    val programs = fetchKotlinTests.flatMap { it.directory }
+    val own = layout.projectDirectory.dir("src/conformanceTest/programs")
+    val only = providers.gradleProperty("overdub.conformance.programs")
+    inputs.dir(own)
+    inputs.property("only", only.orElse(""))
+    val known = layout.projectDirectory.file("src/conformanceTest/known-failures.txt")
+    val report = layout.buildDirectory.file("reports/conformance.txt")
+    inputs.dir(programs)
+    inputs.file(known)
+    outputs.file(report)
+    val filter = providers.gradleProperty("overdub.conformance").orElse("")
+    inputs.property("filter", filter)
+    testLogging { showStandardStreams = true }
+    doFirst {
+        val root = programs.get().asFile
+        systemProperty(
+            "overdub.conformance.programs",
+            only.orNull ?: files(root.resolve(FetchKotlinTests.PROGRAMS), own).asPath,
+        )
+        systemProperty("overdub.conformance.helpers", root.resolve(FetchKotlinTests.HELPERS))
+        systemProperty("overdub.conformance.known", known.asFile.path)
+        systemProperty("overdub.conformance.report", report.get().asFile.path)
+        systemProperty("overdub.conformance.filter", filter.get())
+    }
+}

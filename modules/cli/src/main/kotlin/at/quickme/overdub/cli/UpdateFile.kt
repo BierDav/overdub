@@ -1,0 +1,94 @@
+package at.quickme.overdub.cli
+
+import at.quickme.overdub.Module
+import at.quickme.overdub.Overdub
+import at.quickme.overdub.OverdubHost
+import at.quickme.overdub.PatchError
+import at.quickme.overdub.SignedUpdate
+import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.PrintMessage
+import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.options.flag
+import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.options.required
+import com.github.ajalt.clikt.parameters.types.path
+import java.nio.file.Path
+import java.time.Instant
+import kotlin.io.path.readBytes
+
+/** An update outside of its app: everything can be read, nothing can run. */
+internal class UpdateFile(private val signed: SignedUpdate) {
+    val payload: ByteArray = signed.payload
+    val isSigned = signed.signature.isNotEmpty()
+    val published: Instant = Instant.ofEpochMilli(signed.number)
+    val build: String = Overdub.describe(payload).first
+    val module: Module = Overdub.parse(payload, AnyApp(build))
+
+    fun isFrom(publicKey: String) = signed.isFrom(publicKey)
+
+    private class AnyApp(override val hostId: String) : OverdubHost() {
+        override val nFns = Int.MAX_VALUE
+
+        override fun call(id: Int, o: Array<Any?>, p: LongArray, b: Int) = error("not an app")
+
+        override suspend fun callS(id: Int, o: Array<Any?>, p: LongArray, b: Int) =
+            error("not an app")
+    }
+
+    companion object {
+        fun parse(bytes: ByteArray) = UpdateFile(SignedUpdate.of(bytes))
+
+        fun read(file: Path): UpdateFile =
+            try {
+                parse(file.readBytes())
+            } catch (e: PatchError) {
+                throw PrintMessage("$file: ${e.message}", 1, true)
+            }
+    }
+}
+
+internal class Inspect : CliktCommand(name = "inspect") {
+    override fun help(context: Context) = "Shows what is in an update."
+
+    private val file by argument().path(mustExist = true, canBeDir = false)
+    private val functions by option(help = "list the functions, too").flag()
+
+    override fun run() {
+        val update = UpdateFile.read(file)
+        val m = update.module
+        echo("for build   ${update.build} (${m.label})")
+        echo("signed      ${if (update.isSigned) "yes, `overdub verify` checks by whom" else "no"}")
+        if (update.isSigned) echo("published   ${update.published}")
+        echo("size        ${update.payload.size} bytes")
+        echo("replaces    ${m.entries.size / 2} functions of the app")
+        echo(
+            "contains    ${m.fns.size} functions, ${m.classes.size} classes, ${m.texts.size} texts"
+        )
+        echo("takes over  ${takesOver(m)}")
+        if (functions) for (f in m.fns) echo("  ${f.name}")
+    }
+
+    private fun takesOver(m: Module) =
+        if (m.isEmpty) "nothing, the app runs as it was shipped"
+        else if (m.live and 1 != 0) "at the next start, because it replaces classes"
+        else "at once or at the next start"
+}
+
+internal class Verify : CliktCommand(name = "verify") {
+    override fun help(context: Context) = "Checks who signed an update."
+
+    private val file by argument().path(mustExist = true, canBeDir = false)
+    private val publicKey by option(help = "the public key in the app").required()
+
+    override fun run() {
+        val good =
+            try {
+                UpdateFile.read(file).isFrom(publicKey)
+            } catch (e: PatchError) {
+                throw PrintMessage(e.message.orEmpty(), 1, true)
+            }
+        if (!good) throw PrintMessage("$file is not signed with this key", 1, true)
+        echo("the signature is good")
+    }
+}

@@ -55,9 +55,12 @@ def check_map() -> None:
         for path in [*p.get("code", []), *p.get("docs", []), *p.get("adrs", [])]:
             if not (ROOT / path).exists():
                 errors.append(f"primitive {p['id']}: {path} does not exist")
-    code = {path.split("/")[0] for p in primitives for path in p.get("code", [])}
+    code = [path for p in primitives for path in p.get("code", [])]
     modules = re.findall(r'":([\w-]+)"', (ROOT / "settings.gradle.kts").read_text(encoding="utf-8"))
-    errors.extend(f"module {m} belongs to no primitive" for m in modules if m not in code)
+    for module in modules:
+        folder = f"modules/{module.removeprefix('overdub-')}/"  # see ADR 0002
+        if not any(path.startswith(folder) for path in code):
+            errors.append(f"module {module} belongs to no primitive")
     adrs = {path for p in primitives for path in p.get("adrs", [])}
     for file in DECISIONS.glob("[0-9]*.md"):
         if file.relative_to(ROOT).as_posix() not in adrs:

@@ -17,9 +17,9 @@ JetBrains tests the Kotlin compiler with thousands of small programs, the *box t
 2. Compile it as a store build and run it **natively**. This checks that the instrumented app still works.
 3. Build an update that contains **every** function, install it and run it again. This checks the interpreter.
 
-What does not work yet is in [`known-failures.txt`](../../overdub-compiler/src/conformanceTest/known-failures.txt), grouped by reason. The test fails if a program outside the list breaks, and also if one from the list starts to work. So the list is always true.
+What does not work yet is in [`known-failures.txt`](../../modules/compiler/src/conformanceTest/known-failures.txt), grouped by reason. The test fails if a program outside the list breaks, and also if one from the list starts to work. So the list is always true.
 
-A mistake that a real app shows becomes a program of our own in [`programs`](../../overdub-compiler/src/conformanceTest/programs), if no box test covers it.
+A mistake that a real app shows becomes a program of our own in [`programs`](../../modules/compiler/src/conformanceTest/programs), if no box test covers it.
 
 ## Consequences
 

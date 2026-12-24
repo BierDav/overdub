@@ -1,0 +1,151 @@
+package at.quickme.overdub
+
+import at.quickme.overdub.op.Op
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** An update comes over the network: whatever arrives, the app has to go on. */
+class LoaderTest {
+    private object Host : TestHost()
+
+    private object OtherBuild : TestHost("other")
+
+    private val payload = Signed.payload(1)
+    private val signed = Signed.update(1)
+
+    @AfterTest fun uninstall() = Overdub.uninstall(force = true)
+
+    @Test
+    fun aSignedUpdateRuns() {
+        Overdub.install(Overdub.open(signed, Signed.KEY, Host))
+        assertEquals("patched", overdubCall(0))
+        assertEquals("1.4.1", Overdub.active?.label)
+        Overdub.uninstall()
+        assertNull(Overdub.active)
+    }
+
+    @Test
+    fun anUpdateWithoutSignatureIsRefused() {
+        assertFailsWith<PatchError> { Overdub.open(payload, Signed.KEY, Host) }
+        assertFailsWith<PatchError> {
+            Overdub.open(SignedUpdate(ByteArray(0), 1, payload).toByteArray(), Signed.KEY, Host)
+        }
+    }
+
+    @Test
+    fun anotherKeyIsRefused() {
+        assertFailsWith<PatchError> { Overdub.open(signed, Signed.OTHER_KEY, Host) }
+        assertFailsWith<PatchError> { Overdub.open(signed, "not Base64!", Host) }
+        assertFailsWith<PatchError> { Overdub.open(signed, "AAAA", Host) }
+    }
+
+    @Test
+    fun everyChangedByteOfASignedUpdateIsNoticed() {
+        for (i in signed.indices) {
+            val changed = signed.copyOf().also { it[i] = (it[i].toInt() xor 1).toByte() }
+            assertFailsWith<PatchError>("byte $i") { Overdub.open(changed, Signed.KEY, Host) }
+        }
+    }
+
+    @Test
+    fun anUpdateForAnotherBuildIsRefused() {
+        val e = assertFailsWith<PatchError> { Overdub.open(signed, Signed.KEY, OtherBuild) }
+        assertContains(e.message.orEmpty(), "for app build host, this is other")
+    }
+
+    @Test
+    fun anUpdateThatIsCutOffIsRefused() {
+        for (n in payload.indices) assertFailsWith<PatchError>("$n bytes") {
+            Overdub.parse(payload.copyOf(n), Host)
+        }
+        for (n in signed.indices) assertFailsWith<PatchError>("$n bytes") {
+            Overdub.open(signed.copyOf(n), Signed.KEY, Host)
+        }
+        assertFailsWith<PatchError> { Overdub.parse(payload + 0, Host) }
+    }
+
+    @Test
+    fun classesAndKeysThatCannotBeRightAreRefused() {
+        assertEquals(3, Overdub.parse(classes(-1, 0, 1), Host).classes.size)
+        for (supers in listOf(listOf(1, -1), listOf(0), listOf(-1, 7), listOf(-2))) assertFailsWith<
+            PatchError
+        >(
+            "$supers"
+        ) {
+            Overdub.parse(classes(*supers.toIntArray()), Host)
+        }
+        for (keys in listOf(-1, 1_000_000_000)) assertFailsWith<PatchError>("$keys") {
+            Overdub.parse(classes(-1, keys = keys), Host)
+        }
+    }
+
+    /** An update with nothing but classes that have these super classes and interfaces. */
+    private fun classes(vararg supers: Int, keys: Int = 1): ByteArray {
+        val out = ArrayList<Byte>()
+        fun u(n: Int) {
+            var x = n
+            while (x ushr 7 != 0) {
+                out += (x and 127 or 128).toByte()
+                x = x ushr 7
+            }
+            out += x.toByte()
+        }
+        fun v(vararg n: Int) = n.forEach { u((it shl 1) xor (it shr 31)) }
+        fun str(s: String) {
+            u(s.length)
+            s.forEach { u(it.code) }
+        }
+        out += "OVD1".encodeToByteArray().toList()
+        v(Op.FORMAT)
+        str("host")
+        str("1.4.0")
+        v(1)
+        str("Name")
+        v(0, supers.size) // long numbers, classes
+        for (s in supers) if (s < 0) v(0, s, 0, 0, 0, 0, 0) else v(0, s, 1, s, 0, 0, 0, 0)
+        v(0, keys, 0, 0, -1, -1, -1, -1) // functions, keys, static values, entries, known keys
+        v(0, 0, 0, 0) // values to set again, live, texts, groups
+        return out.toByteArray()
+    }
+
+    @Test fun damageNeverEndsInAnotherException() = damage(payload)
+
+    @Test fun damagedClassesNeverEndInAnotherException() = damage(classes(-1, 0, 1, -1, 3))
+
+    private fun damage(payload: ByteArray) {
+        val random = Random(1)
+        repeat(20_000) {
+            val damaged = payload.copyOf()
+            repeat(random.nextInt(1, 6)) {
+                damaged[random.nextInt(damaged.size)] = random.nextInt().toByte()
+            }
+            try {
+                Overdub.parse(damaged, Host)
+            } catch (_: PatchError) {
+                // what the app expects
+            }
+        }
+    }
+
+    @Test
+    fun anUpdateTellsWhatItIsFor() {
+        assertEquals("host" to "1.4.1", Overdub.describe(signed))
+        assertEquals("host" to "1.4.1", Overdub.describe(payload))
+    }
+
+    @Test
+    fun anUpdateWithoutContentIsEmpty() {
+        val nothing = Overdub.parse(Overdub.nothing("host"), Host)
+        assertTrue(nothing.isEmpty)
+        Overdub.install(nothing)
+        assertFalse(overdubCheck(0))
+        assertFalse(Overdub.parse(payload, Host).isEmpty)
+    }
+}
