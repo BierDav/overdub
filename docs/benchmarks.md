@@ -91,11 +91,17 @@ The JVM is the one of the mini at a load of 4 to 7. A new screen is mostly work 
 | Android, APK of `samples/counter`, shrunk with R8 | 0.9 MB | 2.3 MB |
 | desktop, zipped classes, 1 screen | 0.1 MB | 0.9 MB |
 | desktop, zipped classes, 100 screens | 3.6 MB | 4.8 MB |
+| Android, APK of an app with 3 screens in one module, shrunk with R8 | 1.2 MB | 3.5 MB |
+| the same app as three modules with the plugin | 1.2 MB | 3.5 MB |
+| desktop, zipped classes, 3 screens in one module | 0.12 MB | 0.95 MB |
+| the same app as three modules with the plugin | 0.12 MB | 1.00 MB |
 | time to compile everything, desktop, 1 screen | 1.7 s | 5.5 s |
 | time to compile everything, desktop, 100 screens | 10 s | 15 s |
 | time to link the release for macOS | 96 s | 284 s |
 
 These are the entry points for functions of libraries that an update may want to call. The test app uses Material 3, and an app with fewer libraries gets fewer of them.
+
+**Several modules do not make the app larger.** Every entry point is there only once: the app with three screens has 23,538 of them as one module and 23,535 as three. The start takes the same time, too: `Updates.start` without an update takes 75 ms with one module and 75 to 84 with three, on the desktop of a Linux computer (medians of 80 starts, load 9 to 14).
 
 ## Repeat it
 

@@ -20,6 +20,7 @@ import at.quickme.overdub.compiler.parts.Part
 import at.quickme.overdub.compiler.parts.Version
 import at.quickme.overdub.op.Op
 import java.io.*
+import java.util.IdentityHashMap
 import org.jetbrains.kotlin.descriptors.*
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.util.*
@@ -45,6 +46,9 @@ internal class Link(
     /** The place in the source whose code is linked now, and its module. */
     private var cur = ""
     private var curPart = own
+
+    /** The same for all changed functions. Often a call leads to one before its turn comes. */
+    private val places = IdentityHashMap<GFn, Pair<Part, String>>()
 
     /** Code that others refer to can be in another module. */
     private fun where(f: GFn): String {
@@ -171,15 +175,26 @@ internal class Link(
     fun fn(f0: GFn): Int {
         val f = real(f0)
         if (f.id >= 0) return f.id
+        val caller = curPart to cur
+        val (part, place) = places[f] ?: caller
+        curPart = part
+        cur = place
+        link(f)
+        curPart = caller.first
+        cur = caller.second
+        return f.id
+    }
+
+    private fun link(f: GFn) {
         f.id = fns.size
         fns.add(f)
         if (f.bad != null) {
             errors.add("${where(f)}${f.name}: ${f.bad}")
-            return f.id
+            return
         }
         if (f.n == 0) {
             errors.add("${where(f)}${f.name}: not compiled")
-            return f.id
+            return
         }
         for ((pos, key) in f.groupKeys) f.code[pos] = key
         for ((pos, call) in f.callFlags) {
@@ -205,7 +220,6 @@ internal class Link(
                     'K' -> keys.getOrPut(x.v as String) { keys.size }
                     else -> error("fix")
                 }
-        return f.id
     }
 
     fun cls(c0: GCls): Int {
@@ -260,11 +274,8 @@ internal class Link(
     fun write(label: String): ByteArray {
         val hostId = own.installed.hostId
         val entries = parts.flatMap { p -> p.entries.map { p to it } } + looks()
-        for ((p, e) in entries) {
-            cur = e.where
-            curPart = p
-            fn(e.code)
-        }
+        for ((p, e) in entries) places[e.code] = p to e.where
+        for ((_, e) in entries) fn(e.code)
         val k = ANY_KEYS.map { keys.getOrPut(it) { keys.size } }
         val o = ByteArrayOutputStream()
         fun v(x: Int) {

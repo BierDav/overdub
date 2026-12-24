@@ -335,9 +335,8 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 .files(files)
                 .withPropertyName("overdub.files")
                 .withPathSensitivity(PathSensitivity.RELATIVE)
-            // The module that starts the app looks after the libraries of all of them. In the
-            // others
-            // the compiler compares the files.
+            // The module that starts the app looks after the libraries of all of them.
+            // In the others the compiler compares the files.
             if (isApp) keepOrCompare(this, mode, libraryList, contents, output)
             // after the other `doFirst`, so that it runs before them
             val others = if (isApp) libraries else project.provider { emptyList() }

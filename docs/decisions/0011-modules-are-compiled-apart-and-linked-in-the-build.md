@@ -35,7 +35,7 @@ What a module without the plugin contains cannot change, also if it uses one tha
 ## Consequences
 
 - A change in one module compiles all modules that use it once more. Gradle does that for parts that do not depend on each other at the same time.
-- Entry points for the libraries that every app gets are only in the module that starts the app. Another module adds those for packages that it uses and that no module below it has yet.
+- Entry points for the libraries that every app gets are only in the module that starts the app. Another module adds those for packages that it uses and that no module below it has yet. So three modules are as large as one: the APK of a small app has 3.5 MB both ways, and the start takes the same time ([Benchmarks](../benchmarks.md#what-overdub-adds-to-the-app)).
 - Two modules with the same public function in the same package are allowed, but a third one that calls it cannot be updated.
 - An update calls the inline functions of other modules, it does not copy them. For lambdas that suspend, the module of the function adds a second version of it. With a `reified` type there is nothing to call. So if such a function has changed and another module calls it, the update is refused.
 - Updates of releases that were made before a module got the plugin stay refused. That module has no entry points in the installed app.

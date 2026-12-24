@@ -292,7 +292,7 @@ You need JDK 17 or newer. Building the runtime for iOS also needs a Mac with Xco
 ./gradlew spotlessApply detekt               # format and check
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 6,684 programs, almost all of them Kotlin's own tests, give the same result in the interpreter. 46 do not yet, and each of those is [listed with its reason](modules/compiler/src/conformanceTest/known-failures.txt).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 7,730 programs, almost all of them Kotlin's own tests, give the same result in the interpreter. 59 do not yet, and each of those is [listed with its reason](modules/compiler/src/conformanceTest/known-failures.txt).
 
 ## Known limits
 
