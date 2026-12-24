@@ -1,5 +1,6 @@
 package at.quickme.overdub.compiler
 
+import java.net.URLClassLoader
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -289,6 +290,41 @@ class HotReloadTest {
         )
     }
 
+    @Test
+    fun `edits in several modules keep the state`() {
+        val app = { word: String, count: String, label: String ->
+            """
+            // MODULE: core
+            $NODES
+            var tap: () -> Unit = {}
+            fun word() = "$word"
+            @Composable fun Counter(label: String) {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Text(label + "$count" + taps)
+            }
+            // MODULE: feature(core)
+            @Composable fun Title() { Text(word()) }
+            // MODULE: app(feature, core)
+            @Composable fun App() { Title(); Counter("$label") }
+            $SESSION
+            """
+        }
+        val versions = listOf(app("a", " ", "taps"), app("b", " ", "taps"), app("b", ": ", "taps"))
+        val installed = Modules(versions[0])
+        installed.compileHost()
+        val updates =
+            (versions.drop(1) + app("b", ": ", "clicks")).map {
+                installed.compileUpdate(it, mode = "dev")
+                installed.update.readBytes()
+            }
+        assertEquals(
+            listOf("a,taps 0", "a,taps 1", "b,taps 1", "b,taps 2") +
+                listOf("b,taps: 2", "b,taps: 3", "b,clicks: 3", "b,clicks: 4"),
+            screens(installed.loader(installed.host), updates),
+        )
+    }
+
     /** What every version shows at first and after one tap, all in the same process. */
     private fun screens(vararg versions: String): List<String> {
         val app = Build(source(versions[0]))
@@ -298,24 +334,26 @@ class HotReloadTest {
                 app.compilePatch(source(version), mode = "dev")
                 app.patch.readBytes()
             }
-        return Compiler.classLoader(app.host).use { loader ->
+        return screens(Compiler.classLoader(app.host), updates)
+    }
+
+    private fun screens(app: URLClassLoader, updates: List<ByteArray>): List<String> =
+        app.use { loader ->
             @Suppress("UNCHECKED_CAST")
             loader
                 .loadClass("sample.AppKt")
                 .getMethod("screens", List::class.java)
-                .invoke(
-                    null,
-                    updates,
-                ) as List<String>
+                .invoke(null, updates) as List<String>
         }
-    }
 
-    private fun source(ui: String) = composeApp(ui) + SESSION
+    private fun source(ui: String) = composeApp(ui) + "\nvar tap: () -> Unit = {}\n" + SESSION
 
     private companion object {
+        /** The part of an app that shows Compose as text. */
+        val NODES = composeApp("").substringBefore("fun result()")
+
         const val SESSION =
             """
-            var tap: () -> Unit = {}
             @Composable fun Nested(content: @Composable () -> Unit) {
                 val context = rememberCompositionContext()
                 val node = remember { Node() }
