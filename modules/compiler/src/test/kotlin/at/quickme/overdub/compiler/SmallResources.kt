@@ -120,6 +120,9 @@ internal object SmallResources {
         interface Tab { val icon: DrawableResource }
         fun interface Source { fun icon(): DrawableResource }
         interface Entry { val icon: DrawableResource? }
+        open class Theme { open val logo: DrawableResource? = null }
+        @Composable fun Avatar(model: Any?) { remember(model) { model.toString() } }
+        @Composable fun isDark(): Boolean = remember { true }
         class Header { var icon: DrawableResource? = null }
         fun button(text: String, icon: DrawableResource? = null) = text.length
         @Composable fun Button(text: String, icon: DrawableResource? = null) { remember(icon) { text } }
