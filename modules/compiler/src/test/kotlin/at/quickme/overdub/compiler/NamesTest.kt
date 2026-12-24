@@ -414,7 +414,7 @@ class NamesTest {
             """
         assertContains(
             refusal(app(1), app(2)),
-            "the modules 'alpha' and 'core' both have the class sample.Tax",
+            "'alpha' and 'core' both have the class sample.Tax",
         )
     }
 

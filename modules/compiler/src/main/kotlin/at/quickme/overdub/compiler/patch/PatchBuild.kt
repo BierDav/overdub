@@ -30,6 +30,7 @@ import at.quickme.overdub.compiler.parts.Look
 import at.quickme.overdub.compiler.parts.Manifest
 import at.quickme.overdub.compiler.parts.Part
 import at.quickme.overdub.compiler.parts.PartFile
+import at.quickme.overdub.compiler.parts.clashes
 import at.quickme.overdub.compiler.parts.forJava
 import at.quickme.overdub.compiler.parts.isForOthers
 import at.quickme.overdub.compiler.parts.isJava
@@ -76,8 +77,7 @@ internal fun OverdubExtension.patch(
             errs.add(
                 "the release has no files of the module '${p.exports.name}', which this one only uses to compile (compileOnly). Let the app depend on it, and make a new store build"
             )
-        if (others.name == "")
-            neighborsOf(Part(installed, Exports("", "")), others.parts, errs, jvm)
+        if (others.name == "") neighborsOf(Part(installed, Exports("", "")), others.parts, errs)
         return refuse(installed, errs)
     }
     val built = installed.toolchain
@@ -607,7 +607,13 @@ internal fun OverdubExtension.patch(
         return
     }
     others.parts.flatMapTo(errs) { it.errors }
-    val parts = neighborsOf(part, others.parts, errs, jvm, contents().any(::isJava))
+    val parts = neighborsOf(part, others.parts, errs, contents().any(::isJava))
+    errs +=
+        clashes(
+            parts,
+            its.filter { it.isVisible() }.associate { it.key to (fns[it.key]?.second != it.hash) },
+            jvm,
+        )
     val l = Link(g, part, parts)
     l.debugNames = o["names"] != "false"
     l.throughApp = reload != null
@@ -650,15 +656,12 @@ private fun OverdubExtension.refuse(installed: Manifest, reasons: Collection<Str
  * The [modules] that the update can change, with their places in the installed app. What it cannot
  * change must not be different.
  *
- * @param jvm Kotlin/Native takes only one of several functions with the same name and signature,
- *   the JVM only one of several classes
  * @param hasJava whether the module that starts the app has Java code
  */
 private fun neighborsOf(
     own: Part,
     modules: List<Part>,
     errs: MutableCollection<String>,
-    jvm: Boolean,
     hasJava: Boolean = false,
 ): List<Part> {
     val places = own.installed.uses.keys.withIndex().associate { (i, name) -> name to i + 1 }
@@ -695,16 +698,6 @@ private fun neighborsOf(
             "the module '$name' changed $changed, and ${javaIn(user.exports.name)}"
         )
     }
-    fun unique(p: Part) =
-        p.exports.classes.keys.map { "the class " + it.removeSuffix("'") } +
-            if (jvm) emptyList() else p.exports.functions.keys.filter(Keys::isOwn)
-    val all = modules.flatMap { p -> unique(p).map { it to p } }
-    for ((name, both) in all.groupBy({ it.first }, { it.second })) if (
-        both.size > 1 && both.any { it.isChanged }
-    )
-        errs.add(
-            "the modules ${both.joinToString(" and ") { "'${it.exports.name}'" }} both have $name, and the app can only use one of them. Rename the other one"
-        )
     for (name in places.keys - modules.map { it.exports.name }.toSet()) errs.add(
         "the module '$name' of the installed app is missing in this build. Keep it as a dependency until the next store build"
     )
@@ -753,6 +746,13 @@ private fun OverdubExtension.changedFiles(installed: Manifest): List<String> {
         "files changed since the store build: $it $what"
     }
 }
+
+/** A function that Kotlin/Native does not keep apart from one of another module. */
+private fun Item.isVisible() =
+    fn is IrSimpleFunction &&
+        fn.parent is IrFile &&
+        fn.visibility != DescriptorVisibilities.PRIVATE &&
+        fn.name.asString() != "main"
 
 private fun IrClass.isDeclared() = kind != ClassKind.ANNOTATION_CLASS
 

@@ -284,7 +284,7 @@ class SeveralModulesTest {
         )
         assertContains(
             app.runner("overdubUpdateMacosArm64", "-Poverdub.mode=patch").buildAndFail().output,
-            "the modules ':core' and ':feature:home' both have home/twice()",
+            "':core' and ':feature:home' both have home/twice()",
         )
         app.delete()
     }
