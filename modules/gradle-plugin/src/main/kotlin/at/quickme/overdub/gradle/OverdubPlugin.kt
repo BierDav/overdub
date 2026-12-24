@@ -1,7 +1,9 @@
 package at.quickme.overdub.gradle
 
 import java.io.File
+import java.util.concurrent.Callable
 import org.gradle.api.Project
+import org.gradle.api.Task
 import org.gradle.api.artifacts.component.ComponentIdentifier
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
@@ -9,7 +11,12 @@ import org.gradle.api.artifacts.result.ResolvedArtifactResult
 import org.gradle.api.artifacts.result.ResolvedComponentResult
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.api.artifacts.type.ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE
+import org.gradle.api.attributes.Usage
+import org.gradle.api.file.Directory
+import org.gradle.api.file.FileCollection
+import org.gradle.api.file.RegularFile
 import org.gradle.api.provider.Provider
+import org.gradle.api.tasks.PathSensitivity
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.plugin.KotlinCompilation
 import org.jetbrains.kotlin.gradle.plugin.KotlinCompilerPluginSupportPlugin
@@ -39,6 +46,17 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             group = "overdub"
             description = "Keeps what updates of this store build need, for all targets."
         }
+        target.tasks.register("overdubUpdate") {
+            group = "overdub"
+            description = "Builds the updates of a release for all targets that it has."
+            doFirst(
+                RequireRelease(
+                    overdub.mode,
+                    overdub.releases.dir(releaseOf(target, overdub)),
+                    target.layout.buildDirectory.dir("overdub/patch"),
+                )
+            )
+        }
 
         val sources =
             target.tasks.register("generateOverdubSources", GenerateOverdubSources::class.java) {
@@ -55,6 +73,10 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             }
         }
     }
+
+    /** `-Poverdub.release=1.3.0` goes before the build file, for updates of older versions. */
+    private fun releaseOf(project: Project, overdub: OverdubExtension): Provider<String> =
+        project.providers.gradleProperty("overdub.release").orElse(overdub.release)
 
     private fun templatesFor(project: Project) = buildList {
         add("Stdlib.kt")
@@ -87,6 +109,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
     private fun artifactsOf(
         compilation: KotlinCompilation<*>,
         configuration: String,
+        androidType: String = ANDROID_CLASSES,
         filter: (ComponentIdentifier) -> Boolean = { true },
     ): Provider<Set<ResolvedArtifactResult>> =
         compilation.target.project.configurations.named(configuration).flatMap {
@@ -94,7 +117,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 .artifactView {
                     componentFilter(filter)
                     if (compilation.platformType == KotlinPlatformType.androidJvm)
-                        attributes.attribute(ARTIFACT_TYPE_ATTRIBUTE, ANDROID_CLASSES)
+                        attributes.attribute(ARTIFACT_TYPE_ATTRIBUTE, androidType)
                 }
                 .artifacts
                 .resolvedArtifacts
@@ -105,10 +128,20 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             artifactsOf(compilation, compilation.compileDependencyConfigurationName)
                 .map(::toLibraries)
         // What another module uses with `implementation` is not there while this one is compiled.
-        val runtime = compilation.runtimeDependencyConfigurationName ?: return libraries
+        val runtime =
+            compilation.runtimeDependencyConfigurationName
+                ?: return libraries.zip(composeResourcesOf(compilation)) { a, b -> a + b }
+        fun modules(type: String) =
+            artifactsOf(compilation, runtime, type) { it !is ModuleComponentIdentifier }
         val modules =
-            artifactsOf(compilation, runtime) { it !is ModuleComponentIdentifier }
-                .map(::toLibraries)
+            if (compilation.platformType != KotlinPlatformType.androidJvm)
+                modules(ANDROID_CLASSES).map(::toLibraries)
+            else
+                ANDROID_FILES.fold(modules(ANDROID_CLASSES).map(::toLibraries)) { all, type ->
+                    all.zip(modules(type).map(::toLibraries)) { a, b ->
+                        a + b.map { Library("$type of ${it.name}", it.file) }
+                    }
+                }
         val versions =
             compilation.target.project.configurations.named(runtime).flatMap { configuration ->
                 configuration.incoming.resolutionResult.rootComponent.map { root ->
@@ -119,14 +152,44 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             }
         return libraries.zip(modules.zip(versions) { a, b -> a + b }) { all, hidden ->
             val names = all.map { it.name }.toSet()
-            all + hidden.filter { it.name !in names }
+            // Of modules both: two can have the same name, and one can offer several parts.
+            (all + hidden.filter { it.file != null || it.name !in names }).distinctBy {
+                it.name to it.file
+            }
         }
+    }
+
+    /** For iOS and macOS: a KLIB has only code, so other modules offer these files on their own. */
+    private fun composeResourcesOf(compilation: KotlinCompilation<*>): Provider<List<Library>> {
+        val project = compilation.target.project
+        val usage = project.objects.named(Usage::class.java, "kotlin-multiplatformresources")
+        return project.configurations
+            .named(compilation.compileDependencyConfigurationName)
+            .flatMap {
+                it.incoming
+                    .artifactView {
+                        withVariantReselection()
+                        componentFilter { id -> id is ProjectComponentIdentifier }
+                        attributes.attribute(Usage.USAGE_ATTRIBUTE, usage)
+                    }
+                    .artifacts
+                    .resolvedArtifacts
+            }
+            .map(::toLibraries)
+            .map { all -> all.map { Library("composeResources of ${it.name}", it.file) } }
     }
 
     private fun toLibraries(artifacts: Set<ResolvedArtifactResult>): List<Library> = artifacts.map {
         val id = it.id.componentIdentifier
         // its version stands for the content
-        Library(id.displayName, it.file.takeIf { id !is ModuleComponentIdentifier })
+        Library(nameOf(id), it.file.takeIf { id !is ModuleComponentIdentifier })
+    }
+
+    /** Gradle calls a build that is included like its folder, which can have any name. */
+    private fun nameOf(id: ComponentIdentifier): String {
+        if (id !is ProjectComponentIdentifier) return id.displayName
+        val path = id.projectPath.takeIf { it != ":" } ?: ":${id.projectName}"
+        return "project '$path'"
     }
 
     override fun applyToCompilation(
@@ -136,19 +199,21 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         val project = target.project
         val overdub = project.extensions.getByType(OverdubExtension::class.java)
         val mode = overdub.mode.get()
+        val release = releaseOf(project, overdub)
         val isUpdate = mode == OverdubMode.PATCH || mode == OverdubMode.DEV
         val build = project.layout.buildDirectory
         // Only an update for a release is compared with that release, everything else with the
         // last normal build on this machine.
         fun installed(file: String) =
             if (mode == OverdubMode.PATCH)
-                overdub.releases.file(overdub.release.map { "$it/${target.name}.$file" })
+                overdub.releases.file(release.map { "$it/${target.name}.$file" })
             else build.file("overdub/installed/${target.name}.$file")
         val manifest = installed("manifest")
         val output = build.dir("overdub/${mode.name.lowercase()}/${target.name}")
         val updateClasses = build.dir("overdub/classes/${mode.name.lowercase()}/${target.name}")
-        val patch = output.map { it.file("update.ovd") }
+        val patch = output.map { it.file(CheckUpdate.UPDATE) }
         val report = output.map { it.file("report.txt") }
+        val refused = output.map { it.file(CheckUpdate.REFUSED) }
         val resources =
             project.layout.buildDirectory.dir(
                 "generated/compose/resourceGenerator/preparedResources"
@@ -157,6 +222,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         val libraries = librariesOf(kotlinCompilation)
 
         // not in `output`, which the compile task empties before it starts
+        val contents = build.file("overdub/contents/${target.name}.txt")
         val absentPackages = project.layout.buildDirectory.file("overdub/absent/${target.name}.txt")
         val compileOnly = compileOnly(kotlinCompilation)
 
@@ -188,13 +254,23 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 .files(libraries.map { all -> all.mapNotNull { it.file } })
                 .withPropertyName("overdub.modules")
             inputs.property("overdub.libraries", libraries.map { all -> all.map { it.name } })
+            val files = otherFiles(kotlinCompilation, this)
+            inputs
+                .files(files)
+                .withPropertyName("overdub.files")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
             if (isUpdate) {
                 inputs.file(libraryList).withPropertyName("overdub.libraryList")
-                doFirst(CompareLibraries(libraryList, libraries))
+                // Hot reload must not even see such an update. Otherwise the compiler goes first,
+                // because a mistake in the code is always a mistake.
+                if (mode == OverdubMode.DEV) doFirst(CompareContents(libraryList, contents, null))
+                else doLast(CompareContents(libraryList, contents, output))
             } else {
                 outputs.file(libraryList).withPropertyName("overdub.libraryList")
-                doLast(WriteLibraries(libraryList, libraries))
+                doLast(KeepContents(contents, libraryList))
             }
+            // after the other `doFirst`, so that it runs before them
+            doFirst(WriteContents(contents, libraries, files, project))
             if (mode != OverdubMode.HOST) outputs.dir(output).withPropertyName("overdub.output")
             // Overdub compares the whole module, so it has to see all of it in every build.
             if (this is KotlinCompile) incremental = false
@@ -221,13 +297,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             )
         }
 
-        // The compile tasks have other names for Android than for the rest.
-        if (isUpdate)
-            project.tasks.register("overdubUpdate$suffix") {
-                group = "overdub"
-                description = "Builds an update for ${target.name}."
-                dependsOn(kotlinCompilation.compileTaskProvider)
-            }
+        if (isUpdate) registerUpdate(kotlinCompilation, manifest, output)
         if (mode == OverdubMode.HOST) {
             val keep =
                 project.tasks.register("overdubRelease$suffix", KeepRelease::class.java) {
@@ -237,7 +307,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                     this.manifest.set(manifest)
                     this.libraries.set(libraryList)
                     this.releases.set(overdub.releases)
-                    this.release.set(overdub.release)
+                    this.release.set(release)
                     this.target.set(target.name)
                 }
             project.tasks.named("overdubRelease") { dependsOn(keep) }
@@ -249,16 +319,75 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 add(SubpluginOption("host", GenerateOverdubSources.HOST_NAME))
                 add(SubpluginOption("manifest", manifest.get().asFile.path))
                 overdub.keep.orNull?.let { add(SubpluginOption("keep", it)) }
+                if (!isUpdate) add(SubpluginOption("contents", contents.get().asFile.path))
                 if (mode != OverdubMode.HOST) add(SubpluginOption("out", patch.get().asFile.path))
                 if (isUpdate) {
-                    add(SubpluginOption("label", overdub.release.get()))
+                    add(SubpluginOption("label", release.get()))
                     add(SubpluginOption("report", report.get().asFile.path))
+                    // Hot reload shows them as errors of the compiler.
+                    if (mode == OverdubMode.PATCH)
+                        add(SubpluginOption("refused", refused.get().asFile.path))
                     if (overdub.full.get()) add(SubpluginOption("full", "1"))
                     // The accessors contain a hash of every text, so they are the task's input.
                     add(SubpluginOption("resources", resources.get().asFile.path))
                 }
             }
         }
+    }
+
+    /** The compile tasks have other names for Android than for the rest, these do not. */
+    private fun registerUpdate(
+        compilation: KotlinCompilation<*>,
+        manifest: Provider<RegularFile>,
+        output: Provider<Directory>,
+    ) {
+        val name = compilation.target.name
+        val project = compilation.target.project
+        val update =
+            project.tasks.register(
+                "overdubUpdate" + name.replaceFirstChar(Char::uppercase),
+                CheckUpdate::class.java,
+            ) {
+                group = "overdub"
+                description = "Builds an update for $name."
+                dependsOn(compilation.compileTaskProvider)
+                this.output.set(output)
+                target.set(name)
+                // only for `overdub update`, which reads the reasons itself
+                enabled = project.providers.gradleProperty("overdub.refused").orNull != "ok"
+            }
+        project.tasks.named("overdubUpdate") {
+            // A release does not have a target that was added after it.
+            dependsOn(manifest.map { if (it.asFile.exists()) listOf(update) else emptyList() })
+        }
+    }
+
+    /**
+     * What this module puts into the app besides Kotlin code and what Java adds. No update can
+     * change these files. Those of Compose are not here: the compiler compares them by the hash in
+     * their accessors. Files in `composeResources/files` have none, so nobody notices their
+     * changes.
+     */
+    private fun otherFiles(compilation: KotlinCompilation<*>, compile: Task): FileCollection {
+        val project = compilation.target.project
+        val files = project.objects.fileCollection()
+        if (compile is KotlinCompile) files.from(compile.javaSources)
+        // Kotlin does not put them into an app for iOS.
+        if (compilation.platformType != KotlinPlatformType.native)
+            files.from(
+                Callable {
+                    compilation.allKotlinSourceSets.map {
+                        it.resources.matching { exclude("composeResources/**") }
+                    }
+                }
+            )
+        if (compilation.platformType == KotlinPlatformType.androidJvm)
+            files.from(
+                project.fileTree("src/${compilation.defaultSourceSet.name}").apply {
+                    include("AndroidManifest.xml", "assets/**", "jniLibs/**", "res/**")
+                }
+            )
+        return files
     }
 
     /** Libraries that the code is compiled against, but that are not in the finished app. */
@@ -307,6 +436,9 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
 
     internal companion object {
         const val ANDROID_CLASSES = "android-classes-jar"
+        /** What else a module gives to an Android app. */
+        val ANDROID_FILES =
+            listOf("java-res", "res", "assets", "jni", "manifest").map { "android-$it" }
         const val GROUP = "at.quickme.overdub"
         const val SURFACE_ID = "at.quickme.overdub.surface"
         const val COMPOSE_ID = "androidx.compose.compiler.plugins.kotlin"
