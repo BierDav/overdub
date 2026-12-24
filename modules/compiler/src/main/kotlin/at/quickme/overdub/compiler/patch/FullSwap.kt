@@ -62,7 +62,7 @@ internal class FullSwap(
             .filter { it.backingField != null && !it.isConst && !ext.kept(it) }
             .toSet()
     val g =
-        Gen(jvm, m, own, np, templates, rt, ctx.irBuiltIns).also { x ->
+        Gen(jvm, m, own, np, templates, rt, ctx.irBuiltIns, ext.others.asReplaced()).also { x ->
             x.refs = ext.refs(ctx)
             x.have = have
             x.moved = { d -> !ext.kept(d) }

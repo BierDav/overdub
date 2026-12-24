@@ -1,12 +1,39 @@
 package at.quickme.overdub
+
+import at.quickme.overdub.op.Op
+
 /**
  * null = no patch installed. Otherwise index = function id of the host build, value = patched
  * function.
  */
 @PublishedApi internal var overdubTab: Array<Fn?>? = null
 
+/** The same for every module of the app, by [OverdubHost.number]. The first one is [overdubTab]. */
+internal var overdubTabs: Array<Array<Fn?>>? = null
+
 /** Hot reload: which functions of the app ran since it was set. Null outside of development. */
-var overdubSeen: BooleanArray? = null
+internal var overdubSeen: BooleanArray? = null
+
+/** The same for every module of the app, by [OverdubHost.number]. */
+internal var overdubSeenIn: List<BooleanArray>? = null
+
+/** Hot reload: notes which functions of an app run. */
+class Seen(host: OverdubHost) {
+    private val functions = host.parts.map { BooleanArray(it.nFns) }
+
+    fun start() {
+        overdubSeenIn = functions
+        overdubSeen = functions[0]
+    }
+
+    fun stop() {
+        overdubSeen = null
+        overdubSeenIn = null
+    }
+
+    /** @param entry the number of a function in an update */
+    operator fun contains(entry: Int) = functions[entry ushr Op.PART][entry and Op.IN_PART]
+}
 
 /**
  * Hot reload: calls of composable functions whose arguments are others than in the last version,

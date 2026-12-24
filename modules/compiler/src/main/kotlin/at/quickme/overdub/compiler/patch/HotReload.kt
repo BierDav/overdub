@@ -3,6 +3,8 @@
 package at.quickme.overdub.compiler.patch
 
 import at.quickme.overdub.compiler.Item
+import at.quickme.overdub.compiler.codegen.Callee
+import at.quickme.overdub.compiler.codegen.Ext
 import at.quickme.overdub.compiler.codegen.GCls
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.GStatic
@@ -11,6 +13,11 @@ import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.allOverridden
 import at.quickme.overdub.compiler.codegen.constant
 import at.quickme.overdub.compiler.codegen.sha
+import at.quickme.overdub.compiler.parts.Part
+import at.quickme.overdub.compiler.parts.many
+import at.quickme.overdub.compiler.parts.text
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.util.IdentityHashMap
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.declarations.*
@@ -130,11 +137,100 @@ internal class DirtyGroup(
 )
 
 /**
- * Finds out for an update of the running app which composable functions show something else now:
- * the changed ones, and those that use changed functions or values.
+ * A function or a start value, as far as hot reload has to know it.
+ *
+ * @param names what the code that uses it calls it, see [Ext]. A function also has the names of the
+ *   ones that it overrides.
+ * @param uses the names of what it uses itself
+ * @param reason its hash if it is another one than in the installed app
+ * @param group set for a composable function that Compose can run again on its own; its
+ *   [DirtyGroup.code] is still empty
+ */
+internal class ReloadItem(
+    val names: Set<String>,
+    val uses: Set<String>,
+    val reason: String?,
+    val group: DirtyGroup?,
+) {
+    fun write(o: DataOutputStream) {
+        o.many(names) { o.text(it) }
+        o.many(uses) { o.text(it) }
+        o.text(reason.orEmpty())
+        o.writeBoolean(group != null)
+        if (group == null) return
+        o.writeInt(group.key)
+        o.writeInt(group.entry)
+        o.text(group.shape)
+        o.text(group.installedShape.orEmpty())
+        for (calls in listOf(group.calls, group.installedCalls)) o.many(calls.entries) { (k, v) ->
+            o.writeInt(k)
+            o.writeInt(v)
+        }
+    }
+
+    companion object {
+        fun read(i: DataInputStream): ReloadItem {
+            val names = i.many { i.text() }.toSet()
+            val uses = i.many { i.text() }.toSet()
+            val reason = i.text().ifEmpty { null }
+            if (!i.readBoolean()) return ReloadItem(names, uses, reason, null)
+            val key = i.readInt()
+            val entry = i.readInt()
+            val shape = i.text()
+            val installedShape = i.text().ifEmpty { null }
+            val (calls, installedCalls) =
+                List(2) { i.many { i.readInt() to i.readInt() }.toMap() }
+            val group = DirtyGroup(key, entry, "", shape, installedShape, calls, installedCalls)
+            return ReloadItem(names, uses, reason, group)
+        }
+
+        /**
+         * The composable functions for which something that changed matters, with a hash of all of
+         * that. Two updates with the same hash for a function look the same there.
+         */
+        fun dirty(parts: List<Part>): List<DirtyGroup> {
+            val byName = HashMap<String, ArrayList<ReloadItem>>()
+            for (p in parts) for (i in p.reload) for (n in i.names) byName
+                .getOrPut(n) { ArrayList() }
+                .add(i)
+            return parts.flatMap { p -> p.reload.mapNotNull { dirty(it, byName, p) } }
+        }
+
+        private fun dirty(
+            item: ReloadItem,
+            byName: Map<String, List<ReloadItem>>,
+            part: Part,
+        ): DirtyGroup? {
+                val own = item.group ?: return null
+                val behind = LinkedHashSet<ReloadItem>()
+                val open = ArrayDeque(listOf(item))
+                while (open.isNotEmpty()) {
+                    val i = open.removeFirst()
+                    // another composable function with a group runs again on its own
+                    if (i !== item && i.group != null || !behind.add(i)) continue
+                    for (n in i.uses) byName[n]?.let(open::addAll)
+                }
+                val reasons = behind.mapNotNull { it.reason }.sorted()
+                return if (reasons.isEmpty()) null
+                else
+                    DirtyGroup(
+                        own.key,
+                        if (own.entry < 0) -1 else part.at(own.entry),
+                        sha(reasons.joinToString("\n")),
+                        own.shape,
+                        own.installedShape,
+                        own.calls,
+                        own.installedCalls,
+                    )
+        }
+    }
+}
+
+/**
+ * Prepares an update of the running app: which functions Compose can run again on their own, and
+ * what each of them uses.
  */
 internal class HotReload(
-    private val g: Gen,
     private val items: List<Item>,
     private val installed: Map<String, InstalledSlots>,
     text: (IrElement) -> String,
@@ -146,21 +242,9 @@ internal class HotReload(
     val callFlags = IdentityHashMap<IrConst, Int>()
 
     private val slots = IdentityHashMap<Item, Slots>()
-    private val byFunction = IdentityHashMap<IrFunction, Item>()
-    private val byField = HashMap<String, Item>()
-    private val overriding = HashMap<IrFunction, ArrayList<Item>>()
-    private val uses = IdentityHashMap<Item, Set<Item>>()
 
     init {
-        for (i in items) {
-            val f = i.fn
-            if (f != null) {
-                byFunction[f] = i
-                slots(f, text)?.let { slots[i] = it }
-                if (f is IrSimpleFunction)
-                    for (o in f.allOverridden()) overriding.getOrPut(o) { ArrayList() }.add(i)
-            } else if (i.kind == "init") byField[Keys.fld(i.owner as IrField)] = i
-        }
+        for (i in items) i.fn?.let { f -> slots(f, text)?.let { slots[i] = it } }
         // Compose derives the keys of groups from their place in the source file, so an edit would
         // give new keys to all groups behind it, and their state would be lost. Groups that have
         // the same shape as before get the same keys as before.
@@ -173,62 +257,66 @@ internal class HotReload(
         }
     }
 
-    private fun uses(i: Item): Set<Item> =
-        uses.getOrPut(i) {
-            val found = LinkedHashSet<Item>()
-            val seen = HashSet<Any>()
-            fun function(f: GFn) {
-                if (!seen.add(f)) return
-                for (x in f.fixes) when (val v = x.v) {
-                    is GFn -> function(v)
-                    is GCls ->
-                        if (seen.add(v)) (v.methods.values + v.bridge.values).forEach(::function)
-                    is GStatic -> v.init?.let(::function)
-                    is IrFunction -> {
-                        byFunction[v]?.let(found::add)
-                        overriding[v]?.let(found::addAll)
-                        (v as? IrSimpleFunction)
-                            ?.correspondingPropertySymbol
-                            ?.owner
-                            ?.backingField
-                            ?.let { byField[Keys.fld(it)] }
-                            ?.let(found::add)
-                        if (v.isInline && v.body != null) function(g.function(v))
-                    }
-                    is String -> if (x.kind == 'N') byField[v.removePrefix("gf:")]?.let(found::add)
-                }
-            }
-            i.g?.let(::function)
-            found
-        }
-
     /**
-     * The composable functions for which something in [different] matters, with a hash of all of
-     * that. Two updates with the same hash for a function look the same there.
-     *
-     * @param entry the number of a function in the installed app, -1 for a new one
+     * @param different the changed and the new ones
+     * @param at the number of a function in the installed app, -1 for a new one
+     * @param more code that other modules use, by name
      */
-    fun dirty(different: Set<Item>, entry: (Item) -> Int): List<DirtyGroup> =
-        slots.mapNotNull { (item, own) ->
-            val behind = LinkedHashSet<Item>()
-            val open = ArrayDeque(listOf(item))
-            while (open.isNotEmpty()) {
-                val i = open.removeFirst()
-                // another composable function with a group runs again on its own
-                if (i !== item && i in slots || !behind.add(i)) continue
-                open.addAll(uses(i))
+    fun items(
+        different: Set<Item>,
+        at: (Item) -> Int,
+        more: Map<String, GFn>,
+    ): List<ReloadItem> =
+        items.map { i ->
+            ReloadItem(
+                names(i),
+                uses(i.g),
+                if (i in different) i.key + "=" + i.hash else null,
+                // the code of an inline function belongs to its callers
+                slots[i]?.takeIf { i.fn?.isInline != true }?.let { group(i, it, at(i)) },
+            )
+        } + more.map { (name, f) -> ReloadItem(setOf(name), uses(f), null, null) }
+
+    private fun group(i: Item, own: Slots, entry: Int) =
+        DirtyGroup(
+            own.keys[0].value as Int,
+            entry,
+            "",
+            own.shape,
+            installed[i.key]?.shape,
+            own.calls.associate { it.name to it.arguments },
+            installed[i.key]?.calls.orEmpty(),
+        )
+
+    private fun names(i: Item): Set<String> {
+        val f = i.fn
+        if (f != null)
+            return (listOf(f) + (f as? IrSimpleFunction)?.allOverridden().orEmpty()).mapTo(
+                LinkedHashSet()
+            ) {
+                "fn:" + Keys.fn(it)
             }
-            val reasons = behind.filter { it in different }.map { it.key + "=" + it.hash }.sorted()
-            if (reasons.isEmpty()) null
-            else
-                DirtyGroup(
-                    own.keys[0].value as Int,
-                    entry(item),
-                    sha(reasons.joinToString("\n")),
-                    own.shape,
-                    installed[item.key]?.shape,
-                    own.calls.associate { it.name to it.arguments },
-                    installed[item.key]?.calls.orEmpty(),
-                )
+        val p = (i.owner as? IrField)?.correspondingPropertySymbol?.owner
+        return listOfNotNull(p?.getter, p?.setter).mapTo(linkedSetOf(i.key)) { "fn:" + Keys.fn(it) }
+    }
+
+    private fun uses(code: GFn?): Set<String> {
+        val found = LinkedHashSet<String>()
+        val seen = HashSet<Any>()
+        fun function(f: GFn) {
+            if (!seen.add(f)) return
+            f.ext?.let { found.add(it.name) }
+            for (x in f.fixes) when (val v = x.v) {
+                is GFn -> function(v)
+                is GCls -> if (seen.add(v)) (v.methods.values + v.bridge.values).forEach(::function)
+                is GStatic -> v.init?.let(::function)
+                is IrFunction -> found.add("fn:" + Keys.fn(v))
+                is Callee -> found.add("fn:" + v.key)
+                is String ->
+                    if (x.kind == 'N' && v.startsWith("gf:")) found.add("init:" + v.substring(3))
+            }
         }
+        code?.let(::function)
+        return found
+    }
 }

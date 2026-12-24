@@ -2,7 +2,6 @@ package at.quickme.overdub.cli
 
 import at.quickme.overdub.Module
 import at.quickme.overdub.Overdub
-import at.quickme.overdub.OverdubHost
 import at.quickme.overdub.PatchError
 import at.quickme.overdub.SignedUpdate
 import com.github.ajalt.clikt.core.CliktCommand
@@ -23,18 +22,9 @@ internal class UpdateFile(private val signed: SignedUpdate) {
     val isSigned = signed.signature.isNotEmpty()
     val published: Instant = Instant.ofEpochMilli(signed.order)
     val build: String = Overdub.describe(payload).first
-    val module: Module = Overdub.parse(payload, AnyApp(build))
+    val module: Module = Overdub.inspect(payload)
 
     fun isFrom(publicKey: String) = signed.isFrom(publicKey)
-
-    private class AnyApp(override val hostId: String) : OverdubHost() {
-        override val nFns = Int.MAX_VALUE
-
-        override fun call(id: Int, o: Array<Any?>, p: LongArray, b: Int) = error("not an app")
-
-        override suspend fun callS(id: Int, o: Array<Any?>, p: LongArray, b: Int) =
-            error("not an app")
-    }
 
     companion object {
         fun parse(bytes: ByteArray) = UpdateFile(SignedUpdate.of(bytes))

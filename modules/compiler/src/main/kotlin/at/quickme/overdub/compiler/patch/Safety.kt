@@ -2,6 +2,7 @@
 
 package at.quickme.overdub.compiler.patch
 
+import at.quickme.overdub.compiler.codegen.Callee
 import at.quickme.overdub.compiler.codegen.GCls
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.GStatic
@@ -13,8 +14,11 @@ import at.quickme.overdub.compiler.codegen.create
 import at.quickme.overdub.compiler.codegen.ctor
 import at.quickme.overdub.compiler.codegen.isDefaultAccessor
 import at.quickme.overdub.compiler.codegen.isInsideCode
+import at.quickme.overdub.compiler.codegen.isSusp
 import at.quickme.overdub.compiler.codegen.kindOf
 import at.quickme.overdub.compiler.codegen.real
+import at.quickme.overdub.compiler.parts.OtherEffect
+import at.quickme.overdub.compiler.parts.OtherFunction
 import org.jetbrains.kotlin.descriptors.*
 import org.jetbrains.kotlin.ir.*
 import org.jetbrains.kotlin.ir.declarations.*
@@ -41,6 +45,9 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             x.bad?.let {
                 return it
             }
+            x.ext?.let {
+                return g.others.content(it.name)?.bad
+            }
             fun cl(c: GCls): String? {
                 if (c in clean || !seen.add(c)) return null
                 for (m in c.methods.values + c.bridge.values) fn(m)?.let {
@@ -56,8 +63,10 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                     'C' -> cl(y.v as GCls)
                     'V' -> (y.v as GStatic).init?.let { fn(it) }
                     'F' -> {
-                        val t = y.v as IrFunction
-                        if (t.isInline && t.body != null) {
+                        val t = y.v
+                        if (t is Callee) {
+                            if (t.inline) g.others.content("fn:" + t.key)?.bad else null
+                        } else if (t is IrFunction && t.isInline && t.body != null) {
                             try {
                                 fn(g.function(t).also { g.drain() })
                             } catch (e: Unsupported) {
@@ -90,7 +99,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         fun ty(t: IrType?) {
             if (t !is IrSimpleType) return
             (t.classifier as? IrClassSymbol)?.owner?.let { c ->
-                if (g.isApp(c) && !c.isInsideCode()) ref.add(Keys.cls(c))
+                if (g.isApp(c) && !c.isInsideCode() || g.isOther(c)) ref.add(Keys.cls(c))
             }
             for (a in t.arguments) ty((a as? IrTypeProjection)?.type)
         }
@@ -149,6 +158,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                         )
                             g.defaultOf(f, i)?.let { if (seen.add(it)) more.add(it) }
                     }
+                    if (g.isOther(f)) ref.addAll(ofOther(f, expression))
                     super.visitFunctionAccess(expression)
                 }
             }
@@ -168,6 +178,22 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         return sb.toString()
     }
 
+    /** What the native code of a call of [f] contains of its module or relies on. */
+    private fun ofOther(f: IrFunction, call: IrFunctionAccessExpression): List<String> = buildList {
+        f.parentClassOrNull?.let { add(Keys.cls(it)) }
+        val known = g.others.find(f)
+        if (known == null) add(g.others.around(f))
+        else {
+            add(known.sig)
+            if (f.isInline) add("inline " + Keys.fn(f) + known.content)
+        }
+        for (i in f.parameters.indices) if (call.arguments.getOrNull(i) == null) {
+            val owner = g.defaultOwner(f, i) ?: continue
+            if (g.isOther(owner))
+                add("default $i " + (g.others.default(owner, i)?.content ?: g.others.around(owner)))
+        }
+    }
+
     private val noiseCalls =
         setOf("sourceInformation", "sourceInformationMarkerStart", "traceEventStart")
 
@@ -184,6 +210,9 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         var acts = false
         val reads = LinkedHashSet<IrProperty>()
 
+        /** The same for properties of other modules, by name. */
+        val readsOfOthers = LinkedHashSet<String>()
+
         fun bad(s: String) {
             if (impure == null) impure = s
             acts = true
@@ -199,11 +228,68 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
     fun effect(e: IrElement): Eff =
         memo.getOrPut(e) { Eff().also { E(it, HashSet(), HashSet()).run(e) } }
 
-    private inner class E(val r: Eff, val seen: HashSet<Any>, val shared: HashSet<IrSymbol>) :
-        IrVisitorVoid() {
+    /**
+     * What a call of [f] means for an initializer in another module. It is told once for all calls,
+     * so each argument counts as an object that others can change.
+     */
+    internal fun effectForOthers(f: IrFunction): OtherEffect =
+        forOthers(f.parameters) { entered(f) }
+
+    /** The same for [e], the default value of one of [parameters]. */
+    internal fun effectForOthers(e: IrElement, parameters: List<IrValueParameter>): OtherEffect =
+        forOthers(parameters) { run(e) }
+
+    /** The same for the first use of an `object`. */
+    internal fun effectOfObject(c: IrClass): OtherEffect =
+        forOthers(emptyList()) { objectInit(c) }
+
+    private fun forOthers(shared: List<IrValueParameter>, run: E.() -> Unit): OtherEffect {
+        val r = Eff()
+        E(r, HashSet(), shared.mapTo(HashSet<IrSymbol>()) { it.symbol }, limit = 200).run()
+        return OtherEffect(
+            r.impure,
+            r.acts,
+            r.reads.mapTo(LinkedHashSet()) { Keys.prop(it) } + r.readsOfOthers,
+        )
+    }
+
+    /** @param limit after so many functions the answer is "it may do anything" */
+    private inner class E(
+        val r: Eff,
+        val seen: HashSet<Any>,
+        val shared: HashSet<IrSymbol>,
+        val limit: Int = Int.MAX_VALUE,
+    ) : IrVisitorVoid() {
         fun run(e: IrElement) = e.acceptVoid(this)
 
+        fun entered(f: IrFunction) {
+            val p = (f as? IrSimpleFunction)?.correspondingPropertySymbol?.owner
+            if (p != null && p.isStat() && !p.isDelegated) read(p)
+            else if (p?.isVar == true) r.varies("reads the variable ${p.name}")
+            if (f is IrConstructor) ctor(f.parentAsClass, emptyList())
+            else if (f.isSusp || f.parameters.any { it.name.asString() == "\$composer" })
+                return r.bad("calls ${f.name}")
+            if (f is IrSimpleFunction && f.isDefaultAccessor()) return
+            if (f.body == null) r.bad("calls ${f.name}") else run(f.body!!)
+        }
+
+        /** Another module has told what this does. */
+        private fun other(name: Any, x: OtherFunction?) {
+            val e = x?.effect ?: return r.bad("uses $name")
+            r.readsOfOthers.addAll(e.reads)
+            if (e.acts) r.bad(e.why ?: "uses $name") else e.why?.let(r::varies)
+        }
+
+        private fun other(f: IrFunction, arguments: List<IrExpression?>) {
+            other(f.name, g.others.find(f))
+            for (i in f.parameters.indices) if (arguments.getOrNull(i) == null) {
+                val owner = g.defaultOwner(f, i) ?: continue
+                if (g.isOther(owner)) other(f.name, g.others.default(owner, i))
+            }
+        }
+
         override fun visitElement(element: IrElement) {
+            if (seen.size > limit) r.bad("calls many functions")
             if (!r.acts) element.acceptChildrenVoid(this)
         }
 
@@ -258,13 +344,14 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         override fun visitGetObjectValue(expression: IrGetObjectValue) {
             val c = expression.symbol.owner
             if (g.isApp(c)) objectInit(c)
+            else if (g.isOther(c)) other(c.name, g.others.obj(c))
             else {
                 val n = c.kotlinFqName.asString()
                 if (impureObjects.any { n.startsWith(it) }) r.varies("uses $n")
             }
         }
 
-        private fun objectInit(c: IrClass) {
+        fun objectInit(c: IrClass) {
             if (!seen.add(c)) return
             ctor(c, emptyList())
         }
@@ -313,7 +400,8 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                     k.parameters[i].defaultValue?.expression?.acceptVoid(this)
                 ctor(c, a)
                 k.body?.acceptVoid(this)
-            } else if (!c.isData && !libOk(c.kotlinFqName.asString()))
+            } else if (g.isOther(k)) other(k, e.arguments)
+            else if (!c.isData && !libOk(c.kotlinFqName.asString()))
                 r.bad("creates ${c.kotlinFqName}")
         }
 
@@ -352,6 +440,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                 if (seen.add(f to f.parameters.map { it.symbol in shared })) b.acceptVoid(this)
                 return
             }
+            if (g.isOther(f)) return other(f, a)
             val n = f.kotlinFqName.asString()
             if (n == "kotlin.Any.equals" || n.startsWith("kotlin.internal.ir.")) return
             // a fixed value of the library, or a copy of a plain data object

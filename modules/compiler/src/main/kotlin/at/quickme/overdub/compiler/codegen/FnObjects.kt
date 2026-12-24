@@ -405,6 +405,7 @@ internal fun FnGen.getField(e: IrGetField, w: Int): Int {
         emit(if (k == 0) Op.GFO else Op.GFP, r, o, g.addedCls(x).fieldIdx[fl]!!)
     } else if (c != null && g.isInterp(c) && fl.name.asString() == "\$stable") {
         r = d(w)
+        // of a class in another module nobody knows it, and 8 is always right: unstable
         emit(Op.LDI, r, ((fl.initializer?.expression as? IrConst)?.value as? Int) ?: 8)
     } else if (c != null && g.isInterp(c)) {
         val o = ev(e.receiver ?: no("static field in patch class"))
@@ -416,6 +417,7 @@ internal fun FnGen.getField(e: IrGetField, w: Int): Int {
             g.cls(c, curT, curInst).let { it.fieldIdx[fl.symbol] ?: no("field ${fl.name}") },
         )
     } else {
+        ofOther(fl)
         val b = tmp()
         e.receiver?.let { if (fl.isStatic) effect(it) else evTo(it, b, 0) }
         native(
@@ -442,6 +444,15 @@ internal fun FnGen.getField(e: IrGetField, w: Int): Int {
         return t
     }
     return r
+}
+
+/**
+ * Code of another module reads a field directly only with `@JvmField`. Then nobody asks that module
+ * whether an update has moved the field.
+ */
+private fun FnGen.ofOther(fl: IrField) {
+    if (!g.isOther(fl) || fl.name.asString() == "\$stable") return
+    no("the field ${fl.name} of another module: read it through a function there")
 }
 
 /** The object with the added fields of [o]. */
@@ -506,6 +517,7 @@ internal fun FnGen.setField(e: IrSetField) {
             v,
         )
     } else {
+        ofOther(fl)
         val b = alloc(2)
         if (e.receiver != null && !fl.isStatic) {
             evTo(e.receiver!!, b, 0)

@@ -8,6 +8,7 @@ class PatchError(msg: String) : Exception(msg)
 /** Loads updates. The Gradle plugin generates the [OverdubHost] of an app. */
 object Overdub {
     private const val MAGIC = "OVD1"
+    private const val OWN = Op.REPLACES or Op.HAS_OWN
 
     /** The update that is installed, null if the app runs as it was shipped. */
     var active: Module? = null
@@ -59,6 +60,23 @@ object Overdub {
         return out.toByteArray()
     }
 
+    /** An update outside of its app: everything can be read, nothing can run. */
+    fun inspect(update: ByteArray): Module =
+        try {
+            read(Reader(update), null)
+        } catch (e: IndexOutOfBoundsException) {
+            throw PatchError("the update is damaged: $e")
+        }
+
+    private class NoApp(override val hostId: String) : OverdubHost() {
+        override val nFns = Int.MAX_VALUE
+
+        override fun call(id: Int, o: Array<Any?>, p: LongArray, b: Int) = error("not an app")
+
+        override suspend fun callS(id: Int, o: Array<Any?>, p: LongArray, b: Int) =
+            error("not an app")
+    }
+
     /** The host ID and the label of an update. */
     fun describe(update: ByteArray): Pair<String, String> =
         try {
@@ -75,8 +93,10 @@ object Overdub {
         return r.str() to r.str()
     }
 
-    private fun read(r: Reader, host: OverdubHost): Module {
+    /** @param app null to only look into the update */
+    private fun read(r: Reader, app: OverdubHost?): Module {
         val (hid, label) = header(r)
+        val host = app ?: NoApp(hid)
         if (hid != host.hostId)
             throw PatchError("the update is for app build $hid, this is ${host.hostId}")
         val strs = Array(r.size()) { r.str() }
@@ -118,17 +138,34 @@ object Overdub {
             List(r.size()) {
                 Group(r.v(), r.v(), r.long(), r.long(), r.long(), calls(r), calls(r))
             }
+        val parts =
+            if (lv and Op.HAS_PARTS == 0) emptyList() else List(r.size()) { r.str() to r.str() }
         if (r.left != 0) throw PatchError("the update is damaged: ${r.left} bytes too many")
-        for (e in en.indices step 2) if (en[e] !in 0 until host.nFns || en[e + 1] !in fns.indices)
-            throw PatchError("the update is damaged: function ${en[e]} does not exist")
+        if (app != null && lv and Op.HAS_PARTS != 0) checkParts(parts, app)
+        for (e in en.indices step 2) {
+            val part = en[e] ushr Op.PART
+            val known =
+                part <= parts.size && (app == null || en[e] and Op.IN_PART < app.parts[part].nFns)
+            if (!known || en[e + 1] !in fns.indices)
+                throw PatchError("the update is damaged: function ${en[e]} does not exist")
+        }
         return Module(hid, label, strs, longs, fns, cls, nk, si, en, host, k[0], k[1], k[2], k[3])
             .also {
                 it.reinit = re
                 it.live = lv
                 it.texts = texts
                 it.groups = groups
+                it.parts = parts.map { (name, _) -> name }
                 it.link()
             }
+    }
+
+    /** The numbers in an update only make sense with exactly the modules it was made for. */
+    private fun checkParts(parts: List<Pair<String, String>>, app: OverdubHost) {
+        val own = app.parts.drop(1).map { it.part to it.hostId }
+        if (parts == own) return
+        val names = ((parts - own.toSet()) + (own - parts.toSet())).map { it.first }.distinct()
+        throw PatchError("the update is for another build of the module ${names.joinToString()}")
     }
 
     private fun calls(r: Reader): Map<Int, Int> =
@@ -144,12 +181,15 @@ object Overdub {
      */
     fun install(m: Module, live: Boolean, force: Boolean = false) {
         if (live && !force) liveProblem(m)?.let { throw NeedsRestart(it) }
-        val t = arrayOfNulls<Fn>(m.host.nFns)
-        for (i in m.entries.indices step 2) t[m.entries[i]] = m.fns[m.entries[i + 1]]
+        val parts = m.host.parts
+        val t = Array(parts.size) { arrayOfNulls<Fn>(parts[it].nFns) }
+        for (i in m.entries.indices step 2) t[m.entries[i] ushr Op.PART][m.entries[i] and Op.IN_PART] =
+            m.fns[m.entries[i + 1]]
         for (x in m.texts) m.host.text(x.path, x.offset, x.size, x.record)
         restore()
         active = m
-        overdubTab = t
+        overdubTabs = t
+        overdubTab = t[0]
         overdubOn = true
         if (live) reinit(m)
     }
@@ -160,8 +200,8 @@ object Overdub {
      */
     fun liveProblem(m: Module?): String? {
         val a = active
-        return if (m != null && m.live and 1 != 0) "it replaces classes of the app"
-        else if (a != null && a !== m && (a.live and 1 != 0 || m != null && a.live != 0))
+        return if (m != null && m.live and Op.REPLACES != 0) "it replaces classes of the app"
+        else if (a != null && a !== m && (a.live and Op.REPLACES != 0 || m != null && a.live and OWN != 0))
             "the active patch has classes or values of its own"
         else null
     }
@@ -181,7 +221,8 @@ object Overdub {
                 m.host.call(get, o, p, 0)
                 saved[set] = Pair(o[0], p[0])
             }
-            val v = overdubCall(m.reinit[i])
+            val fn = m.reinit[i]
+            val v = Interp.invoke(overdubTabs!![fn ushr Op.PART][fn and Op.IN_PART]!!)
             o[0] = v
             p[0] =
                 when (v) {
@@ -221,6 +262,7 @@ object Overdub {
         restore()
         overdubOn = false
         overdubTab = null
+        overdubTabs = null
         active = null
     }
 }
