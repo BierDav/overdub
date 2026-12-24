@@ -27,6 +27,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import java.net.InetAddress
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.security.KeyPairGenerator
@@ -56,6 +57,7 @@ internal abstract class TestServer {
             .generateKeyPair()
     val publicKey =
         Base64.getEncoder().encodeToString(keys.public.encoded.takeLast(65).toByteArray())
+    val hook = Hook()
     val github = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
     val settings =
         Settings(
@@ -65,12 +67,13 @@ internal abstract class TestServer {
                 "OAUTH_PROVIDER" to "quickme",
                 "OAUTH_CLIENT_ID" to "overdub",
                 "OAUTH_CLIENT_SECRET" to "secret",
+                "OVERDUB_INTERNAL_HOOKS" to hook.origin,
             )
         )
-    private val url =
+    val url =
         postgres?.let(Settings::jdbc)
             ?: "jdbc:sqlite:${Files.createTempDirectory("overdub-server")}/test.db"
-    private val db =
+    val db =
         Database(url).also { db ->
             runBlocking {
                 db.use {
@@ -80,6 +83,21 @@ internal abstract class TestServer {
             }
         }
     val rollouts = Rollouts(db) { time++ }
+
+    /** What the names of others lead to. Numbers and localhost are what they are. */
+    val names = mutableMapOf<String, () -> String>()
+
+    /** Another one is the server after it was started again. */
+    fun messages(db: Database = this.db) =
+        Messages(
+            settings,
+            db,
+            { host -> InetAddress.getAllByName(names[host]?.invoke() ?: host).toList() },
+        ) {
+            time++
+        }
+
+    val messages = messages()
 
     var pusher = "jane"
     var isDown = false
@@ -127,7 +145,7 @@ internal abstract class TestServer {
             }
         )
     private val auth = Auth(settings, db, outside) { time++ }
-    private val apps = Apps(db, Git(auth, outside) { time }, rollouts) { time++ }
+    private val apps = Apps(db, Git(auth, outside) { time }, rollouts, messages) { time++ }
     private val actions =
         GitHubActions(settings.address) {
             val key = github.public as RSAPublicKey
@@ -150,6 +168,7 @@ internal abstract class TestServer {
         try {
             Server(this).action()
         } finally {
+            hook.close()
             db.close()
         }
     }
