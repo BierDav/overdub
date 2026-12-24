@@ -111,6 +111,16 @@ class KlibTest {
         for (app in listOf(here, there, moved)) app.delete()
     }
 
+    @Test
+    fun `a new file in the app does not change a module that has one with the same path`() {
+        // Of an included build only the outer folder is known, and not that of its module.
+        val app = modules("lib/core/src/Util.kt", folders = arrayOf("app", "lib"))
+        val before = app.digest("$app/lib/core/src/Util.kt")
+        File(app.dir, "app/src/Util.kt").also { it.parentFile.mkdirs() }.writeText("")
+        assertEquals(before, app.digest("$app/lib/core/src/Util.kt"))
+        app.delete()
+    }
+
     /** Source files of some modules, and the digest of texts between them. */
     private class Modules(val dir: File, folders: List<String>) {
         private val folders = SourceFolders(folders.map { File(dir, it) })
