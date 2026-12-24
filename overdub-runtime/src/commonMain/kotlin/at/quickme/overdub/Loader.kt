@@ -1,108 +1,119 @@
 package at.quickme.overdub
+/** The update is damaged, not signed with the right key, or not for this app. */
 class PatchError(msg: String) : Exception(msg)
 
-/** Patch file: 64 bytes Ed25519 signature, then the payload written by the compiler plugin. */
+/** Loads updates. The Gradle plugin generates the [OverdubHost] of an app. */
 object Overdub {
+    /** The update that is installed, null if the app runs as it was shipped. */
     var active: Module? = null
         private set
 
-    private class R(val b: ByteArray, var i: Int) {
-        fun v(): Int {
-            var r = 0
-            var s = 0
-            while (true) {
-                val x = b[i++].toInt()
-                r = r or ((x and 127) shl s)
-                if (x and 128 == 0) return (r ushr 1) xor -(r and 1)
-                s += 7
-            }
-        }
-
-        fun u(): Int {
-            var r = 0
-            var s = 0
-            while (true) {
-                val x = b[i++].toInt()
-                r = r or ((x and 127) shl s)
-                if (x and 128 == 0) return r
-                s += 7
-            }
-        }
-
-        fun str(): String {
-            val c = CharArray(u())
-            for (k in c.indices) c[k] = u().toChar()
-            return c.concatToString()
-        }
-
-        fun long(): Long {
-            var r = 0L
-            for (k in 0 until 8) r = r or ((b[i++].toLong() and 255) shl (8 * k))
-            return r
-        }
-
-        fun ints(n: Int) = IntArray(n) { v() }
-
-        fun bytes(n: Int) = b.copyOfRange(i, i + n).also { i += n }
+    /**
+     * Reads an update after checking that the owner of [publicKey] signed it. `overdub keygen`
+     * makes the key, `overdub publish` signs. Throws [PatchError] if anything is wrong.
+     */
+    fun open(update: ByteArray, publicKey: String, host: OverdubHost): Module {
+        val signed = SignedUpdate.of(update)
+        if (!signed.isFrom(publicKey)) throw PatchError("the update is not signed with this key")
+        return parse(signed.payload, host)
     }
 
-    fun parse(b: ByteArray, off: Int, host: OverdubHost): Module {
-        val r = R(b, off)
-        if (b.size < off + 8 || b.decodeToString(off, off + 4) != "OVD1")
-            throw PatchError("not a patch")
-        r.i = off + 4
-        if (r.v() != Op.FORMAT) throw PatchError("other bytecode format")
-        val hid = r.str()
-        if (hid != host.hostId) throw PatchError("patch is for host $hid, this is ${host.hostId}")
-        val label = r.str()
-        val strs = Array(r.v()) { r.str() }
-        val longs = LongArray(r.v()) { r.long() }
+    /**
+     * Reads an update without asking who made it. Whoever can hand the app an update can run code
+     * in it, so outside of tests use [open].
+     */
+    fun parse(update: ByteArray, host: OverdubHost): Module =
+        try {
+            read(Reader(update), host)
+        } catch (e: IndexOutOfBoundsException) {
+            throw PatchError("the update is damaged: $e")
+        }
+
+    /** The host ID and the label of an update. */
+    fun describe(update: ByteArray): Pair<String, String> =
+        try {
+            header(Reader(SignedUpdate.of(update).payload))
+        } catch (e: IndexOutOfBoundsException) {
+            throw PatchError("the update is damaged: $e")
+        }
+
+    private fun header(r: Reader): Pair<String, String> {
+        if (r.left < 5 || r.bytes(4).decodeToString() != "OVD1") throw PatchError("not an update")
+        val format = r.v()
+        if (format != Op.FORMAT)
+            throw PatchError("the update has format $format, this app reads ${Op.FORMAT}")
+        return r.str() to r.str()
+    }
+
+    private fun read(r: Reader, host: OverdubHost): Module {
+        val (hid, label) = header(r)
+        if (hid != host.hostId)
+            throw PatchError("the update is for app build $hid, this is ${host.hostId}")
+        val strs = Array(r.size()) { r.str() }
+        val longs = LongArray(r.size()) { r.long() }
         val cls =
-            Array(r.v()) { id ->
+            Array(r.size()) { id ->
                 val n = strs[r.v()]
                 val sup = r.v()
-                val ifs = r.ints(r.v())
+                val ifs = r.ints(r.size())
+                if (sup !in -1 until id || ifs.any { it !in 0 until id })
+                    throw PatchError("the update is damaged: $n comes before its super types")
                 val nf = r.v()
                 val fl = r.v()
-                val ms = r.ints(r.v() * 2)
-                val br = r.ints(r.v() * 2)
+                val ms = r.ints(r.size() * 2)
+                val br = r.ints(r.size() * 2)
                 ICls(id, n, sup, ifs, nf, fl, ms, br)
             }
         val fns =
-            Array(r.v()) {
+            Array(r.size()) {
                 val n = strs[r.v()]
-                val pk = ByteArray(r.v()) { r.v().toByte() }
+                val pk = ByteArray(r.size()) { r.v().toByte() }
                 val ret = r.v()
                 val nr = r.v()
                 val s = r.v()
-                val code = r.ints(r.v())
-                val h = r.ints(r.v() * 4)
+                val code = r.ints(r.size())
+                val h = r.ints(r.size() * 4)
                 Fn(n, pk, ret, nr, s and 1 != 0, code, h, s and 2 != 0)
             }
         val nk = r.v()
-        val si = r.ints(r.v())
-        val en = r.ints(r.v() * 2)
+        // each of them is mentioned somewhere
+        if (nk !in 0..r.total) throw PatchError("the update is damaged: $nk keys")
+        val si = r.ints(r.size())
+        val en = r.ints(r.size() * 2)
         val k = r.ints(4)
-        val re = r.ints(r.v() * 3)
+        val re = r.ints(r.size() * 3)
         val lv = r.v()
-        val texts = List(r.v()) { Text(r.str(), r.long(), r.long(), r.bytes(r.v())) }
+        val texts = List(r.size()) { Text(r.str(), r.long(), r.long(), r.bytes(r.size())) }
+        val groups =
+            List(r.size()) {
+                Group(r.v(), r.v(), r.long(), r.long(), r.long(), calls(r), calls(r))
+            }
+        if (r.left != 0) throw PatchError("the update is damaged: ${r.left} bytes too many")
+        for (e in en.indices step 2) if (en[e] !in 0 until host.nFns || en[e + 1] !in fns.indices)
+            throw PatchError("the update is damaged: function ${en[e]} does not exist")
         return Module(hid, label, strs, longs, fns, cls, nk, si, en, host, k[0], k[1], k[2], k[3])
             .also {
                 it.reinit = re
                 it.live = lv
                 it.texts = texts
+                it.groups = groups
                 it.link()
             }
     }
 
-    /**
-     * Before the UI starts, or with [live] into the running app: then changed initializers of
-     * static `val`s run again.
-     */
-    fun install(m: Module) = install(m, false)
+    private fun calls(r: Reader): Map<Int, Int> =
+        r.ints(r.size() * 2).let { c -> (c.indices step 2).associate { c[it] to c[it + 1] } }
 
-    fun install(m: Module, live: Boolean) {
-        if (live) liveProblem(m)?.let { throw NeedsRestart(it) }
+    /** Before the UI starts. */
+    fun install(m: Module) = install(m, live = false)
+
+    /**
+     * With [live] into the running app: then changed initializers of static `val`s run again.
+     * Throws [NeedsRestart] if objects may be alive whose class the update replaces. [force] skips
+     * that check for development, where the whole UI can start again.
+     */
+    fun install(m: Module, live: Boolean, force: Boolean = false) {
+        if (live && !force) liveProblem(m)?.let { throw NeedsRestart(it) }
         val t = arrayOfNulls<Fn>(m.host.nFns)
         for (i in m.entries.indices step 2) t[m.entries[i]] = m.fns[m.entries[i + 1]]
         for (x in m.texts) m.host.text(x.path, x.offset, x.size, x.record)

@@ -9,6 +9,7 @@ import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.expressions.*
 import org.jetbrains.kotlin.ir.symbols.*
 import org.jetbrains.kotlin.ir.types.*
+import org.jetbrains.kotlin.ir.types.isNullable
 import org.jetbrains.kotlin.ir.util.*
 import org.jetbrains.kotlin.ir.visitors.*
 
@@ -410,6 +411,9 @@ class FnGen(
         top = m
     }
 
+    /** The expression whose value nobody reads. */
+    private var ignored: IrExpression? = null
+
     fun effect(e: IrExpression) {
         when (e) {
             is IrConst,
@@ -470,7 +474,10 @@ class FnGen(
                 else ev(e)
             is IrSetValue -> setVar(e.symbol, e.value)
             is IrTry -> tryExpr(e, -1, 0)
-            else -> ev(e)
+            else -> {
+                ignored = e
+                ev(e)
+            }
         }
     }
 
@@ -598,11 +605,11 @@ class FnGen(
             is IrConstructorCall -> ctorCall(e, w)
             is IrTypeOperatorCall -> typeOp(e, w)
             is IrStringConcatenation -> {
-                val as_ = e.arguments
-                val b = alloc(as_.size)
-                for ((i, a) in as_.withIndex()) evTo(a, b + i, 0)
+                val parts = e.arguments
+                val b = alloc(parts.size)
+                for ((i, a) in parts.withIndex()) evTo(a, b + i, 0)
                 val r = d(w)
-                emit(Op.CAT, r, b, as_.size)
+                emit(Op.CAT, r, b, parts.size)
                 r
             }
             is IrFunctionExpression -> lambda(e, d(w))
@@ -764,7 +771,11 @@ class FnGen(
                     is Long ->
                         if (v in Int.MIN_VALUE..Int.MAX_VALUE) emit(Op.LDI, rr, v.toInt())
                         else long(rr, v)
-                    else -> emit(Op.LDI, rr, (v as Number).toInt())
+                    else -> {
+                        emit(Op.LDI, rr, (v as Number).toInt())
+                        g.groupKeys[e]?.let { f.groupKeys[f.n - 1] = it }
+                        g.callFlags[e]?.let { f.callFlags[f.n - 1] = it }
+                    }
                 }
                 if (k == 0) emit(Op.BOX, r, rr, sk) else if (k != sk) conv(rr, sk, rr, k)
             }
@@ -1359,7 +1370,14 @@ class FnGen(
                 val c = e.typeOperand.classOrNull!!.owner
                 val b = tmp()
                 evTo(a, b, 0)
-                if (g.isInterp(c)) return samObj(c, b)
+                val end = Label()
+                if (a.type.isNullable()) jmp(end, Op.JNUL, b)
+                if (g.isInterp(c)) {
+                    emit(Op.MOVO, b, samObj(c, b))
+                    mark(end)
+                    return b
+                }
+                checkSam(c)
                 native(
                     Native(
                         "sam:" + Keys.cls(c),
@@ -1370,10 +1388,28 @@ class FnGen(
                     ),
                     b,
                 )
+                mark(end)
                 return b
             }
             else -> no("type operator ${e.operator}")
         }
+    }
+
+    /**
+     * Kotlin/JVM wraps a function value wrongly if it is `suspend` and returns a value class around
+     * an object, such as a [Result]: the caller gets a result inside of a result (KT-84305 fixed
+     * this only for lambdas).
+     */
+    private fun checkSam(c: IrClass) {
+        val wrong =
+            g.jvm &&
+                c.functions.any { m ->
+                    val r = m.returnType.classOrNull?.owner?.valueClassRepresentation
+                    m.isSuspend &&
+                        r is InlineClassRepresentation<*> &&
+                        kindOf(r.underlyingType as IrType) == 0
+                }
+        if (wrong) no("lambda as ${c.name}, a suspend function that returns a value class")
     }
 
     /** Lambda as an object of a `fun interface` that exists only in the patch. */
@@ -1390,7 +1426,7 @@ class FnGen(
      */
     private fun serializer(t0: IrType): Int {
         val t = subst(t0) as? IrSimpleType ?: no("serializer of a dynamic type")
-        val B = "kotlinx.serialization.builtins"
+        val builtins = "kotlinx.serialization.builtins"
         fun call(f: IrSimpleFunction, a: List<Int>): Int =
             invoke(f, List(f.typeParameters.size) { null }, null, null) { i, dst, k ->
                     if (i < a.size) {
@@ -1408,11 +1444,11 @@ class FnGen(
         val s =
             when {
                 n == "kotlin.collections.List" || n == "kotlin.collections.Collection" ->
-                    call(g.refs(B, "ListSerializer").single(), listOf(arg(0)))
+                    call(g.refs(builtins, "ListSerializer").single(), listOf(arg(0)))
                 n == "kotlin.collections.Set" ->
-                    call(g.refs(B, "SetSerializer").single(), listOf(arg(0)))
+                    call(g.refs(builtins, "SetSerializer").single(), listOf(arg(0)))
                 n == "kotlin.collections.Map" ->
-                    call(g.refs(B, "MapSerializer").single(), listOf(arg(0), arg(1)))
+                    call(g.refs(builtins, "MapSerializer").single(), listOf(arg(0), arg(1)))
                 g.isApp(c) -> {
                     val co =
                         if (c.kind == ClassKind.OBJECT) c
@@ -1426,7 +1462,7 @@ class FnGen(
                 }
                 else -> {
                     val f =
-                        g.refs(B, "serializer").firstOrNull {
+                        g.refs(builtins, "serializer").firstOrNull {
                             it.parameters.size == 1 &&
                                 (it.parameters[0].type.classOrNull?.owner?.parent as? IrClass) === c
                         } ?: no("serializer for $n")
@@ -1434,7 +1470,7 @@ class FnGen(
                 }
             }
         if (!t.isMarkedNullable()) return s
-        return call(g.refs(B, "<get-nullable>").single(), listOf(s))
+        return call(g.refs(builtins, "<get-nullable>").single(), listOf(s))
     }
 
     private fun appType(t: IrType?): Boolean =
@@ -1442,37 +1478,34 @@ class FnGen(
             (t.classOrNull?.owner?.let { g.isApp(it) } == true ||
                 t.arguments.any { appType((it as? IrTypeProjection)?.type) })
 
-    private fun vararg(e: IrVararg, w: Int): Int {
-        val un =
-            e.type.classOrNull?.owner?.kotlinFqName?.asString()?.let {
-                listOf(
-                        "kotlin.UByteArray",
-                        "kotlin.UShortArray",
-                        "kotlin.UIntArray",
-                        "kotlin.ULongArray",
-                    )
-                    .indexOf(it)
-            } ?: -1
-        if (un >= 0) {
-            val b = alloc(3)
-            native(rtn("spreadNew"), b)
-            val l = tmp()
-            emit(Op.MOVO, l, b)
-            for (el in e.elements) {
-                emit(Op.MOVO, b, l)
-                if (el is IrSpreadElement) {
-                    evTo(el.expression, b + 1, 0)
-                    native(rtn("spreadAll"), b)
-                } else {
-                    evTo(el as IrExpression, b + 1, 0)
-                    native(rtn("spreadAdd"), b)
-                }
-            }
+    /** The number of an array type of unsigned values, or -1. */
+    private fun unsignedArray(t: IrType): Int =
+        UNSIGNED_ARRAYS.indexOf(t.classOrNull?.owner?.kotlinFqName?.asString())
+
+    private fun unsigned(kind: Int, elements: List<IrVarargElement>): Int {
+        val b = alloc(3)
+        native(rtn("spreadNew"), b)
+        val l = tmp()
+        emit(Op.MOVO, l, b)
+        for (el in elements) {
             emit(Op.MOVO, b, l)
-            emit(Op.LDI, b + 1, un)
-            native(rtn("unsignedArr"), b)
-            return b
+            if (el is IrSpreadElement) {
+                evTo(el.expression, b + 1, 0)
+                native(rtn("spreadAll"), b)
+            } else {
+                evTo(el as IrExpression, b + 1, 0)
+                native(rtn("spreadAdd"), b)
+            }
         }
+        emit(Op.MOVO, b, l)
+        emit(Op.LDI, b + 1, kind)
+        native(rtn("unsignedArr"), b)
+        return b
+    }
+
+    private fun vararg(e: IrVararg, w: Int): Int {
+        val un = unsignedArray(e.type)
+        if (un >= 0) return unsigned(un, e.elements)
         val et = subst(e.varargElementType)
         val ak = kindOf(e.varargElementType).let { if (e.type.isPrimArray()) it else 0 }
         val els = e.elements
@@ -1533,9 +1566,12 @@ class FnGen(
         ) {
             val b = tmp()
             emit(Op.MOVP, b, n)
+            // an array of arrays may also be a more general one if the installed app has only that
+            val exact = "arr:" + Keys.element(et.makeNotNull())
             native(
                 Native(
-                    "arr:" + Keys.ty(et.makeNotNull()),
+                    if (g.have?.invoke(exact) != false) exact
+                    else "arr:" + Keys.ty(et.makeNotNull()),
                     et.classOrNull!!.owner.fileIfApp(),
                     "arr",
                     et,
@@ -1754,6 +1790,7 @@ class FnGen(
         )
         if (sam == null) return d
         if (g.isInterp(sam)) return samObj(sam, d)
+        checkSam(sam)
         val n = fn.parameters.size - br.size
         val b = tmp()
         emit(Op.MOVO, b, d)
@@ -2161,6 +2198,8 @@ class FnGen(
                 val dv = g.defaultOf(fn, i)
                 val m = top
                 if (dv != null) evTo(dv, b + i, kindOf(ps[i].type))
+                else if (unsignedArray(ps[i].type) >= 0)
+                    emit(Op.MOVO, b + i, unsigned(unsignedArray(ps[i].type), emptyList()))
                 else if (ps[i].varargElementType != null) {
                     val n = tmp()
                     emit(Op.LDI, n, 0)
@@ -2471,19 +2510,23 @@ class FnGen(
             native(it, b)
             return b to rk
         }
+        if (fn.name.asString() == "arrayOfNulls" && ps.size == 1) {
+            newArr(b, b, 0, targs.single() ?: no("unknown type argument"))
+            return b to 0
+        }
         // the array of the arguments is already the result
         if (fn.name.asString() == "arrayOf" && ps.size == 1 && mask == 0L) return b to 0
         val reif =
             if (
                 fn.typeParameters.any { it.isReified } ||
                     fn.name.asString() in
-                        setOf("arrayOf", "arrayOfNulls", "emptyArray", "enumValues", "enumValueOf")
+                        setOf("arrayOf", "emptyArray", "enumValues", "enumValueOf")
             )
                 targs
                     .map { it ?: no("unknown type argument") }
                     .map { t ->
                         if (
-                            fn.name.asString() in setOf("arrayOf", "arrayOfNulls", "emptyArray") &&
+                            fn.name.asString() in setOf("arrayOf", "emptyArray") &&
                                 t.classifierOrNull is IrClassSymbol
                         )
                             t.classOrNull!!.starProjectedType.let { x ->
@@ -2494,16 +2537,13 @@ class FnGen(
             else emptyList() // an array only knows the class of its elements
         for (t in reif) {
             val c = t.classifierOrNull
-            if (
-                c is IrTypeParameterSymbol &&
-                    fn.name.asString() !in setOf("arrayOf", "arrayOfNulls", "emptyArray")
-            )
+            if (c is IrTypeParameterSymbol && fn.name.asString() !in setOf("arrayOf", "emptyArray"))
                 no("reified type parameter")
             if (c is IrClassSymbol && g.isInterp(c.owner))
                 no("reified ${fn.name}<${c.owner.name}> with a class that only exists in the patch")
         }
         if (
-            fn.name.asString() in setOf("arrayOf", "arrayOfNulls", "emptyArray") &&
+            fn.name.asString() in setOf("arrayOf", "emptyArray") &&
                 (reif.any { it.classifierOrNull is IrTypeParameterSymbol })
         ) {
             if (fn.name.asString() == "arrayOf") return b to 0
@@ -2652,9 +2692,12 @@ class FnGen(
     }
 
     private fun call(e: IrCall, w: Int): Int {
+        val read = ignored !== e
         val r = call0(e, w)
         val rk = r.second
         val ek = kindOf(e.type)
+        // a function of type Unit leaves nothing in the register
+        if (e.type.isUnit() && read) return d(w).also { emit(Op.UNT, it) }
         if (rk == ek || e.type.isNothing() || e.type.isUnit()) return r.first
         val t = d(w)
         conv(r.first, rk, t, ek)
@@ -3634,6 +3677,7 @@ class FnGen(
 
     private fun nativeFieldInit(fl: IrField) {
         val i = fl.initializer?.expression ?: return
+        if (fl.isEmptyAtFirst(native = g.added(fl) == null)) return
         if (fl.isStatic || fl.correspondingPropertySymbol?.owner?.isConst == true) return
         val k = kindOf(fl.type)
         val b = alloc(2)
@@ -3680,6 +3724,7 @@ class FnGen(
 
     private fun fieldInit(fl: IrField, k: IrClass) {
         val i = fl.initializer?.expression ?: return
+        if (fl.isEmptyAtFirst(native = false)) return
         val t = tmp()
         val kk = kindOf(fl.type)
         evTo(i, t, kk)
@@ -3695,8 +3740,8 @@ class FnGen(
         val t = s.symbol.owner as IrConstructor
         val tc = t.parentAsClass
         val gc = g.cls(k, curT, curInst)
-        if (tc.isAny() || tc.kotlinFqName.asString() == "kotlin.Enum") {} else if (g.isInterp(tc))
-            callCtorOn(thisReg, t) { s.arguments.getOrNull(it) }
+        if (tc.isAny() || tc.kotlinFqName.asString() == "kotlin.Enum") return
+        if (g.isInterp(tc)) callCtorOn(thisReg, t) { s.arguments.getOrNull(it) }
         else {
             val ps = t.parameters
             val b = alloc(ps.size + 1)
@@ -3730,6 +3775,9 @@ class FnGen(
             fix1(Op.SST, 'V', g.objStatic(k), thisReg)
     }
 }
+
+private val UNSIGNED_ARRAYS =
+    listOf("kotlin.UByteArray", "kotlin.UShortArray", "kotlin.UIntArray", "kotlin.ULongArray")
 
 private val CCALL = org.jetbrains.kotlin.name.FqName("kotlinx.cinterop.internal.CCall")
 

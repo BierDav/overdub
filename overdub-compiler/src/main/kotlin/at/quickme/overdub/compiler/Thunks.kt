@@ -519,12 +519,13 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
      * ones may not. Private Native fields stay private, thunks live in the same file.
      */
     private val wideNames = HashSet<String>()
+    private var renamed = 0
 
     private fun wide(f: IrField) {
         if (jvm && f.visibility == DescriptorVisibilities.PRIVATE) {
             f.visibility = DescriptorVisibilities.PUBLIC
             if (!wideNames.add(Keys.parent(f) + f.name))
-                f.name = Name.identifier(f.name.asString() + "\$x" + wideNames.size)
+                f.name = Name.identifier(f.name.asString() + "\$x" + renamed++)
         }
     }
 
@@ -764,9 +765,18 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
             }
             (listOfNotNull(root) + info.second).forEach { walk(it) }
             if (root == null) walk(b.anyClass.owner)
+            // A member that one of the others overrides leads there already. A method of its own
+            // would be the second one with the signature that the compiler generates for that.
+            val below = groups.values.flatten().associateWith { it.allOverridden().toSet() - it }
+            val led = below.values.flatMapTo(HashSet()) { it }
             val sigs = LinkedHashMap<String, ArrayList<IrSimpleFunction>>()
-            for ((_, l) in groups) {
-                val r = l[0]
+            for (l in groups.values) {
+                val tops = l.filter { it !in led }
+                // Two members can look the same without their type arguments although only one of
+                // them is overridden by a member of another group.
+                val own = l.filter { f -> f in tops || tops.any { f in below.getValue(it) } }
+                if (own.isEmpty()) continue
+                val r = own[0]
                 sigs
                     .getOrPut(
                         r.name.asString() +
@@ -777,7 +787,7 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
                     ) {
                         ArrayList()
                     }
-                    .addAll(l)
+                    .addAll(own)
             }
             // members the direct supertypes only inherit: they must count as overridden too,
             // otherwise the class gets the same method a second time
@@ -794,8 +804,9 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
                     }
                     .filter { it.isFakeOverride }
             for ((_, fs) in sigs) {
-                val rep = fs[0]
-                if (rep.modality == Modality.FINAL) continue
+                // Without a super class the most derived version decides, not the one of Any.
+                val rep = if (root == null) fs.first { it !in led } else fs[0]
+                if (fs.any { it.modality == Modality.FINAL }) continue
                 // Kotlin 2.5 compiles `super.size` to an endless recursion when a Kotlin class sits
                 // between this class and a Java collection, so these members stay as they are; a
                 // patch class that overrides one is refused
@@ -946,11 +957,7 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
                         }
                     }
             }
-            try {
-                c.addFakeOverrides(IrTypeSystemContextImpl(b))
-            } catch (t: Throwable) {
-                throw t
-            }
+            c.addFakeOverrides(IrTypeSystemContextImpl(b))
             c
         }
 

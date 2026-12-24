@@ -27,7 +27,18 @@ class Link(
     private fun s(x: String) = strs.getOrPut(x) { strs.size }
 
     private fun direct(f: IrFunction): Boolean =
-        f.isInline && f.body != null || !isNativeKnown(f) || (patched(f) && !overridable(f))
+        f.isInline && f.body != null ||
+            !isNativeKnown(f) ||
+            (patched(f) && !overridable(f) && !throughApp)
+
+    /**
+     * Hot reload: calls of functions that the app has go through the app, so that code of an old
+     * update, such as a click handler, finds the version of the newest one.
+     */
+    var throughApp = false
+
+    /** Hot reload: what Compose has to run again. */
+    internal var groups: List<DirtyGroup> = emptyList()
 
     private fun overridable(f: IrFunction) =
         f is IrSimpleFunction &&
@@ -51,6 +62,12 @@ class Link(
         if (f.n == 0) {
             errors.add("$cur${f.name}: not compiled")
             return f.id
+        }
+        for ((pos, key) in f.groupKeys) f.code[pos] = key
+        for ((pos, call) in f.callFlags) {
+            val both = call.toLong() shl 32 or (f.code[pos].toLong() and 0xffffffffL)
+            f.code[pos - 2] = Op.LDF
+            f.code[pos] = longs.getOrPut(both) { longs.size }
         }
         for (x in f.fixes) f.code[x.pos] =
             when (x.kind) {
@@ -226,6 +243,22 @@ class Link(
             )
             v(t.record.size)
             o.write(t.record)
+        }
+        v(groups.size)
+        for (x in groups) {
+            v(x.key)
+            v(x.entry)
+            for (h in listOf(x.code, x.shape, x.installedShape ?: "0")) {
+                val bits = h.toULong(16).toLong()
+                for (i in 0 until 8) o.write((bits ushr (8 * i)).toInt())
+            }
+            for (calls in listOf(x.calls, x.installedCalls)) {
+                v(calls.size)
+                for ((name, arguments) in calls) {
+                    v(name)
+                    v(arguments)
+                }
+            }
         }
         return o.toByteArray()
     }

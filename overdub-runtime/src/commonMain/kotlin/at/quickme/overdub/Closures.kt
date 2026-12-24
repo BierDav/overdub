@@ -177,7 +177,21 @@ class L14(f: Fn, o: Array<Any?>, p: LongArray, k: String?) :
 class L15(f: Fn, o: Array<Any?>, p: LongArray, k: String?) :
     Clo(f, o, p, k),
     (
-        Any?, Any?, Any?, Any?, Any?, Any?, Any?, Any?, Any?, Any?, Any?, Any?, Any?, Any?, Any?,
+        Any?,
+        Any?,
+        Any?,
+        Any?,
+        Any?,
+        Any?,
+        Any?,
+        Any?,
+        Any?,
+        Any?,
+        Any?,
+        Any?,
+        Any?,
+        Any?,
+        Any?,
     ) -> Any? {
     override fun invoke(
         a0: Any?,
@@ -866,7 +880,19 @@ fun callF(f: Any?, n: Int, o: Array<Any?>, b: Int): Any? =
         13 ->
             uc<
                 (
-                    Any?, Any?, Any?, Any?, Any?, Any?, Any?, Any?, Any?, Any?, Any?, Any?, Any?,
+                    Any?,
+                    Any?,
+                    Any?,
+                    Any?,
+                    Any?,
+                    Any?,
+                    Any?,
+                    Any?,
+                    Any?,
+                    Any?,
+                    Any?,
+                    Any?,
+                    Any?,
                 ) -> Any?
             >(
                 f

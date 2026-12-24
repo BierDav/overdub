@@ -7,7 +7,7 @@ import kotlin.test.assertFalse
 /** Changes of a class that must not replace it, so that everything else can stay native. */
 class ExtendedClassTest {
     private fun assertExtends(a: String, b: String, vararg classes: String): String {
-        val report = assertPatchMatchesNative(a, b, Build.STDLIB)
+        val report = assertPatchMatchesNative(a, b, Build.DEFAULTS)
         assertContains(report, "replaced classes 0")
         for (c in classes) assertContains(report, "extended class $c")
         return report
@@ -46,6 +46,34 @@ class ExtendedClassTest {
     }
 
     @Test
+    fun `new fields that start with nothing`() {
+        val a =
+            """
+            class Song(val name: String)
+            fun next(a: UInt, b: ULong) = "${'$'}{a.inc()} ${'$'}b" // the app knows unsigned numbers
+            fun result(): String = Song("one").name + next(1u, 2uL)
+            """
+        val b =
+            """
+            class Song(val name: String) {
+                var plays: UInt = 0u
+                var bytes: ULong = 0uL
+                var stars = 0
+                var liked = false
+                var note: String? = null
+            }
+            fun result(): String {
+                val s = Song("one")
+                val before = listOf<Any?>(s.plays, s.bytes, s.stars, s.liked, s.note)
+                s.plays++
+                return s.name + before + s.plays + next(1u, 2uL)
+            }
+            fun next(a: UInt, b: ULong) = "${'$'}{a.inc()} ${'$'}b"
+            """
+        assertExtends(a, b, "Song +plays +bytes +stars +liked +note")
+    }
+
+    @Test
     fun `new property and init block with the same constructor`() {
         val shared =
             """
@@ -77,7 +105,7 @@ class ExtendedClassTest {
         // an override is new, so the class gets replaced; without it the class is extended
         val report = assertExtends(a, b.replace("override fun hashCode() = 7", ""), "Counter")
         assertFalse("~ sample/make(" in report, "the constructor is the same:\n$report")
-        assertContains(assertPatchMatchesNative(a, b, Build.STDLIB), "replaced class Counter")
+        assertContains(assertPatchMatchesNative(a, b, Build.DEFAULTS), "replaced class Counter")
     }
 
     @Test

@@ -34,8 +34,14 @@ private fun IrElement.mentioned(use: (IrDeclaration) -> Unit) {
             }
 
             override fun visitFunction(declaration: IrFunction) {
-                declaration.parameters.forEach { type(it.type) }
-                type(declaration.returnType)
+                val types = declaration.parameters.map { it.type } + declaration.returnType
+                // Whoever implements a delegate of iOS inherits functions with classes that the
+                // app never touches.
+                types
+                    .filterNot {
+                        declaration.isFakeOverride && it.classOrNull?.owner?.isObjCClass() == true
+                    }
+                    .forEach(::type)
                 super.visitFunction(declaration)
             }
 
@@ -51,6 +57,12 @@ private fun IrElement.mentioned(use: (IrDeclaration) -> Unit) {
         }
     )
 }
+
+/**
+ * A class or protocol of an Objective-C library. An app that links a class of a newer iOS version
+ * does not start on an older one.
+ */
+fun IrClass.isObjCClass() = hasAnnotation(FqName("kotlinx.cinterop.ExternalObjCClass"))
 
 /** The outermost declaration around a library declaration and its package, or null for the app. */
 private fun libraryPackage(d: IrDeclaration): Pair<IrDeclaration, String>? {
@@ -105,16 +117,14 @@ class AbsentLibraries(module: IrModuleFragment, private val packages: Set<String
  * What the app uses of its libraries. An update most often needs something new from a library that
  * the app already has, so the store build offers all public API of these packages.
  *
- * @param listed packages that the surface file already describes
  * @param absent packages that the finished app may not contain
  */
 class LibraryUse(
     module: IrModuleFragment,
-    private val listed: Set<String>,
     private val absent: Set<String>,
 ) {
     /** Packages of Kotlin libraries. */
-    val packages = STANDARD.filterTo(HashSet()) { it !in listed }
+    val packages = HashSet<String>()
 
     /**
      * Used Java, C and Objective-C classes. Their packages are too large to take all of them, and
@@ -131,12 +141,7 @@ class LibraryUse(
 
     private fun declaration(d: IrDeclaration) {
         val (x, name) = libraryPackage(d) ?: return
-        if (
-            name in listed ||
-                name in absent ||
-                SKIPPED.any { name == it || name.startsWith("$it.") }
-        )
-            return
+        if (name in absent || SKIPPED.any { name == it || name.startsWith("$it.") }) return
         if (x.isFromC() || name.startsWith("platform.")) interop.add(name)
         if (
             x is IrClass &&
@@ -148,19 +153,14 @@ class LibraryUse(
     }
 
     private fun IrDeclaration.isFromC(): Boolean =
-        this is IrFunction && isInterop() ||
-            this is IrClass && (hasAnnotation(OBJC_CLASS) || isNativePointed())
+        this is IrFunction && isInterop() || this is IrClass && (isObjCClass() || isNativePointed())
 
     companion object {
         /** Java classes with more members are mostly bindings of native libraries. */
         const val LARGE = 300
 
-        /** Small parts of the standard library that every app has. */
-        private val STANDARD =
-            listOf("kotlin.io.encoding", "kotlin.random", "kotlin.time", "kotlin.uuid")
         private val SKIPPED =
             listOf("kotlin", "kotlinx.cinterop", "cnames", "objcnames", "at.quickme.overdub")
-        private val OBJC_CLASS = FqName("kotlinx.cinterop.ExternalObjCClass")
     }
 }
 
