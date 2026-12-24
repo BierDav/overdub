@@ -49,7 +49,7 @@ class OverdubPluginTest {
             "kotlinx-coroutines-core-jvm:1.10.2",
         )
         val manifest = File(release, "desktop.manifest").readText()
-        assertContains(manifest, "call:kotlinx.coroutines/async(")
+        assertContains(manifest, "call:kotlinx.coroutines/BuildersKt/async(")
         assertFalse(
             Regex("(?m)^N\\t.*(org\\.slf4j|optionalLog\\()").containsMatchIn(manifest),
             "the app is only compiled against this library, so updates must not call it",
