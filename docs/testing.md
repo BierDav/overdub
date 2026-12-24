@@ -11,6 +11,7 @@ An update has to behave exactly like a new native version. These are the tests t
 | `cd server && ./gradlew :backend:test -Pconsole=off` | The [deployment server](../server/README.md) over HTTP: steps, limits, groups, signals, taking back, messages, rights and sign-in, and one rollout with the real command line and runtime. With `OVERDUB_TEST_DATABASE` also against PostgreSQL. | under 1 min |
 | `server/try-image.sh <image>` | Starts the image of the server and looks at it from outside: health, console, sign-in, data after a new container, and its end. Needs Docker. | seconds |
 | `./gradlew :overdub-cli:test` | Every command, and the server of `overdub dev`. | seconds |
+| `./gradlew :overdub-gradle-plugin:test --tests '*UpdateCommandTest*'` | A part of the tests of the plugin: `overdub update` for two releases, with good and refused updates and code that does not compile. | 1 to 2 min |
 
 The times are from an Apple laptop with a warm Gradle daemon.
 
@@ -51,6 +52,7 @@ If a real app shows a mistake, make the smallest program that shows it, put it i
 - **Phones.** Nothing here starts an app on Android or iOS. The tests of the runtime run in the iOS Simulator, but not an app. By hand, on 2026-12-24: going back after a crash and after a hang, and then a repair, on an iPhone 15 (iOS 27.2) and on a Pixel 11 Pro (Android 17, shrunk with R8), and hot reload on the iPhone. Test the store build of an app and an update on a real device before you ship it.
 - **Images and fonts on Android and iOS.** `ResourcesTest` builds an Android app and an update for it, and looks at the store build: it has to find what it needs in Compose for Android. `ResourceFilesTest` shows a font from a file, but with a small stand-in for Compose. Nothing draws an image there. After a change to `ResourceFiles.kt`, try this with a store build on both: change a PNG, a vector image and a font that native code shows, and a file that `Res.readBytes` reads. Install the update, switch to the dark theme and to another language, and go back to the installed app. Every step has to show the right image at once. On Android the font comes from a file next to the update (`<number>-0.font` in the folder of `Updates`), so also try a font with several weights. `FontFilesTest` checks that the file is there before the UI starts, and what happens on a full disk.
 - **Shrunk apps.** A test lets R8 build an Android app and fails on its warnings about our classes. It does not run the result: R8's output for the JVM crashes in this setup, with and without Overdub.
+- **The download in `check/action.yml`.** CI runs the action on the sample, but with the command line tool from the source. Only a release has the file that it fetches.
 - **A real UI as machine code.** The test on macOS uses the Compose runtime without a window. Layout, drawing and touch are only used in the sample.
 - **Maven Central.** The tests look for the files and the metadata that it asks for, but only a release signs and uploads them.
 - **Speed.** [`benchmarks`](benchmarks.md) measures it, but only when somebody runs it. No test fails if something gets slower.

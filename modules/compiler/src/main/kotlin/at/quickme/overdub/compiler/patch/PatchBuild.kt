@@ -52,6 +52,7 @@ internal fun OverdubExtension.patch(
     jvm: Boolean,
     pluginContext: IrPluginContext,
 ) {
+    o["refused"]?.let { File(it).delete() }
     val installed = InstalledResources()
     val ids = HashMap<String, Int>()
     val bm = HashMap<String, Int>()
@@ -91,12 +92,11 @@ internal fun OverdubExtension.patch(
         }
     }
     if (built != "" && built != toolchain) {
-        File(o["out"]!!).delete()
-        log.report(
-            CompilerMessageSeverity.ERROR,
-            "[overdub] patch refused: the installed app was built with another toolchain. App: ${built.replace('\t', ' ')}, now: ${toolchain.replace('\t', ' ')}",
+        val app = built.replace('\t', ' ')
+        val now = toolchain.replace('\t', ' ')
+        return refuse(
+            listOf("the installed app was built with another toolchain. App: $app, now: $now")
         )
-        return
     }
     val tm = HashMap<String, IrSimpleFunction>()
     fun gen(a: Set<IrClass>, b: Set<IrProperty>) =
@@ -104,13 +104,6 @@ internal fun OverdubExtension.patch(
             it.refs = refs(pluginContext)
         }
     gen(emptySet(), emptySet()).let { x -> for (t in templates) tm[x.tkey(t)] = t }
-    fun refuse(errs: Collection<String>) {
-        File(o["out"]!!).delete()
-        log.report(
-            CompilerMessageSeverity.ERROR,
-            "[overdub] patch refused:\n" + errs.joinToString("\n"),
-        )
-    }
     findGlued(m, host)
     // The code of a resource points into files of the installed app, so a patch has to carry those
     // that are new or changed.
@@ -583,6 +576,21 @@ internal fun OverdubExtension.patch(
     }
     File(o["out"]!!).writeBytes(bytes)
     info("patch: " + rep)
+}
+
+/**
+ * The code compiles, but the change needs a store release. With the option `refused` that is not an
+ * error of the compiler: the build finds the reasons in this file, one in each line.
+ */
+private fun OverdubExtension.refuse(reasons: Collection<String>) {
+    File(o["out"]!!).delete()
+    val file = o["refused"]
+    if (file == null)
+        log.report(
+            CompilerMessageSeverity.ERROR,
+            "[overdub] patch refused:\n" + reasons.joinToString("\n"),
+        )
+    else File(file).writeText(reasons.joinToString("") { it.lines().joinToString(" ") + "\n" })
 }
 
 private fun installedSlots(line: List<String>) =

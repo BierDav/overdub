@@ -1,0 +1,45 @@
+# For pull requests of apps that use Overdub, see "Check pull requests" in README.md.
+#
+# It runs the code of the pull request, like every build. So use it with `pull_request`, which gives
+# forks no secrets, and never with `pull_request_target`. It needs only `contents: read`.
+name: Overdub check
+description: Says whether a change can go out as an update or needs a store release
+inputs:
+  project:
+    description: Folder of the Gradle project
+    default: .
+  version:
+    description: Version of Overdub. Only needed if `uses` names a commit and not a version such as v0.1.0
+    default: ''
+  cli:
+    description: Path of an `overdub` command to use instead of the one from the release
+    default: ''
+runs:
+  using: composite
+  steps:
+    # Inputs reach the scripts only as variables: pasted in, they could contain commands.
+    - name: Get overdub
+      if: inputs.cli == ''
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version || github.action_ref }}
+      run: |
+        version="${VERSION#v}"
+        if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          echo "::error::'uses' does not name a version of Overdub. Add one, for example: with: { version: 0.1.0 }"
+          exit 1
+        fi
+        folder="$RUNNER_TEMP/overdub-cli"
+        rm -rf "$folder"
+        mkdir -p "$folder"
+        curl --fail --silent --show-error --location --retry 3 --output "$folder/cli.zip" \
+          "https://github.com/BierDav/overdub/releases/download/v$version/overdub-cli-$version.zip"
+        unzip -q "$folder/cli.zip" -d "$folder"
+    - name: Can this go out as an update?
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+        CLI: ${{ inputs.cli }}
+      run: |
+        cli="${CLI:-$(find "$RUNNER_TEMP/overdub-cli" -path '*/bin/overdub' -type f)}"
+        "$cli" update --check --project="$PROJECT"
