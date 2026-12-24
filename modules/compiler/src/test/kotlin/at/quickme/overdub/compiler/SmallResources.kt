@@ -116,6 +116,10 @@ internal object SmallResources {
         @Composable fun imageResource(resource: DrawableResource): ImageBitmap = error("not needed")
         @Composable fun vectorResource(resource: DrawableResource): ImageVector = error("not needed")
         fun preload(resource: DrawableResource) = resource.toString().length
+        fun load(model: Any?) = model.toString().length
+        interface Tab { val icon: DrawableResource }
+        fun interface Source { fun icon(): DrawableResource }
+        @Composable fun <T> textOf(value: T) = (painterResource(value as DrawableResource) as Picture).text
         @Composable fun Font(
             resource: FontResource, weight: FontWeight = FontWeight.Normal, style: FontStyle = FontStyle.Normal,
             variationSettings: FontVariation.Settings = FontVariation.Settings(weight, style),

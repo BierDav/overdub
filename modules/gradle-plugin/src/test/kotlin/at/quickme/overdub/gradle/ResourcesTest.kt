@@ -154,6 +154,7 @@ class ResourcesTest {
         app.run("overdubReleaseAndroid")
         val manifest = File(app.dir, "overdub/1.0/android.manifest").readLines()
         assertContains(manifest, "T\tfiles", "a function of Compose is missing")
+        assertContains(manifest, "T\tfontFiles")
         assertContains(manifest.filter { it.startsWith("U\t") }.toString(), "font/block.ttf")
         val template =
             File(app.dir, "build")

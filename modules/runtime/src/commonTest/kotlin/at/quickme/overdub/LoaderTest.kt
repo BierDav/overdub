@@ -120,7 +120,7 @@ class LoaderTest {
         for ((path, name, content) in files) {
             str(path)
             str(name)
-            v(content.size)
+            v(0, content.size) // not needed on the disk
             out += content.toList()
         }
         return out.toByteArray()

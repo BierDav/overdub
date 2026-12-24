@@ -81,7 +81,7 @@ internal class Build(
         kotlin.io.path.createTempDirectory("overdub").toFile().also {
             Runtime.getRuntime().addShutdownHook(Thread { it.deleteRecursively() })
         }
-    private val manifest = File(dir, "manifest")
+    val manifest = File(dir, "manifest")
     val host = File(dir, "host")
     val patch = File(dir, "patch.bin")
     private val report = File(dir, "report.txt")

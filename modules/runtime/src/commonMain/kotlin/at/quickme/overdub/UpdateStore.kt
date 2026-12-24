@@ -12,6 +12,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * The files in the [folder]:
  * - `memory`: what the app knows about its updates, see [Memory]. It is there before all others.
  * - `<number>.ovd`: the current update, and the last one before it that worked.
+ * - `<number>-<index>.font`: a font of this update, only on Android, see [putOnDisk].
  * - `next`: an update that arrived while the app was running. Only downloads write it.
  * - `latest`: what the server had to offer last, so that nothing is fetched twice.
  * - `id`, `failed`, `crash`, `signals`: only for a deployment server, see [Reports].
@@ -52,7 +53,12 @@ internal class UpdateStore(
             giveUpOnBadUpdate()
             takeNext()
             val module = firstGood() ?: return
-            strikes = checkNotNull(memory.current).strikes
+            val update = checkNotNull(memory.current)
+            if (!putOnDisk(module.files, update.number))
+                return report(
+                    "cannot write the fonts of update ${update.number}, so the app runs as shipped"
+                )
+            strikes = update.strikes
             isOpened = withUi
             // An update may only run if the next start is sure to know about it.
             if (!note(if (withUi) strikes + 1 else strikes))
@@ -238,6 +244,21 @@ internal class UpdateStore(
         }
     }
 
+    /**
+     * Android reads a font only from a file. That has to be there before the UI starts: a full disk
+     * must not become an exception while the app draws, and the system may empty a cache folder.
+     */
+    private fun putOnDisk(files: List<ResourceFile>, number: Long): Boolean =
+        files
+            .filter { it.needsDisk }
+            .withIndex()
+            .all { (i, file) ->
+                val name = "${fontsOf(number)}$i$FONT"
+                file.place = folder.placeOf(name)
+                // after a power failure it may be there, but empty
+                folder.read(name)?.let(file::isSame) == true || folder.write(name, file.read())
+            }
+
     private fun note(strikes: Int): Boolean {
         memory = memory.copy(current = memory.current?.copy(strikes = strikes))
         return save()
@@ -248,8 +269,14 @@ internal class UpdateStore(
     /** Writes down what has changed, and only then deletes the updates that nobody needs. */
     private fun settle(): Boolean {
         if (!save()) return false
-        val updates = listOfNotNull(memory.current?.number, memory.previous).map(::fileOf)
-        folder.keepOnly(updates.toSet() + MEMORY + LATEST + NEXT + Reports.FILES)
+        val updates = listOfNotNull(memory.current?.number, memory.previous)
+        val fonts =
+            folder.names().filter { name ->
+                name.endsWith(FONT) && updates.any { name.startsWith(fontsOf(it)) }
+            }
+        folder.keepOnly(
+            updates.map(::fileOf).toSet() + fonts + MEMORY + LATEST + NEXT + Reports.FILES
+        )
         return true
     }
 
@@ -274,6 +301,7 @@ internal class UpdateStore(
         const val MEMORY = "memory"
         const val NEXT = "next"
         const val LATEST = "latest"
+        const val FONT = ".font"
         val NAME = Regex("[0-9a-f]{32}\\.ovd")
 
         /** Bad runs in a row, for an update that never worked. A crash counts as this many. */
@@ -287,6 +315,9 @@ internal class UpdateStore(
 internal fun Folder.keepOnly(files: Set<String>) = names().filter { it !in files }.forEach(::delete)
 
 private fun fileOf(number: Long) = "$number.ovd"
+
+/** How the names of its fonts begin. */
+private fun fontsOf(number: Long) = "$number-"
 
 /**
  * What an app knows about its updates, one line of text.

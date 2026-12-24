@@ -27,6 +27,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 ### Changed
 
 - Updates have another format, and the manifest of a store build lists the files of Compose. Make a new store build before you update resources.
+- `overdub withdraw` says so if the published update has another format than it writes. The apps would refuse it and keep their update.
 - `overdub withdraw` needs `--key`. It publishes a signed update without content instead of an empty file `latest`.
 - Signed updates have another format. Publish updates again that you signed with an older version.
 - `overdub-gradle` is now `overdub-gradle-plugin`. The plugin ID stays the same.

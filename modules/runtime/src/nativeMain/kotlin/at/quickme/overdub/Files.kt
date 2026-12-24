@@ -34,6 +34,8 @@ internal actual class Folder actual constructor(private val path: String) {
 
     actual fun names(): List<String> =
         files.contentsOfDirectoryAtPath(path, null).orEmpty().map { it.toString() }
+
+    actual fun placeOf(name: String): String = "$path/$name"
 }
 
 internal actual val UNCAUGHT_ENDS_APP: Boolean = true

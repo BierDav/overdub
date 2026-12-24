@@ -85,7 +85,8 @@ internal fun OverdubExtension.patch(
             "K" -> delegations[p[2]] = p[1]
             "O" -> order[p[1]] = p[2].split(';').filter { it.isNotEmpty() }
             "S" -> slots[p[4]] = installedSlots(p)
-            "T" -> installed.takes.add(p[1])
+            // An older version of Overdub wrote only the letter. See `built` below.
+            "T" -> p.getOrNull(1)?.let(installed.takes::add)
             "V" -> built = p.drop(1).joinToString("\t")
         }
     }
@@ -119,6 +120,7 @@ internal fun OverdubExtension.patch(
     val brought = Resources(m, resources, installed, prepared, pluginContext, full)
     if (brought.problems.isNotEmpty()) return refuse(brought.problems)
     val carried = brought.carried
+    val notes = LinkedHashSet(brought.notes)
     if (full) {
         val x = FullSwap(this, m, classes, host, tm, rt, jvm, pluginContext) { it in ids }
         val en = x.entries(fns.mapValues { it.value.first })
@@ -177,6 +179,7 @@ internal fun OverdubExtension.patch(
         errs.addAll(l.errors)
         val rep =
             "full swap: ${en.size} entries, ${x.own.size} classes, ${x.np.size} static properties, functions in patch ${l.fns.size}, bytes ${bytes.size}\n" +
+                notes.joinToString("") { "  note: $it\n" } +
                 errs.joinToString("") { "  REFUSED $it\n" }
         o["report"]?.let { File(it).writeText(rep + l.dump()) }
         if (errs.isNotEmpty()) refuse(errs)
@@ -194,7 +197,6 @@ internal fun OverdubExtension.patch(
     val own = classes.filter { !it.isInsideCode() && it !== host && !skipFile(it.file) }
     fun isOwn(d: IrDeclaration) = d.outerFile()?.module === m
     val errs = LinkedHashSet<String>()
-    val notes = LinkedHashSet<String>()
     val s0 = Safety(gen(emptySet(), emptySet()), ::constKey)
     txt = s0
     val plain = own.associateWith { Keys.cls(it) }

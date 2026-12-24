@@ -577,6 +577,7 @@ internal fun OverdubExtension.hostBuild(
             for ((k, v) in composeFiles.hashes) w.println("U\t$v\t$k")
             if (takesTexts) w.println("T\ttexts")
             if (takesFiles) w.println("T\tfiles")
+            if (resourceCalls.needsFontFiles) w.println("T\tfontFiles")
             for (i in bad) w.println("X\t${i.key}\t${i.loc} ${i.bad ?: i.g?.bad ?: i.why}")
             for ((k, v) in th.failed) w.println("Y\t$k\t$v")
         }

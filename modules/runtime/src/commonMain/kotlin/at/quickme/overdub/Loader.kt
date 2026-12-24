@@ -67,9 +67,23 @@ object Overdub {
             throw PatchError("the update is damaged: $e")
         }
 
-    private fun header(r: Reader): Pair<String, String> {
+    /** The format of an update, which may be another one than [Op.FORMAT]. Null if it is none. */
+    fun formatOf(update: ByteArray): Int? =
+        try {
+            format(Reader(SignedUpdate.of(update).payload))
+        } catch (_: PatchError) {
+            null
+        } catch (_: IndexOutOfBoundsException) {
+            null
+        }
+
+    private fun format(r: Reader): Int {
         if (r.left < 5 || r.bytes(4).decodeToString() != MAGIC) throw PatchError("not an update")
-        val format = r.v()
+        return r.v()
+    }
+
+    private fun header(r: Reader): Pair<String, String> {
+        val format = format(r)
         if (format != Op.FORMAT)
             throw PatchError("the update has format $format, this app reads ${Op.FORMAT}")
         return r.str() to r.str()

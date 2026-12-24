@@ -7,15 +7,22 @@ import org.jetbrains.kotlin.backend.common.lower.DeclarationIrBuilder
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.builders.irBlockBody
 import org.jetbrains.kotlin.ir.builders.irCall
+import org.jetbrains.kotlin.ir.builders.irEqualsNull
 import org.jetbrains.kotlin.ir.builders.irGet
+import org.jetbrains.kotlin.ir.builders.irIfThenElse
+import org.jetbrains.kotlin.ir.builders.irImplicitCast
+import org.jetbrains.kotlin.ir.builders.irNull
 import org.jetbrains.kotlin.ir.builders.irReturn
+import org.jetbrains.kotlin.ir.builders.irTemporary
 import org.jetbrains.kotlin.ir.declarations.IrFunction
 import org.jetbrains.kotlin.ir.declarations.IrModuleFragment
 import org.jetbrains.kotlin.ir.declarations.IrPackageFragment
 import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
 import org.jetbrains.kotlin.ir.expressions.IrCall
 import org.jetbrains.kotlin.ir.expressions.IrFunctionReference
+import org.jetbrains.kotlin.ir.symbols.IrSimpleFunctionSymbol
 import org.jetbrains.kotlin.ir.types.classFqName
+import org.jetbrains.kotlin.ir.types.makeNotNull
 import org.jetbrains.kotlin.ir.visitors.IrVisitorVoid
 import org.jetbrains.kotlin.ir.visitors.acceptChildrenVoid
 import org.jetbrains.kotlin.ir.visitors.acceptVoid
@@ -36,17 +43,22 @@ internal class ResourceCalls(private val m: IrModuleFragment, private val ctx: I
 
     private val wrappers = templates.filter { it.name.asString() in READERS }.associateBy(::key)
 
+    /** Whether this Compose reads fonts only from the disk, as the one for Android does. */
+    var needsFontFiles = false
+        private set
+
     /**
      * Connects the template with what is not public in Compose. False if this version of Compose
      * does not have it, then updates cannot contain files.
      */
     fun connect(): Boolean {
         if (wrappers.size != READERS.size) return false
+        val item = templates.singleOrNull { it.name.asString() == "itemOf" } ?: return false
         val path = templates.singleOrNull { it.name.asString() == "pathOf" } ?: return false
-        val item =
+        val find =
             ctx.referenceFunctions(id("getResourceItemByEnvironment")).singleOrNull {
                 it.owner.parameters.map { p -> p.type.classFqName } ==
-                    path.parameters.map { p -> p.type.classFqName }
+                    item.parameters.map { p -> p.type.classFqName }
             } ?: return false
         val itemPath =
             ctx.referenceProperties(
@@ -59,13 +71,19 @@ internal class ResourceCalls(private val m: IrModuleFragment, private val ctx: I
                 .singleOrNull()
                 ?.owner
                 ?.getter ?: return false
-        path.body =
-            DeclarationIrBuilder(ctx, path.symbol).irBlockBody {
-                val found = irCall(item)
-                path.parameters.forEachIndexed { i, p -> found.arguments[i] = irGet(p) }
-                +irReturn(irCall(itemPath).also { it.arguments[0] = found })
-            }
+        pass(item, find)
+        pass(path, itemPath.symbol)
         return connectFonts()
+    }
+
+    /** Lets a function of the template call [to] with all that it gets. */
+    private fun pass(from: IrSimpleFunction, to: IrSimpleFunctionSymbol) {
+        from.body =
+            DeclarationIrBuilder(ctx, from.symbol).irBlockBody {
+                val call = irCall(to)
+                from.parameters.forEachIndexed { i, p -> call.arguments[i] = irGet(p) }
+                +irReturn(call)
+            }
     }
 
     /** Only Compose for Android has a font that is made from a file and nothing else. */
@@ -80,6 +98,7 @@ internal class ResourceCalls(private val m: IrModuleFragment, private val ctx: I
                 it.type.classFqName?.asString() == "android.content.res.AssetManager"
             }
         if (fonts.none { hasAssets(it.owner) }) return true
+        needsFontFiles = true
         val rest = template.parameters.drop(1).map { it.type.classFqName }
         val font =
             fonts.singleOrNull {
@@ -93,12 +112,20 @@ internal class ResourceCalls(private val m: IrModuleFragment, private val ctx: I
                 .single()
         template.body =
             DeclarationIrBuilder(ctx, template.symbol).irBlockBody {
+                val file =
+                    irTemporary(
+                        irCall(onDisk).also { it.arguments[0] = irGet(template.parameters[0]) }
+                    )
+                val made = irCall(font)
+                template.parameters.forEachIndexed { i, p -> made.arguments[i] = irGet(p) }
+                made.arguments[0] = irImplicitCast(irGet(file), file.type.makeNotNull())
                 +irReturn(
-                    irCall(font).also { c ->
-                        template.parameters.forEachIndexed { i, p -> c.arguments[i] = irGet(p) }
-                        c.arguments[0] =
-                            irCall(onDisk).also { it.arguments[0] = irGet(template.parameters[0]) }
-                    }
+                    irIfThenElse(
+                        template.returnType,
+                        irEqualsNull(irGet(file)),
+                        irNull(),
+                        made,
+                    )
                 )
             }
         return true
