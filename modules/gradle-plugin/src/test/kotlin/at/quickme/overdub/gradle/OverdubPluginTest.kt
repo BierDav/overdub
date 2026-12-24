@@ -377,6 +377,27 @@ class OverdubPluginTest {
         app.delete()
     }
 
+    @Test
+    fun `every byte of a resource counts, also if it is called ZIP`() {
+        fun line(name: String, content: ByteArray): String {
+            val file = File(dir, name).apply { writeBytes(content) }
+            return linesOf(listOf(Library("file 'src/$name'", file))).single()
+        }
+        for (name in listOf("data.zip", "data.jar", "data.txt")) assertNotEquals(
+            line(name, "a format of its own".encodeToByteArray()),
+            line(name, "a format of its own!".encodeToByteArray()),
+        )
+        val zip = File(dir, "data.zip").also(::write).readBytes()
+        val encrypted = zip.copyOf().also { it[6] = (it[6].toInt() or 1).toByte() }
+        assertNotEquals(line("data.zip", zip), line("data.zip", encrypted))
+        // Git may have changed the line ends
+        assertEquals(
+            line("A.java", "class A {\n}\n".encodeToByteArray()),
+            line("A.java", "class A {\r\n}\r\n".encodeToByteArray()),
+        )
+        app.delete()
+    }
+
     private fun start(classes: File, vararg arguments: String): String =
         command(classes).let { app.output(it.first(), *it.drop(1).toTypedArray(), *arguments) }
 

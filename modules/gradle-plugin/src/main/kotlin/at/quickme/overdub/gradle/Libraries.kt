@@ -27,7 +27,8 @@ internal class WriteContents(
     project: Project,
 ) : Action<Task> {
     private val folder = project.projectDir
-    // Modules do not have to lie below the project, and builds can include each other.
+    // Modules do not have to lie below the project, and builds can include each other. Gradle does
+    // not tell which builds an included one includes itself.
     private val sources =
         generateSequence(project.gradle) { it.parent }
             .flatMap { build ->
@@ -149,9 +150,19 @@ internal fun linesOf(
     folders: SourceFolders = SourceFolders(),
 ): List<String> =
     libraries.groupBy({ it.name }, { it.file }).toSortedMap().map { (name, files) ->
-        val contents = files.filterNotNull().map { digestOf(it, folders) }.sorted()
+        val contents =
+            files
+                .filterNotNull()
+                .map { if (name.startsWith(FILE)) digestOfFile(it) else digestOf(it, folders) }
+                .sorted()
         if (contents.isEmpty()) name else name + DIGEST + sha256(contents.joinToString())
     }
+
+/** The app gets a resource as it is, so every byte counts, also of a ZIP file. */
+private fun digestOfFile(file: File): String =
+    // Git may have changed the line ends, and Java does not care.
+    if (file.extension == "java") sha256(file.readText().replace("\r\n", "\n"))
+    else file.inputStream().buffered().use(::sha256)
 
 /**
  * What is in a JAR, AAR, KLIB or ZIP file or a directory. The same code gives the same digest on
@@ -186,9 +197,6 @@ internal fun digestOf(library: File, folders: SourceFolders = SourceFolders()): 
                 !library.exists() -> emptyList()
                 library.extension in setOf("jar", "aar", "klib", "zip") ->
                     library.inputStream().buffered().use { names(ZipInputStream(it)) }
-                // Git may have changed the line ends, and Java does not care.
-                library.extension == "java" ->
-                    listOf(sha256(library.readText().replace("\r\n", "\n")))
                 else -> listOf(library.inputStream().buffered().use(::sha256))
             }
             .sorted()
