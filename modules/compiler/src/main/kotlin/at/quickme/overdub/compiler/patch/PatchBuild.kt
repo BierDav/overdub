@@ -585,6 +585,7 @@ internal fun OverdubExtension.patch(
             exporter.names,
             set.mapTo(HashSet()) { Keys.fn(it) },
             direct.mapTo(HashSet(onlyInUpdate)) { Keys.fn(it) },
+            g::codeOf,
         )
         return
     }
@@ -615,7 +616,7 @@ private fun OverdubExtension.refuse(installed: Manifest, reasons: Collection<Str
         part.isChanged = true
         part.isBroken = true
         part.errors = reasons.map { "${others.name} $it" }
-        return PartFile.write(out, part, emptyMap(), emptySet(), emptySet())
+        return PartFile.write(out, part, emptyMap(), emptySet(), emptySet()) { error("no code") }
     }
     out.delete()
     log.report(

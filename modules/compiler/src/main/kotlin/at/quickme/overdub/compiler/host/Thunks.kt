@@ -2,6 +2,7 @@
 
 package at.quickme.overdub.compiler.host
 
+import at.quickme.overdub.compiler.FILE_ORDER
 import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.Native
@@ -1049,9 +1050,13 @@ class Thunks(
         var hostParts = 0
         val hostHolders = HashMap<Int, IrClass>()
         for ((k, l) in
-            groups.entries.sortedBy {
-                it.key.first.fileEntry.name + it.key.second + it.key.third
-            }) {
+            groups.entries.sortedWith(
+                compareBy<Map.Entry<Triple<IrFile, Boolean, Boolean>, *>, IrFile>(FILE_ORDER) {
+                        it.key.first
+                    }
+                    .thenBy { it.key.second }
+                    .thenBy { it.key.third }
+            )) {
             val (file, susp, inObj) = k
             val rest = ArrayDeque(l.sortedBy { it.key })
             while (rest.isNotEmpty()) {

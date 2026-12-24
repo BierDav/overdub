@@ -46,6 +46,7 @@ import at.quickme.overdub.compiler.patch.Safety
 import at.quickme.overdub.compiler.patch.Texts
 import at.quickme.overdub.compiler.patch.force
 import at.quickme.overdub.compiler.patch.slots
+import at.quickme.overdub.compiler.sources
 import java.io.File
 import org.jetbrains.kotlin.backend.common.extensions.*
 import org.jetbrains.kotlin.backend.common.lower.DeclarationIrBuilder
@@ -346,7 +347,7 @@ internal fun OverdubExtension.hostBuild(
             else -> {}
         }
     }
-    for (f in m.files) if (!skipFile(f)) f.declarations.forEach { walk(it) }
+    for (f in m.sources()) if (!skipFile(f)) f.declarations.forEach { walk(it) }
     // serializers a later patch may put together
     for ((p, n) in
         listOf(
@@ -409,7 +410,7 @@ internal fun OverdubExtension.hostBuild(
         ?.owner
         ?.getter
         ?.let { reg(Native("call:" + Keys.fn(it), null, "call", it, suspend = true)) }
-    for (f in m.files) if (!skipFile(f) && f.hasInit()) reg(Native(Keys.touch(f), f, "touch", null))
+    for (f in m.sources()) if (!skipFile(f) && f.hasInit()) reg(Native(Keys.touch(f), f, "touch", null))
     for (i in its) if (i.bad != null || i.g?.bad != null) harvest(g, i)
     for (i in its) if (i.reinit()) {
         val f = i.owner as IrField
@@ -481,7 +482,7 @@ internal fun OverdubExtension.hostBuild(
     hashes(h, its, txt!!)
     val resOf = resources(m, txt!!)
     val order = LinkedHashMap<String, String>()
-    for (f in m.files) if (!skipFile(f))
+    for (f in m.sources()) if (!skipFile(f))
         order[Keys.touch(f)] = txt!!.line(txt!!.seq(f.declarations))
     for (c in classes) if (
         c.kind == ClassKind.OBJECT && !c.isInsideCode() && c !== host && !skipFile(c.file)

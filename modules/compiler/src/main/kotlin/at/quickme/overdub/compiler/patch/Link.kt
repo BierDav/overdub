@@ -41,7 +41,16 @@ internal class Link(
     val longs = LinkedHashMap<Long, Int>()
     val keys = LinkedHashMap<String, Int>()
     val errors = LinkedHashSet<String>()
+
+    /** The place in the source whose code is linked now, and its module. */
     private var cur = ""
+    private var curPart = own
+
+    /** Code that others refer to can be in another module. */
+    private fun where(f: GFn): String {
+        val p = f.part ?: own
+        return if (p === curPart) cur else if (p === own) "" else p.exports.name + " "
+    }
 
     private fun s(x: String) = strs.getOrPut(x) { strs.size }
 
@@ -120,7 +129,12 @@ internal class Link(
 
     private fun missing(key: String, home: Part): String {
         val hint =
-            if (others.isEmpty() || !key.startsWith("call:") && !key.startsWith("new:")) ""
+            if (
+                others.isEmpty() ||
+                    !key.startsWith("call:") && !key.startsWith("new:") ||
+                    key.endsWith(">")
+            )
+                ""
             else
                 ". Offer it in the next store build: overdub { api.add(\"…\") } in the module " +
                     if (home === own) "of the app" else "'${home.exports.name}'"
@@ -145,13 +159,14 @@ internal class Link(
         f.code[x.opPos] = if (f.code[x.opPos] == Op.CALNS) Op.CALIS else Op.CALI
         val code =
             try {
-                if (ir != null) g.function(ir).also { g.drain() } else to.find("fn:" + c.key) as GFn?
+                if (ir != null) g.function(ir).also { g.drain() }
+                else c.code ?: to.find("fn:" + c.key) as GFn?
             } catch (e: Unsupported) {
-                errors.add("$cur${f.name} -> ${ir!!.name}: ${e.message}")
+                errors.add("${where(f)}${f.name} -> ${ir!!.name}: ${e.message}")
                 f.code[x.pos] = 0
                 return
             }
-        if (code == null) errors.add("$cur${f.name}: no thunk for ${c.key}")
+        if (code == null) errors.add("${where(f)}${f.name}: no thunk for ${c.key}")
         f.code[x.pos] = if (code == null) 0 else fn(code)
     }
 
@@ -161,11 +176,11 @@ internal class Link(
         f.id = fns.size
         fns.add(f)
         if (f.bad != null) {
-            errors.add("$cur${f.name}: ${f.bad}")
+            errors.add("${where(f)}${f.name}: ${f.bad}")
             return f.id
         }
         if (f.n == 0) {
-            errors.add("$cur${f.name}: not compiled")
+            errors.add("${where(f)}${f.name}: not compiled")
             return f.id
         }
         for ((pos, key) in f.groupKeys) f.code[pos] = key
@@ -181,7 +196,7 @@ internal class Link(
                     'N' ->
                         native(x.v as String, f.part ?: own)
                             ?: run {
-                                errors.add("$cur${f.name}: ${missing(x.v, f.part ?: own)}")
+                                errors.add("${where(f)}${f.name}: ${missing(x.v, f.part ?: own)}")
                                 0
                             }
                     'I' -> fn(x.v as GFn)
@@ -245,8 +260,9 @@ internal class Link(
     fun write(label: String): ByteArray {
         val hostId = own.installed.hostId
         val entries = parts.flatMap { p -> p.entries.map { p to it } } + looks()
-        for ((_, e) in entries) {
+        for ((p, e) in entries) {
             cur = e.where
+            curPart = p
             fn(e.code)
         }
         val k =

@@ -54,7 +54,10 @@ class Callee(
     val other: Boolean,
     val inline: Boolean,
     val overridable: Boolean,
-)
+) {
+    /** What an update has for it if it is not for [other] modules, which only know [key]. */
+    var code: GFn? = null
+}
 
 /**
  * Something that another module of the app contributes to the update.

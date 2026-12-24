@@ -415,7 +415,7 @@ internal fun FnGen.invoke(
     val other = g.isOther(fn)
     if (other && fn.isInline && fn.typeParameters.any { it.isReified })
         return reifiedOfOther(fn, targs, b, peek, arg) to rk
-    if (other && ps.indices.any { suspends(fn, it, peek?.invoke(it)) }) {
+    if ((other || g.isApp(fn)) && ps.indices.any { suspends(fn, it, peek?.invoke(it)) }) {
         suspendingCall(fn, b, peek!!, arg)
         return b to 0
     }
@@ -632,8 +632,16 @@ internal fun FnGen.args(fn: IrFunction, b: Int, arg: (Int, Int, Int) -> Boolean)
 
 /** Whether [e] is a lambda for the parameter [i] of an inline function and calls suspend functions. */
 private fun FnGen.suspends(fn: IrFunction, i: Int, e: IrExpression?): Boolean {
-    if (!g.inlinesLambda(fn, i)) return false
-    if (e is IrGetValue) return vars[e.symbol] is SuspArg
+    return g.inlinesLambda(fn, i) && e != null && callsSuspend(e)
+}
+
+private fun FnGen.callsSuspend(e: IrExpression): Boolean {
+    if (e is IrGetValue)
+        return when (val l = vars[e.symbol]) {
+            is SuspArg -> true
+            is LamArg -> callsSuspend(l.e)
+            else -> false
+        }
     var found = false
     (e as? IrFunctionExpression)?.function?.body?.acceptVoid(
         object : IrVisitorVoid() {
@@ -648,14 +656,14 @@ private fun FnGen.suspends(fn: IrFunction, i: Int, e: IrExpression?): Boolean {
                 if (!declaration.isSusp) super.visitFunction(declaration)
             }
 
+            // such a lambda can only be called or go on to another inline function
+            override fun visitGetValue(expression: IrGetValue) {
+                found = found || callsSuspend(expression)
+            }
+
             override fun visitCall(expression: IrCall) {
                 val f = expression.symbol.owner
-                val lambda = (expression.arguments.firstOrNull() as? IrGetValue)?.symbol
-                found =
-                    found ||
-                        f.isSuspend ||
-                        f.kotlinFqName.asString() == COROCTX ||
-                        lambda != null && vars[lambda] is SuspArg
+                found = found || f.isSuspend || f.kotlinFqName.asString() == COROCTX
                 super.visitCall(expression)
             }
         }
@@ -672,12 +680,13 @@ private fun FnGen.suspendingCall(
 ) {
     needSuspend(fn.name.asString())
     // stops here if that module does not know the function
-    g.others.function(fn)
+    if (g.isOther(fn)) g.others.function(fn)
     args(fn, b) { i, dst, k ->
-        val e = peek(i)
-        val given = (e as? IrGetValue)?.let { vars[it.symbol] as? SuspArg }
-        if (given != null) emit(Op.MOVO, dst, given.reg)
-        else if (e is IrFunctionExpression && g.inlinesLambda(fn, i)) lambda(e, dst, true)
+        val e = peek(i)?.takeIf { g.inlinesLambda(fn, i) }
+        val given = (e as? IrGetValue)?.let { vars[it.symbol] }
+        if (given is SuspArg) emit(Op.MOVO, dst, given.reg)
+        else if (given is LamArg) lambda(given.e, dst, true)
+        else if (e is IrFunctionExpression) lambda(e, dst, true)
         else return@args arg(i, dst, k)
         true
     }

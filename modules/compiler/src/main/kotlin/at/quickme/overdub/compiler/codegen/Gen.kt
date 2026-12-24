@@ -390,6 +390,14 @@ internal constructor(
     /** Compile a non-local app function. */
     fun function(f: IrFunction): GFn = if (isOther(f)) otherFn(f) else ownFunction(f)
 
+    /** The code of [f] to write into a file, or one that says why there is none. */
+    fun codeOf(f: IrFunction): GFn =
+        try {
+            function(f).also { drain() }
+        } catch (e: Unsupported) {
+            GFn(Keys.fn(f), emptyList(), 0, false).also { it.bad = e.message }
+        }
+
     private fun ownFunction(f: IrFunction): GFn =
         appFns.getOrPut(f) {
             val body = f.body ?: no("no body: ${f.name}")
@@ -525,8 +533,8 @@ internal constructor(
 
     /**
      * The inline function [f] for calls with a lambda that suspends. Kotlin allows that because it
-     * copies the code of [f] to the call. Code of another module cannot do that, so it calls this
-     * version, in which all lambdas are suspend functions.
+     * copies the code of [f] to the call. Where that is not possible, such as in another module, the
+     * call goes to this version, in which all lambdas are suspend functions.
      */
     fun suspending(f: IrFunction): GFn =
         suspending.getOrPut(f) {

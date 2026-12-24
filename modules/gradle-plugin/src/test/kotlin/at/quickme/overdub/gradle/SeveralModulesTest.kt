@@ -65,6 +65,7 @@ class SeveralModulesTest {
         project("jvm(\"desktop\")")
         write(old = true)
         app.run("overdubRelease")
+        assertSameElsewhere()
 
         // `:design` contains a copy of it
         val core = File(app.dir, "core/src/commonMain/kotlin/Core.kt")
@@ -120,6 +121,7 @@ class SeveralModulesTest {
         app.write("app/src/macosMain/kotlin/Main.kt", NATIVE_MAIN)
         write(old = true)
         app.run(":app:linkDebugExecutableMacosArm64", "overdubRelease")
+        assertSameElsewhere()
         val program = "app/build/bin/macosArm64/debugExecutable/app.kexe"
         assertEquals(OLD, app.output(program))
         write(old = false)
@@ -130,6 +132,24 @@ class SeveralModulesTest {
             app.output(program, "app/build/overdub/patch/macosArm64/update.ovd"),
         )
         app.delete()
+    }
+
+    /** Updates are often built on another computer than the app, so nothing may depend on a folder. */
+    private fun assertSameElsewhere() {
+        val copy = TestApp()
+        app.dir
+            .walkTopDown()
+            .onEnter { it.name !in setOf("build", ".gradle", ".kotlin", "overdub") }
+            .filter { it.isFile }
+            .forEach { copy.write(it.relativeTo(app.dir).path, it.readText()) }
+        copy.run("overdubRelease")
+        fun kept(app: TestApp) =
+            File(app.dir, "app/overdub").let { dir ->
+                dir.walk().filter { it.isFile }.associate { it.relativeTo(dir).path to it.readText() }
+            }
+        assertTrue(kept(app).isNotEmpty())
+        assertEquals(kept(app), kept(copy))
+        copy.delete()
     }
 
     private fun module(target: String, plugin: Boolean = true, uses: String = "") =

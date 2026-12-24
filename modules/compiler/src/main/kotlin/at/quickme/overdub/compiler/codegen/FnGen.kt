@@ -139,8 +139,7 @@ class FnGen(
 
     fun start() {
         for ((s, l) in vars.entries.toList()) {
-            l as Loc
-            if (s in g.an.refs && !l.ref) {
+            if (l is Loc && s in g.an.refs && !l.ref) {
                 val r = tmp()
                 emit(Op.NREF, r)
                 emit(if (l.k == 0) Op.RSO else Op.RSP, r, l.reg)
@@ -212,8 +211,8 @@ class FnGen(
             ctorOf = c
         } // ctor params: see ctorFn
         for (c in f.capsList) {
-            bindParam(c, capKind(c))
-            vars[c] = Loc((vars[c] as Loc).reg, capKind(c), c in g.an.refs)
+            val r = bindParam(c, capKind(c))
+            if (c !in suspending) vars[c] = Loc(r, capKind(c), c in g.an.refs)
         }
         fn.dispatchReceiverParameter?.let { thisReg = (vars[it.symbol] as Loc).reg }
         if (g.jvm && fn.hasAnnotation(SYNCHRONIZED)) {

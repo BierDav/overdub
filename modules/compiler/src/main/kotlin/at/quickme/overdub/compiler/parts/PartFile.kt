@@ -35,6 +35,7 @@ internal object PartFile {
      * @param names what others can refer to
      * @param patched the names of the changed functions, see [Part.isPatched]
      * @param direct see [Part.isDirect]
+     * @param code what the update has for a function of the module
      */
     fun write(
         file: File,
@@ -42,8 +43,15 @@ internal object PartFile {
         names: Map<String, Any>,
         patched: Set<String>,
         direct: Set<String>,
+        code: (IrFunction) -> GFn,
     ) {
-        val w = Writer()
+        val natives = part.installed.natives
+        val w = Writer { f ->
+            // `Link` only looks at it where the call does not go through the app
+            val key = Keys.fn(f)
+            val isInApp = "call:$key" in natives && !(f.isInline && f.body != null)
+            if (isInApp && key !in patched && key !in direct) null else code(f)
+        }
         val body = ByteArrayOutputStream()
         with(w) {
             val o = DataOutputStream(body)
@@ -82,7 +90,7 @@ internal object PartFile {
             }
             o.many(part.reload) { it.write(o) }
         }
-        val code = w.finish()
+        val all = w.finish()
         file.absoluteFile.parentFile.mkdirs()
         DataOutputStream(file.outputStream().buffered()).use { o ->
             o.writeBytes(MAGIC)
@@ -99,7 +107,7 @@ internal object PartFile {
             o.writeBoolean(part.isBroken)
             o.text(part.report)
             o.many(part.errors) { o.text(it) }
-            o.write(code)
+            o.write(all)
             body.writeTo(o)
         }
     }
@@ -155,7 +163,7 @@ internal object PartFile {
         }
 
     /** Gives everything that can be reached a number, and writes it in this order. */
-    private class Writer {
+    private class Writer(private val code: (IrFunction) -> GFn?) {
         private val fnIds = IdentityHashMap<GFn, Int>()
         private val clsIds = IdentityHashMap<GCls, Int>()
         private val staticIds = IdentityHashMap<GStatic, Int>()
@@ -247,6 +255,7 @@ internal object PartFile {
                                 v.isInline && v.body != null,
                                 v.isOverridable(),
                             )
+                                .also { it.code = code(v) }
                         )
                     is Callee -> callee(v)
                     else -> error("fix ${x.kind}")
@@ -257,6 +266,7 @@ internal object PartFile {
         private fun DataOutputStream.callee(c: Callee) {
             text(c.key)
             for (b in listOf(c.other, c.inline, c.overridable)) writeBoolean(b)
+            writeInt(c.code?.let(::id) ?: -1)
         }
 
         private fun DataOutputStream.cls(c: GCls) {
@@ -331,16 +341,19 @@ internal object PartFile {
                     'N',
                     'K' -> i.text().let { { it } }
                     'L' -> i.readLong().let { { it } }
-                    'F' ->
-                        Callee(i.text(), i.readBoolean(), i.readBoolean(), i.readBoolean()).let {
-                            { it }
-                        }
+                    'F' -> callee()
                     'I' -> i.readInt().let { { fns[it] } }
                     'C' -> i.readInt().let { { classes[it] } }
                     'V' -> i.readInt().let { { statics[it] } }
                     else -> error("fix $kind")
                 }
             later.add { f.fixes.add(Fix(pos, kind, value(), op)) }
+        }
+
+        private fun callee(): () -> Any {
+            val c = Callee(i.text(), i.readBoolean(), i.readBoolean(), i.readBoolean())
+            val code = i.readInt()
+            return { c.also { it.code = fns.getOrNull(code) } }
         }
 
         private fun cls(): GCls {
