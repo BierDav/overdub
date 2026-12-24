@@ -36,6 +36,16 @@ class RefusedPatchTest {
     }
 
     @Test
+    fun `code that only the back end of the compiler refuses is an error`() {
+        val app = Build("fun result(): String = \"a\"")
+        app.compileHost()
+        val clash = "fun a(x: List<Int>) = 1\nfun a(x: List<String>) = 2\n"
+        val messages =
+            app.compilePatch(clash + "fun result(): String = \"b\"", expectSuccess = false)
+        assertContains(messages, "platform declaration clash")
+    }
+
+    @Test
     fun `new subclass that overrides a Java collection member through a Kotlin class is refused`() {
         fun app(extra: String, create: String) =
             """
