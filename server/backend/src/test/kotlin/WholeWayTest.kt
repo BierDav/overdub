@@ -22,10 +22,10 @@ import kotlinx.coroutines.runBlocking
 
 /** One function that returns "patched" and replaces function 0 of the app. Its label is `1.4.0`. */
 private val UPDATE =
-    ("4f5644310810" +
+    ("4f5644310a10" +
         BUILD.toByteArray().toHexString() +
         "05312e342e3002077061746368656400000200000002000a0a0000e80100" +
-        "00080002000000020406000000020d000000000000000000000000000000000000000000000000000000")
+        "00080002000000020406000000020d00000000000000000000000000000000000000000000000000000000")
 
 /**
  * The app: `<folder> <public key> <server> <what it does>`. Every start is a process of its own.

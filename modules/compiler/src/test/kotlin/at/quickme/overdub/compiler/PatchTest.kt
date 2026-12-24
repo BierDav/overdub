@@ -368,7 +368,7 @@ class PatchTest {
                         "private const val MD = \"composeResources/sample/\"\n${part.joinToString("")}"
                 }
             return "import org.jetbrains.compose.resources.*\nfun result(): String = runBlocking { $result }\n" +
-                "$files// FILE: strings.commonMain.cvr\n$file// FILE: Library.kt\n$TEXT_LIBRARY"
+                "$files// FILE: composeResources/values/strings.commonMain.cvr\n$file// FILE: Library.kt\n$TEXT_LIBRARY"
         }
         assertPatchMatchesNative(
             app(
@@ -532,5 +532,9 @@ private val TEXT_LIBRARY =
             reader.readPart(item.path, item.offset, item.size).decodeToString().substringAfterLast('|')
         }
     suspend fun getString(resource: StringResource): String = getStringItem(resource.items.first(), AppFiles)
+    suspend fun readResourceBytes(path: String): ByteArray = AppFiles.read(path)
+    object Res {
+        suspend fun readBytes(path: String): ByteArray = readResourceBytes("composeResources/sample/" + path)
+    }
     """
         .trimIndent()

@@ -110,6 +110,7 @@ class CliTest {
         assertContains(output, "for build   host (1.4.0)")
         assertContains(output, "signed      no")
         assertContains(output, "replaces    1 functions of the app")
+        assertContains(output, "0 texts, 2 files\n  a.png, 3 bytes\n  b.png, removed\n")
         assertContains(output, "at once or at the next start")
     }
 
@@ -195,10 +196,13 @@ class CliTest {
     }
 
     private companion object {
-        /** The same as in the tests of the runtime. */
+        /** The same as in the tests of the runtime, but with files. */
         const val UPDATE =
-            "4f5644310804686f737405312e342e3002077061746368656400000200000002000a0a0000e80100" +
+            "4f5644310a04686f737405312e342e3002077061746368656400000200000002000a0a0000e80100" +
                 "00080002000000020406000000020d00000000000000000000000000000000000000000000000000" +
-                "0000"
+                "000004" +
+                // a.png with the content "one", and b.png, which the update removes
+                "05612e706e6703312f61066f6e65" +
+                "05622e706e670000"
     }
 }

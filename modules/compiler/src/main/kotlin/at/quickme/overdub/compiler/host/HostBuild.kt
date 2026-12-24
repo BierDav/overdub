@@ -6,6 +6,7 @@
 
 package at.quickme.overdub.compiler.host
 
+import at.quickme.overdub.compiler.ComposeFiles
 import at.quickme.overdub.compiler.Item
 import at.quickme.overdub.compiler.Options
 import at.quickme.overdub.compiler.OverdubExtension
@@ -117,6 +118,9 @@ internal fun OverdubExtension.hostBuild(
         }
     )
     val takesTexts = Texts.connect(m, pluginContext)
+    val resourceCalls = ResourceCalls(m, pluginContext)
+    val takesFiles = resourceCalls.connect()
+    val composeFiles = ComposeFiles(o["resources"], m)
     val absent = AbsentLibraries(m, options.absentPackages)
     val g =
         Gen(
@@ -531,6 +535,7 @@ internal fun OverdubExtension.hostBuild(
                     .joinToString("\n") { it.entries.joinToString() } +
                     (layout + overridable + its.map { "${it.id} ${it.hash} ${it.key}" })
                         .joinToString("\n") +
+                    composeFiles.hashes +
                     toolchain
             hostId = sha(content)
             hostId
@@ -541,6 +546,7 @@ internal fun OverdubExtension.hostBuild(
         i.fn?.let { slots(it) { e -> txt!!.text(e) } }?.let { i.key to it }
     }
     for (i in its) if (i.id >= 0) instrument(pluginContext, th, g, i)
+    if (takesFiles) resourceCalls.redirect()
     val bad = its.filter { it.why != null }
     info(
         "release: ${its.size} functions, $n with entry check, ${bad.size} not translatable, ${th.ids.size}/$nativeN thunks, ${th.failed.size} failed, ${th.bridges.size} bridges, host $hostId"
@@ -568,7 +574,9 @@ internal fun OverdubExtension.hostBuild(
                     )
                     .joinToString("\t")
             )
-            if (takesTexts) w.println("T")
+            for ((k, v) in composeFiles.hashes) w.println("U\t$v\t$k")
+            if (takesTexts) w.println("T\ttexts")
+            if (takesFiles) w.println("T\tfiles")
             for (i in bad) w.println("X\t${i.key}\t${i.loc} ${i.bad ?: i.g?.bad ?: i.why}")
             for ((k, v) in th.failed) w.println("Y\t$k\t$v")
         }

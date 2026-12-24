@@ -12,7 +12,7 @@ internal open class TestHost(override val hostId: String = "host") : OverdubHost
 /** Updates that were signed beforehand, because the runtime can only check signatures. */
 internal object Signed {
     const val KEY =
-        "BIsQtYIFc91dx2YYwiAlAzNm9aXBDQ37Mc8V1CO1GT7mqLfPIa7V9WyGfl0URbpO1pdsT7cQiryUIb3TIQhLVYM="
+        "BKjGp7XX8C/aA2NHdQBj8mCD6MWgcLGwGHw7DIoKRpXfqb9NP66MafWJ5HzfwmPWrEImVVd5e+VViAeI051EHtg="
     const val OTHER_KEY =
         "BGsX0fLhLEJH+Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT+NC4v4af5uO5+tKfA+eFivOM1drMV7Oy7ZAaDe/UfU="
 
@@ -21,24 +21,24 @@ internal object Signed {
 
     /** One function that returns "patched" and replaces function 0 of the app. */
     private const val PAYLOAD =
-        "4f5644310804686f737405312e342e3002077061746368656400000200000002000a0a0000e80100" +
+        "4f5644310a04686f737405312e342e3002077061746368656400000200000002000a0a0000e80100" +
             "00080002000000020406000000020d00000000000000000000000000000000000000000000000000" +
-            "0000"
+            "000000"
 
     private val signatures =
         listOf(
-            "3044022017faf2565c0bc0c097329d1f6be5f53b4f3ea320675b8d4b8d64dbee1f0b35f10220475c" +
-                "9a5836c4366d1e6124773326440a74929a58a3e5e4da36bc3e9aa141a98e",
-            "304402201a31bbd383aaa620c620f661b32eb84c22b2421d11360312fc520b719a62ab2302206160" +
-                "83179496ae2a1b490c11d67fd17085a7bdae3d6bf6cab8ea9598dfc3027f",
-            "30450220690c319f421153d335d1d17bf182d2e34928dac45eea8194eb850f3ef86be5be022100c4" +
-                "21490f5bd1575157abbc182d22ffe2b05182270e8ae1a388a9b0416111ccb0",
-            "304502203193d06016c67b1364617c5264519ff85ba22813a32d012bc5e148ff2a6f0322022100c7" +
-                "8e8b4df2b553f97a6b8927e2a92e8274bd0d001f6cc87bb16c9de8205935ec",
-            "30440220509dd062bdd91fd80bcfa6b9a7e1dea668fc66956b0bd9b32868c44bb3ee068102203cec" +
-                "56bf2b5a0b46e79836f6ac97c3d7d4f1061aea9b0f484348fc052dd879f5",
-            "304402207c5f23fecd43a054075633c3246106cdec42f91e66fa383ced04ad81004c376102200465" +
-                "939f6586286276bf924e012cc3de4d6f7907861284d67bdc2cc0e68f7552",
+            "304602210082897495bc08d734b1b3eaa24e30440d34b9aca883b58de3e4123e96f5203e42022100" +
+                "dfd67c25f3bf58c819efee597cdaad3a2783a91daa6bea4d84a62dbd7b614238",
+            "30450220060db333c1fe1bfd013b60f786ee413a8f48c634e67220f5c9e970ffd252a30b022100d8" +
+                "3c1b1a8077a6f841e6409fe0140ed30de3e4dd672fae1e274c5fa0639b397e",
+            "3046022100bfb1426a35aa401311286d8638a9a89d2931216316cbb35a235e39e737026386022100" +
+                "d2086b07a9303c54f95a70d29afed72e0d0a1a1c60d0f2c2d242ee76bef0f9b8",
+            "30440220159db96b323e11f3ab2a1b5f9fd7a42e2f05a8d532402eb77210fc6b06d82c20022046ef" +
+                "561298a98e0cb285197e8f2d0911dbb66b8306d94326237b309933ca4433",
+            "3044022047696402fcfe9f185d039016cce8f976c8898e146edc73dea0ae7f4d76c17df902205693" +
+                "2fd740cb1f1725d08e263ca3167aa819de7824db5163e764c5c2072dac3f",
+            "304602210096c9ed78e7830ac289d874f6d446d421d91004354308c4d9bf6d8903873a572f022100" +
+                "d7b63ab156f582244e33ca8d23bb0f1a558426189160dcdb997e7aeabed83188",
         )
 
     /** The label of update 3 is `1.4.3`. */

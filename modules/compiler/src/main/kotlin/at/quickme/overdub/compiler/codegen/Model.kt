@@ -397,8 +397,10 @@ fun IrSimpleFunction.allOverridden(): List<IrSimpleFunction> {
     return r.toList()
 }
 
-fun sha(s: String): String =
-    MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).take(8).joinToString("") {
+fun sha(s: String): String = sha(s.toByteArray())
+
+fun sha(content: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(content).take(8).joinToString("") {
         "%02x".format(it)
     }
 

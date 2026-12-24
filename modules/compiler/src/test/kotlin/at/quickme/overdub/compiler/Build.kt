@@ -89,6 +89,8 @@ internal class Build(
     private val absent =
         File(dir, "absent.txt").apply { writeText(absent.joinToString("") { it + "\n" }) }
 
+    fun manifestLines(): List<String> = manifest.readLines()
+
     fun compileHost() =
         compile(host, "mode" to "host", "manifest" to manifest.path, "absent" to absent.path)
 
@@ -103,7 +105,6 @@ internal class Build(
             "manifest" to manifest.path,
             "out" to patch.path,
             "report" to report.path,
-            "resources" to File(dir, "ignored.resources").path,
             source = changed,
             expectSuccess = expectSuccess,
         ) + if (expectSuccess) report.readText() else ""
@@ -116,16 +117,16 @@ internal class Build(
         expectSuccess: Boolean = true,
     ): String {
         val sources = File(out.path + ".src").apply { mkdirs() }
+        val prepared = File(out.path + ".resources").apply { deleteRecursively() }
         // "// FILE: <path>" starts another file
         for ((i, part) in source.trimIndent().split("// FILE: ").withIndex()) {
             val name = if (i == 0) "App.kt" else part.substringBefore('\n').trim()
             val code = if (i == 0) part else part.substringAfter('\n')
-            if (name.endsWith(".cvr")) {
+            if (name.startsWith("composeResources/")) {
                 // where Compose puts it for the compiler and in the app
-                File(out.path + ".resources", "commonMain/composeResources/values/$name")
-                    .write(code)
-                File(out, "composeResources/sample/values/$name").write(code)
-                File(Compiler.TEMPLATES, "Resources.kt").copyTo(File(sources, "Resources.kt"), true)
+                val path = name.removePrefix("composeResources/")
+                File(prepared, path).write(code)
+                File(out, "composeResources/sample/$path").write(code)
                 continue
             }
             val file = File(sources, name)
@@ -134,14 +135,21 @@ internal class Build(
         }
         val takesTexts = ".cvr\n" in source
         File(sources, "Host.kt").writeText(if (takesTexts) HOST.replace("\n}\n", TEXTS) else HOST)
-        for (name in listOf("Stdlib.kt", "Compose.kt")) File(Compiler.TEMPLATES, name)
+        val templates =
+            listOfNotNull(
+                "Stdlib.kt",
+                "Compose.kt",
+                "Resources.kt".takeIf { takesTexts },
+                "ResourceFiles.kt".takeIf { "fun painterResource(" in source },
+            )
+        for (name in templates) File(Compiler.TEMPLATES, name)
             .copyTo(File(sources, name), overwrite = true)
 
         val overdub =
             if (options.isEmpty()) emptyList()
             else
                 Compiler.overdubArguments(
-                    options.toList() + ("host" to "sample.Host"),
+                    options.toList() + ("host" to "sample.Host") + ("resources" to prepared.path),
                     listOf("host" to "sample.Host") +
                         (api?.map { "api" to it }?.plus("defaults" to "off").orEmpty()),
                 )

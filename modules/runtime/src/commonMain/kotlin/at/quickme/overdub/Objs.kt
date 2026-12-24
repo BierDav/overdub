@@ -71,6 +71,9 @@ class Module(
     var reinit = IntArray(0)
     var texts = emptyList<Text>()
 
+    /** Images, fonts and other files of Compose. */
+    var files = emptyList<ResourceFile>()
+
     /** Hot reload: composable functions that look different than in the installed app. */
     var groups = emptyList<Group>()
     val statics = arrayOfNulls<Any?>(sInit.size).also { it.fill(Uninit) }
@@ -87,7 +90,7 @@ class Module(
 
     /** With this one the app does the same as without any. */
     val isEmpty: Boolean
-        get() = entries.isEmpty() && texts.isEmpty()
+        get() = entries.isEmpty() && texts.isEmpty() && files.isEmpty()
 
     /** 1 = replaces classes of the app, 2 = has classes or static values of its own. */
     var live = 0

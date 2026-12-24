@@ -2,10 +2,10 @@
 
 package at.quickme.overdub.compiler.patch
 
-import at.quickme.overdub.compiler.codegen.constant
-import at.quickme.overdub.compiler.codegen.root
+import at.quickme.overdub.compiler.ComposeFiles
 import at.quickme.overdub.compiler.codegen.sha
-import java.io.File
+import at.quickme.overdub.compiler.index
+import at.quickme.overdub.compiler.value
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.backend.common.lower.DeclarationIrBuilder
 import org.jetbrains.kotlin.ir.builders.*
@@ -55,8 +55,8 @@ object Texts {
 
 class PatchText(val path: String, val offset: Long, val size: Long, val record: ByteArray)
 
-/** Takes changed texts out of the files that Compose generates into [root]. */
-class TextFiles(private val root: File, private val ctx: IrPluginContext) {
+/** Takes changed texts out of the files that Compose has [prepared]. */
+internal class TextFiles(private val prepared: ComposeFiles, private val ctx: IrPluginContext) {
     val texts = LinkedHashMap<Pair<String, Long>, PatchText>()
 
     /**
@@ -83,21 +83,11 @@ class TextFiles(private val root: File, private val ctx: IrPluginContext) {
     }
 
     private fun find(item: IrConstructorCall): PatchText? {
-        val path = constant(item.arguments[item.index("path")]) as? String ?: return null
-        val offset = (constant(item.arguments[item.index("offset")]) as? Number)?.toLong()
-        val size = (constant(item.arguments[item.index("size")]) as? Number)?.toLong()
+        val path = item.value("path") as? String ?: return null
+        val offset = (item.value("offset") as? Number)?.toLong()
+        val size = (item.value("size") as? Number)?.toLong()
         if (offset == null || size == null || offset < 0 || size <= 0) return null
-        // composeResources/<package>/values/strings.commonMain.cvr
-        val name = path.substringAfter("composeResources/").substringAfter('/')
-        val file =
-            root
-                .listFiles()
-                .orEmpty()
-                .map { File(it, "composeResources/$name") }
-                .singleOrNull {
-                    it.isFile
-                } ?: return null
-        val bytes = file.readBytes()
+        val bytes = prepared.file(path)?.readBytes() ?: return null
         if (offset + size > bytes.size) return null
         val record = bytes.copyOfRange(offset.toInt(), (offset + size).toInt())
         return PatchText("overdub/" + sha(record.decodeToString()), offset, size, record)
@@ -105,21 +95,4 @@ class TextFiles(private val root: File, private val ctx: IrPluginContext) {
 
     /** A record is `type|key|content`. */
     private fun String.content() = substringAfter('|').substringAfter('|')
-
-    private fun IrConstructorCall.index(name: String) =
-        symbol.owner.parameters.indexOfFirst { it.name.asString() == name }
-
-    private fun constant(e: IrExpression?): Any? =
-        when (e) {
-            is IrConst -> e.value
-            is IrStringConcatenation ->
-                e.arguments.map { constant(it) ?: return null }.joinToString("")
-            is IrGetField -> constant(e.symbol.owner.initializer?.expression)
-            is IrCall ->
-                e.symbol.owner.correspondingPropertySymbol
-                    ?.owner
-                    ?.takeIf { it.isConst }
-                    ?.let { constant(it.backingField?.initializer?.expression) }
-            else -> null
-        }
 }

@@ -60,7 +60,7 @@ class OverdubCommandLineProcessor : CommandLineProcessor {
                 option("report", "text file that lists what the update contains"),
                 option("keep", "regular expression for what always stays native"),
                 option("full", "1 puts the whole module into the update"),
-                option("resources", "directory with the prepared text files of Compose"),
+                option("resources", "directories with the files that Compose has prepared"),
                 option("absent", "file with the packages that the finished app may not contain"),
             )
             // only for tests and measurements

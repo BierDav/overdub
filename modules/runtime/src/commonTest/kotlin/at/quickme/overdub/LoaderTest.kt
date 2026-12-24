@@ -87,7 +87,11 @@ class LoaderTest {
     }
 
     /** An update with nothing but classes that have these super classes and interfaces. */
-    private fun classes(vararg supers: Int, keys: Int = 1): ByteArray {
+    private fun classes(
+        vararg supers: Int,
+        keys: Int = 1,
+        files: List<Triple<String, String, ByteArray>> = emptyList(),
+    ): ByteArray {
         val out = ArrayList<Byte>()
         fun u(n: Int) {
             var x = n
@@ -112,7 +116,56 @@ class LoaderTest {
         for (s in supers) if (s < 0) v(0, s, 0, 0, 0, 0, 0) else v(0, s, 1, s, 0, 0, 0, 0)
         v(0, keys, 0, 0, -1, -1, -1, -1) // functions, keys, static values, entries, known keys
         v(0, 0, 0, 0) // values to set again, live, texts, groups
+        v(files.size)
+        for ((path, name, content) in files) {
+            str(path)
+            str(name)
+            v(content.size)
+            out += content.toList()
+        }
         return out.toByteArray()
+    }
+
+    private fun file(path: String, name: String, content: String) =
+        Triple(path, name, content.encodeToByteArray())
+
+    @Test
+    fun filesAreThereAsLongAsTheUpdateIs() {
+        val first = Overdub.parse(classes(files = listOf(file("a.png", "1/a.png", "one"))), Host)
+        val second = Overdub.parse(classes(files = listOf(file("a.png", "2/a.png", "two"))), Host)
+        assertFalse(first.isEmpty)
+        Overdub.install(first)
+        assertEquals("one", UpdateResources.at("a.png")?.read()?.decodeToString())
+        Overdub.install(second)
+        assertEquals("two", UpdateResources.at("a.png")?.read()?.decodeToString())
+        // a picture of the first one may still be on the screen
+        assertEquals("one", UpdateResources.named("1/a.png")?.read()?.decodeToString())
+        // without a name of its own it is one that the update removes
+        val third = Overdub.parse(classes(files = listOf(file("a.png", "", ""))), Host)
+        assertFalse(third.isEmpty)
+        Overdub.install(third)
+        assertEquals(true, UpdateResources.at("a.png")?.isRemoved)
+        assertNull(UpdateResources.named(""))
+        Overdub.uninstall()
+        assertNull(UpdateResources.at("a.png"))
+        assertNull(UpdateResources.named("a.png"))
+    }
+
+    @Test
+    fun aDamagedFileIsRefused() {
+        val whole = classes(files = listOf(file("a.png", "1/a.png", "0123456789")))
+        assertEquals(10, Overdub.parse(whole, Host).files.single().size)
+        val size = whole.size - 11
+        // longer than the update, longer than an update can be, and less than nothing
+        for (wrong in listOf(11, 63, -1)) assertFailsWith<PatchError>("$wrong bytes") {
+            val damaged =
+                whole.copyOf().also { it[size] = (wrong shl 1 xor (wrong shr 31)).toByte() }
+            Overdub.parse(damaged, Host)
+        }
+        for (n in whole.indices) assertFailsWith<PatchError>("$n bytes") {
+            Overdub.parse(whole.copyOf(n), Host)
+        }
+        damage(whole)
     }
 
     @Test fun damageNeverEndsInAnotherException() = damage(payload)

@@ -7,6 +7,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 ### Added
 
 - **Use Overdub without a checkout:** from version 0.1.0 on, the plugin and the libraries are made for Maven Central, and every GitHub release has them as a Maven repository in a ZIP file, next to the command line tool.
+- **Images, fonts and files in updates:** an update brings the new and changed files of Compose resources, not only texts, and native code shows them as well. Going back shows the old ones again. Hot reload shows a changed image, too. What an update cannot do right is refused with the name of the file, for example `Res.getUri` of a changed file.
 - **An optional deployment server** in [`server`](server/README.md): gives an update to more and more devices, pauses by itself if it crashes or a signal of the app gets worse, takes it back, and shows all of it on the web and on the desktop. Whoever can push to the repository manages the app.
 - `overdub publish --server` sends one rollout for all builds. It takes several updates now, also with `--to`.
 - `Updates.download` returns whether an update waits for the next start, and can name `groups`. `Updates.signal` counts what matters to you. Both are only sent to a server that asks for them.
@@ -25,6 +26,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ### Changed
 
+- Updates have another format, and the manifest of a store build lists the files of Compose. Make a new store build before you update resources.
 - `overdub withdraw` needs `--key`. It publishes a signed update without content instead of an empty file `latest`.
 - Signed updates have another format. Publish updates again that you signed with an older version.
 - `overdub-gradle` is now `overdub-gradle-plugin`. The plugin ID stays the same.
@@ -40,6 +42,8 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ### Fixed
 
+- **A changed or removed file in `files/` was lost without a word:** the update build succeeded, and the app went on to read its old file.
+- Hot reload did not show a changed text if the function that shows it had not changed.
 - **Changes in other modules were lost without a word:** an update contains only the module with the plugin, but the build succeeded when another module had changed as well. It is refused now and names the module, also if your app uses it only through another module. The same goes for the versions of their libraries.
 - An Android app that consists of several modules could not be built with Overdub: Gradle did not know in which form to compare them.
 - An iOS app with a native view of its own, such as `class Dot : UIView(…)`, could not be built with Overdub.

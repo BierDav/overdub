@@ -54,8 +54,8 @@ object Overdub {
         text(hostId)
         text("nothing")
         // Texts, long numbers, classes, functions, keys, static values and entries, then the keys
-        // of four well-known functions, then what to set again, live, texts and groups.
-        repeat(15) { number(0) }
+        // of four well-known functions, then what to set again, live, texts, groups and files.
+        repeat(16) { number(0) }
         return out.toByteArray()
     }
 
@@ -118,6 +118,7 @@ object Overdub {
             List(r.size()) {
                 Group(r.v(), r.v(), r.long(), r.long(), r.long(), calls(r), calls(r))
             }
+        val files = List(r.size()) { r.file() }
         if (r.left != 0) throw PatchError("the update is damaged: ${r.left} bytes too many")
         for (e in en.indices step 2) if (en[e] !in 0 until host.nFns || en[e + 1] !in fns.indices)
             throw PatchError("the update is damaged: function ${en[e]} does not exist")
@@ -127,6 +128,7 @@ object Overdub {
                 it.live = lv
                 it.texts = texts
                 it.groups = groups
+                it.files = files
                 it.link()
             }
     }
@@ -147,6 +149,7 @@ object Overdub {
         val t = arrayOfNulls<Fn>(m.host.nFns)
         for (i in m.entries.indices step 2) t[m.entries[i]] = m.fns[m.entries[i + 1]]
         for (x in m.texts) m.host.text(x.path, x.offset, x.size, x.record)
+        UpdateResources.show(m.files)
         restore()
         active = m
         overdubTab = t
@@ -219,6 +222,7 @@ object Overdub {
     fun uninstall(force: Boolean = false) {
         if (!force) liveProblem(null)?.let { throw NeedsRestart(it) }
         restore()
+        UpdateResources.show(emptyList())
         overdubOn = false
         overdubTab = null
         active = null
