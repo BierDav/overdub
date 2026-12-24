@@ -8,7 +8,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 - **Use Overdub without a checkout:** from version 0.1.0 on, the plugin and the libraries are made for Maven Central, and every GitHub release has them as a Maven repository in a ZIP file, next to the command line tool.
 - **Updates of apps with several modules:** apply the plugin to every module that updates should be able to change. One update contains the changes of all of them, also where they use each other. Hot reload and `-Poverdub.mode=force` do the same.
-- **An optional deployment server** in [`server`](server/README.md): gives an update to more and more devices, pauses by itself if it crashes or a signal of the app gets worse, takes it back, and shows all of it on the web and on the desktop. Whoever can push to the repository manages the app.
+- **An optional deployment server** in [`server`](server/README.md): gives an update to more and more devices, pauses by itself if it crashes or a signal of the app gets worse, takes it back, and shows all of it on the web and on the desktop. It sends a message to Slack, Mattermost, Discord, Matrix or your own program when a rollout has paused by itself or waits for approval. Whoever can push to the repository manages the app.
 - `overdub publish --server` sends one rollout for all builds. It takes several updates now, also with `--to`.
 - `Updates.download` returns whether an update waits for the next start, and can name `groups`. `Updates.signal` counts what matters to you. Both are only sent to a server that asks for them.
 - Crash reports name the interpreted functions, and leave out messages.

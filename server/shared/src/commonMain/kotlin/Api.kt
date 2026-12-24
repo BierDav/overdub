@@ -105,6 +105,8 @@ data class App(
     val repository: String? = null,
     val publicKey: String = "",
     val plan: Plan = Plan.DEFAULT,
+    /** Where messages go when a rollout needs somebody. Only there if the app is read alone. */
+    val hook: String = "",
     /** Seen in the last 30 days. */
     val devices: Int = 0,
     val rollouts: List<Rollout> = emptyList(),
@@ -151,6 +153,8 @@ data class Rollout(
     val builds: List<BuildResult> = emptyList(),
     val crashes: List<Crash> = emptyList(),
     val signals: List<Signal> = emptyList(),
+    /** Why the last message about it has not arrived. */
+    val undelivered: String? = null,
     val events: List<Event> = emptyList(),
     /** How many ran it, from the beginning to now. */
     val history: List<Point> = emptyList(),
@@ -199,6 +203,8 @@ data class AppSettings(
     val publicKey: String,
     val plan: Plan = Plan.DEFAULT,
     val repository: String? = null,
+    /** See [App.hook]. Empty for none, and null leaves it as it is. */
+    val hook: String? = null,
 )
 
 /**

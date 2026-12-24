@@ -1,5 +1,5 @@
-**/build
-**/.gradle
-**/.kotlin
-**/node_modules
-.git
+# Only what server/Dockerfile copies.
+*
+!LICENSE
+!server/backend/build/install
+!server/web/src/wasmJsMain/resources/barlow-license.txt
