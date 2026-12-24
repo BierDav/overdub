@@ -64,6 +64,22 @@ jobs:
       - name: Test
         working-directory: ${{ matrix.directory || '.' }}
         run: ./gradlew ${{ matrix.tasks }} --continue --console=plain
+      # The sample has a release now. Change it, like a pull request of an app would.
+      - name: Change the sample
+        if: matrix.name == 'Sample'
+        run: |
+          sed -i 's/Not a single tap/Nobody has tapped/' samples/counter/src/commonMain/kotlin/App.kt
+          git diff --exit-code --quiet samples/counter && exit 1
+          ./gradlew :overdub-cli:installDist --console=plain
+      - name: Check the change
+        if: matrix.name == 'Sample'
+        uses: ./check
+        with:
+          project: samples/counter
+          cli: modules/cli/build/install/overdub/bin/overdub
+      - name: Is there an update?
+        if: matrix.name == 'Sample'
+        run: test -s samples/counter/build/overdub/updates/1.0.0/desktop.ovd
       - name: Keep the reports
         if: failure()
         uses: actions/upload-artifact@v7

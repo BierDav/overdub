@@ -83,6 +83,11 @@ class OverdubCommandLineProcessor : CommandLineProcessor {
                 option("out", "the update"),
                 option("label", "name of the update"),
                 option("report", "text file that lists what the update contains"),
+                option("refused", "text file for the reasons why the change cannot be an update"),
+                option(
+                    "contents",
+                    "file that lists what else is in the app, for the ID of a build",
+                ),
                 option("keep", "regular expression for what always stays native"),
                 option("full", "1 puts the whole module into the update"),
                 option("resources", "directory with the prepared text files of Compose"),

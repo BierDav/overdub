@@ -2,6 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-23
+- **Changed:** 2026-12-24. The ID of a build covers its libraries, Java sources and resources as well.
 
 ## Context
 
@@ -12,8 +13,8 @@ A build was also known by the names of its functions only. Two builds with the s
 ## Decision
 
 - A normal build writes its manifest to `build/`, like everything else that a build makes.
-- `./gradlew overdubRelease` copies it to `overdub/<release>/`. You run it for the build that goes to the store and commit the result. It refuses to replace the manifest of **another** build of the same release, or of one with other libraries.
-- The ID of a build is a hash of **everything an update relies on**: entry points, classes and their fields, start values, texts, the code of every function, and the versions of Kotlin and Overdub. An app takes only updates for its own ID.
+- `./gradlew overdubRelease` copies it to `overdub/<release>/`. You run it for the build that goes to the store and commit the result. It refuses to replace the manifest of **another** build of the same release.
+- The ID of a build is a hash of **everything an update relies on**: entry points, classes and their fields, start values, texts, the code of every function, and the versions of Kotlin and Overdub. It also covers **what else is in the app**, one line each in `<target>.libraries`: libraries with their version, other modules, Java sources and resources with their content. Servers and apps go only by the ID, so two releases that differ only there must not take each other's updates. An app takes only updates for its own ID.
 
 ## Consequences
 
