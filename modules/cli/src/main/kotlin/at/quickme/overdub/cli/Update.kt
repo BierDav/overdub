@@ -28,9 +28,10 @@ internal class Update : CliktCommand(name = "update") {
     private val verbose by option(help = "show everything that Gradle prints").flag()
 
     override fun run() {
-        val apps = chosen(project.toFile().canonicalFile)
+        val kept = keptApps(project.toFile().canonicalFile)
+        val apps = chosen(kept)
         // Only what this run says may be published, and nothing of an older one.
-        apps.map { it.updates }.distinct().forEach { it.deleteRecursively() }
+        kept.forEach { it.updates.deleteRecursively() }
         val seen = HashMap<String, KeptApp>()
         val results =
             apps
@@ -44,17 +45,19 @@ internal class Update : CliktCommand(name = "update") {
         echo(asText(results))
         echo()
         echo(verdict(results))
-        summary("${verdict(results)}\n\n${asMarkdown(results)}")
+        val back = takeBack(results)
+        if (back != null) echo(back)
+        val text = listOfNotNull(verdict(results), back?.let(::escaped), asMarkdown(results))
+        summary(text.joinToString("\n\n"))
         if (results.all { it.kind == Kind.NOT_BUILT })
-            throw PrintMessage("this computer can build none of the targets", 1, true)
+            throw PrintMessage("none of the targets was built", 1, true)
         if (!check) publishable(apps, results)
     }
 
-    private fun chosen(root: File): List<KeptApp> {
-        val kept = keptApps(root)
+    private fun chosen(kept: List<KeptApp>): List<KeptApp> {
         if (kept.isEmpty())
             throw PrintMessage(
-                "found no release in $root. Run `./gradlew overdubRelease` for the build that goes to the store, and keep the folder `overdub` in Git.",
+                "found no release in ${project.toFile().canonicalFile}. Run `./gradlew overdubRelease` for the build that goes to the store, and keep the folder `overdub` in Git.",
                 1,
                 true,
             )
@@ -92,6 +95,7 @@ internal class Update : CliktCommand(name = "update") {
             lines.drop(lines.indexOfFirst { it.startsWith("FAILURE") }.coerceAtLeast(0)).forEach {
                 echo(it)
             }
+        apps.forEach { it.updates.deleteRecursively() } // of the releases before this one
         summary("The updates could not be built. The log says why.")
         throw PrintMessage("Gradle failed, so there are no updates for $release", 1, true)
     }
@@ -134,9 +138,15 @@ internal class KeptApp(root: File, module: File, val release: String, val target
             keep(refused, "txt")
             return Result(this, Kind.REFUSED, "needs a store release", refused.readLines())
         }
-        if (!file.exists()) return Result(this, Kind.NOT_BUILT, "not built on this computer")
+        if (!file.exists())
+            return Result(
+                this,
+                Kind.NOT_BUILT,
+                "not built, not possible here or no longer a target",
+            )
         val update = UpdateFile.read(file.toPath())
-        if (update.module.isEmpty) return Result(this, Kind.NOTHING, "nothing changed")
+        if (update.module.isEmpty)
+            return Result(this, Kind.NOTHING, "nothing changed", build = update.build)
         seen[update.build]?.let {
             return Result(this, Kind.UPDATE, "same app as ${it.name} ${it.release}, same update")
         }
@@ -189,12 +199,14 @@ internal enum class Kind {
 
 /**
  * @property reasons why it needs a store release, from the compiler plugin and the library check
+ * @property build only if nothing changed
  */
 internal class Result(
     val app: KeptApp,
     val kind: Kind,
     val text: String,
     val reasons: List<String> = emptyList(),
+    val build: String = "",
 ) {
     /** The first ones, because a new version of a library can have a long list. */
     val shown: List<String>
@@ -211,7 +223,7 @@ internal class Result(
 
 internal fun verdict(results: List<Result>): String {
     val kinds = results.map { it.kind }.toSet()
-    val rest = if (Kind.NOT_BUILT in kinds) " This computer cannot build every target." else ""
+    val rest = if (Kind.NOT_BUILT in kinds) " Not every target was built." else ""
     return when {
         Kind.REFUSED in kinds && Kind.UPDATE in kinds ->
             "This can go out as an update for some apps. The others need a store release."
@@ -220,6 +232,15 @@ internal fun verdict(results: List<Result>): String {
         Kind.NOTHING in kinds -> "Nothing changed in the app."
         else -> "Nothing was built."
     } + rest
+}
+
+/** Without an update there is nothing to publish, so an earlier one stays on the devices. */
+internal fun takeBack(results: List<Result>): String? {
+    val same = results.filter { it.kind == Kind.NOTHING }
+    if (same.isEmpty()) return null
+    val builds = same.joinToString { "${it.build} (${it.app.name} ${it.app.release})" }
+    return "Where nothing changed, devices keep an update that you published before. " +
+        "Take it back in the console of the deployment server, or with overdub withdraw and the build: $builds"
 }
 
 internal fun asText(results: List<Result>): String {
@@ -236,7 +257,7 @@ internal fun asText(results: List<Result>): String {
 internal fun asMarkdown(results: List<Result>): String =
     "| Release | Target | Result |\n| --- | --- | --- |\n" +
         results.joinToString("\n") {
-            val result = (listOf(it.text) + it.shown.map(::literally)).joinToString("<br>")
+            val result = (listOf(escaped(it.text)) + it.shown.map(::literally)).joinToString("<br>")
             "| ${literally(it.app.release)} | ${literally(it.app.name)} | $result |"
         }
 
@@ -244,11 +265,11 @@ internal fun asMarkdown(results: List<Result>): String =
  * Names and messages come from the pull request, so nothing in them may become a link, a picture or
  * another row. As numbers, characters never mean anything in Markdown or HTML.
  */
-private fun literally(text: String): String {
-    val escaped = StringBuilder("<code>")
+private fun escaped(text: String): String = buildString {
     text.codePoints().forEach {
-        if (Character.isLetterOrDigit(it) || it == ' '.code) escaped.appendCodePoint(it)
-        else escaped.append("&#").append(it).append(';')
+        if (Character.isLetterOrDigit(it) || it == ' '.code || it == ','.code) appendCodePoint(it)
+        else append("&#").append(it).append(';')
     }
-    return escaped.append("</code>").toString()
 }
+
+private fun literally(text: String) = "<code>${escaped(text)}</code>"

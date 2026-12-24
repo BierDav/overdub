@@ -28,7 +28,7 @@ class UpdateTest {
             for a in "${'$'}@"; do case "${'$'}a" in -Poverdub.release=*) release="${'$'}{a#*=}" ;; esac; done
             mkdir -p shared/build/overdub/patch
             cp -R "gradle/${'$'}release/." shared/build/overdub/patch/
-            if [ -f gradle/log.txt ]; then cat gradle/log.txt; exit 1; fi
+            if [ -f "gradle/${'$'}release.log" ]; then cat "gradle/${'$'}release.log"; exit 1; fi
             """
                 .trimIndent()
                 .toByteArray(),
@@ -83,9 +83,9 @@ class UpdateTest {
                 App.kt:3: no entry
             1.3.0    shared desktop   nothing changed
             1.4.0    shared desktop   update, 1 KB, 1 function
-            1.4.0    shared iosArm64  not built on this computer
+            1.4.0    shared iosArm64  not built, not possible here or no longer a target
 
-            This can go out as an update for some apps. The others need a store release. This computer cannot build every target.
+            This can go out as an update for some apps. The others need a store release. Not every target was built.
             """
                 .trimIndent(),
         )
@@ -120,10 +120,35 @@ class UpdateTest {
         run()
         File(dir, "gradle/1.4.0/desktop").deleteRecursively()
         val result = run("--check")
-        assertContains(result.stdout, "not built on this computer")
-        assertContains(result.stderr, "this computer can build none of the targets")
+        assertContains(result.stdout, "not built, not possible here or no longer a target")
+        assertContains(result.stderr, "none of the targets was built")
         assertEquals(1, result.statusCode)
         assertFalse(updates.exists())
+    }
+
+    @Test
+    fun `nothing is left of other releases and modules, or if a later release fails`() {
+        release("1.3.0", "desktop", "update.ovd", UPDATE)
+        release("1.4.0", "desktop", "update.ovd", Overdub.nothing("other"))
+        write("other/overdub/1.3.0/desktop.manifest", byteArrayOf())
+        write("other/build/overdub/updates/1.3.0/desktop.ovd", UPDATE)
+        run("--release", "1.4.0")
+        assertFalse(File(dir, "other/build/overdub/updates").exists())
+
+        write("gradle/1.4.0.log", "FAILURE: Build failed.".toByteArray())
+        val result = run()
+        assertContains(result.stderr, "Gradle failed, so there are no updates for 1.4.0")
+        assertFalse(updates.exists(), "the update for 1.3.0 is only a half of the rollout")
+    }
+
+    @Test
+    fun `an update that was published before stays until it is taken back`() {
+        release("1.4.0", "desktop", "update.ovd", Overdub.nothing("f00d"))
+        val back = "overdub withdraw and the build: f00d (shared desktop 1.4.0)"
+        assertContains(run().stdout, back)
+        assertContains(summary.readText(), "and the build&#58; f00d &#40;shared desktop")
+        release("1.4.0", "desktop", "update.ovd", UPDATE)
+        assertFalse("withdraw" in run().stdout)
     }
 
     @Test
@@ -131,6 +156,7 @@ class UpdateTest {
         release("1.4.0", "desktop", "update.ovd", UPDATE)
         release("1.4.1", "desktop", "update.ovd", UPDATE)
         assertContains(run().stdout, "same app as shared desktop 1.4.0, same update")
+        assertContains(summary.readText(), "same app as shared desktop 1&#46;4&#46;0, same update")
         assertTrue(File(updates, "1.4.0/desktop.ovd").exists())
         assertFalse(File(updates, "1.4.1").exists(), "`publish` takes one update for each build")
     }
@@ -139,7 +165,7 @@ class UpdateTest {
     fun `if Gradle fails, the check fails and says why`() {
         release("1.4.0", "desktop", "refused.txt", "App.kt:3: no entry\n".toByteArray())
         val log = "> Task :a\ne: App.kt:1 wrong type\n\nFAILURE: Build failed.\n* What went wrong:"
-        write("gradle/log.txt", log.toByteArray())
+        write("gradle/1.4.0.log", log.toByteArray())
         val result = run("--check")
         assertEquals(1, result.statusCode)
         assertContains(result.stdout, "e: App.kt:1 wrong type")
