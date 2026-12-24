@@ -308,6 +308,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
                         isOver(before)
                 move(before, if (isDone) State.DONE else State.REPLACED, null)
                 log(before.id, who, if (isDone) "done" else "replaced by “$title”")
+                untell(before.id)
             }
             run(
                 """INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan, created_by, created_at)
@@ -505,6 +506,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
                 if (!move(rollout, state, reason)) throw Refused(MOVED_ON, CONFLICT)
                 log(id, who, what)
             }
+            untell(id)
             when (action) {
                 "pause" -> {
                     must(State.RUNNING, State.WAITING)

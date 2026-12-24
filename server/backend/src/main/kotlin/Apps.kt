@@ -153,7 +153,7 @@ class Apps(
                 user.id,
                 now(),
             )
-            setHook(id, hook)
+            hook?.let { setHook(id, it) }
             id
         }
         sync(user, cookie, id)
@@ -172,14 +172,18 @@ class Apps(
                 Json.encodeToString(settings.plan),
                 id,
             )
-            setHook(id, hook)
+            hook?.let { setHook(id, it) }
         }
         return one(user, cookie, id)
     }
 
-    /** Checked only if it is another one: its name may not be there for a moment. */
-    private suspend fun hook(settings: AppSettings, before: String): String {
-        val new = settings.hook?.trim() ?: return before
+    /**
+     * Checked only if it is another one: its name may not be there for a moment.
+     *
+     * @return null if it stays, whatever it is by then
+     */
+    private suspend fun hook(settings: AppSettings, before: String): String? {
+        val new = settings.hook?.trim() ?: return null
         if (new.isNotEmpty() && new != before) messages.check(new)
         return new
     }
