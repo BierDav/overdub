@@ -27,9 +27,11 @@ internal inline fun <T> T.also(block: (T) -> Unit): T {
     return this
 }
 
-internal inline fun <T> T.takeIf(predicate: (T) -> Boolean): T? = if (predicate(this)) this else null
+internal inline fun <T> T.takeIf(predicate: (T) -> Boolean): T? =
+    if (predicate(this)) this else null
 
-internal inline fun <T> T.takeUnless(predicate: (T) -> Boolean): T? = if (!predicate(this)) this else null
+internal inline fun <T> T.takeUnless(predicate: (T) -> Boolean): T? =
+    if (!predicate(this)) this else null
 
 internal inline fun repeat(times: Int, action: (Int) -> Unit) {
     for (index in 0 until times) action(index)
@@ -228,8 +230,10 @@ internal inline fun overdubDoubleArray(size: Int, init: (Int) -> Double): Double
     return a
 }
 
-internal inline operator fun <T> Lazy<T>.getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>): T =
-    value
+internal inline operator fun <T> Lazy<T>.getValue(
+    thisRef: Any?,
+    property: kotlin.reflect.KProperty<*>,
+): T = value
 
 internal inline fun <K, V> Iterable<K>.associateWith(valueSelector: (K) -> V): Map<K, V> {
     val d = LinkedHashMap<K, V>()
@@ -394,7 +398,10 @@ internal inline fun <E> buildList(builderAction: MutableList<E>.() -> Unit): Lis
     return d
 }
 
-internal inline fun <E> buildList(capacity: Int, builderAction: MutableList<E>.() -> Unit): List<E> {
+internal inline fun <E> buildList(
+    capacity: Int,
+    builderAction: MutableList<E>.() -> Unit,
+): List<E> {
     val d = ArrayList<E>(capacity)
     d.builderAction()
     return d
@@ -629,7 +636,9 @@ internal inline fun <K, V, R> Map<out K, V>.map(transform: (Map.Entry<K, V>) -> 
     return d
 }
 
-internal inline fun <K, V, R : Any> Map<out K, V>.mapNotNull(transform: (Map.Entry<K, V>) -> R?): List<R> {
+internal inline fun <K, V, R : Any> Map<out K, V>.mapNotNull(
+    transform: (Map.Entry<K, V>) -> R?
+): List<R> {
     val d = ArrayList<R>()
     for (item in this.entries) {
         val r = transform(item)
@@ -638,7 +647,9 @@ internal inline fun <K, V, R : Any> Map<out K, V>.mapNotNull(transform: (Map.Ent
     return d
 }
 
-internal inline fun <K, V, R> Map<out K, V>.mapValues(transform: (Map.Entry<K, V>) -> R): Map<K, R> {
+internal inline fun <K, V, R> Map<out K, V>.mapValues(
+    transform: (Map.Entry<K, V>) -> R
+): Map<K, R> {
     val d = LinkedHashMap<K, R>()
     for (item in this.entries) d.put(item.key, transform(item))
     return d
@@ -650,7 +661,9 @@ internal inline fun <K, V, R> Map<out K, V>.mapKeys(transform: (Map.Entry<K, V>)
     return d
 }
 
-internal inline fun <K, V> Map<out K, V>.filter(predicate: (Map.Entry<K, V>) -> Boolean): Map<K, V> {
+internal inline fun <K, V> Map<out K, V>.filter(
+    predicate: (Map.Entry<K, V>) -> Boolean
+): Map<K, V> {
     val d = LinkedHashMap<K, V>()
     for (item in this.entries) if (predicate(item)) d.put(item.key, item.value)
     return d
@@ -683,7 +696,8 @@ internal inline fun <K, V> Map<out K, V>.none(predicate: (Map.Entry<K, V>) -> Bo
     return true
 }
 
-internal inline fun <K, V> Map<K, V>.getOrElse(key: K, defaultValue: () -> V): V = get(key) ?: defaultValue()
+internal inline fun <K, V> Map<K, V>.getOrElse(key: K, defaultValue: () -> V): V =
+    get(key) ?: defaultValue()
 
 internal inline fun <T> Sequence<T>.forEach(action: (T) -> Unit) {
     for (element in this) action(element)

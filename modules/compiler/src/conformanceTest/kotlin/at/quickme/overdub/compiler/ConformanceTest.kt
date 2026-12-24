@@ -60,7 +60,8 @@ class ConformanceTest {
                 .partition { it.skipped != null }
         assertTrue(usable.isNotEmpty(), "no programs in $corpora")
 
-        val batches = usable.groupBy { it.hasLibrary to it.arguments }.values.flatMap { it.chunked(BATCH) }
+        val batches =
+            usable.groupBy { it.hasLibrary to it.arguments }.values.flatMap { it.chunked(BATCH) }
         val pool = Executors.newFixedThreadPool(threads)
         try {
             pool.invokeAll(batches.map { Callable { batch(it) } }).forEach { it.get() }
@@ -176,7 +177,8 @@ class ConformanceTest {
         ): Compiler.Result {
             val isLibrary = dir == library
             val sources = File(dir, "src").apply { mkdirs() }
-            val libraries = listOfNotNull(library?.let { File(it, "classes") }?.takeIf { !isLibrary })
+            val libraries =
+                listOfNotNull(library?.let { File(it, "classes") }?.takeIf { !isLibrary })
             if (library == null || isLibrary)
                 helpers.copyRecursively(File(sources, "helpers"), overwrite = true)
             var arguments = program.arguments
@@ -219,12 +221,13 @@ class ConformanceTest {
 
         fun run(mains: Map<BoxProgram, String>, patched: Boolean): Map<BoxProgram, String> =
             Compiler.classLoader(
-                classes,
-                listOfNotNull(library?.let { File(it, "classes") }) + Compiler.LIBRARIES,
-            ).use { loader ->
-                if (patched) Compiler.install(loader, patch.readBytes(), "sample.Host")
-                mains.mapValues { (_, main) -> box(loader, main) }
-            }
+                    classes,
+                    listOfNotNull(library?.let { File(it, "classes") }) + Compiler.LIBRARIES,
+                )
+                .use { loader ->
+                    if (patched) Compiler.install(loader, patch.readBytes(), "sample.Host")
+                    mains.mapValues { (_, main) -> box(loader, main) }
+                }
     }
 
     private fun box(loader: ClassLoader, main: String): String {

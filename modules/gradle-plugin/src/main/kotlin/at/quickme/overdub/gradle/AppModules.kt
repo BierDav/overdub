@@ -19,8 +19,8 @@ import org.gradle.api.provider.Provider
 import org.jetbrains.kotlin.gradle.plugin.KotlinCompilation
 
 /**
- * The modules of a build that use the plugin. An app has one that starts it, with
- * `overdub { release = … }`, and any number of others that its updates can change as well.
+ * The modules of a build that use the plugin. An app has one that starts it, with `overdub {
+ * release = … }`, and any number of others that its updates can change as well.
  *
  * Every module can load the plugin in a class loader of its own, so what they share consists only
  * of classes from Java and Gradle.
@@ -55,7 +55,9 @@ internal class AppModules(private val project: Project) {
     fun isPart(id: ComponentIdentifier) =
         id is ProjectComponentIdentifier && id.build.buildPath == ":" && id.projectPath in parts
 
-    /** What the release of the app has of this module. The file does not exist if it has nothing. */
+    /**
+     * What the release of the app has of this module. The file does not exist if it has nothing.
+     */
     fun installed(target: String): Provider<RegularFile> {
         val wanted = project.providers.gradleProperty("overdub.app")
         val file = "${folderOf(project.path)}/$target.manifest"
@@ -181,10 +183,11 @@ internal class WriteModules(
     override fun execute(task: Task) {
         val out = file.get().asFile
         out.parentFile.mkdirs()
-        val lines = modules.get().toSortedMap().map { (path, data) ->
-            // Kotlin skips targets that this computer cannot build
-            "${data.path}\t${users.get()[path].orEmpty().joinToString(",")}\n"
-        }
+        val lines =
+            modules.get().toSortedMap().map { (path, data) ->
+                // Kotlin skips targets that this computer cannot build
+                "${data.path}\t${users.get()[path].orEmpty().joinToString(",")}\n"
+            }
         out.writeText(lines.joinToString(""))
     }
 }

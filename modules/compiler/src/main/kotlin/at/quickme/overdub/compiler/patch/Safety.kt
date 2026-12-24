@@ -240,8 +240,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         forOthers(parameters) { run(e) }
 
     /** The same for the first use of an `object`. */
-    internal fun effectOfObject(c: IrClass): OtherEffect =
-        forOthers(emptyList()) { objectInit(c) }
+    internal fun effectOfObject(c: IrClass): OtherEffect = forOthers(emptyList()) { objectInit(c) }
 
     private fun forOthers(shared: List<IrValueParameter>, run: E.() -> Unit): OtherEffect {
         val r = Eff()

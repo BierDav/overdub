@@ -75,10 +75,18 @@ internal class Modules(source: String) {
     fun compileHost(): File =
         compile("host") { m -> listOf("mode" to "host", "manifest" to manifest(m)) }
 
-    fun compileUpdate(changed: String, expectSuccess: Boolean = true, mode: String = "patch"): String {
+    fun compileUpdate(
+        changed: String,
+        expectSuccess: Boolean = true,
+        mode: String = "patch",
+    ): String {
         var messages = ""
         val out =
-            compile(mode, parse(changed), { messages = it.takeUnless { expectSuccess } ?: fail(it) }) { m ->
+            compile(
+                mode,
+                parse(changed),
+                { messages = it.takeUnless { expectSuccess } ?: fail(it) },
+            ) { m ->
                 listOf(
                     "mode" to mode,
                     "manifest" to manifest(m),
@@ -95,7 +103,8 @@ internal class Modules(source: String) {
 
     private fun manifest(m: Source) = File(dir, "${m.name}.manifest").path
 
-    fun manifests() = modules.filter { it.hasPlugin }.associate { it.name to File(manifest(it)).readText() }
+    fun manifests() =
+        modules.filter { it.hasPlugin }.associate { it.name to File(manifest(it)).readText() }
 
     private fun part(mode: String, m: Source) = File(dir, "$mode/${m.name}.part").path
 
@@ -161,14 +170,13 @@ internal class Modules(source: String) {
         val host = listOf("host" to m.hostName, "modules" to list.path)
         return Compiler.overdubArguments(
             options + host + if (m.isApp) emptyList() else listOf("part" to m.name),
-            host +
-                ("defaults" to "off") +
-                if (m.isApp) API.map { "api" to it } else emptyList(),
+            host + ("defaults" to "off") + if (m.isApp) API.map { "api" to it } else emptyList(),
         )
     }
 
     private fun generate(m: Source, sources: File) {
-        File(sources, "Host.kt").writeText(HOST.replace("object Host", "object " + m.hostName.substringAfter('.')))
+        File(sources, "Host.kt")
+            .writeText(HOST.replace("object Host", "object " + m.hostName.substringAfter('.')))
         for (name in listOf("Stdlib.kt", "Coroutines.kt", "Compose.kt")) File(sources, name)
             .writeText(
                 File(Compiler.TEMPLATES, name)
@@ -180,7 +188,8 @@ internal class Modules(source: String) {
     /** Runs `result()` in a class loader of its own, with an [update] installed or without. */
     fun run(classes: File, update: File? = null): String {
         val all = modules.map { File(classes, it.name) }
-        return Compiler.classLoader(all.last(), all.dropLast(1) + Compiler.LIBRARIES).use { loader ->
+        return Compiler.classLoader(all.last(), all.dropLast(1) + Compiler.LIBRARIES).use { loader
+            ->
             if (update != null) Compiler.install(loader, update.readBytes(), "sample.Host")
             loader.loadClass("sample.AppKt").getMethod("result").invoke(null) as String
         }

@@ -173,7 +173,7 @@ class SurfaceExtension(private val options: Options) : IrGenerationExtension {
             val used = LibraryUse(moduleFragment, options.absentPackages + own)
             packages += used.packages
             // The module that starts the app offers these for all others.
-            if (!defaults) packages -= LibraryApi.DEFAULT.toSet() - options.api.toSet()
+            if ("part" in options.main) packages -= LibraryApi.DEFAULT.toSet() - options.api.toSet()
             packages -= options.modules.flatMap { it.installed.packages }.toSet()
             // An Objective-C class lists everything that it inherits as well.
             used.classes.filterTo(classes) {

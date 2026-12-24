@@ -20,9 +20,7 @@ internal suspend inline fun <T> Mutex.withLock(
     }
 }
 
-internal suspend inline fun <E> ReceiveChannel<E>.consumeEach(
-    action: (E) -> Unit
-) {
+internal suspend inline fun <E> ReceiveChannel<E>.consumeEach(action: (E) -> Unit) {
     var cause: Throwable? = null
     try {
         for (e in this) action(e)

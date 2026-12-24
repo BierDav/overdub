@@ -250,11 +250,11 @@ internal object PartFile {
                     is IrFunction ->
                         callee(
                             Callee(
-                                Keys.fn(v),
-                                false,
-                                v.isInline && v.body != null,
-                                v.isOverridable(),
-                            )
+                                    Keys.fn(v),
+                                    false,
+                                    v.isInline && v.body != null,
+                                    v.isOverridable(),
+                                )
                                 .also { it.code = code(v) }
                         )
                     is Callee -> callee(v)

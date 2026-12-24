@@ -64,7 +64,8 @@ internal class Link(
     private val linked = HashMap<String, Any>()
 
     /** What stands behind a name. Two modules never show the same name to others. */
-    private fun find(x: Ext): Any? = linked[x.name] ?: others.firstNotNullOfOrNull { it.find(x.name) }
+    private fun find(x: Ext): Any? =
+        linked[x.name] ?: others.firstNotNullOfOrNull { it.find(x.name) }
 
     private fun real(f: GFn): GFn {
         val x = f.ext ?: return f
@@ -110,17 +111,15 @@ internal class Link(
     }
 
     /**
-     * The number of a native function. Every module has its own; those for libraries are the same in
-     * all of them, so any will do.
+     * The number of a native function. Every module has its own; those for libraries are the same
+     * in all of them, so any will do.
      */
     private fun native(key: String, home: Part): Int? {
         val at = asked[key] ?: home
         // all code has to agree on the bridge class of an object
         val order = if (BRIDGES.any(key::startsWith)) parts else listOf(at) + parts
         return order.firstNotNullOfOrNull { p ->
-            p.installed.natives[key]
-                ?.takeIf { p === at || key !in p.installed.hidden }
-                ?.let(p::at)
+            p.installed.natives[key]?.takeIf { p === at || key !in p.installed.hidden }?.let(p::at)
         }
     }
 
@@ -148,8 +147,7 @@ internal class Link(
         val c =
             x.v as? Callee
                 ?: Callee(Keys.fn(ir!!), false, ir.isInline && ir.body != null, ir.isOverridable())
-        val to =
-            if (c.other) others.firstOrNull { c.key in it.exports.functions } ?: home else home
+        val to = if (c.other) others.firstOrNull { c.key in it.exports.functions } ?: home else home
         val id = to.installed.natives["call:" + c.key]
         val patched = to.isPatched(c.key, ir) && !c.overridable && !throughApp
         if (!c.inline && id != null && !patched && !to.isDirect(c.key, ir)) {
@@ -236,7 +234,9 @@ internal class Link(
     }
 
     /** Numbers of an overridable member in every module that has a bridge class with it. */
-    private fun members(key: String) = parts.mapNotNull { p -> p.installed.members[key]?.let(p::at) }
+    private fun members(key: String) = parts.mapNotNull { p ->
+        p.installed.members[key]?.let(p::at)
+    }
 
     /**
      * Native code with `x::class` that could meet an object of a class that another module has only
@@ -265,10 +265,7 @@ internal class Link(
             curPart = p
             fn(e.code)
         }
-        val k =
-            listOf("equals(kotlin.Any?)", "hashCode()", "toString()", "compareTo").map {
-                keys.getOrPut(it) { keys.size }
-            }
+        val k = ANY_KEYS.map { keys.getOrPut(it) { keys.size } }
         val o = ByteArrayOutputStream()
         fun v(x: Int) {
             var z = (x shl 1) xor (x shr 31)
@@ -313,13 +310,13 @@ internal class Link(
                 v(keys[kk]!!)
                 v(real(m).id)
             }
-            val br = c.bridge.entries.flatMap { (kk, m) -> members(kk).map { it to real(m).id } }.toMap()
+            val br =
+                c.bridge.entries.flatMap { (kk, m) -> members(kk).map { it to real(m).id } }.toMap()
             // an override that native code cannot reach would silently not be called
             for ((m, kk) in c.bridge.entries.groupBy({ it.value }, { it.key })) if (
                 kk.none { k ->
                     members(k).isNotEmpty() || ANY_MEMBERS.any { k.endsWith(".$it") }
-                } &&
-                    m !in c.methods.filterKeys { it == "compareTo" }.values
+                } && m !in c.methods.filterKeys { it == "compareTo" }.values
             )
                 errors.add(
                     "${c.name} overrides ${m.name}, but the installed app cannot call the new version"
@@ -358,8 +355,7 @@ internal class Link(
             v(p.at(b))
             v(if (c < 0) c else p.at(c))
         }
-        val hasOwn =
-            classes.any { it.isDeclared } || statics.any { !it.key.startsWith("touch:") }
+        val hasOwn = classes.any { it.isDeclared } || statics.any { !it.key.startsWith("touch:") }
         v(
             (if (parts.any { it.replaces }) Op.REPLACES else 0) or
                 (if (hasOwn) Op.HAS_OWN else 0) or
@@ -411,6 +407,9 @@ internal class Link(
         }
 }
 
+/** The runtime looks for these four. */
+private val ANY_KEYS = listOf("equals(kotlin.Any?)", "hashCode()", "toString()", "compareTo")
+
 private val BRIDGES = listOf("bridge:", "super:bridge:", "prot:bridge:")
 
 /** Every object of a patch class forwards these itself. */
@@ -452,14 +451,16 @@ class Hash(val g: Gen, val constKey: (IrFunction) -> String) {
                 sb.append(x.kind)
                     .append(
                         when (x.kind) {
-                            'F' -> if (x.v is Callee) of(x.v) else {
-                                val t = x.v as IrFunction
-                                Keys.fn(t) +
-                                    constKey(t) +
-                                    if (t.isInline && t.body != null)
-                                        of(g.function(t).also { g.drain() })
-                                    else ""
-                            }
+                            'F' ->
+                                if (x.v is Callee) of(x.v)
+                                else {
+                                    val t = x.v as IrFunction
+                                    Keys.fn(t) +
+                                        constKey(t) +
+                                        if (t.isInline && t.body != null)
+                                            of(g.function(t).also { g.drain() })
+                                        else ""
+                                }
                             'I' -> of(x.v as GFn)
                             'C' -> cls(x.v as GCls)
                             'V' -> (x.v as GStatic).let { it.key + (it.init?.let(::of) ?: "") }

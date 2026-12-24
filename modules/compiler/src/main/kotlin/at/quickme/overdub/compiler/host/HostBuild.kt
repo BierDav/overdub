@@ -410,7 +410,8 @@ internal fun OverdubExtension.hostBuild(
         ?.owner
         ?.getter
         ?.let { reg(Native("call:" + Keys.fn(it), null, "call", it, suspend = true)) }
-    for (f in m.sources()) if (!skipFile(f) && f.hasInit()) reg(Native(Keys.touch(f), f, "touch", null))
+    for (f in m.sources()) if (!skipFile(f) && f.hasInit())
+        reg(Native(Keys.touch(f), f, "touch", null))
     for (i in its) if (i.bad != null || i.g?.bad != null) harvest(g, i)
     for (i in its) if (i.reinit()) {
         val f = i.owner as IrField
@@ -573,36 +574,36 @@ internal fun OverdubExtension.hostBuild(
         "release: ${its.size} functions, $n with entry check, ${bad.size} not translatable, ${th.ids.size}/$nativeN thunks, ${th.failed.size} failed, ${th.bridges.size} bridges, host $hostId"
     )
     val lines = buildList {
-            add("H\t$hostId")
-            add("V\t" + toolchain)
-            for (p in neighbors.uses) add("U\t${p.exports.name}\t${p.installed.hostId}")
-            for (p in neighbors.cutOff) add("Z\t${p.exports.name}\t${p.installed.hostId}")
-            for ((k, v) in th.ids) add(
-                "${if (neighbors.isHidden(g.natives.getValue(k))) "n" else "N"}\t$v\t$k"
-            )
-            for ((k, v) in th.bmIds) add("B\t$v\t$k")
-            for (i in its) add("F\t${i.id}\t${i.hash}\t${i.key}")
-            for ((k, v) in shapes) add("C\t$v\t$k")
-            addAll(layout + overridable)
-            for ((k, v) in props) add("P\t$v\t$k")
-            for ((k, v) in order) add("O\t$k\t$v")
-            for ((k, v) in resOf) add("R\t${v.content}\t$k\t${v.code}")
-            for (i in its) if (i.g?.sync == true) add("M\t${i.key}")
-            for ((k, v) in slots) add(
-                listOf(
-                        "S",
-                        v.shape,
-                        v.keys.joinToString(",") { it.value.toString() },
-                        v.calls.joinToString(",") { "${it.name}=${it.arguments}" },
-                        k,
-                    )
-                    .joinToString("\t")
-            )
-            if (takesTexts) add("T")
-            if (isPart) addAll(exports.lines())
-            if (isPart) for (p in surface.packages) add("c\t$p")
-            for (i in bad) add("X\t${i.key}\t${i.loc} ${i.bad ?: i.g?.bad ?: i.why}")
-            for ((k, v) in th.failed) add("Y\t$k\t$v")
+        add("H\t$hostId")
+        add("V\t" + toolchain)
+        for (p in neighbors.uses) add("U\t${p.exports.name}\t${p.installed.hostId}")
+        for (p in neighbors.cutOff) add("Z\t${p.exports.name}\t${p.installed.hostId}")
+        for ((k, v) in th.ids) add(
+            "${if (neighbors.isHidden(g.natives.getValue(k))) "n" else "N"}\t$v\t$k"
+        )
+        for ((k, v) in th.bmIds) add("B\t$v\t$k")
+        for (i in its) add("F\t${i.id}\t${i.hash}\t${i.key}")
+        for ((k, v) in shapes) add("C\t$v\t$k")
+        addAll(layout + overridable)
+        for ((k, v) in props) add("P\t$v\t$k")
+        for ((k, v) in order) add("O\t$k\t$v")
+        for ((k, v) in resOf) add("R\t${v.content}\t$k\t${v.code}")
+        for (i in its) if (i.g?.sync == true) add("M\t${i.key}")
+        for ((k, v) in slots) add(
+            listOf(
+                    "S",
+                    v.shape,
+                    v.keys.joinToString(",") { it.value.toString() },
+                    v.calls.joinToString(",") { "${it.name}=${it.arguments}" },
+                    k,
+                )
+                .joinToString("\t")
+        )
+        if (takesTexts) add("T")
+        if (isPart) addAll(exports.lines())
+        if (isPart) for (p in surface.packages) add("c\t$p")
+        for (i in bad) add("X\t${i.key}\t${i.loc} ${i.bad ?: i.g?.bad ?: i.why}")
+        for ((k, v) in th.failed) add("Y\t$k\t$v")
     }
     o["manifest"]?.let { File(it).writeText(lines.joinToString("\n", postfix = "\n")) }
     if (mode == "force") { // patch that contains every function, for differential tests

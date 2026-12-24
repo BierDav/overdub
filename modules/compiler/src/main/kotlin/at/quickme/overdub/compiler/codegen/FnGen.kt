@@ -283,7 +283,9 @@ class FnGen(
         }
         return lookupThis(s)
             ?: no(
-                "unresolved captured value ${(s as? IrValueSymbol)?.owner?.name ?: s} in ${f.name}"
+                if (s is Token) "a return or jump out of a lambda in ${f.name}"
+                else
+                    "unresolved captured value ${(s as? IrValueSymbol)?.owner?.name ?: s} in ${f.name}"
             )
     }
 

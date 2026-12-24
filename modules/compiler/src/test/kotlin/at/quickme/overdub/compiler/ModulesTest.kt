@@ -337,8 +337,7 @@ class ModulesTest {
         assertUpdateMatchesNative(a, a.replace("price() = 1", "price() = 2"))
         // the compiled code of `ui` has the old value in it
         val b = a.replace("fun price() = 1", "fun price(tax: Int = 1) = tax")
-        val message =
-            refusal(b, b.replace("tax: Int = 1", "tax: Int = 3"))
+        val message = refusal(b, b.replace("tax: Int = 1", "tax: Int = 3"))
         assertContains(message, "the module 'core' changed the default value")
         assertContains(message, "'ui' uses this module without the plugin")
     }

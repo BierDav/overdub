@@ -415,6 +415,7 @@ internal fun FnGen.invoke(
     val other = g.isOther(fn)
     if (other && fn.isInline && fn.typeParameters.any { it.isReified })
         return reifiedOfOther(fn, targs, b, peek, arg) to rk
+    if (fn.isInline && g.isApp(fn) && fn.leavesFinally()) no(LEAVES_FINALLY)
     if ((other || g.isApp(fn)) && ps.indices.any { suspends(fn, it, peek?.invoke(it)) }) {
         suspendingCall(fn, b, peek!!, arg)
         return b to 0
@@ -630,7 +631,9 @@ internal fun FnGen.args(fn: IrFunction, b: Int, arg: (Int, Int, Int) -> Boolean)
     return mask
 }
 
-/** Whether [e] is a lambda for the parameter [i] of an inline function and calls suspend functions. */
+/**
+ * Whether [e] is a lambda for the parameter [i] of an inline function and calls suspend functions.
+ */
 private fun FnGen.suspends(fn: IrFunction, i: Int, e: IrExpression?): Boolean {
     return g.inlinesLambda(fn, i) && e != null && callsSuspend(e)
 }
@@ -643,31 +646,34 @@ private fun FnGen.callsSuspend(e: IrExpression): Boolean {
             else -> false
         }
     var found = false
-    (e as? IrFunctionExpression)?.function?.body?.acceptVoid(
-        object : IrVisitorVoid() {
-            override fun visitElement(element: IrElement) {
-                if (!found) element.acceptChildrenVoid(this)
-            }
+    (e as? IrFunctionExpression)
+        ?.function
+        ?.body
+        ?.acceptVoid(
+            object : IrVisitorVoid() {
+                override fun visitElement(element: IrElement) {
+                    if (!found) element.acceptChildrenVoid(this)
+                }
 
-            // these start on their own
-            override fun visitClass(declaration: IrClass) = Unit
+                // these start on their own
+                override fun visitClass(declaration: IrClass) = Unit
 
-            override fun visitFunction(declaration: IrFunction) {
-                if (!declaration.isSusp) super.visitFunction(declaration)
-            }
+                override fun visitFunction(declaration: IrFunction) {
+                    if (!declaration.isSusp) super.visitFunction(declaration)
+                }
 
-            // such a lambda can only be called or go on to another inline function
-            override fun visitGetValue(expression: IrGetValue) {
-                found = found || callsSuspend(expression)
-            }
+                // such a lambda can only be called or go on to another inline function
+                override fun visitGetValue(expression: IrGetValue) {
+                    found = found || callsSuspend(expression)
+                }
 
-            override fun visitCall(expression: IrCall) {
-                val f = expression.symbol.owner
-                found = found || f.isSuspend || f.kotlinFqName.asString() == COROCTX
-                super.visitCall(expression)
+                override fun visitCall(expression: IrCall) {
+                    val f = expression.symbol.owner
+                    found = found || f.isSuspend || f.kotlinFqName.asString() == COROCTX
+                    super.visitCall(expression)
+                }
             }
-        }
-    )
+        )
     return found
 }
 
@@ -686,8 +692,7 @@ private fun FnGen.suspendingCall(
         val given = (e as? IrGetValue)?.let { vars[it.symbol] }
         if (given is SuspArg) emit(Op.MOVO, dst, given.reg)
         else if (given is LamArg) lambda(given.e, dst, true)
-        else if (e is IrFunctionExpression) lambda(e, dst, true)
-        else return@args arg(i, dst, k)
+        else if (e is IrFunctionExpression) lambda(e, dst, true) else return@args arg(i, dst, k)
         true
     }
     op(Op.CALIS, 'I', g.suspending(fn), b)

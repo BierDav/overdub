@@ -39,12 +39,13 @@ class Options {
     val found = LibrarySurface()
 
     /**
-     * The other modules that this one uses and that updates can change: the manifests of their store
-     * builds, or for an update what they contribute to it.
+     * The other modules that this one uses and that updates can change: the manifests of their
+     * store builds, or for an update what they contribute to it.
      */
     internal val modules: List<Part> by lazy {
         val list = main["modules"] ?: surface["modules"]
-        list?.let { File(it).readLines() }
+        list
+            ?.let { File(it).readLines() }
             .orEmpty()
             .filter { it.isNotEmpty() }
             .map { line ->

@@ -113,11 +113,11 @@ tasks.register<Test>("conformanceTest") {
             "overdub.conformance.programs",
             only.orNull
                 ?: files(
-                    root.resolve(FetchKotlinTests.PROGRAMS),
-                    root.resolve(FetchKotlinTests.INLINE),
-                    own,
-                )
-                .asPath,
+                        root.resolve(FetchKotlinTests.PROGRAMS),
+                        root.resolve(FetchKotlinTests.INLINE),
+                        own,
+                    )
+                    .asPath,
         )
         systemProperty("overdub.conformance.helpers", root.resolve(FetchKotlinTests.HELPERS))
         systemProperty("overdub.conformance.known", known.asFile.path)
