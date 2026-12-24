@@ -23,6 +23,8 @@ internal class TestApp {
     fun write(path: String, text: String) =
         File(dir, path).also { it.parentFile.mkdirs() }.writeText(text)
 
+    fun append(path: String, text: String) = File(dir, path).appendText("\n" + text)
+
     fun runner(vararg arguments: String): GradleRunner =
         GradleRunner.create()
             .withProjectDir(dir)

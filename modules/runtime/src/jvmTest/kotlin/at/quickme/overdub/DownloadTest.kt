@@ -12,6 +12,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+private val crash = IllegalStateException("a secret")
+
 class DownloadTest {
     private val directory = kotlin.io.path.createTempDirectory("overdub-updates").toFile()
     private val files = HashMap<String, ByteArray>()
@@ -66,7 +68,7 @@ class DownloadTest {
     fun `an update that crashed is not fetched again`() {
         publish(1)
         start().download(address)
-        start().crashed()
+        start().crashed(crash)
         asked.clear()
         assertFalse(start().download(address))
         assertNull(Overdub.active)
@@ -102,9 +104,16 @@ class DownloadTest {
             assertFalse(app.download(address))
             assertEquals(listOf("/updates/host/latest"), asked)
         }
+        assertNull(app.problem)
+        for (wrong in
+            listOf(
+                "example.com/updates",
+                "https://example.com/my updates",
+                "file:///",
+            )) assertFalse(start().download(wrong), wrong)
         server.stop(0)
         assertFalse(app.download(address), "no server")
-        assertNull(app.problem)
+        assertContains(app.problem.orEmpty(), "no answer from the server")
     }
 
     @Test
@@ -117,7 +126,7 @@ class DownloadTest {
         assertContains(app.problem.orEmpty(), "cannot write")
         File(directory, "memory.new").delete()
         app.worked()
-        start().crashed()
+        start().crashed(crash)
         assertEquals("1.4.1", Overdub.active?.label)
         start()
         assertNull(Overdub.active, "the update has never worked")

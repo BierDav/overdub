@@ -1,0 +1,259 @@
+package at.quickme.overdub.server
+
+import at.quickme.overdub.console.App
+import at.quickme.overdub.console.AppSettings
+import at.quickme.overdub.console.Release
+import at.quickme.overdub.console.Token
+import java.text.Normalizer
+import java.util.Base64
+import java.util.UUID
+import kotlin.time.Duration.Companion.days
+import kotlinx.serialization.json.Json
+
+/** The apps of this server, and who may do something with them: whoever can push to their code. */
+class Apps(
+    private val db: Database,
+    val git: Git,
+    private val rollouts: Rollouts,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    private class Row(val app: App, val createdBy: String)
+
+    private suspend fun rows(id: String? = null): List<Row> = db.use {
+        query(
+            "SELECT * FROM apps WHERE id = ? OR ? = '' ORDER BY name",
+            id.orEmpty(),
+            id.orEmpty(),
+        ) {
+            Row(
+                App(
+                    id = it.getString("id"),
+                    name = it.getString("name"),
+                    repository = it.getString("repository"),
+                    publicKey = it.getString("public_key"),
+                    plan = Json.decodeFromString(it.getString("plan")),
+                ),
+                it.getString("created_by"),
+            )
+        }
+    }
+
+    private suspend fun may(user: User, cookie: String?, row: Row): Boolean =
+        user.isAdmin ||
+            // whoever leaves the repository also leaves the app, even if they have connected it
+            row.app.repository?.let { git.canPush(user, cookie, it) } ?: (row.createdBy == user.id)
+
+    /** Those that the user has not heard of do not exist for them. */
+    suspend fun check(user: User, cookie: String?, id: String): App =
+        rows(id).firstOrNull()?.takeIf { may(user, cookie, it) }?.app
+            ?: throw Refused(
+                "There is no app $id, or you cannot push to its repository.",
+                NOT_FOUND,
+            )
+
+    suspend fun all(user: User, cookie: String?): List<App> =
+        visible(user, cookie).map { row ->
+            row.app.copy(
+                devices = devices(row.app.id).values.sum(),
+                rollouts = rollouts.all(row.app.id).take(1),
+            )
+        }
+
+    /** If GitHub does not answer, the apps on Gitea are still there. */
+    private suspend fun visible(user: User, cookie: String?): List<Row> {
+        var problem: Refused? = null
+        val found =
+            rows().filter {
+                try {
+                    may(user, cookie, it)
+                } catch (e: Refused) {
+                    problem = e
+                    false
+                }
+            }
+        problem?.let { if (found.isEmpty()) throw it }
+        return found
+    }
+
+    suspend fun one(user: User, cookie: String?, id: String): App {
+        val app = check(user, cookie, id)
+        val devices = devices(id)
+        val known = db.use {
+            query("SELECT build, name, target FROM releases WHERE app = ?", id) {
+                Release(
+                    it.getString(1),
+                    it.getString(2),
+                    it.getString(3),
+                    devices[it.getString(1)] ?: 0,
+                )
+            }
+        }
+        val others =
+            (devices.keys - known.map { it.build }.toSet()).map {
+                Release(it, devices = devices.getValue(it))
+            }
+        return app.copy(
+            devices = devices.values.sum(),
+            rollouts = rollouts.all(id),
+            releases = (known + others).sortedByDescending { it.devices },
+            tokens =
+                db.use {
+                    query(
+                        "SELECT id, name, created_at, used_at FROM tokens WHERE app = ? ORDER BY created_at DESC",
+                        id,
+                    ) {
+                        Token(
+                            it.getString(1),
+                            it.getString(2),
+                            it.getLong(3),
+                            it.longOrNull("used_at"),
+                        )
+                    }
+                },
+        )
+    }
+
+    private suspend fun devices(app: String): Map<String, Int> = db.use {
+        query(
+                "SELECT build, count(*) FROM devices WHERE app = ? AND seen_at > ? GROUP BY build",
+                app,
+                now() - 30.days.inWholeMilliseconds,
+            ) {
+                it.getString(1) to it.getInt(2)
+            }
+            .toMap()
+    }
+
+    suspend fun connect(user: User, cookie: String?, settings: AppSettings): App {
+        check(settings)
+        val repository = settings.repository
+        if (repository != null && !user.isAdmin && !git.canPush(user, cookie, repository))
+            throw Refused("You cannot push to $repository.", FORBIDDEN)
+        // é is e and an accent
+        val name =
+            Normalizer.normalize(settings.name.lowercase(), Normalizer.Form.NFD)
+                .replace(Regex("\\p{M}"), "")
+        val wish = name.replace(Regex("[^a-z0-9]+"), "-").trim('-').take(MAX_ID).ifEmpty { "app" }
+        val id = db.use {
+            val taken = query("SELECT id FROM apps") { it.getString(1) }.toSet() + RESERVED
+            val id =
+                (sequenceOf(wish) + generateSequence(2) { it + 1 }.map { "$wish-$it" }).first {
+                    it !in taken
+                }
+            run(
+                "INSERT INTO apps (id, name, public_key, plan, repository, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                id,
+                settings.name.trim(),
+                settings.publicKey.trim(),
+                Json.encodeToString(settings.plan),
+                repository,
+                user.id,
+                now(),
+            )
+            id
+        }
+        sync(user, cookie, id)
+        return one(user, cookie, id)
+    }
+
+    suspend fun change(user: User, cookie: String?, id: String, settings: AppSettings): App {
+        check(user, cookie, id)
+        check(settings)
+        db.use {
+            run(
+                "UPDATE apps SET name = ?, public_key = ?, plan = ? WHERE id = ?",
+                settings.name.trim(),
+                settings.publicKey.trim(),
+                Json.encodeToString(settings.plan),
+                id,
+            )
+        }
+        return one(user, cookie, id)
+    }
+
+    private fun check(settings: AppSettings) {
+        if (settings.name.isBlank() || settings.name.length > MAX_NAME)
+            throw Refused("Give the app a name.")
+        settings.plan.problem()?.let { throw Refused(it) }
+        val key = settings.publicKey.trim()
+        if (key.isEmpty()) return
+        val point = runCatching { Base64.getDecoder().decode(key) }.getOrNull()
+        if (point?.size != KEY_SIZE || point[0].toInt() != UNCOMPRESSED)
+            throw Refused("That is not a public key. `overdub keygen` prints it, 88 characters.")
+    }
+
+    suspend fun remove(user: User, cookie: String?, id: String) {
+        check(user, cookie, id)
+        db.use { run("DELETE FROM apps WHERE id = ?", id) }
+    }
+
+    /** Reads from the repository which build is which release. */
+    suspend fun sync(user: User, cookie: String?, id: String) {
+        val repository = rows(id).firstOrNull()?.app?.repository ?: return
+        val found = git.releases(user, cookie, repository)
+        db.use {
+            for ((manifest, build) in found) run(
+                """INSERT INTO releases (app, build, name, target) VALUES (?, ?, ?, ?)
+                ON CONFLICT (app, build) DO UPDATE SET name = excluded.name, target = excluded.target""",
+                id,
+                build,
+                manifest.release,
+                manifest.target,
+            )
+        }
+    }
+
+    // ---- tokens that can only publish
+
+    suspend fun token(user: User, cookie: String?, id: String, name: String): String {
+        check(user, cookie, id)
+        val token = PREFIX + Secrets.random()
+        db.use {
+            run(
+                "INSERT INTO tokens (hash, id, app, name, created_at) VALUES (?, ?, ?, ?, ?)",
+                Auth.hash(token),
+                UUID.randomUUID().toString(),
+                id,
+                name.trim().take(MAX_NAME).ifEmpty { "Token" },
+                now(),
+            )
+        }
+        return token
+    }
+
+    suspend fun revoke(user: User, cookie: String?, id: String, token: String) {
+        check(user, cookie, id)
+        db.use { run("DELETE FROM tokens WHERE app = ? AND id = ?", id, token) }
+    }
+
+    /** @return who publishes, for the log */
+    suspend fun publisher(id: String, token: String, actions: GitHubActions): String {
+        if (token.startsWith(PREFIX)) {
+            val hash = Auth.hash(token)
+            val name = db.use {
+                run("UPDATE tokens SET used_at = ? WHERE hash = ? AND app = ?", now(), hash, id)
+                query("SELECT name FROM tokens WHERE hash = ? AND app = ?", hash, id) {
+                    it.getString(1)
+                }
+            }
+            return name.firstOrNull() ?: throw Refused("The token is not one of $id.", UNAUTHORIZED)
+        }
+        val repository =
+            actions.repository(token) ?: throw Refused("The token is not right.", UNAUTHORIZED)
+        if (!repository.equals(rows(id).firstOrNull()?.app?.repository, ignoreCase = true))
+            throw Refused("$repository is not the repository of $id.", FORBIDDEN)
+        return "GitHub Actions"
+    }
+
+    private companion object {
+        const val PREFIX = "overdub_"
+        const val UNAUTHORIZED = 401
+        const val FORBIDDEN = 403
+        const val NOT_FOUND = 404
+        const val MAX_NAME = 80
+        const val MAX_ID = 40
+        const val KEY_SIZE = 65
+        const val UNCOMPRESSED = 4
+        val RESERVED = setOf("api", "health", "assets")
+    }
+}

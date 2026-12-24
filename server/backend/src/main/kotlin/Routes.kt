@@ -1,0 +1,298 @@
+package at.quickme.overdub.server
+
+import at.quickme.overdub.console.AppSettings
+import at.quickme.overdub.console.Name
+import at.quickme.overdub.console.Plan
+import at.quickme.overdub.console.Problem
+import at.quickme.overdub.console.Seen
+import at.quickme.overdub.console.Session
+import at.quickme.overdub.console.State
+import io.ktor.http.ContentType
+import io.ktor.http.Cookie
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.createApplicationPlugin
+import io.ktor.server.application.install
+import io.ktor.server.http.content.staticResources
+import io.ktor.server.plugins.compression.Compression
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.request.header
+import io.ktor.server.request.receive
+import io.ktor.server.request.receiveChannel
+import io.ktor.server.request.receiveText
+import io.ktor.server.response.header
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
+import io.ktor.server.response.respondRedirect
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.RoutingContext
+import io.ktor.server.routing.delete
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import io.ktor.server.routing.put
+import io.ktor.server.routing.route
+import io.ktor.server.routing.routing
+import io.ktor.utils.io.readRemaining
+import java.nio.ByteBuffer
+import kotlinx.io.readByteArray
+import kotlinx.serialization.json.Json
+
+private const val SESSION = "overdub_session"
+private const val SIGN_IN = "overdub_sign_in"
+private const val ATTEMPT_SECONDS = 600
+private const val MAX_UPLOAD = 64L * 1024 * 1024
+
+fun Application.overdub(
+    settings: Settings,
+    auth: Auth,
+    apps: Apps,
+    rollouts: Rollouts,
+    actions: GitHubActions,
+) {
+    install(ContentNegotiation) { json() }
+    install(Compression)
+    install(Headers)
+    install(StatusPages) {
+        exception<Refused> { call, e ->
+            val status = HttpStatusCode.fromValue(e.status)
+            // the command line and the apps want a line of text
+            if (call.request.local.uri.startsWith("/api/"))
+                call.respond(status, Problem(e.message.orEmpty()))
+            else call.respondText(e.message.orEmpty(), status = status)
+        }
+    }
+    routing {
+        get("/health") { call.respondText(if (rollouts.isHealthy()) "ok" else "no database") }
+        route("/api") {
+            session(settings, auth)
+            console(auth, apps, rollouts)
+        }
+        devices(rollouts)
+        post("/{app}/rollouts") {
+            val token =
+                call.request.header(HttpHeaders.Authorization)?.removePrefix("Bearer ")?.trim()
+            val who =
+                apps.publisher(
+                    part("app"),
+                    token ?: throw Refused("A token is missing.", 401),
+                    actions,
+                )
+            val rollout =
+                rollouts.publish(
+                    part("app"),
+                    call.request.queryParameters["title"].orEmpty(),
+                    files(call),
+                    who,
+                )
+            val before = rollouts.all(rollout.app).drop(1).find { it.state != State.UNDONE }
+            // easy to forget, and later it is too late
+            val note =
+                if (before == null || rollout.undo != "") ""
+                else
+                    "\nTaking it back returns to the app as it was shipped, also without “${before.title}”. To return to that one, publish with --before."
+            call.respondText(
+                "“${rollout.title}” goes out: ${settings.address}/#/rollouts/${rollout.id}$note"
+            )
+        }
+        staticResources("/", "console")
+    }
+}
+
+/** The same paths as in a folder of `overdub publish`, see `Updates.download`. */
+private fun Route.devices(rollouts: Rollouts) =
+    route("/{app}/{build}") {
+        get("latest") { call.respondText(Report.ASK) }
+        post("check-in") {
+            val body = call.receiveChannel().readRemaining(Report.MAX_SIZE + 1L).readByteArray()
+            val report =
+                if (body.size > Report.MAX_SIZE) null else Report.parse(body.decodeToString())
+            if (report == null || !Git.BUILD.matches(part("build")))
+                throw Refused("That is no check-in.")
+            call.respondText(
+                rollouts.checkIn(part("app"), part("build"), report)
+                    ?: throw Refused("There is no app ${part("app")}.", 404)
+            )
+        }
+        get("{file}") {
+            val file = rollouts.file(part("app"), part("build"), part("file"))
+            if (file == null) return@get call.respond(HttpStatusCode.NotFound)
+            // its name is a hash of what is in it
+            call.response.header(HttpHeaders.CacheControl, "public, max-age=31536000, immutable")
+            call.respondBytes(file, ContentType.Application.OctetStream)
+        }
+    }
+
+private fun Route.session(settings: Settings, auth: Auth) {
+    fun cookie(name: String, value: String, seconds: Int) =
+        Cookie(
+            name,
+            value,
+            path = "/",
+            maxAge = seconds,
+            httpOnly = true,
+            secure = settings.address.startsWith("https:"),
+            extensions = mapOf("SameSite" to "Lax"),
+        )
+    fun signedIn(value: String) = cookie(SESSION, value, Auth.SESSION.inWholeSeconds.toInt())
+    get("/session") {
+        val user = auth.user(call.cookie())
+        call.respond(
+            Session(
+                name = user?.name,
+                accounts =
+                    user?.accounts.orEmpty().map {
+                        "${it.host.substringAfter("//")}/${it.login.orEmpty()}"
+                    },
+                provider = settings.provider?.name,
+            )
+        )
+    }
+    get("/auth/login") {
+        val (address, attempt) = auth.begin()
+        call.response.cookies.append(cookie(SIGN_IN, attempt, ATTEMPT_SECONDS))
+        call.respondRedirect(address)
+    }
+    get("/auth/callback") {
+        val query = call.request.queryParameters
+        try {
+            val session =
+                auth.finish(
+                    query["code"]
+                        ?: throw Refused(
+                            query["error_description"] ?: "The sign-in did not work.",
+                            401,
+                        ),
+                    query["state"].orEmpty(),
+                    call.request.cookies[SIGN_IN].orEmpty(),
+                )
+            call.response.cookies.append(cookie(SIGN_IN, "", 0))
+            call.response.cookies.append(signedIn(session))
+            call.respondRedirect("/")
+        } catch (e: Refused) {
+            call.respondRedirect("/#/problem/" + e.message.orEmpty().encoded().replace("+", "%20"))
+        }
+    }
+    post("/auth/token") {
+        call.response.cookies.append(signedIn(auth.admin(call.receive<Name>().name)))
+        call.respond(HttpStatusCode.NoContent)
+    }
+    post("/auth/code") { call.respond(Name(auth.another(user(auth)))) }
+    post("/auth/logout") {
+        auth.close(call.cookie())
+        call.response.cookies.append(cookie(SESSION, "", 0))
+        call.respond(HttpStatusCode.NoContent)
+    }
+}
+
+private fun Route.console(auth: Auth, apps: Apps, rollouts: Rollouts) {
+    get("/repositories") {
+        val user = user(auth)
+        val connected = apps.all(user, call.cookie()).associate { it.repository to it.id }
+        val found = apps.git.repositories(user, call.cookie())
+        call.respond(found.copy(list = found.list.map { it.copy(app = connected[it.id]) }))
+    }
+    get("/apps") { call.respond(apps.all(user(auth), call.cookie())) }
+    post("/apps") {
+        call.respond(apps.connect(user(auth), call.cookie(), call.receive<AppSettings>()))
+    }
+    route("/apps/{app}") {
+        get { call.respond(apps.one(user(auth), call.cookie(), part("app"))) }
+        put {
+            call.respond(
+                apps.change(user(auth), call.cookie(), part("app"), call.receive<AppSettings>())
+            )
+        }
+        delete {
+            apps.remove(user(auth), call.cookie(), part("app"))
+            call.respond(HttpStatusCode.NoContent)
+        }
+        post("/sync") {
+            apps.check(user(auth), call.cookie(), part("app"))
+            apps.sync(user(auth), call.cookie(), part("app"))
+            call.respond(apps.one(user(auth), call.cookie(), part("app")))
+        }
+        post("/tokens") {
+            call.respond(
+                Name(apps.token(user(auth), call.cookie(), part("app"), call.receive<Name>().name))
+            )
+        }
+        delete("/tokens/{token}") {
+            apps.revoke(user(auth), call.cookie(), part("app"), part("token"))
+            call.respond(HttpStatusCode.NoContent)
+        }
+    }
+    route("/rollouts/{rollout}") {
+        suspend fun RoutingContext.allowed(): User {
+            val user = user(auth)
+            val app =
+                rollouts.rollout(part("rollout"))?.app
+                    ?: throw Refused("There is no such rollout.", 404)
+            apps.check(user, call.cookie(), app)
+            return user
+        }
+        get {
+            allowed()
+            call.respond(checkNotNull(rollouts.rollout(part("rollout"))))
+        }
+        put("/plan") {
+            call.respond(rollouts.plan(part("rollout"), call.receive<Plan>(), allowed().name))
+        }
+        post("/{action}") {
+            // only to resume and to go on, see Seen. What is no JSON has seen nothing.
+            val seen = runCatching { Json.decodeFromString<Seen>(call.receiveText()) }.getOrNull()
+            call.respond(rollouts.act(part("rollout"), part("action"), allowed().name, seen))
+        }
+    }
+}
+
+/** The browser sends a cookie, the console as an app of its own a header. */
+private fun ApplicationCall.cookie(): String? =
+    request.cookies[SESSION] ?: request.header("X-Overdub-Session")
+
+private suspend fun RoutingContext.user(auth: Auth): User =
+    auth.user(call.cookie()) ?: throw Refused("Sign in first.", 401)
+
+private fun RoutingContext.part(name: String): String = call.parameters[name].orEmpty()
+
+/** Each file with its size before it, see `DeploymentServer` in the command line tool. */
+private suspend fun files(call: ApplicationCall): List<ByteArray> {
+    val body = call.receiveChannel().readRemaining(MAX_UPLOAD + 1).readByteArray()
+    if (body.size > MAX_UPLOAD) throw Refused("These updates are too large.", 413)
+    val rest = ByteBuffer.wrap(body)
+    return buildList {
+        while (rest.remaining() >= Int.SIZE_BYTES) {
+            val size = rest.getInt()
+            if (size !in 1..rest.remaining()) throw Refused("The upload is damaged.")
+            add(ByteArray(size).also(rest::get))
+        }
+    }
+        .ifEmpty { throw Refused("There is no update in it.") }
+}
+
+private val Headers =
+    createApplicationPlugin("Headers") {
+        onCall { call ->
+            with(call.response) {
+                // The console is WebAssembly. Nobody else may show it in a frame.
+                header(
+                    "Content-Security-Policy",
+                    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'",
+                )
+                header("X-Content-Type-Options", "nosniff")
+                header("Referrer-Policy", "no-referrer")
+                header(
+                    "Strict-Transport-Security",
+                    "max-age=31536000",
+                )
+            }
+            val path = call.request.local.uri
+            if (path.startsWith("/api/")) call.response.header(HttpHeaders.CacheControl, "no-store")
+            else if (path.count { it == '/' } == 1)
+                call.response.header(HttpHeaders.CacheControl, "no-cache")
+        }
+    }

@@ -2,12 +2,13 @@ package at.quickme.overdub.gradle
 
 import java.io.File
 import org.gradle.api.Project
-import org.gradle.api.artifacts.Configuration
+import org.gradle.api.artifacts.component.ComponentIdentifier
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedArtifactResult
 import org.gradle.api.artifacts.result.ResolvedComponentResult
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
+import org.gradle.api.artifacts.type.ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE
 import org.gradle.api.provider.Provider
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.plugin.KotlinCompilation
@@ -82,6 +83,52 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             overdub.mode.get() != OverdubMode.OFF
     }
 
+    /** A module for Android offers its classes in many forms, so Gradle has to know which one. */
+    private fun artifactsOf(
+        compilation: KotlinCompilation<*>,
+        configuration: String,
+        filter: (ComponentIdentifier) -> Boolean = { true },
+    ): Provider<Set<ResolvedArtifactResult>> =
+        compilation.target.project.configurations.named(configuration).flatMap {
+            it.incoming
+                .artifactView {
+                    componentFilter(filter)
+                    if (compilation.platformType == KotlinPlatformType.androidJvm)
+                        attributes.attribute(ARTIFACT_TYPE_ATTRIBUTE, ANDROID_CLASSES)
+                }
+                .artifacts
+                .resolvedArtifacts
+        }
+
+    private fun librariesOf(compilation: KotlinCompilation<*>): Provider<List<Library>> {
+        val libraries =
+            artifactsOf(compilation, compilation.compileDependencyConfigurationName)
+                .map(::toLibraries)
+        // What another module uses with `implementation` is not there while this one is compiled.
+        val runtime = compilation.runtimeDependencyConfigurationName ?: return libraries
+        val modules =
+            artifactsOf(compilation, runtime) { it !is ModuleComponentIdentifier }
+                .map(::toLibraries)
+        val versions =
+            compilation.target.project.configurations.named(runtime).flatMap { configuration ->
+                configuration.incoming.resolutionResult.rootComponent.map { root ->
+                    componentsOf(root).filterIsInstance<ModuleComponentIdentifier>().map {
+                        Library(it.displayName, null)
+                    }
+                }
+            }
+        return libraries.zip(modules.zip(versions) { a, b -> a + b }) { all, hidden ->
+            val names = all.map { it.name }.toSet()
+            all + hidden.filter { it.name !in names }
+        }
+    }
+
+    private fun toLibraries(artifacts: Set<ResolvedArtifactResult>): List<Library> = artifacts.map {
+        val id = it.id.componentIdentifier
+        // its version stands for the content
+        Library(id.displayName, it.file.takeIf { id !is ModuleComponentIdentifier })
+    }
+
     override fun applyToCompilation(
         kotlinCompilation: KotlinCompilation<*>
     ): Provider<List<SubpluginOption>> {
@@ -107,13 +154,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 "generated/compose/resourceGenerator/preparedResources"
             )
         val libraryList = installed("libraries")
-        val libraries =
-            project.configurations
-                .named(kotlinCompilation.compileDependencyConfigurationName)
-                .flatMap { it.incoming.artifacts.resolvedArtifacts }
-                .map { set ->
-                    set.map { it.id.componentIdentifier.displayName }.toSortedSet().toList()
-                }
+        val libraries = librariesOf(kotlinCompilation)
 
         // not in `output`, which the compile task empties before it starts
         val absentPackages = project.layout.buildDirectory.file("overdub/absent/${target.name}.txt")
@@ -142,7 +183,11 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             inputs.property("overdub.api", overdub.api)
             if (isUpdate) inputs.file(manifest).withPropertyName("overdub.manifest")
             else outputs.file(manifest).withPropertyName("overdub.manifest")
-            inputs.property("overdub.libraries", libraries)
+            // Kotlin sees only what others can call. A change inside of a function counts, too.
+            inputs
+                .files(libraries.map { all -> all.mapNotNull { it.file } })
+                .withPropertyName("overdub.modules")
+            inputs.property("overdub.libraries", libraries.map { all -> all.map { it.name } })
             if (isUpdate) {
                 inputs.file(libraryList).withPropertyName("overdub.libraryList")
                 doFirst(CompareLibraries(libraryList, libraries))
@@ -219,65 +264,49 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
     /** Libraries that the code is compiled against, but that are not in the finished app. */
     private fun compileOnly(kotlinCompilation: KotlinCompilation<*>): Provider<List<File>> {
         val project = kotlinCompilation.target.project
-        fun name(library: ResolvedArtifactResult) =
-            when (val id = library.id.componentIdentifier) {
+        fun name(id: ComponentIdentifier) =
+            when (id) {
                 is ModuleComponentIdentifier -> id.moduleIdentifier.toString()
                 else -> id.displayName
             }
 
-        val runtime =
-            kotlinCompilation.runtimeDependencyConfigurationName?.let {
-                project.configurations.named(it)
-            }
         // Native targets have no runtime libraries of their own.
-        return if (runtime == null) project.provider { emptyList() }
-        else
-            project.configurations
-                .named(kotlinCompilation.compileDependencyConfigurationName)
-                .flatMap { it.incoming.artifacts.resolvedArtifacts }
-                .zip(runtime.flatMap { it.incoming.resolutionResult.rootComponent }) {
-                    artifacts,
-                    root ->
-                    val present = componentsOf(root)
-                    artifacts.filter { name(it) !in present }.map { it.file }
-                }
-                // the graph of components does not have libraries that are plain files
-                .zip(runtime.flatMap(::plainFiles)) { files, present -> files - present }
+        val runtime =
+            kotlinCompilation.runtimeDependencyConfigurationName
+                ?: return project.provider { emptyList() }
+        val components =
+            project.configurations.named(runtime).flatMap {
+                it.incoming.resolutionResult.rootComponent
+            }
+        // The graph of components does not have libraries that a build file adds with `files(…)`.
+        val plain =
+            artifactsOf(kotlinCompilation, runtime) {
+                it !is ModuleComponentIdentifier && it !is ProjectComponentIdentifier
+            }
+        return artifactsOf(kotlinCompilation, kotlinCompilation.compileDependencyConfigurationName)
+            .zip(components) { artifacts, root ->
+                val present = componentsOf(root).map(::name).toSet()
+                artifacts.filter { name(it.id.componentIdentifier) !in present }.map { it.file }
+            }
+            .zip(plain) { files, present -> files - present.map { it.file }.toSet() }
     }
 
-    /** Libraries that a build file adds with `files(…)`. */
-    private fun plainFiles(configuration: Configuration): Provider<Set<File>> =
-        configuration.incoming
-            .artifactView {
-                componentFilter {
-                    it !is ModuleComponentIdentifier && it !is ProjectComponentIdentifier
-                }
-            }
-            .artifacts
-            .resolvedArtifacts
-            .map { artifacts -> artifacts.mapTo(HashSet()) { it.file } }
-
-    /** Every library that ends up in the app, without versions. */
-    private fun componentsOf(root: ResolvedComponentResult): Set<String> {
-        val names = HashSet<String>()
+    /** Everything that ends up in the app. */
+    private fun componentsOf(root: ResolvedComponentResult): Set<ComponentIdentifier> {
         val seen = HashSet<ResolvedComponentResult>()
         val open = ArrayDeque(listOf(root))
         while (open.isNotEmpty()) {
             val component = open.removeFirst()
             if (!seen.add(component)) continue
-            names +=
-                when (val id = component.id) {
-                    is ModuleComponentIdentifier -> id.moduleIdentifier.toString()
-                    else -> id.displayName
-                }
             component.dependencies.filterIsInstance<ResolvedDependencyResult>().mapTo(open) {
                 it.selected
             }
         }
-        return names
+        return seen.mapTo(HashSet()) { it.id }
     }
 
     internal companion object {
+        const val ANDROID_CLASSES = "android-classes-jar"
         const val GROUP = "at.quickme.overdub"
         const val SURFACE_ID = "at.quickme.overdub.surface"
         const val COMPOSE_ID = "androidx.compose.compiler.plugins.kotlin"

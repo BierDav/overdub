@@ -20,4 +20,4 @@ internal expect class Folder(path: String) {
 internal expect val UNCAUGHT_ENDS_APP: Boolean
 
 /** Calls [note] for every exception that nobody catches, and then who was there before. */
-internal expect fun onCrash(note: () -> Unit)
+internal expect fun onCrash(note: (Throwable) -> Unit)

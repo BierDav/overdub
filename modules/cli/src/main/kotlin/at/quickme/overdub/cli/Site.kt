@@ -5,10 +5,15 @@ import at.quickme.overdub.SignedUpdate
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.PrintMessage
+import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.arguments.multiple
+import com.github.ajalt.clikt.parameters.options.flag
+import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.required
 import com.github.ajalt.clikt.parameters.types.path
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
@@ -30,7 +35,7 @@ internal class Site(private val root: Path) {
     /** Signs the [update] with a higher number than everything before it, see [SignedUpdate]. */
     fun publish(build: String, update: ByteArray, key: SigningKey): String {
         // The time needs no memory. If the clock of the last computer was ahead, count on.
-        val number = maxOf(System.currentTimeMillis(), (current(build)?.number ?: 0) + 1)
+        val number = maxOf(System.currentTimeMillis(), (current(build)?.order ?: 0) + 1)
         val signature = key.sign(SignedUpdate.signedPart(number, update))
         val file = SignedUpdate(signature, number, update).toByteArray()
         val name =
@@ -66,21 +71,85 @@ internal class Site(private val root: Path) {
 
 internal class Publish : CliktCommand(name = "publish") {
     override fun help(context: Context) =
-        "Signs an update and puts it into a folder that any web server can serve."
+        "Signs updates and puts them into a folder that any web server can serve, or sends them to a deployment server as one rollout."
 
-    private val update by
-        argument(help = "update.ovd from the build").path(mustExist = true, canBeDir = false)
+    private val updates by
+        argument("update", help = "update.ovd from the build; one for every build that gets it")
+            .path(mustExist = true, canBeDir = false)
+            .multiple(required = true)
     private val key by
         option(help = "private key of `overdub keygen`")
             .path(mustExist = true, canBeDir = false)
             .required()
-    private val to by option(help = "folder of the web server").path(canBeFile = false).required()
+    private val to by option(help = "folder of the web server").path(canBeFile = false)
+    private val server by
+        option(
+            help =
+                "address of an app on a deployment server, such as https://overdub.example.com/shop"
+        )
+    private val title by option(help = "for --server: what changes, for people")
+    private val before by
+        option(
+                help =
+                    "for --server: the update.ovd to go back to. Without it, back is the app as it was shipped"
+            )
+            .path(mustExist = true, canBeDir = false)
+            .multiple()
+    private val undo by
+        option(help = "for --server: whether it may take the update back without your key")
+            .flag("--no-undo", default = true)
 
     override fun run() {
-        val file = UpdateFile.read(update)
-        val path = Site(to).publish(file.build, file.payload, SigningKey.read(key))
-        echo("$to/$path is now the update for build ${file.build} (${file.module.label})")
+        val files = updates.map(UpdateFile::read)
+        onlyOneForEachBuild(files)
+        val folder = to
+        val address = server
+        if ((folder == null) == (address == null)) throw UsageError("pass either --to or --server")
+        val signing = SigningKey.read(key)
+        if (folder != null)
+            for (file in files) {
+                val path = Site(folder).publish(file.build, file.payload, signing)
+                echo(
+                    "$folder/$path is now the update for build ${file.build} (${file.module.label})"
+                )
+            }
+        if (address != null) {
+            val earlier = before.map(UpdateFile::read)
+            val builds = files.map { it.build }
+            earlier
+                .find { it.build !in builds }
+                ?.let {
+                    throw UsageError(
+                        "--before has an update for ${it.build}, but there is no new one for this build"
+                    )
+                }
+            onlyOneForEachBuild(earlier)
+            val old = earlier.associate { it.build to it.payload }
+            val shop = DeploymentServer(address)
+            echo(shop.publish(title ?: lastCommit() ?: "Update", files, signing, old, undo))
+        }
     }
+
+    private fun onlyOneForEachBuild(files: List<UpdateFile>) {
+        files
+            .groupBy { it.build }
+            .values
+            .firstOrNull { it.size > 1 }
+            ?.let { throw UsageError("two updates are for build ${it.first().build}") }
+    }
+
+    /** What the change is called in Git. */
+    private fun lastCommit(): String? =
+        try {
+            ProcessBuilder("git", "log", "-1", "--format=%s")
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
+                .inputStream
+                .bufferedReader()
+                .readLine()
+        } catch (_: IOException) {
+            null
+        }
 }
 
 internal class Withdraw : CliktCommand(name = "withdraw") {

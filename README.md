@@ -96,6 +96,23 @@ LaunchedEffect(Unit) {
 
 A downloaded update is used from the next start on. An app takes only updates that are signed with your key, made for exactly this build, and newer than all it had before.
 
+`download` returns `true` if an update waits for the next start. An app that runs for weeks, such as a kiosk, can use that: `if (Updates.download(server)) restartWhenIdle()`.
+
+### To a few devices first
+
+With the optional [deployment server](server/README.md), an update goes to 1 % of the devices, then to 10 %, then to all, or to your staff first. It pauses by itself if the update crashes, and you can watch it and take it back in a console. In the app only the address changes:
+
+```sh
+overdub publish android/update.ovd ios/update.ovd --key overdub.key --server https://overdub.example.com/shop
+```
+
+Two things are there for it. Without the server they do nothing:
+
+```kotlin
+Updates.download(server, groups = setOf("staff")) // so that a plan can name them
+Updates.signal("checkout-done")                   // pause if this comes less often with the update
+```
+
 ### If an update does not work
 
 The app goes back to the last update that worked, or to what you shipped. You do not have to do anything for that, except for calling `worked()`:
@@ -181,9 +198,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 6
 
 - The store build gets bigger because of the entry points for updates: a small Android app by 1.5 MB, a small iOS app by 7 MB zipped.
 - Whoever controls your web server can keep new updates away from the apps, and offer an old one to an app that has just been installed. Use HTTPS.
-- The app goes back after a crash, not after a mistake. An update that shows wrong prices stays until you publish the next one or withdraw it.
+- The app goes back after a crash, not after a mistake. An update that shows wrong prices stays until you publish the next one or withdraw it. The [deployment server](server/README.md) can pause it because of a signal of your app.
 - An iOS app links every Objective-C class that your code names, also if it is only the type of a parameter, and those that offered functions of Kotlin libraries use. If a class is newer than the oldest iOS you support, the app may not start there.
-- One Gradle module per app. Code in other modules is treated as a library.
+- One Gradle module per app. Code in other modules is treated as a library: if it has changed, the update is refused, and the message names the module.
 - The update build needs the same Kotlin version and plugin as the store build.
 - An update can contain new and changed Compose texts, but no other resources and no libraries or native code. Texts have to be read through the accessors that Compose generates, and the installed app needs a version of Compose with the internal function `getStringItem` (1.13 has it). Otherwise the update is refused.
 - An update can call the public functions of the packages that the store build offers, not those of others. Of Apple's frameworks these are only the classes that your app uses, and it cannot add a new subclass of one ([native views on iOS](docs/proposals/hot-reload.md#native-views-on-ios)). Of library functions with more than six optional parameters, only the most common combinations are available, except for `copy` and the text styles of Compose. Otherwise the update is refused, and the message names the function.

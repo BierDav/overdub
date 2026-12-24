@@ -75,6 +75,19 @@ class CliTest {
     }
 
     @Test
+    fun `the way back has to be for a build that gets an update`() {
+        val key = File(dir, "overdub.key")
+        run("keygen", key.path)
+        val other = File(dir, "other.ovd").apply { writeBytes(Overdub.nothing("other")) }
+        val publish =
+            arrayOf("publish", update.path, "--key", key.path, "--server", "http://[::1]:1/x")
+        val wrong = run(*publish, "--before", other.path)
+        assertContains(wrong.output, "an update for other, but there is no new one")
+        val twice = run(*publish, "--before", update.path, "--before", update.path)
+        assertContains(twice.output, "two updates are for build host")
+    }
+
+    @Test
     fun `a key is never replaced`() {
         val key = File(dir, "overdub.key")
         run("keygen", key.path)

@@ -7,7 +7,9 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.opentest4j.AssertionFailedError
 
 /** Uses the published plugin in a small app, the way an app project does. */
@@ -105,14 +107,174 @@ class OverdubPluginTest {
     }
 
     @Test
+    fun `a change in another module is refused`() {
+        app.write("gradle.properties", "org.gradle.jvmargs=-Xmx1g\n")
+        app.write("libs/readme.txt", "")
+        write(File(dir, "libs/plain.jar"))
+        app.append("settings.gradle.kts", "include(\":core\", \":data\")\n")
+        val module = "plugins { kotlin(\"multiplatform\") }\nkotlin { jvm(\"desktop\") }\n"
+        app.write("data/build.gradle.kts", module)
+        // nothing that the app is compiled against
+        fun core(gson: String) =
+            app.write(
+                "core/build.gradle.kts",
+                module +
+                    """
+                    kotlin { sourceSets {
+                        commonMain { dependencies { implementation(project(":data")) } }
+                        named("desktopMain") {
+                            dependencies { implementation("com.google.code.gson:gson:$gson") }
+                        }
+                    } }
+                    """,
+            )
+        core(gson = "2.11.0")
+        fun currency(name: String) =
+            app.write("data/src/commonMain/kotlin/Data.kt", "fun currency() = \"$name\"")
+        currency("$")
+        app.write("build.gradle.kts", build("1.11.0", """implementation(project(":core"))"""))
+        app.write("src/desktopMain/kotlin/Main.kt", MAIN)
+        fun price(text: String) =
+            app.write("core/src/commonMain/kotlin/Core.kt", "fun price(cents: Int) = $text")
+        price("currency() + cents")
+        app.write("src/commonMain/kotlin/App.kt", code("\"count \" + count"))
+        app.write("src/desktopMain/kotlin/Price.kt", "fun tea() = price(350)")
+        app.run("overdubRelease")
+
+        app.write("src/commonMain/kotlin/App.kt", code("\"now \" + count"))
+        app.run("overdubUpdateDesktop", "-Poverdub.mode=patch")
+
+        // the same signature, so nothing in the app's own module changes
+        price("\"\" + cents / 100.0 + \" EUR\"")
+        val refused =
+            app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output
+        assertContains(refused, "libraries changed since the store build")
+        assertContains(refused, "project ':core' has other code")
+        assertContains(
+            app.runner("overdubRelease").buildAndFail().output,
+            "belongs to another build of 1.0",
+        )
+
+        price("currency() + cents")
+        app.run("overdubUpdateDesktop", "-Poverdub.mode=patch")
+
+        currency("EUR ")
+        assertContains(
+            app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output,
+            "project ':data' has other code",
+        )
+        currency("$")
+        core(gson = "2.12.1")
+        assertContains(
+            app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output,
+            "com.google.code.gson:gson: 2.11.0 -> 2.12.1",
+        )
+        app.delete()
+    }
+
+    /** A module for Android offers its classes in many forms, unlike one for the desktop. */
+    @Test
+    @EnabledIfEnvironmentVariable(named = "ANDROID_HOME", matches = ".+")
+    fun `an Android app with a second module`() {
+        app.write("gradle.properties", "org.gradle.jvmargs=-Xmx1g\n")
+        app.append("settings.gradle.kts", "include(\":core\")\n")
+        fun module(name: String, plugins: String) =
+            """
+            plugins {
+                $plugins
+            }
+            kotlin { android {
+                namespace = "test.$name"
+                compileSdk { version = release(37) { minorApiLevel = 1 } }
+                minSdk = 26
+            } }
+            """
+        val android = "com.android.kotlin.multiplatform.library"
+        app.write(
+            "core/build.gradle.kts",
+            module("core", "kotlin(\"multiplatform\"); id(\"$android\")"),
+        )
+        val plugins =
+            """
+                kotlin("multiplatform") version "2.5.0"
+                id("$android") version "9.5.3"
+                id("at.quickme.overdub") version "${app.version}"
+            """
+        app.write(
+            "build.gradle.kts",
+            module("app", plugins) +
+                """
+                overdub { release = "1.0" }
+                kotlin { sourceSets.commonMain.dependencies {
+                    implementation(project(":core"))
+                    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+                } }
+                """,
+        )
+        fun price(text: String) =
+            app.write("core/src/commonMain/kotlin/Core.kt", "fun price() = \"$text\"")
+        price("3 EUR")
+        app.write("src/commonMain/kotlin/App.kt", "fun tea() = \"tea \" + price()")
+        app.run("overdubReleaseAndroid")
+        assertContains(
+            File(dir, "overdub/1.0/android.libraries").readText(),
+            Regex("project ':core' sha256:[0-9a-f]{64}"),
+        )
+
+        app.write("src/commonMain/kotlin/App.kt", "fun tea() = \"green tea \" + price()")
+        app.run("overdubUpdateAndroid", "-Poverdub.mode=patch")
+        assertTrue(File(dir, "build/overdub/patch/android/update.ovd").exists())
+
+        price("4 EUR")
+        assertContains(
+            app.runner("overdubUpdateAndroid", "-Poverdub.mode=patch").buildAndFail().output,
+            "project ':core' has other code",
+        )
+        app.delete()
+    }
+
+    @Test
     fun `library changes are listed by name`() {
         assertEquals(
-            listOf("a:x: 1 -> 2", "a:y:1 was removed", "a:z:3 is new"),
+            listOf(
+                "a:x: 1 -> 2",
+                "a:y:1 was removed",
+                "a:z:3 is new",
+                "plain.jar was removed",
+                "project ':core' has other code",
+                "project ':new' is new",
+            ),
             libraryChanges(
-                listOf("a:x:1", "a:y:1", "project :core"),
-                listOf("a:x:2", "a:z:3", "project :core"),
+                listOf("a:x:1", "a:y:1", "plain.jar sha256:a", "project ':core' sha256:a") +
+                    "project ':same' sha256:a",
+                listOf("a:x:2", "a:z:3", "project ':core' sha256:b", "project ':new' sha256:a") +
+                    "project ':same' sha256:a",
             ),
         )
+    }
+
+    @Test
+    fun `the digest of a library says what is in it, not when and where it was built`() {
+        fun jar(name: String, time: Long, vararg entries: Pair<String, String>): File {
+            val file = File(dir, name)
+            JarOutputStream(file.outputStream()).use { out ->
+                for ((path, text) in entries) {
+                    out.putNextEntry(ZipEntry(path).also { it.time = time })
+                    out.write(text.toByteArray())
+                }
+            }
+            return file
+        }
+        val code = "default/ir/bodies.knb" to "code"
+        val first = jar("a.klib", 0, code, "default/ir/files.knf" to "/home/a/Core.kt")
+        val again = jar("b.klib", 9_000_000, "default/ir/files.knf" to "/tmp/Core.kt", code)
+        val other = jar("c.klib", 0, "default/ir/bodies.knb" to "other")
+        assertEquals(digestOf(first), digestOf(again))
+        assertNotEquals(digestOf(first), digestOf(other))
+        val classes = File(dir, "classes/default/ir").apply { mkdirs() }
+        File(classes, "bodies.knb").writeText("code")
+        assertEquals(digestOf(first), digestOf(File(dir, "classes")))
+        app.delete()
     }
 
     private fun start(classes: File, vararg arguments: String): String =

@@ -1,0 +1,98 @@
+package at.quickme.overdub.cli
+
+import at.quickme.overdub.Overdub
+import at.quickme.overdub.SignedUpdate
+import com.github.ajalt.clikt.core.PrintMessage
+import java.io.IOException
+import java.net.URI
+import java.net.URLEncoder
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpRequest.BodyPublishers
+import java.net.http.HttpResponse.BodyHandlers
+
+/** An app on a deployment server, at an [address] such as `https://overdub.example.com/shop`. */
+internal class DeploymentServer(
+    address: String,
+    private val environment: Map<String, String> = System.getenv(),
+) {
+    private val address = address.trimEnd('/')
+    private val client = HttpClient.newHttpClient()
+
+    /**
+     * Sends one rollout: the number of files, then each with its size.
+     *
+     * The server has no key. To take an update back it needs a file that was signed beforehand, so
+     * every update comes with one of a higher number: the [old] update of the build, or nothing.
+     */
+    fun publish(
+        title: String,
+        files: List<UpdateFile>,
+        key: SigningKey,
+        old: Map<String, ByteArray>,
+        undo: Boolean,
+    ): String {
+        val number = System.currentTimeMillis()
+        val signed = files.flatMap { file ->
+            val back = old[file.build] ?: Overdub.nothing(file.build)
+            listOf(key.signed(number, file.payload)) +
+                if (undo) listOf(key.signed(number + 1 or SignedUpdate.BACK, back)) else emptyList()
+        }
+        val query = "title=" + URLEncoder.encode(title, Charsets.UTF_8)
+        val request =
+            HttpRequest.newBuilder(URI("$address/rollouts?$query"))
+                .header("Authorization", "Bearer ${token()}")
+                .POST(BodyPublishers.ofByteArrays(signed.flatMap { listOf(sizeOf(it), it) }))
+        return send(request)
+    }
+
+    private fun send(request: HttpRequest.Builder): String =
+        try {
+            val answer = client.send(request.build(), BodyHandlers.ofString())
+            if (answer.statusCode() !in SUCCESS)
+                throw PrintMessage(
+                    "$address: ${answer.body().ifBlank { "error ${answer.statusCode()}" }}",
+                    1,
+                    true,
+                )
+            answer.body()
+        } catch (e: IOException) {
+            throw PrintMessage("$address does not answer: $e", 1, true)
+        }
+
+    /** A token of the app, or in GitHub Actions the identity of the job, which needs no secret. */
+    private fun token(): String {
+        environment["OVERDUB_TOKEN"]
+            ?.takeIf { it.isNotBlank() }
+            ?.let {
+                return it
+            }
+        val url = environment["ACTIONS_ID_TOKEN_REQUEST_URL"]
+        val pass = environment["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
+        if (url == null || pass == null)
+            throw PrintMessage(
+                "set OVERDUB_TOKEN to a token of the app. In GitHub Actions, `permissions: id-token: write` is enough.",
+                1,
+                true,
+            )
+        val origin = URI(address).run { "$scheme://$authority" }
+        val answer =
+            send(
+                HttpRequest.newBuilder(
+                        URI("$url&audience=" + URLEncoder.encode(origin, Charsets.UTF_8))
+                    )
+                    .header("Authorization", "Bearer $pass")
+            )
+        return answer.substringAfter("\"value\"").substringAfter('"').substringBefore('"')
+    }
+
+    private fun sizeOf(file: ByteArray): ByteArray =
+        ByteArray(Int.SIZE_BYTES) { (file.size shr (8 * (3 - it))).toByte() }
+
+    private companion object {
+        val SUCCESS = 200..299
+    }
+}
+
+private fun SigningKey.signed(number: Long, payload: ByteArray): ByteArray =
+    SignedUpdate(sign(SignedUpdate.signedPart(number, payload)), number, payload).toByteArray()
