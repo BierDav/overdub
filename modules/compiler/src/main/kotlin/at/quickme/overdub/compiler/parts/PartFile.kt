@@ -8,6 +8,7 @@ import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.GStatic
 import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.isOverridable
+import at.quickme.overdub.compiler.patch.PatchFile
 import at.quickme.overdub.compiler.patch.PatchText
 import at.quickme.overdub.compiler.patch.ReloadItem
 import java.io.ByteArrayOutputStream
@@ -25,7 +26,7 @@ internal object PartFile {
     private const val MAGIC = "OVERDUB-PART"
 
     /** Lines of the manifest that other modules need. */
-    private val NEEDED = setOf("H", "V", "U", "Z", "N", "n", "B", "@", "D", "A", "L", "E", "I")
+    private val NEEDED = setOf("H", "V", "Q", "Z", "N", "n", "B", "@", "D", "A", "L", "E", "I")
 
     fun isOne(file: File) =
         file.length() > MAGIC.length &&
@@ -88,6 +89,15 @@ internal object PartFile {
                 o.writeInt(it.record.size)
                 o.write(it.record)
             }
+            o.many(part.files) {
+                o.text(it.path)
+                o.text(it.label)
+                o.writeInt(it.content.size)
+                o.write(it.content)
+                o.writeBoolean(it.isRemoved)
+                o.writeBoolean(it.needsDisk)
+            }
+            o.many(part.stateless) { o.text(it) }
             o.many(part.reload) { it.write(o) }
         }
         val all = w.finish()
@@ -163,6 +173,16 @@ internal object PartFile {
                     ByteArray(i.readInt()).also(i::readFully),
                 )
             }
+            part.files = i.many {
+                PatchFile(
+                    i.text(),
+                    i.text(),
+                    ByteArray(i.readInt()).also(i::readFully),
+                    i.readBoolean(),
+                    i.readBoolean(),
+                )
+            }
+            part.stateless = i.many { i.text() }.toSet()
             part.reload = i.many { ReloadItem.read(i) }
             part
         }

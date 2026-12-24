@@ -1,6 +1,7 @@
 package at.quickme.overdub.gradle
 
 import java.io.File
+import java.io.File.pathSeparator
 import java.util.concurrent.Callable
 import org.gradle.api.GradleException
 import org.gradle.api.Project
@@ -142,7 +143,10 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         if (project.plugins.hasPlugin("org.jetbrains.kotlin.plugin.compose")) add("Compose.kt")
         if (project.plugins.hasPlugin("org.jetbrains.kotlin.plugin.serialization"))
             add("Serialization.kt")
-        if (usesComposeResources(project)) add("Resources.kt")
+        if (usesComposeResources(project)) {
+            add("Resources.kt")
+            add("ResourceFiles.kt")
+        }
     }
 
     private fun usesComposeResources(project: Project) =
@@ -284,6 +288,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         val output = build.dir("overdub/${mode.name.lowercase()}/${target.name}")
         val updateClasses = build.dir("overdub/classes/${mode.name.lowercase()}/${target.name}")
         val patch = output.map { it.file(updateName(isApp)) }
+        val resources = composeResources(kotlinCompilation)
         val libraryList = installed("libraries")
         val libraries = librariesOf(kotlinCompilation)
 
@@ -336,6 +341,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 .files(libraries.map { all -> all.mapNotNull { it.file } })
                 .withPropertyName("overdub.modules")
             inputs.property("overdub.libraries", libraries.map { all -> all.map { it.name } })
+            reads(resources)
             val files = otherFiles(kotlinCompilation, this)
             inputs
                 .files(files)
@@ -389,6 +395,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
 
         return project.provider {
             optionsOf(project, overdub, module, output.get()) +
+                SubpluginOption("resources", resources.get().values.joinToString(pathSeparator)) +
                 SubpluginOption("manifest", manifest.get().asFile.path) +
                 SubpluginOption("contents", contents.get().asFile.path)
         }
@@ -416,8 +423,6 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             if (isApp && mode == OverdubMode.PATCH)
                 option("refused", output.file(CheckUpdate.REFUSED).asFile.path)
             if (isApp && overdub.full.get()) option("full", "1")
-            // The accessors contain a hash of every text, so they are the task's input.
-            option("resources", project.layout.buildDirectory.dir(PREPARED).get().asFile.path)
         }
     }
 
@@ -476,6 +481,35 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         tasks.named("overdubRelease") { dependsOn(keep) }
     }
 
+    /**
+     * What Compose prepares for every source set of the target: the name of its task and the folder
+     * that the task writes. Neither is there in a module without resources.
+     */
+    private fun composeResources(
+        kotlinCompilation: KotlinCompilation<*>
+    ): Provider<Map<String, File>> {
+        val project = kotlinCompilation.target.project
+        val prepared = project.layout.buildDirectory.dir(PREPARED)
+        return prepared.map { directory ->
+            kotlinCompilation.allKotlinSourceSets
+                .map { it.name }
+                .sorted()
+                .associate { name ->
+                    "prepareComposeResourcesTaskFor${name.replaceFirstChar(Char::uppercase)}" to
+                        directory.dir("$name/composeResources").asFile
+                }
+        }
+    }
+
+    /** The generated code does not tell about a change in `composeResources/files`. */
+    private fun Task.reads(resources: Provider<Map<String, File>>) {
+        inputs
+            .files(resources.map { it.values })
+            .withPropertyName("overdub.resources")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+        dependsOn(resources.map { all -> all.keys.filter { it in project.tasks.names } })
+    }
+
     /** The compile tasks have other names for Android than for the rest, these do not. */
     private fun registerUpdate(
         compilation: KotlinCompilation<*>,
@@ -505,8 +539,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
 
     /**
      * What this module puts into the app besides Kotlin code and what Java adds. No update can
-     * change these files. Of Compose, only [filesOfCompose] are here: the compiler compares the
-     * others by the hash in their accessors.
+     * change these files. Those of Compose are not here: it can bring them, see [composeResources].
      */
     private fun otherFiles(compilation: KotlinCompilation<*>, compile: Task): FileCollection {
         val project = compilation.target.project
@@ -527,26 +560,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                     include("AndroidManifest.xml", "assets/**", "jniLibs/**", "res/**")
                 }
             )
-        files.from(filesOfCompose(compilation))
         return files
-    }
-
-    /** Those in `composeResources/files`, as Compose prepares them. Code reads them by name. */
-    private fun filesOfCompose(compilation: KotlinCompilation<*>): FileCollection {
-        val project = compilation.target.project
-        val folder = project.layout.buildDirectory.dir(PREPARED)
-        val names = project.provider { compilation.allKotlinSourceSets.map { it.name } }
-        val tasks = names.map { all ->
-            all.map { "prepareComposeResourcesTaskFor" + it.replaceFirstChar(Char::uppercase) }
-                .filter { it in project.tasks.names }
-        }
-        return project
-            .files(
-                names.map { all ->
-                    all.map { project.fileTree(folder.get().dir("$it/composeResources/files")) }
-                }
-            )
-            .builtBy(tasks)
     }
 
     /** Libraries that the code is compiled against, but that are not in the finished app. */

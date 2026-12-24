@@ -156,6 +156,15 @@ internal constructor(
     fun added(f: IrField?): Extended? =
         (f?.parent as? IrClass)?.let { extended[it] }?.takeIf { f in it.added }
 
+    /**
+     * Patch build only: those of [newProps] with a getter that native code enters. The patch
+     * replaces the getter, and whoever calls it does not have to change.
+     */
+    var enteredProps: Set<IrProperty> = emptySet()
+
+    /** Whether the getter in the installed app still reads the old value of [p]. */
+    fun isOutOfReach(p: IrProperty): Boolean = p in newProps && p !in enteredProps
+
     /** Patch build only: overridable members of native classes that the installed app lacks. */
     var newMembers: Set<IrSimpleFunction> = emptySet()
 

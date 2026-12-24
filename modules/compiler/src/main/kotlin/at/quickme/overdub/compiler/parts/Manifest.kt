@@ -1,6 +1,7 @@
 package at.quickme.overdub.compiler.parts
 
 import at.quickme.overdub.compiler.Member
+import at.quickme.overdub.compiler.patch.InstalledResources
 import at.quickme.overdub.compiler.patch.InstalledSlots
 
 /**
@@ -28,7 +29,7 @@ internal class Manifest(val lines: List<String>) {
     val functions = HashMap<String, Pair<Int, String>>()
     val shapes = HashMap<String, String>()
     val properties = HashMap<String, String>()
-    val resources = HashMap<String, Pair<String, String>>()
+    val resources = InstalledResources()
     val synchronized = HashSet<String>()
     val bases = HashMap<String, String>()
     val overridable = HashMap<String, HashMap<String, Member>>()
@@ -36,8 +37,6 @@ internal class Manifest(val lines: List<String>) {
     val delegations = HashMap<String, String>()
     val order = HashMap<String, List<String>>()
     val slots = HashMap<String, InstalledSlots>()
-    var takesTexts = false
-        private set
 
     /** Files of the module besides its Kotlin code, only if it does not start the app. */
     val contents = ArrayList<String>()
@@ -59,7 +58,7 @@ internal class Manifest(val lines: List<String>) {
         when (p[0]) {
             "H" -> hostId = p[1]
             "V" -> toolchain = p.drop(1).joinToString("\t")
-            "U" -> uses[p[1]] = p[2]
+            "Q" -> uses[p[1]] = p[2]
             "Z" -> cutOff[p[1]] = p[2]
             "N" -> natives[p[2]] = p[1].toInt()
             "n" -> {
@@ -70,7 +69,6 @@ internal class Manifest(val lines: List<String>) {
             "F" -> functions[p[3]] = p[1].toInt() to p[2]
             "C" -> shapes[p[2]] = p[1]
             "P" -> properties[p[2]] = p[1]
-            "R" -> resources[p[2]] = p[1] to p[3]
             "M" -> synchronized.add(p[1])
             "I" -> contents.add(p.drop(1).joinToString("\t"))
             "j" -> forJava.add(p.drop(1).joinToString("\t"))
@@ -86,7 +84,10 @@ internal class Manifest(val lines: List<String>) {
             "K" -> delegations[p[2]] = p[1]
             "O" -> order[p[1]] = p[2].split(';').filter { it.isNotEmpty() }
             "S" -> slots[p[4]] = installedSlots(p)
-            "T" -> takesTexts = true
+            "R" -> resources.accessors[p[2]] = p[1] to p[3]
+            "U" -> resources.files[p[2]] = p[1]
+            // An older version of Overdub wrote only the letter. Its updates are refused anyway.
+            "T" -> p.getOrNull(1)?.let(resources.takes::add)
         }
     }
 

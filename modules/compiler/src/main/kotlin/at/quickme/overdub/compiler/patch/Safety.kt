@@ -150,7 +150,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                             ref.add("new " + Keys.fn(f)) // native code cannot create it
                         ref.add(constKey(f))
                         (f as? IrSimpleFunction)?.correspondingPropertySymbol?.owner?.let { p ->
-                            if (p in g.newProps) ref.add("new " + Keys.prop(p))
+                            if (g.isOutOfReach(p)) ref.add("new " + Keys.prop(p))
                         }
                         if (f.isInline && f.body != null && seen.add(f)) more.add(f.body!!)
                         for (i in f.parameters.indices) if (

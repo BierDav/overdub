@@ -32,7 +32,7 @@ class SignedUpdate(val signature: ByteArray, val number: Long, val payload: Byte
             }
         if (key.size != KEY_SIZE || key[0].toInt() != UNCOMPRESSED)
             throw PatchError("the public key is not one of `overdub keygen`")
-        return verify(signedPart(number, payload), signature, key)
+        return verify(listOf(bytesOf(number), payload), signature, key)
     }
 
     fun toByteArray(): ByteArray =
@@ -55,8 +55,10 @@ class SignedUpdate(val signature: ByteArray, val number: Long, val payload: Byte
         fun orderOf(number: Long): Long = number and (BACK - 1)
 
         /** What the signature is made for. */
-        fun signedPart(number: Long, payload: ByteArray): ByteArray =
-            ByteArray(NUMBER) { (number shr (8 * (NUMBER - 1 - it))).toByte() } + payload
+        fun signedPart(number: Long, payload: ByteArray): ByteArray = bytesOf(number) + payload
+
+        private fun bytesOf(number: Long) =
+            ByteArray(NUMBER) { (number shr (8 * (NUMBER - 1 - it))).toByte() }
 
         /** An update without a signature becomes one with an empty signature and number 0. */
         fun of(update: ByteArray): SignedUpdate {
@@ -77,9 +79,12 @@ class SignedUpdate(val signature: ByteArray, val number: Long, val payload: Byte
     }
 }
 
-/** Whether [signature] was made for [payload] with the private part of [publicKey]. */
+/**
+ * Whether [signature] was made for all [parts] in a row with the private part of [publicKey]. An
+ * update with images is large, so nobody should have to join them first.
+ */
 internal expect fun verify(
-    payload: ByteArray,
+    parts: List<ByteArray>,
     signature: ByteArray,
     publicKey: ByteArray,
 ): Boolean

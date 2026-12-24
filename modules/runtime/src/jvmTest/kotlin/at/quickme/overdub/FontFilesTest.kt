@@ -1,0 +1,101 @@
+package at.quickme.overdub
+
+import java.io.File
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import java.util.Base64
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** Android reads the fonts of an update from the disk. They have to be there before the UI is. */
+class FontFilesTest {
+    private val directory = kotlin.io.path.createTempDirectory("overdub-fonts").toFile()
+    private val key =
+        KeyPairGenerator.getInstance("EC")
+            .apply { initialize(ECGenParameterSpec("secp256r1")) }
+            .generateKeyPair()
+    private val publicKey =
+        Base64.getEncoder().encodeToString(key.public.encoded.takeLast(65).toByteArray())
+
+    @AfterTest
+    fun clean() {
+        Overdub.uninstall(force = true)
+        directory.deleteRecursively()
+    }
+
+    private fun start(): UpdateStore {
+        Overdub.uninstall(force = true)
+        return UpdateStore(Folder(directory.path), publicKey, TestHost()).also { it.start(true) }
+    }
+
+    /** An update with a function and this font. */
+    private fun update(number: Long, font: String): ByteArray {
+        fun text(s: String) = byteArrayOf(s.length.toByte()) + s.encodeToByteArray()
+        val file =
+            text("font/a.ttf") +
+                text("$font/a.ttf") +
+                byteArrayOf(2, (font.length * 2).toByte()) +
+                font.encodeToByteArray()
+        val content = Signed.payload(1).dropLast(1).toByteArray() + byteArrayOf(2) + file
+        val signature =
+            Signature.getInstance("SHA256withECDSA").run {
+                initSign(key.private)
+                update(SignedUpdate.signedPart(number, content))
+                sign()
+            }
+        return SignedUpdate(signature, number, content).toByteArray()
+    }
+
+    private fun font(): File? = UpdateResources.at("font/a.ttf")?.onDisk()
+
+    private fun fonts() = directory.list().orEmpty().filter { ".font" in it }.sorted()
+
+    @Test
+    fun `a font is next to its update, and goes with it`() {
+        start().accept(update(1, "one"))
+        assertEquals(emptyList(), fonts())
+        start().worked()
+        assertEquals(listOf("1-0.font"), fonts())
+        assertEquals(directory, font()?.parentFile)
+        assertEquals("one", font()?.readText())
+
+        start().accept(update(2, "two"))
+        val next = start()
+        assertEquals("two", font()?.readText())
+        next.crashed(IllegalStateException())
+        start()
+        assertEquals("one", font()?.readText())
+        assertEquals(listOf("1-0.font"), fonts())
+    }
+
+    @Test
+    fun `a damaged font is written again`() {
+        start().accept(update(1, "one"))
+        start().worked()
+        assertNotNull(font()).writeText("\u0000\u0000\u0000")
+        start()
+        assertEquals("one", font()?.readText())
+    }
+
+    @Test
+    fun `an app without room for a font runs as shipped, and tries again`() {
+        start().accept(update(1, "one"))
+        // nothing can be written over a folder
+        val full = File(directory, "1-0.font.new/full").apply { mkdirs() }
+        repeat(4) {
+            val app = start()
+            assertNull(Overdub.active)
+            assertNull(font())
+            assertContains(app.problem.orEmpty(), "cannot write the fonts of update 1")
+        }
+        assertTrue(full.parentFile.deleteRecursively())
+        assertNull(start().problem)
+        assertEquals("one", font()?.readText())
+    }
+}

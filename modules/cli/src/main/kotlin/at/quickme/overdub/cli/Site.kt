@@ -2,6 +2,7 @@ package at.quickme.overdub.cli
 
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.SignedUpdate
+import at.quickme.overdub.op.Op
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.PrintMessage
@@ -165,8 +166,19 @@ internal class Withdraw : CliktCommand(name = "withdraw") {
 
     override fun run() {
         val site = Site(from)
-        if (site.current(build) == null)
-            throw PrintMessage("there is no update for build $build", 1, true)
+        val current =
+            site.current(build)
+                ?: throw PrintMessage("there is no update for build $build", 1, true)
+        // An app refuses another format, and would go on with the update that it has.
+        val format = Overdub.formatOf(current.payload)
+        if (format != null && format != Op.FORMAT)
+            throw PrintMessage(
+                "the update for build $build has format $format, but this version of overdub " +
+                    "writes format ${Op.FORMAT}, which the app does not take. Nothing has " +
+                    "changed. Withdraw it with the version of overdub that published it",
+                1,
+                true,
+            )
         // An update as well, so that nobody without the key can take a repair away from the apps.
         site.publish(build, Overdub.nothing(build), SigningKey.read(key))
         echo("build $build runs as it was shipped")
