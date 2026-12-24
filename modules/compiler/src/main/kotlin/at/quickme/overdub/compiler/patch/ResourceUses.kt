@@ -19,6 +19,7 @@ import org.jetbrains.kotlin.ir.declarations.IrFunction
 import org.jetbrains.kotlin.ir.declarations.IrModuleFragment
 import org.jetbrains.kotlin.ir.declarations.IrProperty
 import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
+import org.jetbrains.kotlin.ir.declarations.IrVariable
 import org.jetbrains.kotlin.ir.expressions.IrCall
 import org.jetbrains.kotlin.ir.expressions.IrConst
 import org.jetbrains.kotlin.ir.expressions.IrContainerExpression
@@ -27,6 +28,7 @@ import org.jetbrains.kotlin.ir.expressions.IrFunctionAccessExpression
 import org.jetbrains.kotlin.ir.expressions.IrFunctionExpression
 import org.jetbrains.kotlin.ir.expressions.IrFunctionReference
 import org.jetbrains.kotlin.ir.expressions.IrGetField
+import org.jetbrains.kotlin.ir.expressions.IrGetValue
 import org.jetbrains.kotlin.ir.expressions.IrReturn
 import org.jetbrains.kotlin.ir.expressions.IrTry
 import org.jetbrains.kotlin.ir.expressions.IrTypeOperator
@@ -189,9 +191,12 @@ internal class ResourceUses(
 
         /** `override val icon get() = Res.drawable.icon`, and a library calls it. */
         private fun offer(f: IrSimpleFunction) {
+            // A class can also inherit it, from another class of the app or from the library.
+            val code = f.real()
+            if (isLibrary(code) || code.body == null) return
             f.allOverridden()
                 .firstOrNull { !it.isFakeOverride && isLibrary(it) }
-                ?.let { offer(f, it, f) }
+                ?.let { offer(code, it, if (f.isFakeOverride) f.parentClassOrNull ?: f else f) }
         }
 
         private fun offer(f: IrSimpleFunction, asked: IrSimpleFunction, place: IrElement) {
@@ -300,6 +305,10 @@ internal class ResourceUses(
             is IrTry -> tryResult.results() + catches.flatMap { it.result.results() }
             is IrContainerExpression ->
                 (statements.lastOrNull() as? IrExpression)?.results() ?: listOf(null)
+            // Compose puts a `when` with composable conditions into a variable.
+            is IrGetValue ->
+                (symbol.owner as? IrVariable)?.takeIf { !it.isVar }?.initializer?.results()
+                    ?: listOf(this)
             is IrTypeOperatorCall -> {
                 val inner = if (operator in CASTS) argument.results() else listOf(this)
                 // after `if (model is DrawableResource)` only the cast knows what it is

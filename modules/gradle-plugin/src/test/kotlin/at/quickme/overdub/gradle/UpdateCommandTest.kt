@@ -170,7 +170,7 @@ class UpdateCommandTest {
 
         // no line of Kotlin has changed
         resources(color = "red", rate = "1.2")
-        assertContains(update().output, "1.0      desktop  update, ")
+        assertContains(update().output, Regex("1\\.0      desktop  update, \\d+ KB, 1 file\\n"))
         val update = File(updates, "1.0/desktop.ovd")
         assertEquals("red 1.2 EUR", start("1.0", update))
         resources(color = "blue", rate = "1.2")

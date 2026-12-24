@@ -292,10 +292,44 @@ class ResourceFilesTest {
     }
 
     @Test
-    fun `an image that is only one of the possible values refuses the update`() {
+    fun `a class that only inherits an image of a library does not refuse the update`() {
         fun version(icon: String, more: String) =
             app(
                 "$USE_ALL\n$more",
+                accessor("drawable", "icon", icon),
+                accessor("drawable", "other", "other"),
+            )
+        val app = Build(version("one", ""))
+        app.compileHost()
+        fun home(icon: String) =
+            "sealed class AppTab : Tab { object Home : AppTab() " +
+                "{ override val icon get() = Res.drawable.$icon } }"
+        app.compilePatch(
+            version(
+                "two",
+                """
+                class Mine : Theme()
+                interface Named : Tab { val name: String }
+                abstract class Late : Tab { abstract override val icon: DrawableResource }
+                ${home("other")}
+                """,
+            )
+        )
+        fun refused(more: String) = app.compilePatch(version("two", more), expectSuccess = false)
+        assertContains(
+            refused(home("icon")),
+            "gives it to org.jetbrains.compose.resources.Tab.icon",
+        )
+        // here the class only inherits it, too, but from another class of the app
+        val base = "open class Base { open val icon get() = Res.drawable.icon }\n"
+        assertContains(refused("${base}class Mine : Base(), Tab"), "is new, but App.kt:")
+    }
+
+    @Test
+    fun `an image that is only one of the possible values refuses the update`() {
+        fun version(icon: String, more: String) =
+            app(
+                "import androidx.compose.runtime.Composable\n$USE_ALL\n$more",
                 accessor("drawable", "icon", icon),
                 accessor("drawable", "other", "other"),
             )
@@ -318,6 +352,19 @@ class ResourceFilesTest {
         for (value in
             listOf("url", "any", "url ?: Res.drawable.other", "any is DrawableResource")) app
             .compilePatch(version("two", "fun use(url: String?, any: Any?) = load($value)"))
+        // Compose puts this into a variable, because a condition after the first is composable
+        fun avatar(icon: String) =
+            "@Composable fun Use(url: String?) = Avatar(when { url != null -> url; " +
+                "isDark() -> Res.drawable.$icon; else -> Res.drawable.other })"
+        assertContains(
+            app.compilePatch(version("two", avatar("icon")), expectSuccess = false),
+            "gives it to org.jetbrains.compose.resources.Avatar, which",
+        )
+        app.compilePatch(version("two", avatar("other")))
+        fun variable(icon: String) =
+            "fun use(url: String?): Int { val model = url ?: Res.drawable.$icon; return load(model) }"
+        app.compilePatch(version("two", variable("icon")), expectSuccess = false)
+        app.compilePatch(version("two", variable("other")))
     }
 
     @Test
