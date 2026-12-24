@@ -2,6 +2,7 @@ package at.quickme.overdub.server
 
 import java.net.URI
 import java.net.URLEncoder
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** All settings come from the environment. The names for the sign-in are those of Schmäh. */
 class Settings(private val environment: Map<String, String> = System.getenv()) {
@@ -31,6 +32,15 @@ class Settings(private val environment: Map<String, String> = System.getenv()) {
                 redirect = get("OAUTH_REDIRECT_URI") ?: "$address/api/auth/callback",
             )
     }
+
+    /** Addresses for messages that may be in the network of this server, and without https. */
+    val internalHooks: Set<String> =
+        get("OVERDUB_INTERNAL_HOOKS")
+            .orEmpty()
+            .split(',')
+            .filter { it.isNotBlank() }
+            .map { it.trim().toHttpUrl().origin }
+            .toSet()
     val gitea = (get("GITEA_URL") ?: "https://gitea.quickme.at").trimEnd('/')
 
     /**

@@ -65,6 +65,11 @@ fun RolloutScreen(client: Client, id: String) = Page {
         Track(rollout, rollout.progress(), Modifier.padding(vertical = 10.dp))
         Transport(client, rollout)
     }
+    rollout.undelivered?.let {
+        Trouble("The last message about this rollout has not arrived. $it") {
+            Action("Settings") { client.platform.path = "/apps/${rollout.app}/settings" }
+        }
+    }
     Figures(rollout)
     if (rollout.history.size > 1) Card { Curve(rollout.history) }
     Crashes(rollout)

@@ -308,6 +308,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
                         isOver(before)
                 move(before, if (isDone) State.DONE else State.REPLACED, null)
                 log(before.id, who, if (isDone) "done" else "replaced by “$title”")
+                untell(before.id)
             }
             run(
                 """INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan, created_by, created_at)
@@ -333,8 +334,12 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             )
             log(id, who, "published")
             // nobody gets it before that, so it is not the same as waiting for the next step
-            if (Json.decodeFromString<Plan>(plan).steps.first().approval)
-                move(row(id), State.PAUSED, "The first step needs your approval.")
+            if (Json.decodeFromString<Plan>(plan).steps.first().approval) {
+                val reason = "The first step needs your approval."
+                val rollout = row(id)
+                move(rollout, State.PAUSED, reason)
+                tell(rollout, Messages.WAITING, reason, time)
+            }
         }
         return checkNotNull(rollout(id))
     }
@@ -410,7 +415,11 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     private fun Transaction.check(rollout: Row): Boolean {
         if (rollout.state != State.RUNNING && rollout.state != State.WAITING) return false
         val reason = tooManyFailures(rollout) ?: strangeSignal(rollout) ?: return false
-        if (move(rollout, State.PAUSED, reason)) log(rollout.id, null, "paused: $reason")
+        if (move(rollout, State.PAUSED, reason)) {
+            log(rollout.id, null, "paused: $reason")
+            untell(rollout.id) // it may wait for approval, and that is not the point any more
+            tell(rollout, Messages.PAUSED, reason, now())
+        }
         return true
     }
 
@@ -465,8 +474,11 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     }
 
     private fun Transaction.wait(rollout: Row) {
-        if (move(rollout, State.WAITING, "The next step needs your approval."))
+        val reason = "The next step needs your approval."
+        if (move(rollout, State.WAITING, reason)) {
             log(rollout.id, null, "waits for approval")
+            tell(rollout, Messages.WAITING, reason, now())
+        }
     }
 
     /**
@@ -495,6 +507,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
                 if (!move(rollout, state, reason)) throw Refused(MOVED_ON, CONFLICT)
                 log(id, who, what)
             }
+            untell(id)
             when (action) {
                 "pause" -> {
                     must(State.RUNNING, State.WAITING)
