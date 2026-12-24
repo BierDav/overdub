@@ -1,0 +1,14 @@
+# Architecture Decision Records (ADRs)
+
+Durable decisions that shape Overdub, each with its reasons. When you add or supersede one, update this index and [docs/architecture/primitives.yaml](../architecture/primitives.yaml) in the same PR. `python3 scripts/check-docs.py` compares them.
+
+| ADR | Title | Status | Date |
+| --- | --- | --- | --- |
+| [0001](0001-interpret-updates-on-the-apps-heap.md) | Updates are interpreted on the app's own heap | accepted | 2026-12-23 |
+| [0002](0002-one-folder-per-module.md) | One folder per published module | accepted | 2026-12-23 |
+| [0003](0003-packages-instead-of-a-function-list.md) | Library packages instead of a list of functions | accepted | 2026-12-23 |
+| [0004](0004-kotlins-own-tests.md) | Kotlin's own tests decide whether the interpreter is right | accepted | 2026-12-23 |
+| [0005](0005-ktfmt-and-detekt.md) | ktfmt formats, detekt checks, and the baseline only shrinks | accepted | 2026-12-23 |
+| [0006](0006-releases-are-kept-on-purpose.md) | Releases are kept on purpose, and a build is known by its content | accepted | 2026-12-23 |
+| [0007](0007-signed-static-files.md) | Updates are signed static files, without a server of our own | accepted | 2026-12-23 |
+| [0008](0008-hot-reload-sends-updates.md) | Hot reload sends updates to the running app | proposed | 2026-12-23 |

@@ -201,7 +201,7 @@ class PatchTest {
                 return buildString { append(byName); append(lengths); append(long); append(short.maxByOrNull { it[0] }) }
             }
             """
-        assertPatchMatchesNative(a, b, Build.STDLIB)
+        assertPatchMatchesNative(a, b, Build.DEFAULTS)
     }
 
     @Test
@@ -235,7 +235,7 @@ class PatchTest {
                 ).toString()
             }
             """
-        assertPatchMatchesNative(a, b, Build.STDLIB)
+        assertPatchMatchesNative(a, b, Build.DEFAULTS)
     }
 
     @Test
@@ -263,7 +263,7 @@ class PatchTest {
                     "!",
                     " + listOf(1, 2).average() + listOf(1L, 4L).average() + listOf(1.5, 2.0).average() + arrayOf(3f, 4f).average()",
                 ),
-                Build.STDLIB,
+                Build.DEFAULTS,
             )
         assertFalse("~ sample/names" in report, report)
         assertContains(report, "changed 2,")
@@ -303,7 +303,7 @@ class PatchTest {
             fun next(): Pair<String, Int> { calls++; return pair }
             fun result(): String = pair.copy(second = 2).toString() + next().copy(first = "c") + triple + triple.copy(1L, third = 1.5) + calls
             """
-        assertPatchMatchesNative(a, b, Build.STDLIB)
+        assertPatchMatchesNative(a, b, Build.DEFAULTS)
     }
 
     @Test
@@ -453,7 +453,7 @@ class PatchTest {
                     kotlin.io.encoding.Base64.encode("text".encodeToByteArray())
             }
             """,
-            Build.STDLIB,
+            Build.DEFAULTS,
         )
     }
 
@@ -484,7 +484,7 @@ class PatchTest {
                     .trimIndent(),
                 "Stroke(miter = 2f, cap = StrokeCap.Round)",
             ),
-            Build.surface("kotlin", "androidx.compose.ui"),
+            Build.DEFAULTS,
         )
     }
 

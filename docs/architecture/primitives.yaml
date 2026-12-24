@@ -1,0 +1,126 @@
+# The parts of Overdub: where their code is, what describes them, and which decisions shaped them.
+#
+# Change this file when you add, remove or reshape a part, or add an ADR. Check it with:
+#   python3 scripts/check-docs.py
+
+version: 1
+
+groups:
+  - id: build
+    name: While an app or an update is built
+  - id: device
+    name: Inside of the app
+  - id: delivery
+    name: From the build to the app
+  - id: quality
+    name: How we know that it works
+
+primitives:
+  - id: gradle-plugin
+    group: build
+    name: Gradle plugin
+    summary: Sets up compiler plugin, runtime and generated sources in an app, keeps releases, and refuses updates with other libraries.
+    code:
+      - overdub-gradle-plugin/
+      - samples/counter/
+    docs:
+      - README.md
+    adrs:
+      - docs/decisions/0002-one-folder-per-module.md
+      - docs/decisions/0006-releases-are-kept-on-purpose.md
+
+  - id: store-build
+    group: build
+    name: Store build
+    summary: Puts a check at the start of every function, generates entry points and bridge classes, and writes the manifest.
+    code:
+      - overdub-compiler/src/main/kotlin/at/quickme/overdub/compiler/HostBuild.kt
+      - overdub-compiler/src/main/kotlin/at/quickme/overdub/compiler/Thunks.kt
+    adrs:
+      - docs/decisions/0001-interpret-updates-on-the-apps-heap.md
+      - docs/decisions/0006-releases-are-kept-on-purpose.md
+
+  - id: library-api
+    group: build
+    name: Library API for updates
+    summary: Which functions of libraries the store build offers to updates although the app does not call them yet.
+    code:
+      - overdub-compiler/src/main/kotlin/at/quickme/overdub/compiler/LibraryApi.kt
+      - overdub-compiler/src/main/kotlin/at/quickme/overdub/compiler/LibrarySurface.kt
+      - overdub-compiler/src/templates/kotlin/
+    adrs:
+      - docs/decisions/0003-packages-instead-of-a-function-list.md
+
+  - id: update-build
+    group: build
+    name: Update build
+    summary: Compares the source with a manifest, checks that the change is safe, and translates new and changed functions to bytecode.
+    code:
+      - overdub-compiler/src/main/kotlin/at/quickme/overdub/compiler/PatchBuild.kt
+      - overdub-compiler/src/main/kotlin/at/quickme/overdub/compiler/Safety.kt
+      - overdub-compiler/src/main/kotlin/at/quickme/overdub/compiler/FnGen.kt
+      - overdub-compiler/src/main/kotlin/at/quickme/overdub/compiler/Link.kt
+    adrs:
+      - docs/decisions/0001-interpret-updates-on-the-apps-heap.md
+
+  - id: runtime
+    group: device
+    name: Runtime
+    summary: Loads and checks an update and interprets it, on the JVM, Android, iOS and macOS.
+    code:
+      - overdub-runtime/
+    adrs:
+      - docs/decisions/0001-interpret-updates-on-the-apps-heap.md
+      - docs/decisions/0007-signed-static-files.md
+
+  - id: hot-reload
+    group: device
+    name: Hot reload
+    summary: Fetches updates in a debug build and shows them in the running UI without losing its state.
+    code:
+      - overdub-dev/
+      - overdub-compiler/src/main/kotlin/at/quickme/overdub/compiler/HotReload.kt
+      - overdub-cli/src/main/kotlin/at/quickme/overdub/cli/Dev.kt
+      - overdub-cli/src/main/kotlin/at/quickme/overdub/cli/DevServer.kt
+    docs:
+      - docs/proposals/hot-reload.md
+    adrs:
+      - docs/decisions/0008-hot-reload-sends-updates.md
+
+  - id: cli
+    group: delivery
+    name: Command line
+    summary: Makes keys, signs and publishes updates as static files, takes them back, looks into them, and runs hot reload.
+    code:
+      - overdub-cli/
+    docs:
+      - README.md
+    adrs:
+      - docs/decisions/0007-signed-static-files.md
+
+  - id: tests
+    group: quality
+    name: Tests
+    summary: Kotlin's own compiler tests, small apps that get updates, and whole projects on the JVM and as machine code.
+    code:
+      - overdub-compiler/src/conformanceTest/
+      - overdub-compiler/src/test/
+      - overdub-gradle-plugin/src/test/
+    docs:
+      - docs/testing.md
+    adrs:
+      - docs/decisions/0004-kotlins-own-tests.md
+
+  - id: rules
+    group: quality
+    name: Rules
+    summary: Formatting, static checks, shared build settings and the check of this map.
+    code:
+      - build-logic/
+      - config/detekt/
+      - scripts/check-docs.py
+    docs:
+      - docs/principles/index.md
+      - CONTRIBUTING.md
+    adrs:
+      - docs/decisions/0005-ktfmt-and-detekt.md

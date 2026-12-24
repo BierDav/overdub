@@ -5,7 +5,30 @@ package at.quickme.overdub
  */
 @PublishedApi internal var overdubTab: Array<Fn?>? = null
 
+/** Hot reload: which functions of the app ran since it was set. Null outside of development. */
+var overdubSeen: BooleanArray? = null
+
+/**
+ * Hot reload: calls of composable functions whose arguments are others than in the last version,
+ * while their callers run again. Null at any other time.
+ */
+var overdubFresh: Set<Int>? = null
+
+/**
+ * The `$changed` flags of a call, with the name of the call in the upper half. Compose has three
+ * bits for every argument, and 011 means that it never changes. If it did, it has to be 010.
+ */
+internal fun overdubFlags(call: Long): Int {
+    val flags = call.toInt()
+    val fresh = overdubFresh
+    if (fresh == null || (call ushr 32).toInt() !in fresh) return flags
+    var r = flags
+    for (bit in 1..28 step 3) if (flags ushr bit and 7 == 3) r = r and (1 shl bit).inv()
+    return r
+}
+
 fun overdubCheck(id: Int): Boolean {
+    overdubSeen?.set(id, true)
     val t = overdubTab
     return t != null && t[id] != null
 }

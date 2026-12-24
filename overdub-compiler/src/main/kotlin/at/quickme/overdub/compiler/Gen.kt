@@ -62,6 +62,28 @@ class Gen(
         Keys.isInterp = ::isInterp
     }
 
+    /**
+     * Translates as much of [c] as possible. This looks for what an update could need one day; a
+     * class that really is in an update reports its problems when it is linked.
+     */
+    fun translate(c: IrClass) {
+        fun attempt(step: () -> Unit) =
+            try {
+                step()
+                true
+            } catch (_: Unsupported) {
+                false
+            } catch (_: RuntimeException) {
+                false // code of the compiler that does not know our kind of classes
+            }
+        attempt {
+            cls(c, emptyMap())
+            if (c.kind == ClassKind.OBJECT && isInterp(c)) objStatic(c)
+            for (k in c.constructors) ctorFn(k, emptyMap(), Unit)
+        }
+        attempt { drain() }
+    }
+
     fun isApp(f: IrDeclaration): Boolean {
         var p: IrDeclarationParent? = f.parent
         while (p != null && p !is IrPackageFragment) p = (p as? IrDeclaration)?.parent
@@ -161,6 +183,12 @@ class Gen(
 
     /** Patch build only: is this native API reachable in the installed app? */
     var have: ((String) -> Boolean)? = null
+
+    /** Hot reload: other keys for Compose groups, see [HotReload]. */
+    var groupKeys: Map<IrConst, Int> = emptyMap()
+
+    /** Hot reload: arguments of calls that need another look, see [HotReload]. */
+    var callFlags: Map<IrConst, Int> = emptyMap()
 
     /** What the store build does not offer to updates, see [AbsentLibraries]. */
     var absent: AbsentLibraries? = null
@@ -274,14 +302,15 @@ class Gen(
                         }
                         val t = inlineTarget(expression)
                         if (t != null) {
-                            for ((i, a) in expression.arguments.withIndex()) if (
-                                a is IrGetValue &&
-                                    a.symbol in ps &&
-                                    inlinableParam(t, i) &&
-                                    depth == 0
-                            ) {} else if (a is IrFunctionExpression && inlinableParam(t, i))
-                                a.function.body?.acceptVoid(this)
-                            else a?.acceptVoid(this)
+                            for ((i, a) in expression.arguments.withIndex()) {
+                                val inlined = inlinableParam(t, i)
+                                if (a is IrFunctionExpression && inlined)
+                                    a.function.body?.acceptVoid(this)
+                                else if (
+                                    a !is IrGetValue || a.symbol !in ps || !inlined || depth != 0
+                                )
+                                    a?.acceptVoid(this)
+                            }
                         } else super.visitCall(expression)
                     }
                 }
