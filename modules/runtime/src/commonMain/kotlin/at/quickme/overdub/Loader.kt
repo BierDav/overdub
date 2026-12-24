@@ -185,7 +185,9 @@ object Overdub {
         val t = Array(parts.size) { arrayOfNulls<Fn>(parts[it].nFns) }
         for (i in m.entries.indices step 2) t[m.entries[i] ushr Op.PART][m.entries[i] and Op.IN_PART] =
             m.fns[m.entries[i + 1]]
-        for (x in m.texts) m.host.text(x.path, x.offset, x.size, x.record)
+        // Compose keeps the texts of all modules in one place, so any of them can add one.
+        val reader = parts.firstOrNull { it.takesTexts } ?: m.host
+        for (x in m.texts) reader.text(x.path, x.offset, x.size, x.record)
         restore()
         active = m
         overdubTabs = t

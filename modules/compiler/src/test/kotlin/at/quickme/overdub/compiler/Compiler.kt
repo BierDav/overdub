@@ -20,9 +20,16 @@ internal object Compiler {
     /** Whether it compiled, and the messages of the compiler. */
     data class Result(val success: Boolean, val messages: String)
 
-    fun compile(sources: File, out: File, arguments: List<String> = emptyList()): Result {
+    /** @param modules compiled classes of other modules */
+    fun compile(
+        sources: File,
+        out: File,
+        arguments: List<String> = emptyList(),
+        modules: List<File> = emptyList(),
+    ): Result {
+        val classpath = (modules.map { it.path } + CLASSPATH).joinToString(File.pathSeparator)
         val common =
-            listOf(sources.path, "-d", out.path, "-cp", CLASSPATH, "-no-stdlib", "-no-reflect") +
+            listOf(sources.path, "-d", out.path, "-cp", classpath, "-no-stdlib", "-no-reflect") +
                 listOf("-nowarn", "-jvm-target", "17", "-Xplugin=$COMPOSE_PLUGIN") +
                 "-opt-in=androidx.compose.runtime.InternalComposeApi,androidx.compose.runtime.ComposeCompilerApi"
         val messages = ByteArrayOutputStream()

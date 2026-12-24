@@ -98,8 +98,10 @@ private fun FnGen.call0(e: IrCall, w: Int): Pair<Int, Int> {
         if (lam != null)
             return inlineLambda(lam, a.drop(1).map { it!! }, w, kindOf(e.type)) to kindOf(e.type)
         val b = alloc(a.size)
-        for (i in a.indices) evTo(a[i]!!, b + i, 0)
-        val s = fn0.isSuspend
+        val suspends = (rc as? IrGetValue)?.let { vars[it.symbol] as? SuspArg }
+        for (i in a.indices) if (i == 0 && suspends != null) emit(Op.MOVO, b, suspends.reg)
+        else evTo(a[i]!!, b + i, 0)
+        val s = fn0.isSuspend || suspends != null
         emit(if (s) Op.CALFS else Op.CALF, a.size - 1, b)
         if (s) needSuspend("invoke")
         return b to 0
@@ -413,6 +415,10 @@ internal fun FnGen.invoke(
     val other = g.isOther(fn)
     if (other && fn.isInline && fn.typeParameters.any { it.isReified })
         return reifiedOfOther(fn, targs, b, peek, arg) to rk
+    if (other && ps.indices.any { suspends(fn, it, peek?.invoke(it)) }) {
+        suspendingCall(fn, b, peek!!, arg)
+        return b to 0
+    }
     if (g.isApp(fn) || other) {
         args(fn, b, arg)
         if (g.isNewMember(fn)) {
@@ -622,6 +628,61 @@ internal fun FnGen.args(fn: IrFunction, b: Int, arg: (Int, Int, Int) -> Boolean)
         return 0
     }
     return mask
+}
+
+/** Whether [e] is a lambda for the parameter [i] of an inline function and calls suspend functions. */
+private fun FnGen.suspends(fn: IrFunction, i: Int, e: IrExpression?): Boolean {
+    if (!g.inlinesLambda(fn, i)) return false
+    if (e is IrGetValue) return vars[e.symbol] is SuspArg
+    var found = false
+    (e as? IrFunctionExpression)?.function?.body?.acceptVoid(
+        object : IrVisitorVoid() {
+            override fun visitElement(element: IrElement) {
+                if (!found) element.acceptChildrenVoid(this)
+            }
+
+            // these start on their own
+            override fun visitClass(declaration: IrClass) = Unit
+
+            override fun visitFunction(declaration: IrFunction) {
+                if (!declaration.isSusp) super.visitFunction(declaration)
+            }
+
+            override fun visitCall(expression: IrCall) {
+                val f = expression.symbol.owner
+                val lambda = (expression.arguments.firstOrNull() as? IrGetValue)?.symbol
+                found =
+                    found ||
+                        f.isSuspend ||
+                        f.kotlinFqName.asString() == COROCTX ||
+                        lambda != null && vars[lambda] is SuspArg
+                super.visitCall(expression)
+            }
+        }
+    )
+    return found
+}
+
+/** Calls the version of [fn] for lambdas that suspend, see [Gen.suspending]. */
+private fun FnGen.suspendingCall(
+    fn: IrFunction,
+    b: Int,
+    peek: (Int) -> IrExpression?,
+    arg: (Int, Int, Int) -> Boolean,
+) {
+    needSuspend(fn.name.asString())
+    // stops here if that module does not know the function
+    g.others.function(fn)
+    args(fn, b) { i, dst, k ->
+        val e = peek(i)
+        val given = (e as? IrGetValue)?.let { vars[it.symbol] as? SuspArg }
+        if (given != null) emit(Op.MOVO, dst, given.reg)
+        else if (e is IrFunctionExpression && g.inlinesLambda(fn, i)) lambda(e, dst, true)
+        else return@args arg(i, dst, k)
+        true
+    }
+    op(Op.CALIS, 'I', g.suspending(fn), b)
+    for (i in fn.parameters.indices) leaves(peek(i))
 }
 
 /** Lets the module of [owner] compute the argument [i] that is left out. */
@@ -934,7 +995,7 @@ private fun FnGen.inline(t: IrSimpleFunction, e: IrFunctionAccessExpression, w: 
                 binds.add(p.symbol to LamArg(a, saved, sT))
                 continue
             }
-            if (a is IrGetValue && vars[a.symbol] is LamArg) {
+            if (a is IrGetValue && vars[a.symbol].let { it is LamArg || it is SuspArg }) {
                 binds.add(p.symbol to vars[a.symbol]!!)
                 continue
             }

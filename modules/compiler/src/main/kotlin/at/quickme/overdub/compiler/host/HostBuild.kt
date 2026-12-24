@@ -493,7 +493,7 @@ internal fun OverdubExtension.hostBuild(
     val exports = Exports(others.name, host.kotlinFqName.asString())
     val everything = { _: IrFunction -> true }
     val exporter = Exporter(this, g, h, txt!!, exports, everything.takeIf { mode == "force" })
-    exporter.addAll(m, host)
+    if (others.name != "") exporter.addAll(m, host)
     g.natives.values.removeIf(absent::affects)
     val neighbors = Neighbors(others, g, pluginContext)
     neighbors.leaveOut(g.natives.values)

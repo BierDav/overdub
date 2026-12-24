@@ -4,6 +4,7 @@ package at.quickme.overdub.compiler.codegen
 
 import at.quickme.overdub.compiler.host.AbsentLibraries
 import at.quickme.overdub.compiler.parts.Others
+import at.quickme.overdub.compiler.parts.Version
 import at.quickme.overdub.op.Op
 import org.jetbrains.kotlin.descriptors.*
 import org.jetbrains.kotlin.ir.*
@@ -20,6 +21,9 @@ class Label {
 }
 
 class Loc(val reg: Int, val k: Int, val ref: Boolean)
+
+/** A lambda of the caller that may suspend, see [Gen.suspending]. */
+class SuspArg(val reg: Int)
 
 class LamArg(
     val e: IrFunctionExpression,
@@ -516,6 +520,36 @@ internal constructor(
         others.replaced(c.parentAsClass) ||
             (if (isOther(c)) others.find(c)?.sig == PATCH_ONLY
             else extended[c.parentAsClass]?.let { c !in it.entered } == true)
+
+    private val suspending = HashMap<IrFunction, GFn>()
+
+    /**
+     * The inline function [f] for calls with a lambda that suspends. Kotlin allows that because it
+     * copies the code of [f] to the call. Code of another module cannot do that, so it calls this
+     * version, in which all lambdas are suspend functions.
+     */
+    fun suspending(f: IrFunction): GFn =
+        suspending.getOrPut(f) {
+            val name = "susp:" + Keys.fn(f)
+            val pk = f.parameters.map { kindOf(it.type) }
+            if (isOther(f)) return@getOrPut other(name, pk, 0, true)
+            analyze(f, f)
+            val g = GFn(name, pk, 0, true)
+            gen(g) {
+                val x = FnGen(this, g, f, null, null)
+                x.suspending = f.parameters.indices.filter { inlinesLambda(f, it) }
+                    .mapTo(HashSet()) { f.parameters[it].symbol }
+                x.function(f)
+            }
+            g
+        }
+
+    /** Whether the parameter [i] takes a lambda that may suspend although its type does not say so. */
+    fun inlinesLambda(f: IrFunction, i: Int) =
+        f.isInline &&
+            inlinableParam(f, i) &&
+            !f.parameters[i].isCrossinline &&
+            !f.parameters[i].type.isSuspendFunction()
 
     private val defaultFns = HashMap<Pair<IrFunction, Int>, GFn>()
 

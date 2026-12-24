@@ -63,6 +63,19 @@ primitives:
     adrs:
       - docs/decisions/0001-interpret-updates-on-the-apps-heap.md
 
+  - id: modules
+    group: build
+    name: Apps with several modules
+    summary: What a module tells the ones that use it, the part of an update that each of them writes, and how Gradle brings these to the module that starts the app.
+    code:
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/parts/
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/host/Neighbors.kt
+      - modules/gradle-plugin/src/main/kotlin/at/quickme/overdub/gradle/AppModules.kt
+    docs:
+      - README.md
+    adrs:
+      - docs/decisions/0011-modules-are-compiled-apart-and-linked-in-the-build.md
+
   - id: runtime
     group: device
     name: Runtime

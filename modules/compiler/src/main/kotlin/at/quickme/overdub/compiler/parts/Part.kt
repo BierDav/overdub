@@ -81,6 +81,12 @@ internal class Part(
     var isChanged = false
     var report = ""
 
+    /** Nobody could compare it with the installed app, so nothing else in here means anything. */
+    var isBroken = false
+
+    /** Why the change in this module cannot be an update. */
+    var errors: List<String> = emptyList()
+
     /** Changed functions, which other code of the update calls without the app in between. */
     var isPatched: (String, IrFunction?) -> Boolean = { _, _ -> false }
 

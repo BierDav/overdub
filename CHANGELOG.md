@@ -7,6 +7,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 ### Added
 
 - **Use Overdub without a checkout:** from version 0.1.0 on, the plugin and the libraries are made for Maven Central, and every GitHub release has them as a Maven repository in a ZIP file, next to the command line tool.
+- **Updates of apps with several modules:** apply the plugin to every module that updates should be able to change. One update contains the changes of all of them, also where they use each other. Hot reload and `-Poverdub.mode=force` do the same.
 - **An optional deployment server** in [`server`](server/README.md): gives an update to more and more devices, pauses by itself if it crashes or a signal of the app gets worse, takes it back, and shows all of it on the web and on the desktop. Whoever can push to the repository manages the app.
 - `overdub publish --server` sends one rollout for all builds. It takes several updates now, also with `--to`.
 - `Updates.download` returns whether an update waits for the next start, and can name `groups`. `Updates.signal` counts what matters to you. Both are only sent to a server that asks for them.
@@ -25,6 +26,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ### Changed
 
+- Set `overdub { release = … }` in the module that starts the app. A module without it is a part of the app, and `project.version` no longer counts as the release.
 - `overdub withdraw` needs `--key`. It publishes a signed update without content instead of an empty file `latest`.
 - Signed updates have another format. Publish updates again that you signed with an older version.
 - `overdub-gradle` is now `overdub-gradle-plugin`. The plugin ID stays the same.
@@ -40,6 +42,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ### Fixed
 
+- A module with the plugin but without kotlinx-coroutines could not be compiled.
 - **Changes in other modules were lost without a word:** an update contains only the module with the plugin, but the build succeeded when another module had changed as well. It is refused now and names the module, also if your app uses it only through another module. The same goes for the versions of their libraries.
 - An Android app that consists of several modules could not be built with Overdub: Gradle did not know in which form to compare them.
 - An iOS app with a native view of its own, such as `class Dot : UIView(…)`, could not be built with Overdub.

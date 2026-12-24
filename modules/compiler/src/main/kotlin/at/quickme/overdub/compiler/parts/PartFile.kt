@@ -96,7 +96,9 @@ internal object PartFile {
             }
             o.writeBoolean(part.replaces)
             o.writeBoolean(part.isChanged)
+            o.writeBoolean(part.isBroken)
             o.text(part.report)
+            o.many(part.errors) { o.text(it) }
             o.write(code)
             body.writeTo(o)
         }
@@ -110,7 +112,9 @@ internal object PartFile {
             part.classes = i.many { i.text() to i.many { i.text() }.toSet() }.toMap()
             part.replaces = i.readBoolean()
             part.isChanged = i.readBoolean()
+            part.isBroken = i.readBoolean()
             part.report = i.text()
+            part.errors = i.many { i.text() }
             val r = Reader(i, part)
             val names = i.many { i.text() to r.reference() }.toMap()
             part.find = names::get

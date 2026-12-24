@@ -669,26 +669,31 @@ internal fun FnGen.capRegs(cs: Collection<Any>): List<Pair<Int, Int>> = cs.map {
     l.reg to (if (l.ref) 0 else l.k)
 }
 
-private fun FnGen.child(fn: IrFunction): GFn {
+private fun FnGen.child(fn: IrFunction, suspends: Boolean): GFn {
     val caps = g.an.free[fn].orEmpty().toList()
     val r =
         GFn(
             fn.name.asString() + "@" + f.name,
             fn.parameters.map { kindOf(it.type) } +
                 caps.map { if (it in g.an.refs) 0 else capKind(it) },
-            if (fn.isSusp) 0 else kindOf(fn.returnType),
-            fn.isSusp,
+            if (suspends) 0 else kindOf(fn.returnType),
+            suspends,
         )
     r.capsList = caps
     FnGen(g, r, fn, this, cls, curT, curInst).function(fn)
     return r
 }
 
-fun FnGen.lambda(e: IrFunctionExpression, d: Int): Int {
+/** @param suspends whether it may suspend, which its type only says if nobody inlines it */
+internal fun FnGen.lambda(
+    e: IrFunctionExpression,
+    d: Int,
+    suspends: Boolean = e.function.isSusp,
+): Int {
     val fn = e.function
     val m = top
-    val c = child(fn)
-    closure(d, c, capRegs(c.capsList), fn.parameters.size, fn.isSuspend, null)
+    val c = child(fn, suspends)
+    closure(d, c, capRegs(c.capsList), fn.parameters.size, suspends, null)
     top = maxOf(m, d + 1)
     return d
 }

@@ -128,28 +128,25 @@ internal fun OverdubExtension.force(
     val set = good.mapNotNull { it.fn }.toSet()
     part.isPatched = { _, f -> f in set }
     good.mapTo(part.entries) { Entry(it.id, it.g!!, "") }
-    if (g.others.name != "")
-        return PartFile.write(
-            File(o["out"]!!),
-            part,
-            names,
-            set.mapTo(HashSet()) { Keys.fn(it) },
-            emptySet(),
-        )
+    val info =
+        "good=${good.size} of=${th.nFns}\n" +
+            its.filter { it.id >= 0 && it !in good }
+                .joinToString("\n") {
+                    "NOT ${it.key}: ${it.bad ?: it.g?.let { g -> prob[g] }}"
+                } +
+            "\n"
+    val out = File(o["out"]!!)
+    if (g.others.name != "") {
+        val patched = set.mapTo(HashSet()) { Keys.fn(it) }
+        PartFile.write(out, part, names, patched, emptySet())
+        return File(out.path + ".info").writeText(info)
+    }
     val l = Link(g, part, g.others.parts)
+    for (p in g.others.parts) p.number = part.installed.uses.keys.indexOf(p.exports.name) + 1
     val bytes = l.write(o["label"] ?: "force")
     if (l.errors.isNotEmpty()) warn("force link: " + l.errors.take(5))
-    File(o["out"]!!).writeBytes(bytes)
-    File(o["out"]!! + ".info")
-        .writeText(
-            "good=${good.size} of=${th.nFns}\n" +
-                its.filter { it.id >= 0 && it !in good }
-                    .joinToString("\n") {
-                        "NOT ${it.key}: ${it.bad ?: it.g?.let { g -> prob[g] }}"
-                    } +
-                "\n" +
-                l.dump()
-        )
+    out.writeBytes(bytes)
+    File(out.path + ".info").writeText(info + l.dump())
 }
 
 internal fun anon(t: IrType): Boolean =
