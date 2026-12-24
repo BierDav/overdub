@@ -96,7 +96,7 @@ class Client(val platform: Platform) {
 
     /** @param rollout as the user has seen it: the server does not go on if it has changed. */
     suspend fun act(rollout: Rollout, action: String) = change {
-        val seen = Json.encodeToString(Seen(rollout.step, rollout.plan, rollout.reason))
+        val seen = Json.encodeToString(Seen(rollout.step, rollout.plan, rollout.stepSince))
         send(HttpMethod.Post, "/rollouts/${rollout.id}/$action", seen)
     }
 

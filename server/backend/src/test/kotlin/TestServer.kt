@@ -246,7 +246,7 @@ internal abstract class TestServer {
 
         suspend fun act(action: String): Rollout =
             rollout().let {
-                val seen = Json.encodeToString(Seen(it.step, it.plan, it.reason))
+                val seen = Json.encodeToString(Seen(it.step, it.plan, it.stepSince))
                 ask("POST", "/rollouts/${it.id}/$action", seen)
             }
 
