@@ -417,6 +417,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         val reason = tooManyFailures(rollout) ?: strangeSignal(rollout) ?: return false
         if (move(rollout, State.PAUSED, reason)) {
             log(rollout.id, null, "paused: $reason")
+            untell(rollout.id) // it may wait for approval, and that is not the point any more
             tell(rollout, Messages.PAUSED, reason, now())
         }
         return true

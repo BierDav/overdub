@@ -261,6 +261,19 @@ internal class MessageTest : TestServer() {
     }
 
     @Test
+    fun `only the last thing that has happened is said`() = test {
+        val steps = listOf(Step(50, hours = 1), Step(100, approval = true))
+        val update = begin(Plan(steps, Stop(devices = 0)))
+        val with = (1..40).filter { device(it) == update }.take(3)
+        pass(1)
+        assertEquals(State.WAITING, rollout().state)
+        with.forEach { device(it, "failed $update") }
+        assertEquals(State.PAUSED, rollout().state)
+        messages.send()
+        assertEquals(listOf<String?>("paused"), hook.all("event"))
+    }
+
+    @Test
     fun `an address leads only to the public internet`() = test {
         connect()
         names["chat.test"] = { PUBLIC }
