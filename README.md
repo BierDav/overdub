@@ -34,21 +34,52 @@ There is no JavaScript engine, no second heap and no downloaded native code. If 
 
 ## Use it in an app
 
-Nothing is published yet, so include a checkout of this repository in `settings.gradle.kts`:
-
-```kotlin
-pluginManagement { includeBuild("../overdub") }
-rootProject.name = "MyApp"
-includeBuild("../overdub")
-```
-
 Apply the plugin to the module with your shared code, next to the Kotlin Multiplatform and Compose plugins:
 
 ```kotlin
-plugins { id("at.quickme.overdub") }
+plugins { id("at.quickme.overdub") version "0.1.0" }
 
 overdub { release = "1.4.0" } // the version in the store
 ```
+
+The [releases](https://github.com/BierDav/overdub/releases) list the versions there are. If the list is empty, 0.1.0 is not out yet: [use a checkout](#use-a-checkout) until then.
+
+Releases are published on Maven Central. Gradle does not look for plugins there by itself, so say it in `settings.gradle.kts`:
+
+```kotlin
+pluginManagement {
+    repositories {
+        mavenCentral()
+        gradlePluginPortal()
+        google()
+    }
+}
+```
+
+<details>
+<summary>Without Maven Central</summary>
+
+A release also has the file `overdub-maven-<version>.zip`, a Maven repository as a folder. Use it if the release says that it is not on Maven Central, or if you want to keep a copy. Unzip it next to `settings.gradle.kts`, for example into `overdub-maven`, and add it there to both lists of repositories:
+
+```kotlin
+pluginManagement {
+    repositories {
+        maven("overdub-maven")
+        gradlePluginPortal()
+        mavenCentral()
+        google()
+    }
+}
+dependencyResolutionManagement {
+    repositories {
+        maven("overdub-maven")
+        mavenCentral()
+        google()
+    }
+}
+```
+
+</details>
 
 Every normal build can now take updates. For the one that goes to the store, run this and commit the folder `overdub/1.4.0` that it writes. No update of this release is possible without it:
 
@@ -68,7 +99,7 @@ The update is `build/overdub/patch/<target>/update.ovd`, and `report.txt` next t
 
 ### Bring it to the app
 
-Build the command line tool with `./gradlew :overdub-cli:installDist`. You find it in `modules/cli/build/install/overdub/bin/overdub`.
+Every [release](https://github.com/BierDav/overdub/releases) has the command line tool as `overdub-cli-<version>.zip`. Unzip it and start `overdub-cli-<version>/bin/overdub`. It needs Java 17 or newer.
 
 ```sh
 overdub keygen                                                # once; prints the public key
@@ -155,7 +186,7 @@ Of Java, C and Objective-C libraries it takes only the classes that the app uses
 
 ## Hot reload
 
-The same updates can show every saved change in the running app, with its state. Add `overdub-dev` to your **debug build only** and put this around your UI:
+The same updates can show every saved change in the running app, with its state. Add `at.quickme.overdub:overdub-dev`, in the version of the plugin, to your **debug build only** and put this around your UI:
 
 ```kotlin
 OverdubDev(OverdubApp) { App() }
@@ -183,6 +214,20 @@ The Gradle plugin sets these. Plugin ID `at.quickme.overdub`, ordered after `and
 Plugin ID `at.quickme.overdub.surface`, ordered before the Compose compiler, takes `host`, `absent`, `api` (a package, or `package/Name`; can be given more than once) and `libraries`. With `libraries=off`, updates can use only the packages that every store build offers and what the app already calls, which makes the store build smaller.
 
 ## Develop
+
+### Use a checkout
+
+To try a change to Overdub in an app, or a version that is not released, include a checkout of this repository in the `settings.gradle.kts` of the app. Then the plugin needs no `version`:
+
+```kotlin
+pluginManagement { includeBuild("../overdub") }
+rootProject.name = "MyApp"
+includeBuild("../overdub")
+```
+
+`./gradlew :overdub-cli:installDist` builds the command line tool into `modules/cli/build/install/overdub/bin/overdub`.
+
+### Build and test
 
 You need JDK 17 or newer. Building the runtime for iOS also needs a Mac with Xcode.
 

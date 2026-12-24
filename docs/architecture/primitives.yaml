@@ -129,6 +129,20 @@ primitives:
     adrs:
       - docs/decisions/0010-optional-deployment-server.md
 
+  - id: release
+    group: delivery
+    name: Releases of Overdub
+    summary: A tag builds the plugin, the libraries and the command line tool with its version, and publishes them on GitHub and Maven Central.
+    code:
+      - .github/workflows/release.yml
+      - build-logic/src/main/kotlin/OverdubPublishPlugin.kt
+      - scripts/publish-to-central.sh
+      - modules/gradle-plugin/src/test/kotlin/at/quickme/overdub/gradle/PublishedFilesTest.kt
+    docs:
+      - CONTRIBUTING.md
+    adrs:
+      - docs/decisions/0002-one-folder-per-module.md
+
   - id: tests
     group: quality
     name: Tests

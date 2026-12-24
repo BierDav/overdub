@@ -1,5 +1,3 @@
-import org.gradle.internal.os.OperatingSystem
-
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.samWithReceiver)
@@ -41,20 +39,9 @@ tasks.test {
     // It uses the other modules through a repository, which Gradle does not know as an input.
     outputs.upToDateWhen { false }
     outputs.doNotCacheIf("it tests the other modules, too") { true }
-    dependsOn(
-        "publishAllPublicationsToTestRepository",
-        ":overdub-compiler:publishAllPublicationsToTestRepository",
-        ":overdub-runtime:publishKotlinMultiplatformPublicationToTestRepository",
-        ":overdub-runtime:publishJvmPublicationToTestRepository",
-        ":overdub-cli:installDist",
-    )
-    // NativeAppTest only runs on a Mac
-    if (OperatingSystem.current().isMacOsX)
-        for (module in listOf(":overdub-runtime", ":overdub-dev")) dependsOn(
-            "$module:publishKotlinMultiplatformPublicationToTestRepository",
-            "$module:publishMacosArm64PublicationToTestRepository",
-        )
-    val repository = rootProject.layout.buildDirectory.dir("test-repository").get().asFile
+    // the same files as in a release, as far as this computer can build them
+    dependsOn(":publishStaticRepository", ":overdub-cli:installDist")
+    val repository = rootProject.layout.buildDirectory.dir("static-repository").get().asFile
     systemProperty("overdub.repository", repository.path)
     systemProperty("overdub.version", project.version.toString())
     val cli = project(":overdub-cli").layout.buildDirectory.file("install/overdub/bin/overdub")

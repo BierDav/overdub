@@ -1,0 +1,82 @@
+# Pushing a tag such as v1.2.3 or v0.2.0-beta.1 releases this version, see CONTRIBUTING.md.
+name: Release
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-*']
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build
+    runs-on: macos-15 # Linux cannot build the targets for iOS and macOS.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Use this version in small apps
+        run: ./gradlew :overdub-gradle-plugin:test "-Poverdub.version=${GITHUB_REF_NAME#v}" --console=plain
+      - name: Build and sign the files of the release
+        run: ./gradlew releaseFiles "-Poverdub.version=${GITHUB_REF_NAME#v}" --console=plain
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: build/release/
+          if-no-files-found: error
+
+  central:
+    name: Maven Central
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      published: ${{ env.HAS_SECRETS }}
+    env:
+      HAS_SECRETS: >-
+        ${{ secrets.MAVEN_CENTRAL_USERNAME != '' && secrets.MAVEN_CENTRAL_PASSWORD != ''
+        && secrets.SIGNING_KEY != '' && secrets.SIGNING_PASSWORD != '' }}
+    steps:
+      - name: Say that this version will not be on Maven Central
+        if: env.HAS_SECRETS != 'true'
+        run: >-
+          echo "::warning title=Not published on Maven Central::It needs the secrets
+          MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD, SIGNING_KEY and SIGNING_PASSWORD,
+          see CONTRIBUTING.md. Only the GitHub release is made."
+      - uses: actions/checkout@v7
+        if: env.HAS_SECRETS == 'true'
+      - uses: actions/download-artifact@v8
+        if: env.HAS_SECRETS == 'true'
+        with: { name: release, path: build/release }
+      - name: Publish
+        if: env.HAS_SECRETS == 'true'
+        run: scripts/publish-to-central.sh "build/release/overdub-maven-${GITHUB_REF_NAME#v}.zip"
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+
+  # Last, so that a version that Central refuses does not look released.
+  release:
+    name: GitHub release
+    needs: central
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { name: release, path: release }
+      - name: Release
+        run: >-
+          gh release create "$GITHUB_REF_NAME" release/*.zip --repo "$GITHUB_REPOSITORY" --verify-tag
+          --title "Overdub ${GITHUB_REF_NAME#v}" --generate-notes
+          --notes "${MISSING}[What is new]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md)"
+          --prerelease=${{ contains(github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MISSING: >-
+            ${{ needs.central.outputs.published != 'true'
+            && 'This version is not on Maven Central, use the file overdub-maven. ' || '' }}

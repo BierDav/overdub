@@ -31,6 +31,36 @@ An idea that is not decided yet belongs into [docs/proposals](docs/proposals).
 3. Go through the new failures: a bug of ours, a new language feature, or a program that never worked in this setup.
 4. Update the version in `README.md`, `samples/` and the tests of the Gradle plugin.
 
+## Release a version
+
+1. In `CHANGELOG.md`, rename *Unreleased* to the version with the date, and put a new, empty *Unreleased* above it. Change the version in "Use it in an app" in `README.md`. Merge that.
+2. Wait until CI has passed on `main`. Then push a tag on that commit: `git tag v0.1.0 && git push origin v0.1.0`. A version for trying out looks like `v0.2.0-beta.1`.
+
+[`release.yml`](.github/workflows/release.yml) does the rest: it uses this version in small apps, publishes it on Maven Central, and makes a GitHub release with `overdub-cli-<version>.zip` and `overdub-maven-<version>.zip`. If a step fails, nothing after it happens. Run the failed jobs again, or if the code has to change, delete the tag and push it on the new commit. A version on Maven Central stays there forever.
+
+To see the same files without a release, run `./gradlew releaseFiles -Poverdub.version=0.1.0`. They are in `build/release`.
+
+### Secrets for Maven Central
+
+Without these four secrets of the repository, the workflow skips Maven Central, says so, and only makes the GitHub release.
+
+| Secret | Where it comes from |
+| --- | --- |
+| `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD` | *Generate User Token* on [central.sonatype.com/usertoken](https://central.sonatype.com/usertoken). They are not the login. The account needs the namespace `at.quickme`. |
+| `SIGNING_KEY`, `SIGNING_PASSWORD` | A GPG key only for this, see below, and its password. |
+
+Make the key once. The name and address you enter are public:
+
+```sh
+gpg --quick-generate-key "Overdub <address>" rsa4096 sign never    # asks for a password
+gpg --list-keys                                                    # shows the long ID
+gpg --keyserver keyserver.ubuntu.com --send-keys <ID>              # Central looks for it there
+gpg --armor --export-secret-keys <ID> | gh secret set SIGNING_KEY
+gh secret set SIGNING_PASSWORD                                     # and the two others like this
+```
+
+Keep a copy of the key and the password in a safe place.
+
 ## Pull requests
 
 - One topic each, with a line in `CHANGELOG.md` if users notice it.
