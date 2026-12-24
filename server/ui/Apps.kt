@@ -160,6 +160,7 @@ private fun Settings(client: Client, app: App) {
             doing { client.change(app.id, AppSettings(name, key, app.plan)) }
         }
     }
+    Messages(client, app)
     Card {
         Heading("Tokens to publish")
         Soft("A token can only publish to this app, and every update still needs your key.")
@@ -227,6 +228,51 @@ private fun Settings(client: Client, app: App) {
                 "Its ${count(app.rollouts.size, "rollout")} and all numbers are deleted. This cannot be undone."
             )
         }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Messages(client: Client, app: App) = Card {
+    val doing = rememberDoing()
+    var hook by remember(app.id) { mutableStateOf(app.hook) }
+    var hasArrived by remember(app.id) { mutableStateOf(false) }
+    Heading("Messages")
+    Soft(
+        "When a rollout pauses by itself or waits for approval, the server sends a message to this address. Slack, Mattermost and Matrix call it an incoming webhook. For Discord, add /slack to the address of the webhook."
+    )
+    OutlinedTextField(
+        hook,
+        {
+            hook = it
+            hasArrived = false
+        },
+        Modifier.fillMaxWidth(),
+        label = { Text("Address for messages") },
+        singleLine = true,
+        supportingText = {
+            Text("Whoever has it can write there. Only those who manage this app see it.")
+        },
+    )
+    val isSaved = hook.trim() == app.hook
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Action("Save", isMain = true, enabled = !doing.isBusy && !isSaved) {
+            doing {
+                client.change(app.id, AppSettings(app.name, app.publicKey, app.plan, hook = hook))
+            }
+        }
+        Action("Send a test message", enabled = !doing.isBusy && isSaved && app.hook.isNotEmpty()) {
+            hasArrived = false
+            doing {
+                client.message(app.id)
+                hasArrived = true
+            }
+        }
+    }
+    doing.failure?.let { Trouble(it) }
+    if (hasArrived) Text("The test message has arrived.", color = colors.green)
 }
 
 /** A step as it is being written: half a number is no number. */

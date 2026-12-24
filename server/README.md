@@ -4,6 +4,7 @@ Optional. Overdub works with a [folder of plain files](../README.md#bring-it-to-
 
 - **Plan:** 1 %, then 10 %, then everybody. Or your staff first. Each step takes some hours and can wait for your approval.
 - **It pauses by itself** if too many devices go back from the update, or if a signal of your app gets worse with it.
+- **It tells you** in Slack, Mattermost, Discord or Matrix when it has paused by itself, or waits for your approval.
 - **Take back** with one click. The server does not have your key and does not need it for that.
 - **See** who runs what, and where an update crashes, down to its functions.
 - **No setup of rights:** whoever can push to the repository of an app manages its rollouts.
@@ -27,6 +28,7 @@ Put a proxy with HTTPS in front of it, and let it limit how often one address ma
 | `OVERDUB_ADMIN_TOKEN` | signs in without a provider, and may do everything |
 | `DATABASE_URL` | `postgres://user:password@host/name`, or `jdbc:sqlite:/data/overdub.db` |
 | `HOST`, `PORT` | `127.0.0.1` and `3000`; the image listens on `0.0.0.0` |
+| `OVERDUB_INTERNAL_HOOKS` | where [messages](#messages) may go in your own network, such as `http://hookshot:9000`. Several with commas |
 
 ## Sign in, with your repositories
 
@@ -56,6 +58,36 @@ Taking a rollout back returns to the app as it was shipped, also without earlier
 
 Call `Updates.download` once more after `Updates.worked()`. Then the server knows about it now, and not only after the next start.
 
+## Messages
+
+Each app has one address for messages in its settings. It gets one when a rollout pauses by itself or waits for approval, but not when a person has paused it. The settings can send a test message.
+
+| Where | Address |
+| --- | --- |
+| [Slack](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/), [Mattermost](https://developers.mattermost.com/integrate/webhooks/incoming/) | the one of an incoming webhook |
+| [Matrix](https://matrix-org.github.io/matrix-hookshot/latest/setup/webhooks.html) | what `!hookshot webhook overdub` answers |
+| [Discord](https://docs.discord.com/developers/resources/webhook#execute-slack-compatible-webhook) | the one of a webhook, with `/slack` at the end |
+| Your own program | it gets a `POST` with this, and answers with 200: |
+
+```json
+{
+  "text": "“Fix” of Shop has paused by itself. 3 devices went back, 15 % of those that ran it. https://overdub.example.com/#/rollouts/6f1c…",
+  "event": "paused",
+  "app": "shop",
+  "id": "0b9e…",
+  "rollout": "6f1c…",
+  "title": "Fix",
+  "reason": "3 devices went back, 15 % of those that ran it.",
+  "link": "https://overdub.example.com/#/rollouts/6f1c…"
+}
+```
+
+`event` is `paused`, `waiting` or `test`. A test has only `text`, `event` and `app`.
+
+If nobody answers within ten seconds, or with something else than 200 to 299, the server tries it five more times, the last time after more than five hours. It stops as soon as somebody has dealt with the rollout. The console shows at the rollout that a message has not arrived. If the server is stopped just while it sends one, it can arrive twice, with the same `id`.
+
+Whoever can push to the repository can enter an address. So it has to begin with `https://` and lead to the public internet, and redirects are not followed. If your chat is in your own network, allow it with `OVERDUB_INTERNAL_HOOKS`: the beginning of its address, up to the port. The address often contains a secret. Only those who manage the app see it, but it is readable in the database.
+
 ## The desktop console
 
 `./gradlew :desktop:run` in this folder starts the same console as an app. In the browser, click on your name and choose “Use the desktop app” to sign it in. It is itself an app with Overdub: with `-Doverdub.key=<public key> -Doverdub.server=<address of the app>` it takes its updates from a deployment server.
@@ -73,4 +105,11 @@ Call `Updates.download` once more after `Updates.worked()`. Then the server know
 ./gradlew :backend:run                    # with OVERDUB_ADMIN_TOKEN=test
 ./gradlew :backend:test -Pconsole=off     # without building the web console
 OVERDUB_TEST_DATABASE=postgres://… ./gradlew :backend:test   # deletes the apps in it
+```
+
+With Docker, build the image and try it from outside. CI does the same for every pull request:
+
+```sh
+./gradlew :backend:installDist
+docker build -f Dockerfile -t overdub-server .. && ./try-image.sh overdub-server
 ```
