@@ -27,7 +27,7 @@ There is no JavaScript engine, no second heap and no downloaded native code. If 
 | [`overdub-gradle-plugin`](modules/gradle-plugin) | Gradle plugin that sets all of this up in an app |
 | [`overdub-compiler`](modules/compiler) | Kotlin compiler plugin: instruments the store build, writes updates |
 | [`overdub-runtime`](modules/runtime) | Interpreter, loader and stored updates for JVM, Android, iOS and macOS |
-| [`overdub-cli`](modules/cli) | Command line tool: keys, publishing, inspecting, hot reload |
+| [`overdub-cli`](modules/cli) | Command line tool: building updates, keys, publishing, inspecting, hot reload |
 | [`overdub-dev`](modules/dev) | Hot reload in debug builds of an app |
 
 [`samples/counter`](samples/counter) is a small app for the desktop, Android and iOS with all of it. [`docs`](docs/decisions/index.md) explains why things are the way they are, and [`benchmarks`](docs/benchmarks.md) shows how fast and how large they are.
@@ -89,13 +89,51 @@ Every normal build can now take updates. For the one that goes to the store, run
 
 A computer keeps only the targets that it can build. For iOS that is a Mac.
 
-To make an update, change the code, keep `release` at the version in the store, and run this with the name of the target:
+To make updates, change the code and run this in your project, with the [command line tool](#bring-it-to-the-app):
 
 ```sh
-./gradlew :shared:overdubUpdateIosArm64 -Poverdub.mode=patch
+overdub update
 ```
 
-The update is `build/overdub/patch/<target>/update.ovd`, and `report.txt` next to it lists what it contains. The build fails if the change cannot be an update, for example after a library upgrade. If your build generates code that depends on how you call Gradle, such as a debug flag, make sure an update build generates the same code as the store build. Otherwise that code counts as changed.
+It builds one for every release in the folder `overdub` and for every target that this computer can build:
+
+```
+release  target    result
+1.3.0    desktop   needs a store release
+    libraries changed since the store build: org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm: 1.10.2 -> 1.11.0
+1.4.0    desktop   update, 12 KB, 3 functions
+1.4.0    iosArm64  not built on this computer
+
+This can go out as an update for some apps. The others need a store release. This computer cannot build every target.
+```
+
+The updates are in `build/overdub/updates/<release>/<target>.ovd` of your module, and the text file next to each lists what it contains, or every reason why there is none. Each run empties this folder first. The command fails if a change cannot be an update for one of the releases. `--release 1.4.0` builds only for this one. Delete the folder of a release that nobody uses any more.
+
+Without the tool, `./gradlew overdubUpdate -Poverdub.mode=patch` builds the updates for one release, the one in the build file or in `-Poverdub.release=1.3.0`, into `build/overdub/patch/<target>/update.ovd`. `overdubUpdateIosArm64` does it for one target.
+
+If your build generates code that depends on how you call Gradle, such as a debug flag, make sure an update build generates the same code as the store build. Otherwise that code counts as changed. `overdub update` passes on variables such as `ORG_GRADLE_PROJECT_debug=false`.
+
+### Check pull requests
+
+This says in every pull request whether it can go out as an update or needs a store release, and why:
+
+```yaml
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  overdub:
+    runs-on: macos-15 # or ubuntu-24.04, without the targets for iOS
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 21 }
+      - uses: BierDav/overdub/check@v0.1.0
+```
+
+The answer is on the page of the run. The check fails if the code does not compile, but not because a change needs a store release. It needs no secret, so it also works for forks. If your Gradle project is in a folder, add `with: { project: app }`. Everywhere else, `overdub update --check` does the same.
+
+The check sees the module with the plugin and its libraries. A change in the Xcode project or in the Android app around it needs a store release, too, but the check does not notice it.
 
 ### Bring it to the app
 
@@ -103,7 +141,8 @@ Every [release](https://github.com/BierDav/overdub/releases) has the command lin
 
 ```sh
 overdub keygen                                                # once; prints the public key
-overdub publish update.ovd --key overdub.key --to public/     # signs it
+overdub update                                                # builds the updates
+overdub publish shared/build/overdub/updates/*/*.ovd --key overdub.key --to public/     # signs them
 overdub inspect update.ovd                                    # what is in it?
 overdub withdraw <build> --key overdub.key --from public/     # back to the shipped app
 ```
@@ -134,7 +173,7 @@ A downloaded update is used from the next start on. An app takes only updates th
 With the optional [deployment server](server/README.md), an update goes to 1 % of the devices, then to 10 %, then to all, or to your staff first. It pauses by itself if the update crashes, and you can watch it and take it back in a console. In the app only the address changes:
 
 ```sh
-overdub publish android/update.ovd ios/update.ovd --key overdub.key --server https://overdub.example.com/shop
+overdub publish shared/build/overdub/updates/*/*.ovd --key overdub.key --server https://overdub.example.com/shop
 ```
 
 Two things are there for it. Without the server they do nothing:
@@ -206,6 +245,7 @@ The Gradle plugin sets these. Plugin ID `at.quickme.overdub`, ordered after `and
 | `out` | The update |
 | `label` | Name of the release, for people |
 | `report` | Optional text file that lists what the update contains |
+| `refused` | Optional text file for the reasons why a change cannot be an update. Without it, they are errors of the compiler |
 | `keep` | Regular expression for files and classes that always stay native |
 | `full` | `1` puts the whole module into the update instead of only the changes |
 | `resources` | Directory with the text files that Compose prepares, for updates |
