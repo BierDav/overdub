@@ -88,46 +88,35 @@ class Messages(
     suspend fun send() {
         val due = db.use {
             query(
-                    """SELECT m.*, h.address, r.title, a.id AS app, a.name FROM messages m
+                """SELECT m.*, h.address, r.title, a.id AS app, a.name FROM messages m
                     JOIN rollouts r ON r.id = m.rollout JOIN apps a ON a.id = r.app
                     JOIN hooks h ON h.app = a.id WHERE m.next_at <= ? ORDER BY m.next_at LIMIT $MAX_DUE""",
-                    now(),
-                ) {
-                    val event = it.getString("event")
-                    val title = it.getString("title")
-                    val reason = it.getString("reason")
-                    val link = "${settings.address}/#/rollouts/${it.getString("rollout")}"
-                    val what = if (event == PAUSED) "has paused by itself" else "waits for you"
-                    Due(
-                        it.getString("address"),
+                now(),
+            ) {
+                val event = it.getString("event")
+                val title = it.getString("title")
+                val reason = it.getString("reason")
+                val link = "${settings.address}/#/rollouts/${it.getString("rollout")}"
+                val what = if (event == PAUSED) "has paused by itself" else "waits for you"
+                Due(
+                    it.getString("address"),
+                    it.getString("id"),
+                    it.getInt("tries"),
+                    Message(
+                        "“$title” of ${it.getString("name")} $what. $reason $link".plain(),
+                        event,
+                        it.getString("app"),
                         it.getString("id"),
-                        it.getInt("tries"),
-                        Message(
-                            "“$title” of ${it.getString("name")} $what. $reason $link".plain(),
-                            event,
-                            it.getString("app"),
-                            it.getString("id"),
-                            it.getString("rollout"),
-                            title,
-                            reason,
-                            link,
-                        ),
-                    )
-                }
-                // It counts as tried before it is. So another server does not send it as well, and
-                // if this one stops in the middle, it is sent again later.
-                .filter {
-                    val next = WAITS.getOrNull(it.tries)?.let { t -> now() + t.inWholeMilliseconds }
-                    run(
-                        "UPDATE messages SET tries = tries + 1, next_at = ? WHERE id = ? AND tries = ?",
-                        next,
-                        it.id,
-                        it.tries,
-                    ) > 0
-                }
+                        it.getString("rollout"),
+                        title,
+                        reason,
+                        link,
+                    ),
+                )
+            }
         }
         coroutineScope {
-            for (one in due) launch {
+            for (one in due.filter { claim(it) }) launch {
                 val problem = withContext(sending) { post(one.address, one.message) }
                 try {
                     note(one.id, problem)
@@ -139,6 +128,23 @@ class Messages(
                 }
             }
         }
+    }
+
+    /**
+     * It counts as tried before it is. So another server does not send it as well, and if this one
+     * stops in the middle, it is sent again later.
+     *
+     * Each has a transaction of its own: with several in one, this could wait for somebody who
+     * waits for this.
+     */
+    private suspend fun claim(due: Due): Boolean = db.use {
+        val next = WAITS.getOrNull(due.tries)?.let { now() + it.inWholeMilliseconds }
+        run(
+            "UPDATE messages SET tries = tries + 1, next_at = ? WHERE id = ? AND tries = ?",
+            next,
+            due.id,
+            due.tries,
+        ) > 0
     }
 
     private suspend fun note(id: String, problem: String?) = db.use {
@@ -261,7 +267,7 @@ internal fun Transaction.tell(rollout: Row, event: String, reason: String, time:
         rollout.app,
     )
 
-/** Somebody has dealt with the rollout, so what was still to be said is no longer true. */
+/** What was still to be said is no longer true, for example because somebody has acted. */
 internal fun Transaction.untell(rollout: String) =
     run("DELETE FROM messages WHERE rollout = ? AND next_at IS NOT NULL", rollout)
 
