@@ -21,6 +21,7 @@ import org.jetbrains.kotlin.ir.util.*
 import org.jetbrains.kotlin.name.FqName
 
 private val PUBLISHED = FqName("kotlin.PublishedApi")
+private val UNUSED = OtherEffect(null, false, emptySet())
 
 /** Whether code of other modules can use this, also inside of an inline function. */
 internal fun IrDeclaration.isForOthers(): Boolean {
@@ -118,6 +119,11 @@ internal class Exporter(
             val (c, b) = code("fn:$key", f) { g.function(f) }
             if (f.isInline) content = c
             bad = b
+            if (f.parameters.indices.any { g.inlinesLambda(f, it) }) {
+                val name = "susp:$key"
+                val why = code(name, f) { g.suspending(f) }.second
+                exports.functions[name] = OtherFunction("", c, why, UNUSED)
+            }
         }
         exports.functions[key] =
             OtherFunction(

@@ -4,10 +4,10 @@ An update has to behave exactly like a new native version. These are the tests t
 
 | Command | What it does | Time |
 | --- | --- | --- |
-| `./gradlew :overdub-compiler:test` | Builds small apps, updates them, and compares the result with a native build of the new version. Also refused updates, hot reload with a real Compose runtime, and R8. | about 1 min |
-| `./gradlew :overdub-compiler:conformanceTest` | Runs the tests of the Kotlin compiler three times: without Overdub, as a store build, and completely interpreted ([ADR 0004](decisions/0004-kotlins-own-tests.md)). | 3 min on a fast laptop |
+| `./gradlew :overdub-compiler:test` | Builds small apps, updates them, and compares the result with a native build of the new version. Also apps of several modules, refused updates, hot reload with a real Compose runtime, and R8. | about 1 min |
+| `./gradlew :overdub-compiler:conformanceTest` | Runs the tests of the Kotlin compiler three times: without Overdub, as a store build, and completely interpreted ([ADR 0004](decisions/0004-kotlins-own-tests.md)). Programs of two modules are compiled as two, among them those for inline functions. | 3 min on a fast laptop |
 | `./gradlew :overdub-runtime:allTests` | Loading, signatures, damaged files and going back to an older update, on the JVM and as machine code. The latter needs a Mac and includes the iOS Simulator. | under 1 min |
-| `./gradlew :overdub-gradle-plugin:test` | A project of its own uses the published plugin: store build, `overdubRelease`, update, start with the update. Then updates that crash, hang and repair, published with `overdub` and downloaded from a web server, with a process for every start. On a Mac all of it also as an executable, together with hot reload. The repository it uses is the one of a release, and has to have what Maven Central asks for. | 2 to 4 min |
+| `./gradlew :overdub-gradle-plugin:test` | A project of its own uses the published plugin: store build, `overdubRelease`, update, start with the update. The same with an app of four modules. Then updates that crash, hang and repair, published with `overdub` and downloaded from a web server, with a process for every start. On a Mac all of it also as an executable, together with hot reload. The repository it uses is the one of a release, and has to have what Maven Central asks for. | 2 to 4 min |
 | `cd server && ./gradlew :backend:test -Pconsole=off` | The [deployment server](../server/README.md) over HTTP: steps, limits, groups, signals, taking back, rights and sign-in, and one rollout with the real command line and runtime. With `OVERDUB_TEST_DATABASE` also against PostgreSQL. | under 1 min |
 | `./gradlew :overdub-cli:test` | Every command, and the server of `overdub dev`. | seconds |
 
@@ -16,6 +16,7 @@ The times are from an Apple laptop with a warm Gradle daemon.
 ## Which one do I need?
 
 - **Code generator, bridges, interpreter or opcodes:** `:overdub-compiler:test` **and** `conformanceTest`.
+- **The package `parts`, `Neighbors.kt` or `Link.kt`:** `:overdub-compiler:test --tests '*ModulesTest*'`, and the programs of two modules: `conformanceTest -Poverdub.conformance=boxInline`.
 - **Anything in `modules/runtime`:** its own tests, and on a Mac the ones of the Gradle plugin. After a change to the interpreter also the [benchmarks](benchmarks.md), before and after.
 - **`Reports.kt`, `CrashTrace.kt` or anything else that the app sends:** also the tests of the server.
 - **`modules/dev` or `HotReload.kt`:** `:overdub-compiler:test --tests '*HotReloadTest*'`. Then try it in [`samples/counter`](../samples/counter) and look at the window: keep a counter above zero and check that it survives.

@@ -59,7 +59,18 @@ internal fun OverdubExtension.patch(
     jvm: Boolean,
     pluginContext: IrPluginContext,
 ) {
-    val installed = Manifest(File(o["manifest"]!!).readLines())
+    val manifest = File(o["manifest"]!!)
+    if (!manifest.exists()) {
+        // the module that starts the app says what is wrong
+        return refuse(Manifest(emptyList()), emptyList())
+    }
+    val installed = Manifest(manifest.readLines())
+    if (others.parts.any { it.isBroken }) {
+        // without them, everything that uses them would look wrong, too
+        val errs = others.parts.flatMapTo(LinkedHashSet()) { it.errors }
+        if (others.name == "") neighborsOf(Part(installed, Exports("", "")), others.parts, errs)
+        return refuse(installed, errs)
+    }
     val built = installed.toolchain
     val resOf = installed.resources
     val ids = installed.natives
@@ -72,13 +83,13 @@ internal fun OverdubExtension.patch(
     val olds = installed.overridable
     val offered =
         others.parts.flatMapTo(HashSet(ids.keys)) { it.installed.natives.keys - it.installed.hidden }
+    fun refuse(reasons: Collection<String>) = refuse(installed, reasons)
     if (built != "" && built != toolchain) {
-        File(o["out"]!!).delete()
-        log.report(
-            CompilerMessageSeverity.ERROR,
-            "[overdub] patch refused: the installed app was built with another toolchain. App: ${built.replace('\t', ' ')}, now: ${toolchain.replace('\t', ' ')}",
+        val app = built.replace('\t', ' ')
+        val now = toolchain.replace('\t', ' ')
+        return refuse(
+            listOf("the installed app was built with another toolchain. App: $app, now: $now")
         )
-        return
     }
     val tm = HashMap<String, IrSimpleFunction>()
     fun gen(a: Set<IrClass>, b: Set<IrProperty>) =
@@ -86,13 +97,6 @@ internal fun OverdubExtension.patch(
             it.refs = refs(pluginContext)
         }
     gen(emptySet(), emptySet()).let { x -> for (t in templates) tm[x.tkey(t)] = t }
-    fun refuse(errs: Collection<String>) {
-        File(o["out"]!!).delete()
-        log.report(
-            CompilerMessageSeverity.ERROR,
-            "[overdub] patch refused:\n" + errs.joinToString("\n"),
-        )
-    }
     val full = o["full"] == "1"
     if (full && (others.name != "" || others.parts.isNotEmpty()))
         return refuse(
@@ -441,7 +445,10 @@ internal fun OverdubExtension.patch(
     // `x::class` in unchanged native code would show the bridge class of an object that exists
     // only in the patch
     val named = interp.filter { it.isDeclared() }.associate { Keys.cls(it) to superNames(it) }
-    val looks = its.mapNotNull { i -> look(i, fns[i.key]?.first ?: -1) }
+    // the code of an inline function belongs to its callers
+    val looks =
+        its.filter { it.fn?.isInline != true }
+            .mapNotNull { i -> look(i, fns[i.key]?.first ?: -1) }
     for (l in looks) if (named.values.any(l::sees)) add(its.first { it.key == l.key })
     // static values computed from a changed one, so that they follow in a running app; at a
     // start they are computed again anyway
@@ -528,7 +535,7 @@ internal fun OverdubExtension.patch(
         Exporter(this, g, Hash(g, ::constKey), t, exports) {
             it in set || "call:" + Keys.fn(it) !in ids
         }
-    exporter.addAll(m, host)
+    if (others.name != "") exporter.addAll(m, host)
     newMembers.filter { it.isForOthers() }.mapTo(exports.newMembers) { Keys.fn(it) }
     fresher.filter { it.isForOthers() }.mapTo(exports.fresher) { Keys.prop(it) }
     part.versions = g.versions()
@@ -569,7 +576,7 @@ internal fun OverdubExtension.patch(
     if (others.name != "") {
         for (e in errs) rep.append("  REFUSED $e\n")
         o["report"]?.let { File(it).writeText(rep.toString()) }
-        if (errs.isNotEmpty()) return refuse(errs)
+        part.errors = errs.map { "${others.name} $it" }
         part.report = rep.toString()
         val onlyInUpdate = exports.functions.filterValues { it.sig == Gen.PATCH_ONLY }.keys
         PartFile.write(
@@ -581,6 +588,7 @@ internal fun OverdubExtension.patch(
         )
         return
     }
+    others.parts.flatMapTo(errs) { it.errors }
     val parts = neighborsOf(part, others.parts, errs)
     val l = Link(g, part, parts)
     l.debugNames = o["names"] != "false"
@@ -597,6 +605,26 @@ internal fun OverdubExtension.patch(
 }
 
 /**
+ * The code compiles, but the change needs a store release. A module that does not start the app
+ * passes the reasons on, so that all of them are in one place.
+ */
+private fun OverdubExtension.refuse(installed: Manifest, reasons: Collection<String>) {
+    val out = File(o["out"]!!)
+    if (others.name != "") {
+        val part = Part(installed, Exports(others.name, o["host"]!!))
+        part.isChanged = true
+        part.isBroken = true
+        part.errors = reasons.map { "${others.name} $it" }
+        return PartFile.write(out, part, emptyMap(), emptySet(), emptySet())
+    }
+    out.delete()
+    log.report(
+        CompilerMessageSeverity.ERROR,
+        "[overdub] patch refused:\n" + reasons.joinToString("\n"),
+    )
+}
+
+/**
  * The [modules] that the update can change, with their places in the installed app. What it cannot
  * change must not be different.
  */
@@ -609,7 +637,7 @@ private fun neighborsOf(
     for (p in modules) {
         val name = p.exports.name
         val place = places[name]
-        if (place != null) {
+        if (place != null && (!p.isBroken || p.installed.hostId != "")) {
             p.number = place
             if (own.installed.uses[name] != p.installed.hostId)
                 errs.add(
@@ -617,12 +645,14 @@ private fun neighborsOf(
                 )
         } else if (p.isChanged)
             errs.add(
-                if (name in own.installed.cutOff)
+                if (place != null)
+                    "the release has no files of the module '$name'. Restore the files of this release"
+                else if (name in own.installed.cutOff)
                     "the module '$name' changed, but the app only uses it through a module without the plugin. Apply the plugin at.quickme.overdub there, too, or let the app depend on '$name', and make a new store build"
                 else
                     "the module '$name' is new in the app or did not have the plugin in the store build. Ship it with the next store build"
             )
-        if (p.users.isNotEmpty())
+        if (p.users.isNotEmpty() && !p.isBroken)
             changedOutside(p)?.let {
                 errs.add(
                     "the module '$name' changed $it, and ${p.users.joinToString { u -> "'$u'" }} uses this module without the plugin and would keep the old version. Apply the plugin at.quickme.overdub there, too, and make a new store build"

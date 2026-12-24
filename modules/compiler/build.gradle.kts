@@ -111,7 +111,13 @@ tasks.register<Test>("conformanceTest") {
         val root = programs.get().asFile
         systemProperty(
             "overdub.conformance.programs",
-            only.orNull ?: files(root.resolve(FetchKotlinTests.PROGRAMS), own).asPath,
+            only.orNull
+                ?: files(
+                    root.resolve(FetchKotlinTests.PROGRAMS),
+                    root.resolve(FetchKotlinTests.INLINE),
+                    own,
+                )
+                .asPath,
         )
         systemProperty("overdub.conformance.helpers", root.resolve(FetchKotlinTests.HELPERS))
         systemProperty("overdub.conformance.known", known.asFile.path)

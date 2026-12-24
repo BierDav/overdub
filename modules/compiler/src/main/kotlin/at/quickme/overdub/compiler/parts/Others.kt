@@ -118,7 +118,11 @@ internal class Others(
     /** What [name], a reference to something in another module, does. */
     fun content(name: String): OtherFunction? {
         val key = name.substringAfter(':')
-        return if (name.startsWith("default:")) defaults[key] else functions[key]
+        return when (name.substringBefore(':')) {
+            "default" -> defaults[key]
+            "susp" -> functions[name]
+            else -> functions[key]
+        }
     }
 
     /**

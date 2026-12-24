@@ -19,6 +19,9 @@ abstract class GenerateOverdubSources : DefaultTask() {
 
     @get:Input abstract val version: org.gradle.api.provider.Property<String>
 
+    /** The last part of the package, see [AppModules.packageOf]. Empty if this starts the app. */
+    @get:Input abstract val module: org.gradle.api.provider.Property<String>
+
     @get:OutputDirectory abstract val output: DirectoryProperty
 
     @get:Inject abstract val files: FileSystemOperations
@@ -28,12 +31,54 @@ abstract class GenerateOverdubSources : DefaultTask() {
         files.delete { delete(output) }
         val dir = output.get().asFile.apply { mkdirs() }
         val texts = "Resources.kt" in templates.get()
-        dir.resolve("OverdubApp.kt").writeText(if (texts) HOST.replace("\n}\n", TEXTS) else HOST)
-        for (name in templates.get()) dir.resolve(name).writeText(resource("templates/$name"))
+        val module = module.get()
+        val host =
+            if (module.isEmpty()) HOST
+            else
+                HOST.replace("package $APP", "package $APP.$module")
+                    .replace("object OverdubApp", "object OverdubModule")
+        if (module.isNotEmpty())
+            dir.resolve("OverdubApp.kt").writeText(HINT.replace("<module>", module))
+        dir.resolve(if (module.isEmpty()) "OverdubApp.kt" else "OverdubModule.kt")
+            .writeText(
+                if (texts) host.replace("\n}\n", TEXTS.replace(TEMPLATES, templatesOf(module)))
+                else host
+            )
+        for (name in templates.get()) dir.resolve(name).writeText(template(name, module))
     }
 
     internal companion object {
-        const val HOST_NAME = "at.quickme.overdub.app.OverdubApp"
+        private const val APP = "at.quickme.overdub.app"
+        private const val TEMPLATES = "at.quickme.overdub.templates"
+
+        fun hostName(module: String) =
+            if (module.isEmpty()) "$APP.OverdubApp" else "$APP.$module.OverdubModule"
+
+        /** Two modules must not have classes with the same name. */
+        private fun templatesOf(module: String) =
+            if (module.isEmpty()) TEMPLATES else "$TEMPLATES.$module"
+
+        fun template(name: String, module: String) =
+            resource("templates/$name")
+                .replace("package $TEMPLATES", "package ${templatesOf(module)}")
+
+        /** Without it, the message would only be that there is no `OverdubApp`. */
+        private val HINT =
+            """
+            @file:JvmName("Overdub_<module>")
+
+            package at.quickme.overdub.app
+
+            import kotlin.jvm.JvmName
+
+            @Deprecated(
+                "Only the module that starts the app has it: the one with overdub { release = \"…\" }",
+                level = DeprecationLevel.ERROR,
+            )
+            internal typealias OverdubApp = at.quickme.overdub.app.<module>.OverdubModule
+
+            """
+                .trimIndent()
         private val HOST =
             """
             package at.quickme.overdub.app
@@ -41,9 +86,11 @@ abstract class GenerateOverdubSources : DefaultTask() {
             import at.quickme.overdub.OverdubHost
 
             /** The Overdub compiler plugin fills this in: direct calls to everything a patch may use. */
-            object OverdubApp : OverdubHost() {
+            public object OverdubApp : OverdubHost() {
                 override val hostId: String get() = ""
                 override val nFns: Int get() = 0
+                override val part: String get() = ""
+                override val uses: List<OverdubHost> get() = emptyList()
                 override fun call(id: Int, o: Array<Any?>, p: LongArray, b: Int) {}
                 override suspend fun callS(id: Int, o: Array<Any?>, p: LongArray, b: Int): Any? = null
             }
@@ -53,7 +100,8 @@ abstract class GenerateOverdubSources : DefaultTask() {
 
         private const val TEXTS =
             """
-    override fun text(path: String, offset: Long, size: Long, record: ByteArray) =
+    override val takesTexts: Boolean get() = true
+    override fun text(path: String, offset: Long, size: Long, record: ByteArray): Unit =
         at.quickme.overdub.templates.keepText(path, offset, size, record)
 }
 """

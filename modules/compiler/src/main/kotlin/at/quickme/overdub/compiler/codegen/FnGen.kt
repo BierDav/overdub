@@ -128,9 +128,12 @@ class FnGen(
     }
 
     // ---- entry points
+    /** Parameters with lambdas that suspend, see [Gen.suspending]. */
+    internal var suspending: Set<Any> = emptySet()
+
     fun bindParam(s: Any, k: Int): Int {
         val r = tmp()
-        vars[s] = Loc(r, k, false)
+        vars[s] = if (s in suspending) SuspArg(r) else Loc(r, k, false)
         return r
     }
 
@@ -576,6 +579,8 @@ class FnGen(
             is IrGetValue -> {
                 val l = lookup(e.symbol)
                 if (l is LamArg) lambda(l.e, d(w))
+                else if (l is SuspArg)
+                    no("a lambda that suspends goes through several inline functions")
                 else {
                     l as Loc
                     val r = load(l, if (kindOf(e.type) == l.k) w else -1)

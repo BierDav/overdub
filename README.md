@@ -89,6 +89,14 @@ Every normal build can now take updates. For the one that goes to the store, run
 
 A computer keeps only the targets that it can build. For iOS that is a Mac.
 
+If your app has several modules, apply the plugin to every one that updates should be able to change. In the others this line is all:
+
+```kotlin
+plugins { id("at.quickme.overdub") } // without `release`: that is for the module that starts the app
+```
+
+One update then contains the changes of all of them. Nothing else in the app is different.
+
 To make an update, change the code, keep `release` at the version in the store, and run this with the name of the target:
 
 ```sh
@@ -180,6 +188,8 @@ Of Java, C and Objective-C libraries it takes only the classes that the app uses
 - **Start values of top-level properties and objects:** they are computed when the update first reads them. Overdub refuses an update where that could give another result than a start of the new version.
 - **Texts:** new and changed ones.
 
+All of this also works from one module to another, if both have the plugin: a new function in `:core` that a changed screen in `:feature` calls, or a new field, a new default value and a changed inline function that `:feature` uses.
+
 ### Test an app
 
 `-Poverdub.mode=force` builds the app and an update that contains every function. Run your tests with that update installed: they have to pass just like without it.
@@ -210,8 +220,10 @@ The Gradle plugin sets these. Plugin ID `at.quickme.overdub`, ordered after `and
 | `full` | `1` puts the whole module into the update instead of only the changes |
 | `resources` | Directory with the text files that Compose prepares, for updates |
 | `absent` | File with packages that the finished app may not contain |
+| `part` | Name of the module, if another one starts the app. `out` is then a part of the update |
+| `modules` | File that names the data of the other modules, one path in each line: their manifests, or for an update their parts. After a tab come the modules without the plugin that use it |
 
-Plugin ID `at.quickme.overdub.surface`, ordered before the Compose compiler, takes `host`, `absent`, `api` (a package, or `package/Name`; can be given more than once) and `libraries`. With `libraries=off`, updates can use only the packages that every store build offers and what the app already calls, which makes the store build smaller.
+Plugin ID `at.quickme.overdub.surface`, ordered before the Compose compiler, takes `host`, `absent`, `modules`, `api` (a package, or `package/Name`; can be given more than once), `defaults` and `libraries`. `defaults=off` leaves out what every store build offers, for the modules that do not start the app. With `libraries=off`, updates can use only the packages that every store build offers and what the app already calls, which makes the store build smaller.
 
 ## Develop
 
@@ -245,7 +257,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 6
 - Whoever controls your web server can keep new updates away from the apps, and offer an old one to an app that has just been installed. Use HTTPS.
 - The app goes back after a crash, not after a mistake. An update that shows wrong prices stays until you publish the next one or withdraw it. The [deployment server](server/README.md) can pause it because of a signal of your app.
 - An iOS app links every Objective-C class that your code names, also if it is only the type of a parameter, and those that offered functions of Kotlin libraries use. If a class is newer than the oldest iOS you support, the app may not start there.
-- One Gradle module per app. Code in other modules is treated as a library: if it has changed, the update is refused, and the message names the module.
+- An update changes only modules with the plugin. Those without it are treated like libraries: if one has changed, the update is refused, and the message names it. That also goes for a module without the plugin that contains a constant, a default value or an inline function that has changed in another one.
+- An inline function with a `reified` type that other modules call cannot be changed. The update is refused, and the message names the function.
+- The modules have to belong to the same Gradle build. Those of an included build are libraries.
 - The update build needs the same Kotlin version and plugin as the store build.
 - An update can contain new and changed Compose texts, but no other resources and no libraries or native code. Texts have to be read through the accessors that Compose generates, and the installed app needs a version of Compose with the internal function `getStringItem` (1.13 has it). Otherwise the update is refused.
 - An update can call the public functions of the packages that the store build offers, not those of others. Of Apple's frameworks these are only the classes that your app uses, and it cannot add a new subclass of one ([native views on iOS](docs/proposals/hot-reload.md#native-views-on-ios)). Of library functions with more than six optional parameters, only the most common combinations are available, except for `copy` and the text styles of Compose. Otherwise the update is refused, and the message names the function.

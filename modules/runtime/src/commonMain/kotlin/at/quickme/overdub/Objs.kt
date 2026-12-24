@@ -170,6 +170,10 @@ abstract class OverdubHost {
 
     abstract suspend fun callS(id: Int, o: Array<Any?>, p: LongArray, b: Int): Any?
 
+    /** Whether [text] works in this module. */
+    open val takesTexts: Boolean
+        get() = false
+
     /** Gives Compose a text that is not in the files of the app. */
     open fun text(path: String, offset: Long, size: Long, record: ByteArray) {
         throw PatchError("this app cannot take texts from a patch")
