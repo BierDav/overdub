@@ -139,6 +139,19 @@ class CheckInTest {
     }
 
     @Test
+    fun `a login page is no receipt for what the app has told`() {
+        val app = start()
+        app.signal("checkout-done")
+        offer = "<html>Log in</html>"
+        assertFalse(app.download(address))
+        assertContains(app.problem.orEmpty(), "is no update")
+        offer = ""
+        app.download(address)
+        assertEquals(listOf("- 1 checkout-done"), lines("signal"))
+        assertEquals(null, app.problem)
+    }
+
+    @Test
     fun `signals are counted for the update that runs, and none gets lost`() {
         val shipped = start()
         repeat(2) { shipped.signal("checkout-done") }
