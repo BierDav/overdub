@@ -252,6 +252,52 @@ class HotReloadTest {
     }
 
     @Test
+    fun `a remembered lambda uses a changed value and a changed function`() {
+        val app = { word: String, sign: String ->
+            """
+            val said = mutableStateOf("")
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                val word = "$word"
+                fun sign() = "$sign"
+                val length = word.length + taps // Compose watches it, and it stays the same
+                fun say() { said.value = (word + sign()).take(length + 2) }
+                SideEffect(::say)
+                Text("${'$'}{said.value} ${'$'}taps")
+            }
+            """
+        }
+        assertEquals(
+            listOf("a! 0", "a! 1", "b! 0", "b! 1", "b? 0", "b? 1", "a! 0", "a! 1"),
+            screens(app("a", "!"), app("b", "!"), app("b", "?"), app("a", "!")),
+        )
+    }
+
+    @Test
+    fun `a changed text and a changed lambda in the content of another function`() {
+        val app = { text: String, word: String ->
+            """
+            val said = mutableStateOf("")
+            @Composable fun Frame(content: @Composable () -> Unit) { content() }
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Frame {
+                    Text("$text")
+                    SideEffect { said.value = "$word" }
+                }
+                Text("${'$'}{said.value} ${'$'}taps")
+            }
+            """
+        }
+        assertEquals(
+            listOf("x,a 0", "x,a 1", "y,a 1", "y,a 2", "y,b 0", "y,b 1", "x,a 0", "x,a 1"),
+            screens(app("x", "a"), app("y", "a"), app("y", "b"), app("x", "a")),
+        )
+    }
+
+    @Test
     fun `a composition inside of the composition`() {
         val app = { text: String ->
             """

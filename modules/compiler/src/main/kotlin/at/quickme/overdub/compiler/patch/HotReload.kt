@@ -82,7 +82,10 @@ internal fun slots(f: IrFunction, text: (IrElement) -> String): Slots? {
                 val constant = expression.arguments.getOrNull(key) as? IrConst
                 when {
                     // a remembered value with another calculation starts again, like in React
-                    name == "cache" && t.isTopLevel -> shape.append('r').append(text(expression))
+                    name == "cache" && t.isTopLevel -> {
+                        shape.append('r').append(text(expression))
+                        expression.usedByLambda().forEach { shape.append(text(it)) }
+                    }
                     owner == "Composer" && name.startsWith("start") && constant != null -> {
                         keys.add(constant)
                         shape.append('(').append(name.length)
@@ -107,16 +110,61 @@ private fun hasStatic(flags: Int) = (1..28 step 3).any { flags ushr it and 7 == 
 
 private fun IrFunction.isComposable() = parameters.any { it.name.asString() == "\$composer" }
 
-/** Compose moves lambdas that capture nothing into objects of their own: the lambda behind it. */
-private fun IrSimpleFunction.movedLambda(): IrExpression? =
-    correspondingPropertySymbol
-        ?.owner
-        ?.takeIf {
-            parentClassOrNull?.name?.asString()?.startsWith("ComposableSingletons$") == true
+/**
+ * If this remembers a lambda: the local values and functions that the lambda uses, also through
+ * each other. Compose makes the lambda again if a value in its condition changes. It leaves out
+ * what it takes for constant, such as `val step = 1`, but an update can change that.
+ */
+private fun IrCall.usedByLambda(): List<IrElement> {
+    val (condition, block) = arguments.takeLast(2)
+    val made = (block as? IrFunctionExpression)?.function?.body?.statements?.singleOrNull()
+    val value = (made as? IrReturn)?.value
+    val lambda = (value as? IrTypeOperatorCall)?.argument ?: value
+    if (lambda !is IrFunctionExpression && lambda !is IrRichFunctionReference) return emptyList()
+    val watched = HashSet<IrElement>()
+    condition?.acceptVoid(LocalUses { watched.add(it) })
+    val found = LinkedHashSet<IrElement>()
+    val open = ArrayDeque(listOf<IrElement>(lambda))
+    while (open.isNotEmpty()) open
+        .removeFirst()
+        .acceptVoid(LocalUses { if (it !in watched && found.add(it)) open += it })
+    return found.toList()
+}
+
+/** Calls [use] for every local variable and local function that the code mentions. */
+private class LocalUses(private val use: (IrElement) -> Unit) : IrVisitorVoid() {
+    override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
+
+    override fun visitGetValue(expression: IrGetValue) {
+        (expression.symbol.owner as? IrVariable)?.let(use)
+    }
+
+    override fun visitMemberAccess(expression: IrMemberAccessExpression<*>) {
+        (expression.symbol.owner as? IrSimpleFunction)?.takeIf { it.isLocal }?.let(use)
+        super.visitMemberAccess(expression)
+    }
+}
+
+/**
+ * Compose moves lambdas that capture nothing into objects of their own: the lambda behind it. The
+ * getter makes it when somebody asks for it the first time, in older versions the object does.
+ */
+internal fun IrSimpleFunction.movedLambda(): IrExpression? {
+    if (parentClassOrNull?.name?.asString()?.startsWith("ComposableSingletons$") != true)
+        return null
+    val field = correspondingPropertySymbol?.owner?.backingField ?: return null
+    var made = field.initializer?.expression
+    body?.acceptChildrenVoid(
+        object : IrVisitorVoid() {
+            override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
+
+            override fun visitSetField(expression: IrSetField) {
+                if (expression.symbol == field.symbol) made = expression.value
+            }
         }
-        ?.backingField
-        ?.initializer
-        ?.expression
+    )
+    return made
+}
 
 /** A composable function that the running app has to run again. See `Group` in the runtime. */
 internal class DirtyGroup(
