@@ -365,6 +365,17 @@ class ResourceFilesTest {
             "fun use(url: String?): Int { val model = url ?: Res.drawable.$icon; return load(model) }"
         app.compilePatch(version("two", variable("icon")), expectSuccess = false)
         app.compilePatch(version("two", variable("other")))
+        // one of the values is known, and the other one can still be the changed image
+        fun shown(use: String) =
+            "fun use(any: Any?): Int { val shown = any ?: Res.drawable.other; $use }"
+        for (use in
+            listOf(
+                "return if (shown is DrawableResource) load(shown) else 0",
+                "val icon = shown as DrawableResource; return load(icon)",
+            )) assertContains(
+            app.compilePatch(version("two", shown(use)), expectSuccess = false),
+            "gives it to org.jetbrains.compose.resources.load, which",
+        )
     }
 
     @Test

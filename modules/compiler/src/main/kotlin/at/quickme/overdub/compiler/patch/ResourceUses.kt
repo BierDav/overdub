@@ -312,8 +312,10 @@ internal class ResourceUses(
             is IrTypeOperatorCall -> {
                 val inner = if (operator in CASTS) argument.results() else listOf(this)
                 // after `if (model is DrawableResource)` only the cast knows what it is
-                val isLost = type.resource() != null && inner.all { it?.type?.resource() == null }
-                if (isLost && !inner.all { it.isNothing() }) listOf(this) else inner
+                val isLost =
+                    type.resource() != null &&
+                        inner.any { it?.type?.resource() == null && !it.isNothing() }
+                if (isLost) listOf(this) else inner
             }
             else -> listOf(this)
         }
