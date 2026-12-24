@@ -108,6 +108,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
     private fun artifactsOf(
         compilation: KotlinCompilation<*>,
         configuration: String,
+        androidType: String = ANDROID_CLASSES,
         filter: (ComponentIdentifier) -> Boolean = { true },
     ): Provider<Set<ResolvedArtifactResult>> =
         compilation.target.project.configurations.named(configuration).flatMap {
@@ -115,7 +116,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 .artifactView {
                     componentFilter(filter)
                     if (compilation.platformType == KotlinPlatformType.androidJvm)
-                        attributes.attribute(ARTIFACT_TYPE_ATTRIBUTE, ANDROID_CLASSES)
+                        attributes.attribute(ARTIFACT_TYPE_ATTRIBUTE, androidType)
                 }
                 .artifacts
                 .resolvedArtifacts
@@ -127,9 +128,17 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 .map(::toLibraries)
         // What another module uses with `implementation` is not there while this one is compiled.
         val runtime = compilation.runtimeDependencyConfigurationName ?: return libraries
+        fun modules(type: String) =
+            artifactsOf(compilation, runtime, type) { it !is ModuleComponentIdentifier }
         val modules =
-            artifactsOf(compilation, runtime) { it !is ModuleComponentIdentifier }
-                .map(::toLibraries)
+            if (compilation.platformType != KotlinPlatformType.androidJvm)
+                modules(ANDROID_CLASSES).map(::toLibraries)
+            else
+                ANDROID_FILES.fold(modules(ANDROID_CLASSES).map(::toLibraries)) { all, type ->
+                    all.zip(modules(type).map(::toLibraries)) { a, b ->
+                        a + b.map { Library("$type of ${it.name}", it.file) }
+                    }
+                }
         val versions =
             compilation.target.project.configurations.named(runtime).flatMap { configuration ->
                 configuration.incoming.resolutionResult.rootComponent.map { root ->
@@ -140,7 +149,10 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             }
         return libraries.zip(modules.zip(versions) { a, b -> a + b }) { all, hidden ->
             val names = all.map { it.name }.toSet()
-            all + hidden.filter { it.name !in names }
+            // of a module both, because what it is compiled against may lack its resources
+            (all + hidden.filter { it.file != null || it.name !in names }).distinctBy {
+                it.name to it.file
+            }
         }
     }
 
@@ -228,7 +240,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 doLast(KeepContents(contents, libraryList))
             }
             // after the other `doFirst`, so that it runs before them
-            doFirst(WriteContents(contents, libraries, files, project.projectDir))
+            doFirst(WriteContents(contents, libraries, files, project))
             if (mode != OverdubMode.HOST) outputs.dir(output).withPropertyName("overdub.output")
             // Overdub compares the whole module, so it has to see all of it in every build.
             if (this is KotlinCompile) incremental = false
@@ -329,13 +341,15 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         val project = compilation.target.project
         val files = project.objects.fileCollection()
         if (compile is KotlinCompile) files.from(compile.javaSources)
-        files.from(
-            Callable {
-                compilation.allKotlinSourceSets.map {
-                    it.resources.matching { exclude("composeResources/**") }
+        // Kotlin does not put them into an app for iOS.
+        if (compilation.platformType != KotlinPlatformType.native)
+            files.from(
+                Callable {
+                    compilation.allKotlinSourceSets.map {
+                        it.resources.matching { exclude("composeResources/**") }
+                    }
                 }
-            }
-        )
+            )
         if (compilation.platformType == KotlinPlatformType.androidJvm)
             files.from(
                 project.fileTree("src/${compilation.defaultSourceSet.name}").apply {
@@ -391,6 +405,9 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
 
     internal companion object {
         const val ANDROID_CLASSES = "android-classes-jar"
+        /** What else a module gives to an Android app. */
+        val ANDROID_FILES =
+            listOf("java-res", "res", "assets", "jni", "manifest").map { "android-$it" }
         const val GROUP = "at.quickme.overdub"
         const val SURFACE_ID = "at.quickme.overdub.surface"
         const val COMPOSE_ID = "androidx.compose.compiler.plugins.kotlin"

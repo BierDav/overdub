@@ -6,6 +6,7 @@ import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 import org.gradle.api.Action
 import org.gradle.api.GradleException
+import org.gradle.api.Project
 import org.gradle.api.Task
 import org.gradle.api.file.Directory
 import org.gradle.api.file.FileCollection
@@ -17,22 +18,29 @@ import org.gradle.api.provider.Provider
  * part of the ID of a store build, so it has to be there before.
  *
  * @param files Java sources and resources, see [linesOf]
- * @param project the folder that their names start from
+ * @param project the names of the files start from its folder
  */
 internal class WriteContents(
     private val out: Provider<RegularFile>,
     private val libraries: Provider<List<Library>>,
     private val files: FileCollection,
-    private val project: File,
+    project: Project,
 ) : Action<Task> {
+    private val folder = project.projectDir
+    private val roots =
+        listOf(project.rootDir) + project.gradle.includedBuilds.map { it.projectDir }
+
     override fun execute(task: Task) {
         val others =
             files
                 .filter { it.isFile }
-                .map { Library("$FILE${it.relativeTo(project).invariantSeparatorsPath}'", it) }
+                .map { Library("$FILE${it.relativeTo(folder).invariantSeparatorsPath}'", it) }
         val file = out.get().asFile
         file.parentFile.mkdirs()
-        file.writeText(linesOf(libraries.get() + others).joinToString("") { it + "\n" })
+        // Kotlin may have followed a symbolic link
+        val folders = roots.flatMap { listOf(it, it.canonicalFile) }
+        val lines = linesOf(libraries.get() + others, folders.map { it.invariantSeparatorsPath })
+        file.writeText(lines.joinToString("") { it + "\n" })
     }
 }
 
@@ -132,23 +140,30 @@ internal fun packagesOf(library: File): Set<String> {
 internal class Library(val name: String, val file: File?) : java.io.Serializable
 
 /** One line for every library, with a digest of those whose name stays the same if they change. */
-internal fun linesOf(libraries: List<Library>): List<String> =
+internal fun linesOf(libraries: List<Library>, roots: List<String> = emptyList()): List<String> =
     libraries.groupBy({ it.name }, { it.file }).toSortedMap().map { (name, files) ->
-        val contents = files.filterNotNull().map(::digestOf).sorted()
+        val contents = files.filterNotNull().map { digestOf(it, roots) }.sorted()
         if (contents.isEmpty()) name else name + DIGEST + sha256(contents.joinToString())
     }
 
 /**
  * What is in a JAR, AAR or KLIB file or a directory. The same code gives the same digest on every
  * computer: when a file was packed and where the source was does not count.
+ *
+ * @param roots see [textsWithoutRoot]
  */
-internal fun digestOf(library: File): String {
+internal fun digestOf(library: File, roots: List<String> = emptyList()): String {
+    fun digest(path: String, content: InputStream): String {
+        if (!isTextTable(path)) return sha256(content)
+        val table = content.readBytes()
+        return sha256((textsWithoutRoot(table, roots) ?: table).inputStream())
+    }
     fun names(zip: ZipInputStream): List<String> = buildList {
         for (entry in generateSequence { zip.nextEntry }) if (counts(entry.name))
             add(
                 entry.name +
                     if (entry.name.endsWith(".jar")) names(ZipInputStream(zip)).sorted().toString()
-                    else sha256(zip)
+                    else digest(entry.name, zip)
             )
     }
     return sha256(
@@ -159,11 +174,16 @@ internal fun digestOf(library: File): String {
                         .filter { it.isFile }
                         .map { it.relativeTo(library).invariantSeparatorsPath to it }
                         .filter { (path, _) -> counts(path) }
-                        .map { (path, file) -> path + file.inputStream().buffered().use(::sha256) }
+                        .map { (path, file) ->
+                            path + file.inputStream().buffered().use { digest(path, it) }
+                        }
                         .toList()
                 !library.exists() -> emptyList()
                 library.extension in setOf("jar", "aar", "klib") ->
                     library.inputStream().buffered().use { names(ZipInputStream(it)) }
+                // Git may have changed the line ends, and Java does not care.
+                library.extension == "java" ->
+                    listOf(sha256(library.readText().replace("\r\n", "\n")))
                 else -> listOf(library.inputStream().buffered().use(::sha256))
             }
             .sorted()
@@ -172,14 +192,14 @@ internal fun digestOf(library: File): String {
 }
 
 /**
- * Not directories and manifests. In a KLIB, `manifest` has the versions of its libraries, and
- * `files.knf` the paths of the source on the computer that built it.
+ * Not directories and manifests. In a KLIB, `manifest` has the versions of its libraries, and the
+ * files `*.knf` say where the source was.
  */
 private fun counts(path: String) =
     !path.endsWith("/") &&
         !path.endsWith("META-INF/MANIFEST.MF") &&
-        path.substringAfterLast('/') != "manifest" &&
-        !path.endsWith(".knf")
+        path != "default/manifest" &&
+        !(path.startsWith("default/") && path.endsWith(".knf"))
 
 private fun sha256(text: String) = sha256(text.byteInputStream())
 
@@ -217,7 +237,7 @@ internal fun libraryChanges(old: List<String>, new: List<String>): List<String> 
             x == null -> "$name${shown(y.orEmpty())} is new"
             y == null -> "$name${shown(x)} was removed"
             DIGEST in x && DIGEST in y ->
-                "$name has other ${if (name.startsWith(FILE)) "content" else "code"}"
+                "$name has other ${if (name.startsWith("project ")) "code" else "content"}"
             else -> "$name: ${x.removePrefix(":")} -> ${y.removePrefix(":")}"
         }
     }

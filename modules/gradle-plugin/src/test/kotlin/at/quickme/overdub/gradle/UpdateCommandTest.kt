@@ -117,7 +117,7 @@ class UpdateCommandTest {
         fun files(content: String) {
             app.write(
                 "src/desktopMain/java/shop/Names.java",
-                "package shop; class Names { $content }",
+                "package shop;\nclass Names { $content }\n",
             )
             app.write("src/desktopMain/resources/prices.txt", content)
             app.write("src/commonMain/resources/composeResources/app/files/a.txt", content)
@@ -126,6 +126,10 @@ class UpdateCommandTest {
         source(text = "first", price = "\"EUR\"")
         app.run("overdubRelease")
         assertContains(update().output, "nothing changed")
+
+        val java = File(dir, "src/desktopMain/java/shop/Names.java")
+        java.writeText(java.readText().replace("\n", "\r\n"))
+        assertContains(update().output, "nothing changed", message = "only other line ends")
 
         files("int a;")
         val result = update()
