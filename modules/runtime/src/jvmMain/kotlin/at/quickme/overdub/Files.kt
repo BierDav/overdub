@@ -1,0 +1,51 @@
+package at.quickme.overdub
+
+import java.io.File
+import java.io.IOException
+
+internal actual class Folder actual constructor(path: String) {
+    private val directory = File(path)
+
+    actual fun read(name: String): ByteArray? {
+        val file = File(directory, name)
+        return try {
+            if (file.exists()) file.readBytes() else null
+        } catch (_: IOException) {
+            throw Unreadable(name)
+        }
+    }
+
+    actual fun write(name: String, content: ByteArray): Boolean {
+        val file = File(directory, name)
+        val new = File(directory, "$name.new")
+        return try {
+            directory.mkdirs()
+            new.writeBytes(content)
+            // Windows does not replace a file
+            new.renameTo(file) || file.delete() && new.renameTo(file)
+        } catch (_: IOException) {
+            false
+        }
+    }
+
+    actual fun delete(name: String) {
+        File(directory, name).delete()
+    }
+
+    actual fun names(): List<String> = directory.list().orEmpty().toList()
+}
+
+/** On Android. On the desktop the other threads go on. */
+internal actual val UNCAUGHT_ENDS_APP: Boolean = System.getProperty("java.vm.name") == "Dalvik"
+
+internal actual fun onCrash(note: () -> Unit) {
+    val others = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { thread, exception ->
+        try {
+            note()
+        } finally {
+            if (others != null) others.uncaughtException(thread, exception)
+            else exception.printStackTrace()
+        }
+    }
+}

@@ -11,4 +11,5 @@ Durable decisions that shape Overdub, each with its reasons. When you add or sup
 | [0005](0005-ktfmt-and-detekt.md) | ktfmt formats, detekt checks, and the baseline only shrinks | accepted | 2026-12-23 |
 | [0006](0006-releases-are-kept-on-purpose.md) | Releases are kept on purpose, and a build is known by its content | accepted | 2026-12-23 |
 | [0007](0007-signed-static-files.md) | Updates are signed static files, without a server of our own | accepted | 2026-12-23 |
-| [0008](0008-hot-reload-sends-updates.md) | Hot reload sends updates to the running app | proposed | 2026-12-23 |
+| [0008](0008-hot-reload-sends-updates.md) | Hot reload sends updates to the running app | accepted | 2026-12-23 |
+| [0009](0009-updates-go-back-by-themselves.md) | The app keeps its updates and goes back by itself | accepted | 2026-12-24 |

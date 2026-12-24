@@ -1,26 +1,34 @@
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
-import at.quickme.overdub.Overdub
-import at.quickme.overdub.PatchError
+import at.quickme.overdub.Updates
 import at.quickme.overdub.app.OverdubApp
 import at.quickme.overdub.dev.OverdubDev
-import java.io.File
+import kotlin.concurrent.thread
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
 
-/** Starts with the update in the file of the first argument, or watches `overdub dev`. */
+/**
+ * Without arguments it waits for `overdub dev`. With the address of a folder that `overdub publish`
+ * has written, and the public key, it does what a released app does. That one has both in its code.
+ */
 fun main(arguments: Array<String>) {
-    arguments.firstOrNull()?.let { install(File(it)) }
+    val isReleased = arguments.size == 2
+    if (isReleased) {
+        val (server, publicKey) = arguments
+        Updates.start("build/files", publicKey, OverdubApp)
+        thread { Updates.download(server) }
+    }
     application {
         Window(onCloseRequest = ::exitApplication, title = "Counter") {
-            if (arguments.isEmpty()) OverdubDev(OverdubApp) { App() } else App()
+            if (!isReleased) OverdubDev(OverdubApp) { App() }
+            else {
+                App()
+                LaunchedEffect(Unit) {
+                    delay(5.seconds)
+                    Updates.worked()
+                }
+            }
         }
-    }
-}
-
-/** A real app downloads the file, and checks who made it with `Overdub.open`. */
-private fun install(update: File) {
-    try {
-        Overdub.install(Overdub.parse(update.readBytes(), OverdubApp))
-    } catch (e: PatchError) {
-        println("Starting without the update: ${e.message}")
     }
 }
