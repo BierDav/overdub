@@ -22,6 +22,7 @@ import at.quickme.overdub.compiler.codegen.outerFile
 import at.quickme.overdub.compiler.codegen.real
 import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.host.hostBuild
+import at.quickme.overdub.compiler.parts.Others
 import at.quickme.overdub.compiler.patch.Hash
 import at.quickme.overdub.compiler.patch.Safety
 import at.quickme.overdub.compiler.patch.patch
@@ -97,6 +98,8 @@ internal class Res(
 
 internal class Member(val sig: String, val overrides: List<String>)
 
+internal const val TEMPLATES = "at.quickme.overdub.templates"
+
 class OverdubExtension(private val options: Options, internal val log: MessageCollector) :
     IrGenerationExtension {
     internal val o: Map<String, String>
@@ -120,7 +123,22 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
         return r
     }
 
-    internal fun skipFile(f: IrFile) = f.packageFqName.asString() == "at.quickme.overdub.templates"
+    /** The generated files. Every module has its own copy, in a package below this one. */
+    internal fun skipFile(f: IrFile) =
+        f.packageFqName.asString().let { it == TEMPLATES || it.startsWith("$TEMPLATES.") }
+
+    /** The other modules that updates can change. */
+    internal val others by lazy { Others(o["part"].orEmpty(), options.modules) }
+
+    /**
+     * Whether the installed app has no way to this function: all code that uses it is in the
+     * update.
+     */
+    internal fun isOnlyInUpdate(g: Gen, f: IrFunction): Boolean {
+        if (f is IrConstructor) return g.isInterp(f.parentAsClass) || g.createsItself(f)
+        val p = (f as IrSimpleFunction).correspondingPropertySymbol?.owner
+        return p != null && f.isDefaultAccessor() && p in g.newProps
+    }
 
     internal fun resources(m: IrModuleFragment, t: Safety): Map<String, Res> {
         val r = LinkedHashMap<String, Res>()
@@ -583,7 +601,8 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
             // The update is written, and nobody uses the classes of this build. On the JVM this
             // saves
             // the compiler the second half of its work, and the next save does not have to wait.
-            if (jvm) for (f in m.files) f.declarations.clear()
+            // Other modules are compiled against those of a module that does not start the app.
+            if (jvm && others.name == "") for (f in m.files) f.declarations.clear()
         } else hostBuild(m, classes, host, templates, rt, jvm, pluginContext, mode, options)
     }
 }

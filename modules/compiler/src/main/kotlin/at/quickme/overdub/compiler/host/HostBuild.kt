@@ -34,6 +34,11 @@ import at.quickme.overdub.compiler.codegen.real
 import at.quickme.overdub.compiler.codegen.root
 import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.codegen.usesComposables
+import at.quickme.overdub.compiler.parts.Entry
+import at.quickme.overdub.compiler.parts.Exporter
+import at.quickme.overdub.compiler.parts.Exports
+import at.quickme.overdub.compiler.parts.Manifest
+import at.quickme.overdub.compiler.parts.Part
 import at.quickme.overdub.compiler.patch.FullSwap
 import at.quickme.overdub.compiler.patch.Hash
 import at.quickme.overdub.compiler.patch.Link
@@ -127,6 +132,7 @@ internal fun OverdubExtension.hostBuild(
                 HashMap<String, IrSimpleFunction>(),
                 rt,
                 pluginContext.irBuiltIns,
+                others,
             )
             .also {
                 it.refs = refs(pluginContext)
@@ -155,9 +161,8 @@ internal fun OverdubExtension.hostBuild(
                 !c.isExpect
         ) {
             val y =
-                Gen(jvm, m, setOf(c), emptySet(), g.templates, rt, pluginContext.irBuiltIns).also {
-                    it.refs = refs(pluginContext)
-                }
+                Gen(jvm, m, setOf(c), emptySet(), g.templates, rt, pluginContext.irBuiltIns, others)
+                    .also { it.refs = refs(pluginContext) }
             y.translate(c)
             for ((k, v) in y.natives) if ("'" !in k) g.natives.getOrPut(k) { v }
         }
@@ -199,6 +204,7 @@ internal fun OverdubExtension.hostBuild(
     fun reg(n: Native) {
         g.native(n)
     }
+    fun isOfApp(d: IrDeclaration) = g.isApp(d) || g.isOther(d)
     for (c in classes) {
         if (c === host || c.isInsideCode() || c.kind == ClassKind.ANNOTATION_CLASS || c.isExpect)
             continue
@@ -251,7 +257,10 @@ internal fun OverdubExtension.hostBuild(
                         else -> emptyList()
                     }) if (
                     x.modality == Modality.OPEN &&
-                        x.real().let { it.body != null && !it.isFakeOverride && g.isApp(it) }
+                        x.real().let {
+                            (g.isApp(it) && it.body != null || g.isOther(it) && g.hasBody(it)) &&
+                                !it.isFakeOverride
+                        }
                 )
                     reg(
                         Native(
@@ -296,7 +305,7 @@ internal fun OverdubExtension.hostBuild(
             Native("$k:" + Keys.fld(f), file(c), k, f)
         )
         if (c.modality == Modality.FINAL && !c.isInner) {
-            for (k in c.constructors) k.creation(g::isApp)?.let(::reg)
+            for (k in c.constructors) k.creation(::isOfApp)?.let(::reg)
             val sup =
                 c.superTypes
                     .mapNotNull { it.classOrNull?.owner }
@@ -462,7 +471,7 @@ internal fun OverdubExtension.hostBuild(
     if (jvm)
         for (n in g.natives.values.filter { it.kind == "bridge" }) {
             val root = (n.extra as Pair<*, *>).first as IrClass? ?: continue
-            for (d in root.protectedLibraryMembers { g.isApp(it) }) {
+            for (d in root.protectedLibraryMembers(::isOfApp)) {
                 val key = n.key.substringBefore('#')
                 reg(protectedOfBridge(key, n.file, d, false))
                 if (d is IrField && !d.isFinal) reg(protectedOfBridge(key, n.file, d, true))
@@ -481,8 +490,23 @@ internal fun OverdubExtension.hostBuild(
     System.getenv("OVERDUB_SYM")?.let {
         File(it + "-a").writeText(h.text.entries.joinToString("\n") { e -> e.key + "\t" + e.value })
     }
+    val exports = Exports(others.name, host.kotlinFqName.asString())
+    val everything = { _: IrFunction -> true }
+    val exporter = Exporter(this, g, h, txt!!, exports, everything.takeIf { mode == "force" })
+    exporter.addAll(m, host)
     g.natives.values.removeIf(absent::affects)
-    val th = Thunks(pluginContext, g, host.file, jvm)
+    val neighbors = Neighbors(others, g, pluginContext)
+    neighbors.leaveOut(g.natives.values)
+    val isPart = others.name != ""
+    val th =
+        Thunks(
+            pluginContext,
+            g,
+            host.file,
+            jvm,
+            host.takeIf { isPart },
+            if (isPart) "_" + sha(others.name).take(8) else "",
+        )
     val shapes =
         classes
             .filter { !it.isInsideCode() && it !== host && !skipFile(it.file) }
@@ -531,34 +555,39 @@ internal fun OverdubExtension.hostBuild(
                     .joinToString("\n") { it.entries.joinToString() } +
                     (layout + overridable + its.map { "${it.id} ${it.hash} ${it.key}" })
                         .joinToString("\n") +
-                    toolchain
+                    toolchain +
+                    neighbors.uses.joinToString("") { it.exports.name + it.installed.hostId }
             hostId = sha(content)
             hostId
         },
         n,
+        neighbors.hosts,
     )
     val slots = its.mapNotNull { i ->
         i.fn?.let { slots(it) { e -> txt!!.text(e) } }?.let { i.key to it }
     }
-    for (i in its) if (i.id >= 0) instrument(pluginContext, th, g, i)
+    for (i in its) if (i.id >= 0) instrument(pluginContext, th, g, i, host.takeIf { isPart })
     val bad = its.filter { it.why != null }
     info(
         "release: ${its.size} functions, $n with entry check, ${bad.size} not translatable, ${th.ids.size}/$nativeN thunks, ${th.failed.size} failed, ${th.bridges.size} bridges, host $hostId"
     )
-    o["manifest"]?.let { p ->
-        File(p).printWriter().use { w ->
-            w.println("H\t$hostId")
-            w.println("V\t" + toolchain)
-            for ((k, v) in th.ids) w.println("N\t$v\t$k")
-            for ((k, v) in th.bmIds) w.println("B\t$v\t$k")
-            for (i in its) w.println("F\t${i.id}\t${i.hash}\t${i.key}")
-            for ((k, v) in shapes) w.println("C\t$v\t$k")
-            for (l in layout + overridable) w.println(l)
-            for ((k, v) in props) w.println("P\t$v\t$k")
-            for ((k, v) in order) w.println("O\t$k\t$v")
-            for ((k, v) in resOf) w.println("R\t${v.content}\t$k\t${v.code}")
-            for (i in its) if (i.g?.sync == true) w.println("M\t${i.key}")
-            for ((k, v) in slots) w.println(
+    val lines = buildList {
+            add("H\t$hostId")
+            add("V\t" + toolchain)
+            for (p in neighbors.uses) add("U\t${p.exports.name}\t${p.installed.hostId}")
+            for (p in neighbors.cutOff) add("Z\t${p.exports.name}\t${p.installed.hostId}")
+            for ((k, v) in th.ids) add(
+                "${if (neighbors.isHidden(g.natives.getValue(k))) "n" else "N"}\t$v\t$k"
+            )
+            for ((k, v) in th.bmIds) add("B\t$v\t$k")
+            for (i in its) add("F\t${i.id}\t${i.hash}\t${i.key}")
+            for ((k, v) in shapes) add("C\t$v\t$k")
+            addAll(layout + overridable)
+            for ((k, v) in props) add("P\t$v\t$k")
+            for ((k, v) in order) add("O\t$k\t$v")
+            for ((k, v) in resOf) add("R\t${v.content}\t$k\t${v.code}")
+            for (i in its) if (i.g?.sync == true) add("M\t${i.key}")
+            for ((k, v) in slots) add(
                 listOf(
                         "S",
                         v.shape,
@@ -568,21 +597,25 @@ internal fun OverdubExtension.hostBuild(
                     )
                     .joinToString("\t")
             )
-            if (takesTexts) w.println("T")
-            for (i in bad) w.println("X\t${i.key}\t${i.loc} ${i.bad ?: i.g?.bad ?: i.why}")
-            for ((k, v) in th.failed) w.println("Y\t$k\t$v")
-        }
+            if (takesTexts) add("T")
+            if (isPart) addAll(exports.lines())
+            if (isPart) for (p in surface.packages) add("c\t$p")
+            for (i in bad) add("X\t${i.key}\t${i.loc} ${i.bad ?: i.g?.bad ?: i.why}")
+            for ((k, v) in th.failed) add("Y\t$k\t$v")
     }
+    o["manifest"]?.let { File(it).writeText(lines.joinToString("\n", postfix = "\n")) }
     if (mode == "force") { // patch that contains every function, for differential tests
         val x = full
-        if (o["cls"] != "all" || x == null) force(g, its, its, th, hostId, n)
+        val part = Part(Manifest(lines), exports)
+        if (o["cls"] != "all" || x == null) force(g, its, th, part, exporter.names)
         else {
             Keys.isInterp = x.g::isInterp
-            val l = Link(x.g, { th.ids[it] }, th.bmIds, { !kept(it) })
-            l.known = { "call:" + Keys.fn(it) in th.ids }
-            l.replaces = true
+            part.isPatched = { _, f -> f != null && !kept(f) }
+            part.replaces = true
             val en = x.entries(its.associate { it.key to it.id })
-            val bytes = l.write(hostId, o["label"] ?: "full", en)
+            en.mapTo(part.entries) { (id, f) -> Entry(id, f, "") }
+            val l = Link(x.g, part)
+            val bytes = l.write(o["label"] ?: "full")
             if (l.errors.isNotEmpty()) warn("full link: " + l.errors.take(8))
             File(o["out"]!!).writeBytes(bytes)
             File(o["out"]!! + ".info")
@@ -610,6 +643,7 @@ private fun OverdubExtension.harvest(g: Gen, i: Item) {
                 val f = expression.symbol.owner.real()
                 if (
                     g.isApp(f) ||
+                        g.isOther(f) ||
                         f.typeParameters.any { it.isReified } ||
                         f.hasAnnotation(FqName("kotlinx.cinterop.private.CCall")) &&
                             f.parameters.any { it.varargElementType != null }
@@ -706,7 +740,14 @@ private fun IrBuilderWithScope.guard(
     c: IrExpression,
 ): IrExpression = irIfThenElse(ctx.irBuiltIns.booleanType, irCall(on), c, irFalse())
 
-private fun OverdubExtension.instrument(ctx: IrPluginContext, th: Thunks, g: Gen, i: Item) {
+/** @param part the host object if this is not the module that starts the app */
+private fun OverdubExtension.instrument(
+    ctx: IrPluginContext,
+    th: Thunks,
+    g: Gen,
+    i: Item,
+    part: IrClass?,
+) {
     val on =
         ctx.referenceProperties(
                 CallableId(FqName("at.quickme.overdub"), Name.identifier("overdubOn"))
@@ -714,9 +755,16 @@ private fun OverdubExtension.instrument(ctx: IrPluginContext, th: Thunks, g: Gen
             .single()
             .owner
             .getter!!
-    val chk = th.rt("overdubCheck")
-    val call = th.rt("overdubCall")
-    val callS = th.rt("overdubCallS")
+    val suffix = if (part == null) "" else "In"
+    val chk = th.rt("overdubCheck$suffix")
+    val call = th.rt("overdubCall$suffix")
+    val callS = th.rt("overdubCall${suffix}S")
+    /** A call of one of these with the number of the function in front of [arguments]. */
+    fun IrBuilderWithScope.ask(f: IrSimpleFunctionSymbol, vararg arguments: IrExpression) =
+        irCall(f).also { c ->
+            val all = listOfNotNull(part?.let { irGetObject(it.symbol) }, irInt(i.id)) + arguments
+            all.forEachIndexed { n, a -> c.arguments[n] = a }
+        }
     val f = i.fn
     if (f != null) {
         // Kotlin/JVM takes for granted that a delegated member only passes the call on, and leaves
@@ -727,12 +775,14 @@ private fun OverdubExtension.instrument(ctx: IrPluginContext, th: Thunks, g: Gen
         val b = f.body!!
         val stm =
             with(bl) {
-                val c = irCall(if (f.isSusp) callS else call)
-                c.arguments[0] = irInt(i.id)
-                c.arguments[1] = irVararg(ctx.irBuiltIns.anyNType, f.parameters.map { irGet(it) })
+                val c =
+                    ask(
+                        if (f.isSusp) callS else call,
+                        irVararg(ctx.irBuiltIns.anyNType, f.parameters.map { irGet(it) }),
+                    )
                 irIfThen(
                     ctx.irBuiltIns.unitType,
-                    guard(ctx, on, irCall(chk).also { it.arguments[0] = irInt(i.id) }),
+                    guard(ctx, on, ask(chk)),
                     if (f.returnType.isUnit())
                         irBlock {
                             +c
@@ -752,15 +802,9 @@ private fun OverdubExtension.instrument(ctx: IrPluginContext, th: Thunks, g: Gen
     }
     fun run(sym: IrSymbol, t: IrType) =
         with(DeclarationIrBuilder(ctx, sym)) {
-            irCall(call).also { c ->
-                c.arguments[0] = irInt(i.id)
-                val self = i.owner.parentClassOrNull?.takeIf { g.loadsItself(it) }?.thisReceiver
-                c.arguments[1] =
-                    irVararg(
-                        ctx.irBuiltIns.anyNType,
-                        i.params.map { if (it === self) irNull() else irGet(it) },
-                    )
-            } to guard(ctx, on, irCall(chk).also { it.arguments[0] = irInt(i.id) })
+            val self = i.owner.parentClassOrNull?.takeIf { g.loadsItself(it) }?.thisReceiver
+            val arguments = i.params.map { if (it === self) irNull() else irGet(it) }
+            ask(call, irVararg(ctx.irBuiltIns.anyNType, arguments)) to guard(ctx, on, ask(chk))
         }
     if (i.kind == "ctor") {
         val ct = i.owner as IrConstructor

@@ -8,6 +8,7 @@ package at.quickme.overdub.compiler.patch
 
 import at.quickme.overdub.compiler.Item
 import at.quickme.overdub.compiler.OverdubExtension
+import at.quickme.overdub.compiler.codegen.Callee
 import at.quickme.overdub.compiler.codegen.GCls
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.GStatic
@@ -16,6 +17,9 @@ import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.Unsupported
 import at.quickme.overdub.compiler.codegen.isInsideCode
 import at.quickme.overdub.compiler.host.Thunks
+import at.quickme.overdub.compiler.parts.Entry
+import at.quickme.overdub.compiler.parts.Part
+import at.quickme.overdub.compiler.parts.PartFile
 import java.io.File
 import org.jetbrains.kotlin.backend.common.extensions.*
 import org.jetbrains.kotlin.cli.common.messages.*
@@ -37,18 +41,22 @@ import org.jetbrains.kotlin.name.*
 internal fun OverdubExtension.force(
     g: Gen,
     its: List<Item>,
-    all: List<Item>,
     th: Thunks,
-    hostId: String,
-    n: Int,
+    part: Part,
+    names: Map<String, Any>,
 ) {
     val prob = HashMap<Any, String?>()
+    val offered =
+        g.others.parts.flatMapTo(HashSet()) { it.installed.natives.keys - it.installed.hidden }
     fun p(f: GFn): String? {
         if (f in prob) return prob[f]
         prob[f] = null
         f.bad?.let {
             prob[f] = it
             return it
+        }
+        f.ext?.let {
+            return g.others.content(it.name)?.bad
         }
         if (f.n == 0) return "empty ${f.name}".also { prob[f] = it }
         fun pc(c: GCls): String? {
@@ -69,13 +77,18 @@ internal fun OverdubExtension.force(
         for (x in f.fixes) {
             val r =
                 when (x.kind) {
-                    'N' -> if (x.v !in th.ids) "thunk failed: ${x.v} ${th.failed[x.v]}" else null
+                    'N' ->
+                        if (x.v !in th.ids && x.v !in offered)
+                            "thunk failed: ${x.v} ${th.failed[x.v]}" else null
                     'I' -> p(x.v as GFn)
                     'C' -> pc(x.v as GCls)
-                    'V' -> p((x.v as GStatic).init!!)
+                    'V' -> (x.v as GStatic).init?.let { p(it) }
                     'F' -> {
-                        val t = x.v as IrFunction
-                        if (t.isInline) {
+                        val t = x.v
+                        if (t is Callee)
+                            if (t.inline) g.others.content("fn:" + t.key)?.bad else null
+                        else if (t !is IrFunction) null
+                        else if (t.isInline) {
                             try {
                                 val q = g.function(t)
                                 g.drain()
@@ -113,14 +126,23 @@ internal fun OverdubExtension.force(
         it.id >= 0 && it.g != null && it.bad == null && prob[it.g!!] == null
     }
     val set = good.mapNotNull { it.fn }.toSet()
-    val l = Link(g, { th.ids[it] }, th.bmIds, { it in set })
-    l.known = { "call:" + Keys.fn(it) in th.ids }
-    val bytes = l.write(hostId, o["label"] ?: "force", good.map { it.id to it.g!! })
+    part.isPatched = { _, f -> f in set }
+    good.mapTo(part.entries) { Entry(it.id, it.g!!, "") }
+    if (g.others.name != "")
+        return PartFile.write(
+            File(o["out"]!!),
+            part,
+            names,
+            set.mapTo(HashSet()) { Keys.fn(it) },
+            emptySet(),
+        )
+    val l = Link(g, part, g.others.parts)
+    val bytes = l.write(o["label"] ?: "force")
     if (l.errors.isNotEmpty()) warn("force link: " + l.errors.take(5))
     File(o["out"]!!).writeBytes(bytes)
     File(o["out"]!! + ".info")
         .writeText(
-            "good=${good.size} of=$n\n" +
+            "good=${good.size} of=${th.nFns}\n" +
                 its.filter { it.id >= 0 && it !in good }
                     .joinToString("\n") {
                         "NOT ${it.key}: ${it.bad ?: it.g?.let { g -> prob[g] }}"

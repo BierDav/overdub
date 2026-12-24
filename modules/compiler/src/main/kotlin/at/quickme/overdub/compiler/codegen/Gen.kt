@@ -3,6 +3,7 @@
 package at.quickme.overdub.compiler.codegen
 
 import at.quickme.overdub.compiler.host.AbsentLibraries
+import at.quickme.overdub.compiler.parts.Others
 import at.quickme.overdub.op.Op
 import org.jetbrains.kotlin.descriptors.*
 import org.jetbrains.kotlin.ir.*
@@ -42,7 +43,8 @@ class TryCtx(val finally: (() -> Unit)?) {
 }
 
 /** Shared state of one compilation. */
-class Gen(
+class Gen
+internal constructor(
     val jvm: Boolean,
     val appModule: IrModuleFragment,
     val interp: Set<IrClass>,
@@ -50,8 +52,8 @@ class Gen(
     val templates: Map<String, IrSimpleFunction>,
     val rt: (String) -> IrSimpleFunction,
     val builtIns: IrBuiltIns,
+    internal val others: Others,
 ) {
-    val inlineDeps = LinkedHashSet<IrFunction>()
     val natives = LinkedHashMap<String, Native>()
     val an = Analysis(this)
     val rootsForDefaults = LinkedHashSet<IrFunction>()
@@ -94,7 +96,49 @@ class Gen(
         return p is IrFile && p.module === appModule
     }
 
-    fun isInterp(c: IrClass): Boolean = c in interp || (isApp(c) && c.isInsideCode())
+    /** Whether [f] belongs to another module of the app that updates can change. */
+    fun isOther(f: IrDeclaration): Boolean = others.has(f)
+
+    fun isInterp(c: IrClass): Boolean =
+        c in interp || (isApp(c) && c.isInsideCode()) || others.replaced(c)
+
+    /** Whether there is code to call, also if only another module has it. */
+    fun hasBody(f: IrSimpleFunction): Boolean =
+        if (isOther(f)) f.modality != Modality.ABSTRACT
+        else f.body != null && f.body !is IrSyntheticBody
+
+    private val foreign = HashMap<String, GFn>()
+
+    /** Stands for a function that another module contributes to the update. */
+    private fun other(name: String, pk: List<Int>, ret: Int, suspend: Boolean, member: String = "") =
+        foreign.getOrPut(name) {
+            GFn(name.substringAfter(':'), pk, ret, suspend).also { it.ext = Ext(name, member) }
+        }
+
+    /** The code of a function of another module, for calls that cannot go through the app. */
+    fun otherFn(f: IrFunction): GFn =
+        other(
+            "fn:" + Keys.fn(f),
+            f.parameters.map { kindOf(it.type) },
+            if (f.isSusp || f is IrConstructor) 0 else kindOf(f.returnType),
+            f.isSusp,
+        )
+
+    /** What a class of another module does with a new object that already exists. */
+    fun otherCtor(c: IrConstructor): GFn =
+        other(
+            "ctor:" + Keys.fn(c),
+            listOf(0) + c.parameters.map { kindOf(it.type) },
+            0,
+            false,
+        )
+
+    /** A call of a function of another module by its name. */
+    fun callee(f: IrFunction): Callee {
+        // stops here if that module does not know the function
+        others.function(f)
+        return Callee(Keys.fn(f), true, f.isInline, f.isOverridable())
+    }
 
     /** Patch build only: classes that keep their identity although they changed. */
     var extended: Map<IrClass, Extended> = emptyMap()
@@ -105,39 +149,55 @@ class Gen(
     /** Patch build only: overridable members of native classes that the installed app lacks. */
     var newMembers: Set<IrSimpleFunction> = emptySet()
 
+    fun isNewMember(f: IrSimpleFunction) = f in newMembers || isOther(f) && others.isNewMember(f)
+
     /** Whether the installed app has this native function. Null for a store build. */
     var offered: ((String) -> Boolean)? = null
 
     /** New members that a native class has through a function it inherits. */
     var inherited: Map<IrSimpleFunction, List<Pair<IrClass, IrSimpleFunction>>> = emptyMap()
-    private val virtuals = HashMap<IrSimpleFunction, GFn>()
 
     /**
-     * A call of a new member: native code has no table for it, so this looks at the class of the
-     * object and calls the version it has.
+     * A call of a new member. Native code has no table for it, so the linker makes one of all
+     * [versions] in the app, also those in other modules.
      */
     fun virtual(f: IrSimpleFunction): GFn =
-        virtuals.getOrPut(f) {
-            val pk = f.parameters.map { kindOf(it.type) }
-            val ret = if (f.isSuspend) 0 else kindOf(f.returnType)
-            val g = GFn("call of " + Keys.fn(f), pk, ret, f.isSuspend)
-            fun depth(c: IrClass): Int =
-                1 + (c.superTypes.mapNotNull { it.classOrNull?.owner }.maxOfOrNull(::depth) ?: 0)
-            // the most special version first, and a class before the default of its interface
-            val versions =
-                (newMembers
-                        .filter { it.body != null && (it === f || f in it.allOverridden()) }
-                        .map { it.parentAsClass to it } + inherited[f].orEmpty())
-                    .sortedWith(
-                        compareBy<Pair<IrClass, IrSimpleFunction>> { (c, _) ->
-                                c.kind == ClassKind.INTERFACE
-                            }
-                            .thenByDescending { (c, _) -> depth(c) }
-                            .thenBy { (c, _) -> Keys.cls(c) }
-                    )
-            gen(g) { FnGen(this, g, g, null, null).virtual(f, versions) }
-            g
-        }
+        other(
+            "virtual:" + Keys.fn(f),
+            f.parameters.map { kindOf(it.type) },
+            if (f.isSuspend) 0 else kindOf(f.returnType),
+            f.isSuspend,
+            Keys.member(f),
+        )
+
+    /** The versions of new members that the installed classes of this module have. */
+    internal fun versions(): List<Version> {
+        fun depth(c: IrClass): Int =
+            1 + (c.superTypes.mapNotNull { it.classOrNull?.owner }.maxOfOrNull(::depth) ?: 0)
+        val own =
+            newMembers
+                .filter { it.body != null }
+                .flatMap { v ->
+                    (listOf(v) + v.allOverridden().filter { !it.isFakeOverride && isNewMember(it) })
+                        .map { f -> Triple(f, v.parentAsClass, v) }
+                }
+        val all = own + inherited.flatMap { (f, l) -> l.map { (c, v) -> Triple(f, c, v) } }
+        return all.map { (f, c, v) ->
+                val g = other("virtual:" + Keys.fn(f), emptyList(), 0, false)
+                val pk = f.parameters.map { kindOf(it.type) }
+                val ret = if (f.isSuspend) 0 else kindOf(f.returnType)
+                val code = GFn(Keys.fn(v) + " in " + c.name, pk, ret, f.isSuspend)
+                gen(code) { FnGen(this, code, code, null, null).version(f, v) }
+                Version(
+                    g.ext!!.name,
+                    if (c === f.parent) null else Keys.cls(c),
+                    c.kind == ClassKind.INTERFACE,
+                    depth(c),
+                    code,
+                )
+            }
+            .also { drain() }
+    }
 
     /** The class of the extra object with the added fields. */
     fun addedCls(x: Extended): GCls =
@@ -222,7 +282,8 @@ class Gen(
 
     fun inlineTarget(e: IrCall): IrSimpleFunction? {
         val f = e.symbol.owner.real()
-        if (!f.isInline) return null
+        // nobody but its own module sees the code of an inline function
+        if (!f.isInline || isOther(f)) return null
         val t = if (isApp(f) && f.body != null) f else templates[tkey(f)] ?: return null
         return if (canInline(t)) t else null
     }
@@ -323,7 +384,9 @@ class Gen(
         }
 
     /** Compile a non-local app function. */
-    fun function(f: IrFunction): GFn =
+    fun function(f: IrFunction): GFn = if (isOther(f)) otherFn(f) else ownFunction(f)
+
+    private fun ownFunction(f: IrFunction): GFn =
         appFns.getOrPut(f) {
             val body = f.body ?: no("no body: ${f.name}")
             if (body is IrSyntheticBody) no("synthetic ${f.name}")
@@ -436,8 +499,61 @@ class Gen(
         return ctorOf(c, "init", true) { ctorInit(c) }
     }
 
-    /** Creates an object of a native class with a constructor that the installed app lacks. */
-    fun create(c: IrConstructor): GFn = ctorOf(c, "new", false) { create(c) }
+    /**
+     * Creates an object with a constructor that the installed app lacks: of a class that it has, or
+     * of one that exists only in the update.
+     */
+    fun create(c: IrConstructor): GFn =
+        when {
+            isOther(c) ->
+                other("new:" + Keys.fn(c), c.parameters.map { kindOf(it.type) }, 0, false)
+            isInterp(c.parentAsClass) -> ctorOf(c, "make", false) { make(c) }
+            else -> ctorOf(c, "new", false) { create(c) }
+        }
+
+    /** Whether only the update can create an object with this constructor. */
+    fun createsItself(c: IrConstructor): Boolean =
+        others.replaced(c.parentAsClass) ||
+            (if (isOther(c)) others.find(c)?.sig == PATCH_ONLY
+            else extended[c.parentAsClass]?.let { c !in it.entered } == true)
+
+    private val defaultFns = HashMap<Pair<IrFunction, Int>, GFn>()
+
+    /**
+     * The value of a parameter that a call leaves out, as a function of all parameters. Modules that
+     * call [f] do not see its default values.
+     */
+    fun defaultFn(f: IrFunction, i: Int): GFn =
+        defaultFns.getOrPut(f to i) {
+            val p = f.parameters[i]
+            val pk = f.parameters.map { kindOf(it.type) }
+            if (isOther(f))
+                return@getOrPut other("default:${Keys.fn(f)}#$i", pk, kindOf(p.type), false)
+            val e = p.defaultValue!!.expression
+            analyze(f, f)
+            val g = GFn("default ${p.name} of ${Keys.fn(f)}", pk, kindOf(p.type), false)
+            gen(g) {
+                val c = f.parentClassOrNull?.takeIf { isInterp(it) && f !is IrConstructor }
+                val x = FnGen(this, g, p, null, c?.let { cls(it, emptyMap()) })
+                for (q in f.parameters) x.bindParam(q.symbol, kindOf(q.type))
+                f.dispatchReceiverParameter?.let { x.thisReg = f.parameters.indexOf(it) }
+                x.initClass = f.parentClassOrNull?.takeIf { c == null }
+                x.start()
+                x.withNlr {
+                    val d = x.tmp()
+                    x.evTo(e, d, g.ret)
+                    x.emit(if (g.ret == 0) Op.RTO else Op.RTP, d)
+                }
+                x.finish()
+            }
+            g
+        }
+
+    /** The function that says what the parameter is if a call leaves it out. */
+    fun defaultOwner(f: IrFunction, i: Int): IrFunction? =
+        (listOf(f) + (f as? IrSimpleFunction)?.allOverridden().orEmpty()).firstOrNull {
+            it.parameters.getOrNull(i)?.defaultValue != null
+        }
 
     fun cls(c: IrClass, ts: Map<IrTypeParameterSymbol, IrType>, inst: Any = c): GCls {
         val key: Any = if (ts.isEmpty()) c else inst to c
@@ -447,7 +563,9 @@ class Gen(
         val g = GCls(Keys.cls(c), c)
         classes[key] = g
         if (!isInterp(c)) no("class ${c.name} is native")
-        an.free[c]?.let {} ?: run { if (!c.isInsideCode()) analyze(c, c) }
+        val other = others.cls(c)?.takeIf { isOther(c) }
+        if (other != null) g.ext = Ext("cls:" + Keys.cls(c))
+        else an.free[c]?.let {} ?: run { if (!c.isInsideCode()) analyze(c, c) }
         val supC =
             c.superTypes
                 .mapNotNull { it.classOrNull?.owner }
@@ -479,22 +597,10 @@ class Gen(
             g.flags = 3
             g.nf = 2
         }
-        if (c.isInsideCode())
-            for (cap in an.free[c].orEmpty()) if (cap !in g.caps) {
-                g.caps.add(cap)
-                g.fieldIdx[cap] = g.nf++
-            }
-        if (c.isInner) {
-            val o = (c.parent as IrClass).thisReceiver!!.symbol
-            if (o !in g.fieldIdx) {
-                g.fieldIdx[o] = g.nf++
-            }
-        }
-        for (d in c.declarations) {
-            val fl = (d as? IrProperty)?.backingField ?: d as? IrField ?: continue
-            if (fl.type.isUnit() && false) continue
-            g.fieldIdx[fl.symbol] = g.nf++
-        }
+        if (other != null) {
+            g.nf = other.fields
+            g.flags = other.flags
+        } else fields(g, c)
         if (
             c.kind != ClassKind.INTERFACE &&
                 c.kind != ClassKind.ANNOTATION_CLASS &&
@@ -524,8 +630,26 @@ class Gen(
             g.nativeBridge = g.sup!!.nativeBridge
             g.nativeRootArgs = g.sup!!.nativeRootArgs
         }
-        later { methods(g, c, ts, inst) }
+        if (other == null) later { methods(g, c, ts, inst) }
         return g
+    }
+
+    private fun fields(g: GCls, c: IrClass) {
+        if (c.isInsideCode())
+            for (cap in an.free[c].orEmpty()) if (cap !in g.caps) {
+                g.caps.add(cap)
+                g.fieldIdx[cap] = g.nf++
+            }
+        if (c.isInner) {
+            val o = (c.parent as IrClass).thisReceiver!!.symbol
+            if (o !in g.fieldIdx) {
+                g.fieldIdx[o] = g.nf++
+            }
+        }
+        for (d in c.declarations) {
+            val fl = (d as? IrProperty)?.backingField ?: d as? IrField ?: continue
+            g.fieldIdx[fl.symbol] = g.nf++
+        }
     }
 
     var refs: (String, String) -> List<IrSimpleFunction> = { _, _ -> emptyList() }
@@ -569,6 +693,12 @@ class Gen(
         }
 
     val bridgeInfo = LinkedHashMap<String, Pair<IrClass?, List<IrClass>>>()
+
+    internal companion object {
+        /** [at.quickme.overdub.compiler.parts.OtherFunction.sig] of what the installed app lacks. */
+        const val PATCH_ONLY = ":new"
+    }
+
     val methodFns = LinkedHashMap<Any, GFn>()
 
     fun method(
@@ -577,7 +707,8 @@ class Gen(
         ts: Map<IrTypeParameterSymbol, IrType>,
         inst: Any,
     ): GFn =
-        methodFns.getOrPut(if (ts.isEmpty()) f else inst to f) {
+        if (isOther(f)) otherFn(f)
+        else methodFns.getOrPut(if (ts.isEmpty()) f else inst to f) {
             val g =
                 GFn(
                     Keys.fn(f),
@@ -601,15 +732,15 @@ class Gen(
         for (f in fs) {
             val r = f.real()
             if (r.dispatchReceiverParameter == null) continue
-            if (r.body == null || r.body is IrSyntheticBody) continue
+            if (!hasBody(r)) continue
             if (!isInterp(r.parentAsClass)) {
                 // a function of a native base class can be the version for an interface of the
                 // patch
                 for (o in f.allOverridden() + r) if (
-                    o in newMembers || o !== r && isInterp(o.parentAsClass)
+                    isNewMember(o) || o !== r && isInterp(o.parentAsClass)
                 )
                     g.methods.getOrPut(Keys.member(o)) {
-                        if (r in newMembers) adapt(function(r), o) else inherit(r, o)
+                        if (isNewMember(r)) adapt(function(r), o) else inherit(r, o)
                     }
                 continue
             }
@@ -618,12 +749,12 @@ class Gen(
             g.methods[Keys.member(r)] = m
             for (o in f.allOverridden()) {
                 val oi = isInterp(o.parentAsClass)
-                if (oi || o in newMembers) g.methods.getOrPut(Keys.member(o)) { adapt(m, o) }
+                if (oi || isNewMember(o)) g.methods.getOrPut(Keys.member(o)) { adapt(m, o) }
                 else {
                     g.bridge["bm:" + Keys.fn(o)] = m
                     if (
                         jvm &&
-                            isApp(o.parentAsClass) &&
+                            (isApp(o.parentAsClass) || isOther(o.parentAsClass)) &&
                             o.isFakeOverride &&
                             o.real().isJavaCollectionMember()
                     )
@@ -681,6 +812,7 @@ class Gen(
     fun objStatic(c: IrClass): GStatic =
         statics.getOrPut(c) {
             val s = GStatic("obj:" + Keys.cls(c))
+            if (isOther(c)) return@getOrPut s.also { it.ext = Ext(it.key) }
             val g = GFn("init ${c.name}", emptyList(), 0, false)
             s.init = g
             gen(g) {
@@ -701,6 +833,7 @@ class Gen(
     fun enumStatic(c: IrClass): GStatic =
         statics.getOrPut("enum" to c) {
             val s = GStatic("enum:" + Keys.cls(c))
+            if (isOther(c)) return@getOrPut s.also { it.ext = Ext(it.key) }
             val g = GFn("enum ${c.name}", emptyList(), 0, false)
             s.init = g
             val es = c.declarations.filterIsInstance<IrEnumEntry>()

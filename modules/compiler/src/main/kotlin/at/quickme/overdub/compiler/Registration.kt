@@ -4,6 +4,10 @@ package at.quickme.overdub.compiler
 
 import at.quickme.overdub.compiler.host.LibrarySurface
 import at.quickme.overdub.compiler.host.SurfaceExtension
+import at.quickme.overdub.compiler.parts.Exports
+import at.quickme.overdub.compiler.parts.Manifest
+import at.quickme.overdub.compiler.parts.Part
+import at.quickme.overdub.compiler.parts.PartFile
 import java.io.File
 import org.jetbrains.kotlin.backend.common.extensions.IrGenerationExtension
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
@@ -34,6 +38,26 @@ class Options {
     /** Found by [SurfaceExtension] before Compose runs, used by [OverdubExtension] after it. */
     val found = LibrarySurface()
 
+    /**
+     * The other modules that this one uses and that updates can change: the manifests of their store
+     * builds, or for an update what they contribute to it.
+     */
+    internal val modules: List<Part> by lazy {
+        val list = main["modules"] ?: surface["modules"]
+        list?.let { File(it).readLines() }
+            .orEmpty()
+            .filter { it.isNotEmpty() }
+            .map { line ->
+                val file = File(line.substringBefore('\t'))
+                val part =
+                    if (PartFile.isOne(file)) PartFile.read(file)
+                    else Manifest(file.readLines()).let { Part(it, Exports.of(it.lines)) }
+                part.users = line.substringAfter('\t', "").split(',').filter { it.isNotEmpty() }
+                part
+            }
+            .sortedBy { it.exports.name }
+    }
+
     val absentPackages: Set<String>
         get() =
             (main["absent"] ?: surface["absent"])?.let { File(it).readLines().toSet() }.orEmpty()
@@ -62,6 +86,8 @@ class OverdubCommandLineProcessor : CommandLineProcessor {
                 option("full", "1 puts the whole module into the update"),
                 option("resources", "directory with the prepared text files of Compose"),
                 option("absent", "file with the packages that the finished app may not contain"),
+                option("part", "name of this module, if another one starts the app"),
+                option("modules", "file that lists the data of the other modules, see Options"),
             )
             // only for tests and measurements
             .plus(listOf("names", "also", "cls", "repl").map { option(it, "for tests") })
@@ -108,6 +134,7 @@ class SurfaceCommandLineProcessor : CommandLineProcessor {
             option("defaults", "off leaves out the library API that every store build offers"),
             option("libraries", "off leaves out the packages that the app uses"),
             option("absent", "file with the packages that the finished app may not contain"),
+            option("modules", "file that lists the data of the other modules, see Options"),
         )
 
     override fun processOption(

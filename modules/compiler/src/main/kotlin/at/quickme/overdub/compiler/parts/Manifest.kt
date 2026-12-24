@@ -1,0 +1,98 @@
+package at.quickme.overdub.compiler.parts
+
+import at.quickme.overdub.compiler.Member
+import at.quickme.overdub.compiler.patch.InstalledSlots
+
+/**
+ * What the store build has written about one module of the app: a line for everything that an update
+ * has to know, with tabs between the columns. The first column says what it is.
+ */
+internal class Manifest(val lines: List<String>) {
+    var hostId = ""
+        private set
+
+    /** Versions of Kotlin and of the plugin. */
+    var toolchain = ""
+        private set
+
+    /** Numbers of the entry points, also of those that only this module may use. */
+    val natives = HashMap<String, Int>()
+
+    /** Entry points for functions of this module that others cannot see. */
+    val hidden = HashSet<String>()
+
+    /** Numbers of the overridable members that native code can call on objects of an update. */
+    val members = HashMap<String, Int>()
+
+    /** Functions with their number, or -1, and the hash of their content. */
+    val functions = HashMap<String, Pair<Int, String>>()
+    val shapes = HashMap<String, String>()
+    val properties = HashMap<String, String>()
+    val resources = HashMap<String, Pair<String, String>>()
+    val synchronized = HashSet<String>()
+    val bases = HashMap<String, String>()
+    val overridable = HashMap<String, HashMap<String, Member>>()
+    val fields = HashMap<String, String>()
+    val delegations = HashMap<String, String>()
+    val order = HashMap<String, List<String>>()
+    val slots = HashMap<String, InstalledSlots>()
+    var takesTexts = false
+        private set
+
+    /** Library packages of which every public declaration has an entry point. */
+    val packages = HashSet<String>()
+
+    /** The other modules that updates can change, by name, with the ID of their build. */
+    val uses = LinkedHashMap<String, String>()
+
+    /** Modules with the plugin that the app cannot reach, because one between them has none. */
+    val cutOff = LinkedHashMap<String, String>()
+
+    init {
+        for (line in lines) read(line.split('\t'))
+    }
+
+    private fun read(p: List<String>) {
+        when (p[0]) {
+            "H" -> hostId = p[1]
+            "V" -> toolchain = p.drop(1).joinToString("\t")
+            "U" -> uses[p[1]] = p[2]
+            "Z" -> cutOff[p[1]] = p[2]
+            "N" -> natives[p[2]] = p[1].toInt()
+            "n" -> {
+                natives[p[2]] = p[1].toInt()
+                hidden.add(p[2])
+            }
+            "B" -> members[p[2]] = p[1].toInt()
+            "F" -> functions[p[3]] = p[1].toInt() to p[2]
+            "C" -> shapes[p[2]] = p[1]
+            "P" -> properties[p[2]] = p[1]
+            "R" -> resources[p[2]] = p[1] to p[3]
+            "M" -> synchronized.add(p[1])
+            "c" -> packages.add(p[1])
+            else -> readClass(p)
+        }
+    }
+
+    private fun readClass(p: List<String>) {
+        when (p[0]) {
+            "G" -> bases[p[2]] = p[1]
+            "E" -> overridable.getOrPut(p[1]) { HashMap() }[p[3]] = Member(p[2], p.drop(4))
+            "J" -> fields[p[2]] = p[1]
+            "K" -> delegations[p[2]] = p[1]
+            "O" -> order[p[1]] = p[2].split(';').filter { it.isNotEmpty() }
+            "S" -> slots[p[4]] = installedSlots(p)
+            "T" -> takesTexts = true
+        }
+    }
+
+    private fun installedSlots(line: List<String>) =
+        InstalledSlots(
+            line[2].split(',').map(String::toInt),
+            line[1],
+            line[3]
+                .split(',')
+                .filter { it.isNotEmpty() }
+                .associate { it.substringBefore('=').toInt() to it.substringAfter('=').toInt() },
+        )
+}

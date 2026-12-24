@@ -7,6 +7,7 @@
 package at.quickme.overdub.compiler.host
 
 import at.quickme.overdub.compiler.Options
+import at.quickme.overdub.compiler.parts.Others
 import org.jetbrains.kotlin.backend.common.extensions.*
 import org.jetbrains.kotlin.backend.common.lower.DeclarationIrBuilder
 import org.jetbrains.kotlin.cli.common.messages.*
@@ -36,6 +37,9 @@ class LibrarySurface {
     val entries = ArrayList<IrEnumEntry>()
     val types = ArrayList<IrClass>()
     val bridges = ArrayList<IrClass>()
+
+    /** Packages that are offered as a whole. */
+    val packages = sortedSetOf<String>()
 
     internal companion object {
         /** Name of the scratch function that Compose rewrites. */
@@ -165,8 +169,12 @@ class SurfaceExtension(private val options: Options) : IrGenerationExtension {
         val packages = whole.toSortedSet()
         val classes = single.mapNotNullTo(LinkedHashSet()) { named(it) }
         if (o["libraries"] != "off") {
-            val used = LibraryUse(moduleFragment, options.absentPackages)
+            val own = Others("", options.modules).packages
+            val used = LibraryUse(moduleFragment, options.absentPackages + own)
             packages += used.packages
+            // The module that starts the app offers these for all others.
+            if (!defaults) packages -= LibraryApi.DEFAULT.toSet() - options.api.toSet()
+            packages -= options.modules.flatMap { it.installed.packages }.toSet()
             // An Objective-C class lists everything that it inherits as well.
             used.classes.filterTo(classes) {
                 it.isObjCClass() || it.declarations.size <= LibraryUse.LARGE
@@ -176,6 +184,7 @@ class SurfaceExtension(private val options: Options) : IrGenerationExtension {
             val p = FqName(entry.substringBefore('/'))
             if (p.asString() !in packages) callables(p, Name.identifier(entry.substringAfter('/')))
         }
+        found.packages += packages
         val names = LibraryNames(pluginContext)
         for (p in packages) {
             val pk = FqName(p)

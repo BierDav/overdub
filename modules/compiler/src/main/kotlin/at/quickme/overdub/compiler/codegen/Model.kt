@@ -2,6 +2,7 @@
 
 package at.quickme.overdub.compiler.codegen
 
+import at.quickme.overdub.compiler.parts.Part
 import java.security.MessageDigest
 import org.jetbrains.kotlin.descriptors.*
 import org.jetbrains.kotlin.ir.declarations.*
@@ -40,8 +41,33 @@ fun IrFunction.usesComposables() = parameters.any {
 private val COMPOSABLE = FqName("androidx.compose.runtime.Composable")
 
 /**
+ * A function of the app that code calls by its name: the linker decides whether the call goes
+ * through the installed app.
+ *
+ * @param key its name, see [Keys.fn]
+ * @param other whether it belongs to another module than the code
+ * @param inline native callers contain a copy of its code, so there is nothing to call in the app
+ * @param overridable only the app finds the right version for an object
+ */
+class Callee(
+    val key: String,
+    val other: Boolean,
+    val inline: Boolean,
+    val overridable: Boolean,
+)
+
+/**
+ * Something that another module of the app contributes to the update.
+ *
+ * @param name what it is and its key, such as `fn:sample/price():kotlin.Int`
+ * @param member for the call of a new overridable member: its name inside of a class
+ */
+class Ext(val name: String, val member: String = "")
+
+/**
  * A reference inside code that the linker resolves. N=native thunk, F=app function (patched or
- * native), I=own function, S=string, L=long, C=class, V=static, K=method key.
+ * native, an [IrFunction] of this module or a [Callee]), I=own function, S=string, L=long, C=class,
+ * V=static, K=method key.
  */
 class Fix(val pos: Int, val kind: Char, val v: Any, val opPos: Int = -1)
 
@@ -52,9 +78,20 @@ class GFn(val name: String, val pk: List<Int>, val ret: Int, val suspend: Boolea
     val handlers = ArrayList<IntArray>()
     var nregs = 0
     var id = -1
-    val deps = LinkedHashSet<String>()
     var capsList: List<Any> = emptyList()
     var bad: String? = null
+
+    /** Set for a function of another module; the linker puts that one here. */
+    var ext: Ext? = null
+
+    /** The module whose code this is. Null for the module that is being compiled. */
+    internal var part: Part? = null
+
+    /**
+     * Inline functions of other modules that the installed app has compiled into the native code
+     * behind this function: name and content.
+     */
+    val copied = LinkedHashMap<String, String>()
 
     /** JVM: runs while holding the monitor of its first argument (`@Synchronized`). */
     var sync = false
@@ -81,14 +118,22 @@ class GCls(val name: String, val ir: IrClass?) {
     val methods = LinkedHashMap<String, GFn>()
     val bridge = LinkedHashMap<String, GFn>()
     var id = -1
-    var done = false
     var nativeBridge: String? = null
     var nativeRootArgs = false
+
+    /** Not an anonymous object or a class inside of a function. */
+    var isDeclared = ir?.isInsideCode() == false
+
+    /** Set for a class of another module; the linker puts that one here. */
+    var ext: Ext? = null
 }
 
 class GStatic(val key: String) {
     var init: GFn? = null
     var id = -1
+
+    /** Set for a value of another module; the linker puts that one here. */
+    var ext: Ext? = null
 }
 
 /**
@@ -341,6 +386,14 @@ object Keys {
 
     fun fld(f: IrField): String = parent(f) + f.name + recv(f.correspondingPropertySymbol?.owner)
 }
+
+/** Only the object says which version of the function to call. */
+fun IrFunction.isOverridable() =
+    this is IrSimpleFunction &&
+        parentClassOrNull != null &&
+        visibility != DescriptorVisibilities.PRIVATE &&
+        !(modality == Modality.FINAL && overriddenSymbols.isEmpty()) &&
+        parentAsClass.kind != ClassKind.OBJECT
 
 val IrFunction.isSusp
     get() = this is IrSimpleFunction && isSuspend

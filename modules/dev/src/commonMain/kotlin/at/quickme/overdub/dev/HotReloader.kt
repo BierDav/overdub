@@ -12,8 +12,8 @@ import at.quickme.overdub.Module
 import at.quickme.overdub.NeedsRestart
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.OverdubHost
+import at.quickme.overdub.Seen
 import at.quickme.overdub.overdubFresh
-import at.quickme.overdub.overdubSeen
 
 /**
  * Shows an update in the running UI and keeps as much of its state as it can.
@@ -65,20 +65,20 @@ internal constructor(
         full.forEach { invalidateGroupsWithKey(it.key) }
         if (light.isEmpty()) return
 
-        val seen = BooleanArray(host.nFns)
+        val seen = Seen(host)
         try {
-            overdubSeen = seen
+            seen.start()
             overdubFresh = light.flatMapTo(HashSet()) { it.freshCalls }
             composition.invalidateAll()
             // the first frame runs the functions again, the second one starts after that
             repeat(2) { withFrameNanos {} }
         } finally {
-            overdubSeen = null
+            seen.stop()
             overdubFresh = null
         }
         // What did not run is not on the screen, or in a composition of its own like the rows of a
         // LazyColumn, which only this reaches.
-        light.filterNot { seen[it.entry] }.forEach { invalidateGroupsWithKey(it.key) }
+        light.filterNot { it.entry in seen }.forEach { invalidateGroupsWithKey(it.key) }
     }
 }
 
