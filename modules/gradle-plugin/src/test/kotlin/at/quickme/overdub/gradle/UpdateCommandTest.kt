@@ -77,6 +77,74 @@ class UpdateCommandTest {
     }
 
     @Test
+    fun `versions that differ only in a module or a library do not share an update`() {
+        app.append("settings.gradle.kts", "include(\":core\")\n")
+        val module = "plugins { kotlin(\"multiplatform\") }\nkotlin { jvm(\"desktop\") }\n"
+        app.write("core/build.gradle.kts", module)
+        fun core(name: String) =
+            app.write("core/src/commonMain/kotlin/Core.kt", "fun currency() = \"$name\"")
+        val library = "implementation(project(\":core\"))"
+        source(text = "first", price = "currency()")
+        fun release(name: String) {
+            app.run("overdubRelease", "-Poverdub.release=$name")
+        }
+        build(coroutines = "1.10.2", library)
+        core("EUR")
+        release("1.0")
+        core("USD")
+        release("1.1")
+        build(coroutines = "1.11.0", library)
+        release("1.2")
+        release("1.3")
+        fun build(release: String) = File(dir, "overdub/$release/desktop.manifest").readLines()[0]
+        val builds = listOf("1.0", "1.1", "1.2").map(::build)
+        assertEquals(builds, builds.distinct(), "the server and the apps go only by this ID")
+        assertEquals(build("1.2"), build("1.3"), "nothing is different")
+
+        source(text = "now", price = "currency()")
+        val result = update()
+        assertContains(result.output, "1.0      desktop  needs a store release")
+        assertContains(result.output, "project ':core' has other code")
+        assertContains(result.output, "1.1      desktop  needs a store release")
+        assertContains(result.output, "1.2      desktop  update, ")
+        assertContains(result.output, "1.3      desktop  same app as desktop 1.2, same update")
+        app.delete()
+    }
+
+    @Test
+    fun `what is not Kotlin counts as well`() {
+        build(coroutines = "1.11.0")
+        fun files(content: String) {
+            app.write(
+                "src/desktopMain/java/shop/Names.java",
+                "package shop; class Names { $content }",
+            )
+            app.write("src/desktopMain/resources/prices.txt", content)
+            app.write("src/commonMain/resources/composeResources/app/files/a.txt", content)
+        }
+        files("")
+        source(text = "first", price = "\"EUR\"")
+        app.run("overdubRelease")
+        assertContains(update().output, "nothing changed")
+
+        files("int a;")
+        val result = update()
+        assertContains(result.output, "1.0      desktop  needs a store release")
+        val changed = "files changed since the store build: file 'src/desktopMain/"
+        assertContains(result.output, "${changed}java/shop/Names.java' has other content")
+        assertContains(result.output, "${changed}resources/prices.txt' has other content")
+        assertFalse("composeResources" in result.output, "the compiler looks after those")
+        // the running app keeps its files, and hot reload goes on
+        app.run("overdubUpdateDesktop", "-Poverdub.mode=dev")
+
+        app.write("build/overdub/patch/gone/update.ovd", "of another release")
+        files("")
+        app.run("overdubUpdate", "-Poverdub.mode=patch")
+        assertEquals(listOf("desktop"), File(dir, "build/overdub/patch").list()?.toList())
+        app.delete()
+    }
+
+    @Test
     fun `code that does not compile is never a store release`() {
         build(coroutines = "1.10.2")
         source(text = "first", price = "\"EUR\"")
@@ -147,7 +215,7 @@ class UpdateCommandTest {
         app.write("src/desktopMain/kotlin/Price.kt", "fun price(): String = $price")
     }
 
-    private fun build(coroutines: String) =
+    private fun build(coroutines: String, library: String = "") =
         app.write(
             "build.gradle.kts",
             """
@@ -162,6 +230,7 @@ class UpdateCommandTest {
                 sourceSets.commonMain.dependencies {
                     implementation("org.jetbrains.compose.runtime:runtime:1.13.0")
                     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core") { version { strictly("$coroutines") } }
+                    $library
                 }
             }
             tasks.register("classpath") {

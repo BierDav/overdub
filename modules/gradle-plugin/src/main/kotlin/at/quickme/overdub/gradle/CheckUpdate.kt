@@ -45,10 +45,15 @@ abstract class CheckUpdate : DefaultTask() {
     }
 }
 
-/** Without it, `overdubUpdate` would do nothing and look as if all was well. */
+/**
+ * Without a kept release, `overdubUpdate` would do nothing and look as if all was well.
+ *
+ * @param updates of all targets. Those that the release does not have are from another one.
+ */
 internal class RequireRelease(
     private val mode: Provider<OverdubMode>,
     private val release: Provider<Directory>,
+    private val updates: Provider<Directory>,
 ) : Action<Task> {
     override fun execute(task: Task) {
         if (mode.get() != OverdubMode.PATCH)
@@ -59,5 +64,9 @@ internal class RequireRelease(
                 "Overdub: there is no $dir. An update needs the files that `overdubRelease` has " +
                     "kept of the build in the store."
             )
+        for (update in updates.get().asFile.listFiles().orEmpty()) if (
+            !File(dir, "${update.name}.manifest").exists()
+        )
+            update.deleteRecursively()
     }
 }

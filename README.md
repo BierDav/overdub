@@ -102,12 +102,14 @@ release  target    result
 1.3.0    desktop   needs a store release
     libraries changed since the store build: org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm: 1.10.2 -> 1.11.0
 1.4.0    desktop   update, 12 KB, 3 functions
-1.4.0    iosArm64  not built on this computer
+1.4.0    iosArm64  not built, not possible here or no longer a target
 
-This can go out as an update for some apps. The others need a store release. This computer cannot build every target.
+This can go out as an update for some apps. The others need a store release. Not every target was built.
 ```
 
 The updates are in `build/overdub/updates/<release>/<target>.ovd` of your module, and the text file next to each lists what it contains, or every reason why there is none. Each run empties this folder first. The command fails if a change cannot be an update for one of the releases. `--release 1.4.0` builds only for this one. Delete the folder of a release that nobody uses any more.
+
+If nothing changed since a release, there is no file for it. So if you publish a change and then undo it in the code, the devices keep the update until you [take it back](#bring-it-to-the-app).
 
 Without the tool, `./gradlew overdubUpdate -Poverdub.mode=patch` builds the updates for one release, the one in the build file or in `-Poverdub.release=1.3.0`, into `build/overdub/patch/<target>/update.ovd`. `overdubUpdateIosArm64` does it for one target.
 
@@ -133,7 +135,7 @@ jobs:
 
 The answer is on the page of the run. The check fails if the code does not compile, but not because a change needs a store release. It needs no secret, so it also works for forks. If your Gradle project is in a folder, add `with: { project: app }`. Everywhere else, `overdub update --check` does the same.
 
-The check sees the module with the plugin and its libraries. A change in the Xcode project or in the Android app around it needs a store release, too, but the check does not notice it.
+The check sees the module with the plugin, with its Java sources and resources, and its libraries. A change in the Xcode project or in the Android app around it needs a store release, too, but the check does not notice it.
 
 ### Bring it to the app
 
@@ -246,6 +248,7 @@ The Gradle plugin sets these. Plugin ID `at.quickme.overdub`, ordered after `and
 | `label` | Name of the release, for people |
 | `report` | Optional text file that lists what the update contains |
 | `refused` | Optional text file for the reasons why a change cannot be an update. Without it, they are errors of the compiler |
+| `contents` | Optional text file that lists what else is in the app, such as libraries. It becomes a part of the ID of a store build |
 | `keep` | Regular expression for files and classes that always stay native |
 | `full` | `1` puts the whole module into the update instead of only the changes |
 | `resources` | Directory with the text files that Compose prepares, for updates |
@@ -287,7 +290,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 6
 - An iOS app links every Objective-C class that your code names, also if it is only the type of a parameter, and those that offered functions of Kotlin libraries use. If a class is newer than the oldest iOS you support, the app may not start there.
 - One Gradle module per app. Code in other modules is treated as a library: if it has changed, the update is refused, and the message names the module.
 - The update build needs the same Kotlin version and plugin as the store build.
-- An update can contain new and changed Compose texts, but no other resources and no libraries or native code. Texts have to be read through the accessors that Compose generates, and the installed app needs a version of Compose with the internal function `getStringItem` (1.13 has it). Otherwise the update is refused.
+- An update can contain new and changed Compose texts, but no other resources and no libraries, Java or native code. If such a file has changed, the update is refused, and the message names it. Texts have to be read through the accessors that Compose generates, and the installed app needs a version of Compose with the internal function `getStringItem` (1.13 has it). Otherwise the update is refused.
 - An update can call the public functions of the packages that the store build offers, not those of others. Of Apple's frameworks these are only the classes that your app uses, and it cannot add a new subclass of one ([native views on iOS](docs/proposals/hot-reload.md#native-views-on-ios)). Of library functions with more than six optional parameters, only the most common combinations are available, except for `copy` and the text styles of Compose. Otherwise the update is refused, and the message names the function.
 - Installing into a running app (`live = true`) can lose the entries of a changed top-level list. Prefer the next start.
 - A class that an update replaces cannot be a type argument of a library function such as Koin's `single<T>()`. Such an update is refused.

@@ -8,36 +8,61 @@ import org.gradle.api.Action
 import org.gradle.api.GradleException
 import org.gradle.api.Task
 import org.gradle.api.file.Directory
+import org.gradle.api.file.FileCollection
 import org.gradle.api.file.RegularFile
 import org.gradle.api.provider.Provider
 
-/** Records the libraries of a store build next to its manifest. */
-internal class WriteLibraries(
-    private val file: Provider<RegularFile>,
+/**
+ * Lists what is in the app besides the Kotlin code of this module. The compiler makes the list a
+ * part of the ID of a store build, so it has to be there before.
+ *
+ * @param files Java sources and resources, see [linesOf]
+ * @param project the folder that their names start from
+ */
+internal class WriteContents(
+    private val out: Provider<RegularFile>,
     private val libraries: Provider<List<Library>>,
+    private val files: FileCollection,
+    private val project: File,
 ) : Action<Task> {
     override fun execute(task: Task) {
-        val out = file.get().asFile
-        out.parentFile.mkdirs()
-        out.writeText(linesOf(libraries.get()).joinToString("") { it + "\n" })
+        val others =
+            files
+                .filter { it.isFile }
+                .map { Library("$FILE${it.relativeTo(project).invariantSeparatorsPath}'", it) }
+        val file = out.get().asFile
+        file.parentFile.mkdirs()
+        file.writeText(linesOf(libraries.get() + others).joinToString("") { it + "\n" })
+    }
+}
+
+/** Puts the list next to the manifest. Before, the compile task would have deleted it there. */
+internal class KeepContents(
+    private val contents: Provider<RegularFile>,
+    private val kept: Provider<RegularFile>,
+) : Action<Task> {
+    override fun execute(task: Task) {
+        contents.get().asFile.copyTo(kept.get().asFile, overwrite = true)
     }
 }
 
 /**
- * Refuses an update that was compiled against other libraries than the installed app contains.
+ * Refuses an update if the installed app contains other libraries, Java classes or resources.
  *
- * @param output of the compile task. It gets the reasons, see [CheckUpdate]; without it, the build
- *   fails at once.
+ * @param output of the compile task. It gets the reasons, see [CheckUpdate]. Without it, for hot
+ *   reload, the build fails at once, but not because of a file: the running app keeps its old one.
  */
-internal class CompareLibraries(
-    private val file: Provider<RegularFile>,
-    private val libraries: Provider<List<Library>>,
+internal class CompareContents(
+    private val installed: Provider<RegularFile>,
+    private val contents: Provider<RegularFile>,
     private val output: Provider<Directory>?,
 ) : Action<Task> {
     override fun execute(task: Task) {
-        val changes = libraryChanges(file.get().asFile.readLines(), linesOf(libraries.get()))
-        if (changes.isEmpty()) return
         val dir = output?.get()?.asFile
+        fun lines(file: Provider<RegularFile>) =
+            file.get().asFile.readLines().filter { dir != null || !it.startsWith(FILE) }
+        val changes = libraryChanges(lines(installed), lines(contents))
+        if (changes.isEmpty()) return
         if (dir == null)
             throw GradleException(
                 "Overdub: libraries changed since the store build:\n" +
@@ -48,7 +73,10 @@ internal class CompareLibraries(
         // the compiler may have found more, often because of the libraries
         val others = if (refused.exists()) refused.readText() else ""
         refused.writeText(
-            changes.joinToString("") { "libraries changed since the store build: $it\n" } + others
+            changes.joinToString("") {
+                val what = if (it.startsWith(FILE)) "files" else "libraries"
+                "$what changed since the store build: $it\n"
+            } + others
         )
     }
 }
@@ -96,9 +124,9 @@ internal fun packagesOf(library: File): Set<String> {
 }
 
 /**
- * Something that the code is compiled against.
+ * Something that is in the app besides the Kotlin code of the module.
  *
- * @property name like `group:name:version`, `project ':name'` or `plain.jar`
+ * @property name like `group:name:version`, `project ':name'`, `plain.jar` or `file 'src/…'`
  * @property file what is in it, if [name] does not say so: another module of the build, or a file
  */
 internal class Library(val name: String, val file: File?) : java.io.Serializable
@@ -166,6 +194,7 @@ private fun sha256(content: InputStream): String {
 }
 
 private const val DIGEST = " sha256:"
+private const val FILE = "file '"
 
 /** Both lists have entries like `group:name:version` or `project ':name' sha256:…`. */
 internal fun libraryChanges(old: List<String>, new: List<String>): List<String> {
@@ -187,7 +216,8 @@ internal fun libraryChanges(old: List<String>, new: List<String>): List<String> 
             x == y -> null
             x == null -> "$name${shown(y.orEmpty())} is new"
             y == null -> "$name${shown(x)} was removed"
-            DIGEST in x && DIGEST in y -> "$name has other code"
+            DIGEST in x && DIGEST in y ->
+                "$name has other ${if (name.startsWith(FILE)) "content" else "code"}"
             else -> "$name: ${x.removePrefix(":")} -> ${y.removePrefix(":")}"
         }
     }
