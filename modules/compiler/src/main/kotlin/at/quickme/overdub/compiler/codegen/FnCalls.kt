@@ -425,7 +425,7 @@ internal fun FnGen.invoke(
         }
         if (superQ == null) {
             val p = (fn.correspondingPropertySymbol?.owner)
-            if (p != null && p in g.newProps) {
+            if (p != null && g.isOutOfReach(p)) {
                 op(Op.CALI, 'I', g.function(fn), b)
                 return b to rk
             }

@@ -289,13 +289,53 @@ class HotReloadTest {
         )
     }
 
+    @Test
+    fun `a changed image and text, without a change in the functions that show them`() {
+        val app = { icon: String, title: String ->
+            SmallResources.app(
+                source(
+                    """
+                    @Composable fun Icon(resource: DrawableResource) { Text((painterResource(resource) as Picture).text) }
+                    @Composable fun App() {
+                        var taps by remember { mutableStateOf(0) }
+                        tap = { taps++ }
+                        Icon(Res.drawable.icon)
+                        Text(stringResource(Res.string.title))
+                        Text("taps ${'$'}taps")
+                    }
+                    """
+                ),
+                SmallResources.accessor("drawable", "icon", icon),
+                SmallResources.text("title", title),
+            )
+        }
+        assertEquals(
+            listOf("sun,day,taps 0", "sun,day,taps 1", "moon,day,taps 1", "moon,day,taps 2") +
+                listOf(
+                    "star,night,taps 2",
+                    "star,night,taps 3",
+                    "sun,day,taps 3",
+                    "sun,day,taps 4",
+                ),
+            screensOf(
+                app("sun", "day"),
+                app("moon", "day"),
+                app("star", "night"),
+                app("sun", "day"),
+            ),
+        )
+    }
+
     /** What every version shows at first and after one tap, all in the same process. */
-    private fun screens(vararg versions: String): List<String> {
-        val app = Build(source(versions[0]))
+    private fun screens(vararg versions: String): List<String> =
+        screensOf(*versions.map(::source).toTypedArray())
+
+    private fun screensOf(vararg versions: String): List<String> {
+        val app = Build(versions[0])
         app.compileHost()
         val updates =
             versions.drop(1).map { version ->
-                app.compilePatch(source(version), mode = "dev")
+                app.compilePatch(version, mode = "dev")
                 app.patch.readBytes()
             }
         return Compiler.classLoader(app.host).use { loader ->

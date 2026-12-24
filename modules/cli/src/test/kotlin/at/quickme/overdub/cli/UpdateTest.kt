@@ -82,7 +82,7 @@ class UpdateTest {
             1.2.0    shared desktop   needs a store release
                 App.kt:3: no entry
             1.3.0    shared desktop   nothing changed
-            1.4.0    shared desktop   update, 1 KB, 1 function
+            1.4.0    shared desktop   update, 1 KB, 1 function, 2 files
             1.4.0    shared iosArm64  not built, not possible here or no longer a target
 
             This can go out as an update for some apps. The others need a store release. Not every target was built.

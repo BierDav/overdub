@@ -75,6 +75,27 @@ class CliTest {
     }
 
     @Test
+    fun `an app that reads another format does not get an update that it refuses`() {
+        val key = File(dir, "overdub.key")
+        run("keygen", key.path)
+        val site = Site(File(dir, "site").toPath())
+        val signing = SigningKey.read(key.toPath())
+        // like the update, but from an older version of overdub
+        val old = UPDATE.replaceFirst("4f5644310a", "4f56443108").hexToByteArray()
+        site.publish("host", old, signing)
+        val latest = File(dir, "site/host/latest")
+        val before = latest.readText()
+        val withdraw = arrayOf("withdraw", "host", "--key", key.path, "--from", "$dir/site")
+        val result = run(*withdraw)
+        assertEquals(1, result.statusCode)
+        assertContains(result.output, "has format 4, but this version of overdub writes format 5")
+        assertEquals(before, latest.readText())
+
+        site.publish("host", update.readBytes(), signing)
+        assertContains(run(*withdraw).output, "runs as it was shipped")
+    }
+
+    @Test
     fun `the way back has to be for a build that gets an update`() {
         val key = File(dir, "overdub.key")
         run("keygen", key.path)
@@ -110,6 +131,7 @@ class CliTest {
         assertContains(output, "for build   host (1.4.0)")
         assertContains(output, "signed      no")
         assertContains(output, "replaces    1 functions of the app")
+        assertContains(output, "0 texts, 2 files\n  a.png, 3 bytes\n  b.png, removed\n")
         assertContains(output, "at once or at the next start")
     }
 
@@ -195,10 +217,13 @@ class CliTest {
     }
 
     internal companion object {
-        /** The same as in the tests of the runtime. */
+        /** The same as in the tests of the runtime, but with files. */
         const val UPDATE =
-            "4f5644310804686f737405312e342e3002077061746368656400000200000002000a0a0000e80100" +
+            "4f5644310a04686f737405312e342e3002077061746368656400000200000002000a0a0000e80100" +
                 "00080002000000020406000000020d00000000000000000000000000000000000000000000000000" +
-                "0000"
+                "000004" +
+                // a.png with the content "one", and b.png, which the update removes
+                "05612e706e6703312f6100066f6e65" +
+                "05622e706e67000000"
     }
 }

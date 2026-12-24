@@ -1,3 +1,4 @@
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import counter.resources.Res
+import counter.resources.logo
+import org.jetbrains.compose.resources.painterResource
 
 val ink = Color(0xFF17142B)
 val paper = Color(0xFFFFF1DD)
@@ -38,6 +42,7 @@ fun App() {
         Arrangement.spacedBy(24.dp, Alignment.CenterVertically),
         Alignment.CenterHorizontally,
     ) {
+        Image(painterResource(Res.drawable.logo), contentDescription = null)
         BasicText(greeting(taps), style = TextStyle(ink, 28.sp))
         Button("Tap me") { taps++ }
     }
