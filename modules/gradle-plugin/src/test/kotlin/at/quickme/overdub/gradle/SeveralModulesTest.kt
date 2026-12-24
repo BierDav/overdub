@@ -82,7 +82,7 @@ class SeveralModulesTest {
         // a module that is not in the release
         app.append("settings.gradle.kts", "include(\":new\")")
         app.write("new/build.gradle.kts", module(target))
-        app.write("new/src/commonMain/kotlin/New.kt", "fun news() = 1")
+        app.write("new/src/commonMain/kotlin/New.kt", "public fun news(): Int = 1")
         app.append(
             "app/build.gradle.kts",
             "kotlin { sourceSets.commonMain.dependencies { implementation(project(\":new\")) } }",
@@ -161,16 +161,12 @@ class SeveralModulesTest {
             app.output(program, "app/build/overdub/patch/macosArm64/update.ovd"),
         )
         write(old = true)
-        assertSameElsewhere(".manifest")
+        assertSameElsewhere()
         app.delete()
     }
 
-    /**
-     * Updates are often built on another computer than the app, so nothing may depend on a folder.
-     *
-     * @param files the end of their names
-     */
-    private fun assertSameElsewhere(files: String = "") {
+    /** Updates are often built on another computer than the app: nothing may depend on a folder. */
+    private fun assertSameElsewhere() {
         val copy = TestApp()
         app.dir
             .walkTopDown()
@@ -181,7 +177,7 @@ class SeveralModulesTest {
         fun kept(app: TestApp): Set<String> {
             val dir = File(app.dir, "app/overdub")
             return dir.walk()
-                .filter { it.isFile && it.name.endsWith(files) }
+                .filter { it.isFile }
                 .flatMapTo(HashSet()) { f ->
                     f.readLines().map { "${f.relativeTo(dir).path}: $it" }
                 }

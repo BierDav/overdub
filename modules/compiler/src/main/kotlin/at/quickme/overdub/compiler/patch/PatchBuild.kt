@@ -59,6 +59,7 @@ internal fun OverdubExtension.patch(
     jvm: Boolean,
     pluginContext: IrPluginContext,
 ) {
+    o["refused"]?.let { File(it).delete() }
     val manifest = File(o["manifest"]!!)
     if (!manifest.exists()) {
         // the module that starts the app says what is wrong
@@ -126,7 +127,10 @@ internal fun OverdubExtension.patch(
                     if (l.size > 3) " and ${l.size - 3} more" else ""
             "resource ${if (f.isEmpty()) "" else "file $f "}changed or is new ($n; ${loc(l[0].p)}). This patch cannot carry it, and the installed app would read its old file: undo the change of the resource or ship it with the next store build"
         }
-        .let { if (it.isNotEmpty()) return refuse(it) }
+        .let {
+            val refused = changedFiles(installed) + it
+            if (refused.isNotEmpty()) return refuse(refused)
+        }
     if (full) {
         val x = FullSwap(this, m, classes, host, tm, rt, jvm, pluginContext) { it in ids }
         val en = x.entries(fns.mapValues { it.value.first })
@@ -607,8 +611,9 @@ internal fun OverdubExtension.patch(
 }
 
 /**
- * The code compiles, but the change needs a store release. A module that does not start the app
- * passes the reasons on, so that all of them are in one place.
+ * The code compiles, but the change needs a store release. With the option `refused` that is not an
+ * error of the compiler: the build finds the reasons in this file, one in each line. A module that
+ * does not start the app passes them on, so that all of them are in one place.
  */
 private fun OverdubExtension.refuse(installed: Manifest, reasons: Collection<String>) {
     val out = File(o["out"]!!)
@@ -620,10 +625,13 @@ private fun OverdubExtension.refuse(installed: Manifest, reasons: Collection<Str
         return PartFile.write(out, part, emptyMap(), emptySet(), emptySet()) { error("no code") }
     }
     out.delete()
-    log.report(
-        CompilerMessageSeverity.ERROR,
-        "[overdub] patch refused:\n" + reasons.joinToString("\n"),
-    )
+    val file = o["refused"]
+    if (file == null)
+        log.report(
+            CompilerMessageSeverity.ERROR,
+            "[overdub] patch refused:\n" + reasons.joinToString("\n"),
+        )
+    else File(file).writeText(reasons.joinToString("") { it.lines().joinToString(" ") + "\n" })
 }
 
 /**
@@ -681,6 +689,27 @@ private fun changedOutside(p: Part): String? {
         return "the default value $k"
     for (k in old.classes.keys) if (k !in now.classes) return k
     return null
+}
+
+/**
+ * Files of a module that does not start the app, such as Java sources. For the one that starts it,
+ * the build compares them together with the libraries. Hot reload leaves them as they are.
+ */
+private fun OverdubExtension.changedFiles(installed: Manifest): List<String> {
+    if (others.name == "" || o["mode"] != "patch") return emptyList()
+    fun name(line: String) = line.substringBeforeLast("'") + "'"
+    val old = installed.contents.associateBy(::name)
+    val now = contents().associateBy(::name)
+    return (old.keys + now.keys).sorted().mapNotNull {
+        val what =
+            when {
+                it !in old -> "is new"
+                it !in now -> "was removed"
+                old[it] != now[it] -> "has other content"
+                else -> return@mapNotNull null
+            }
+        "files changed since the store build: $it $what"
+    }
 }
 
 private fun IrClass.isDeclared() = kind != ClassKind.ANNOTATION_CLASS
