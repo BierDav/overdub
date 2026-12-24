@@ -169,9 +169,14 @@ object Interp {
         return loop(f)
     }
 
-    /** Finds the handler, from the running frame up to the one native code entered. */
+    /**
+     * Finds the handler, from the running frame up to the one native code entered. Native code can
+     * swallow a return or jump out of a lambda, so only then its token remembers that it is still
+     * on the way. A handler goes on with it by throwing it again.
+     */
     private fun unwind(root: Frame, t: Throwable) {
         var g = root.cur!!
+        val leaving = (t as? NLR)?.token as? Ref
         while (true) {
             val h = g.fn.handlers
             val pc = g.pc
@@ -181,6 +186,7 @@ object Interp {
                     g.pc = h[i + 2]
                     g.o[h[i + 3]] = t
                     root.cur = g
+                    leaving?.p = 0L
                     return
                 }
                 i += 4
@@ -190,6 +196,7 @@ object Interp {
                     "OVERDUB-DEBUG ${t::class.simpleName}: ${t.message} in ${g.fn.name} pc=${g.pc} code=${g.fn.code.drop(g.pc).take(8)}"
                 )
             if (g === root) {
+                if (t is NLR) leaving?.p = t.target + 1L
                 CrashTrace.leaves(t, root)
                 throw t
             }
@@ -495,18 +502,14 @@ object Interp {
 
     private fun nlr(c: IntArray, pc: Int, o: Array<Any?>) {
         val t = o[c[pc + 1]] as Ref
-        if (c[pc] == Op.THN) {
-            t.p = c[pc + 2] + 1L
-            throw NLR(t, c[pc + 2])
-        } else if (t.p != 0L) throw NLR(t, (t.p - 1).toInt())
+        if (c[pc] == Op.THN) throw NLR(t, c[pc + 2])
+        if (t.p != 0L) throw NLR(t, (t.p - 1).toInt())
     }
 
     private fun jnlr(c: IntArray, pc: Int, o: Array<Any?>): Int {
         val e = o[c[pc + 1]]
-        return if (e is NLR && e.token === o[c[pc + 2]] && e.target == c[pc + 3]) {
-            (e.token as Ref).p = 0L
-            c[pc + 4]
-        } else pc + 5
+        val mine = e is NLR && e.token === o[c[pc + 2]] && e.target == c[pc + 3]
+        return if (mine) c[pc + 4] else pc + 5
     }
 
     private fun ckc(m: Module, c: IntArray, pc: Int, o: Array<Any?>) {
