@@ -15,6 +15,7 @@ class Apps(
     private val db: Database,
     val git: Git,
     private val rollouts: Rollouts,
+    private val messages: Messages,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     private class Row(val app: App, val createdBy: String)
@@ -95,6 +96,7 @@ class Apps(
         return app.copy(
             devices = devices.values.sum(),
             rollouts = rollouts.all(id),
+            hook = db.use { hook(id) },
             releases = (known + others).sortedByDescending { it.devices },
             tokens =
                 db.use {
@@ -129,6 +131,7 @@ class Apps(
         val repository = settings.repository
         if (repository != null && !user.isAdmin && !git.canPush(user, cookie, repository))
             throw Refused("You cannot push to $repository.", FORBIDDEN)
+        val hook = hook(settings, "")
         // é is e and an accent
         val name =
             Normalizer.normalize(settings.name.lowercase(), Normalizer.Form.NFD)
@@ -150,6 +153,7 @@ class Apps(
                 user.id,
                 now(),
             )
+            hook?.let { setHook(id, it) }
             id
         }
         sync(user, cookie, id)
@@ -159,6 +163,7 @@ class Apps(
     suspend fun change(user: User, cookie: String?, id: String, settings: AppSettings): App {
         check(user, cookie, id)
         check(settings)
+        val hook = hook(settings, db.use { hook(id) })
         db.use {
             run(
                 "UPDATE apps SET name = ?, public_key = ?, plan = ? WHERE id = ?",
@@ -167,8 +172,26 @@ class Apps(
                 Json.encodeToString(settings.plan),
                 id,
             )
+            hook?.let { setHook(id, it) }
         }
         return one(user, cookie, id)
+    }
+
+    /**
+     * Checked only if it is another one: its name may not be there for a moment.
+     *
+     * @return null if it stays, whatever it is by then
+     */
+    private suspend fun hook(settings: AppSettings, before: String): String? {
+        val new = settings.hook?.trim() ?: return null
+        if (new.isNotEmpty() && new != before) messages.check(new)
+        return new
+    }
+
+    /** Sends a test message. */
+    suspend fun message(user: User, cookie: String?, id: String) {
+        check(user, cookie, id)
+        messages.test(id)
     }
 
     private fun check(settings: AppSettings) {

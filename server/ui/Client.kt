@@ -87,6 +87,9 @@ class Client(val platform: Platform) {
             .name
     }
 
+    /** Sends a test message to the address in the settings. */
+    suspend fun message(app: String) = change { send(HttpMethod.Post, "/apps/$app/message") }
+
     suspend fun revoke(app: String, token: String) = change {
         send(HttpMethod.Delete, "/apps/$app/tokens/$token")
     }

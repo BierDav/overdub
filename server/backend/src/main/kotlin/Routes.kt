@@ -216,6 +216,10 @@ private fun Route.console(auth: Auth, apps: Apps, rollouts: Rollouts) {
             apps.sync(user(auth), call.cookie(), part("app"))
             call.respond(apps.one(user(auth), call.cookie(), part("app")))
         }
+        post("/message") {
+            apps.message(user(auth), call.cookie(), part("app"))
+            call.respond(HttpStatusCode.NoContent)
+        }
         post("/tokens") {
             call.respond(
                 Name(apps.token(user(auth), call.cookie(), part("app"), call.receive<Name>().name))
