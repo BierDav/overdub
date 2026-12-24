@@ -2,6 +2,7 @@ package at.quickme.overdub.gradle
 
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.io.File
 import java.nio.BufferUnderflowException
 import java.nio.ByteBuffer
 
@@ -17,23 +18,37 @@ internal fun isTextTable(path: String) =
  * @return nothing if the table looks different from what Kotlin 2.5 writes. Then every byte counts
  */
 internal fun textsWithoutRoot(table: ByteArray, roots: List<String>): ByteArray? {
-    val prefixes = roots.map { it.trimEnd('/') + "/" }.sortedByDescending { it.length }
+    val prefixes = roots.map { it.trimEnd('/') + "/" }.distinct().sortedByDescending { it.length }
     val out = ByteArrayOutputStream()
     val data = DataOutputStream(out)
     for (file in partsOf(table) ?: return null) {
         val texts = partsOf(file) ?: return null
         data.writeInt(texts.size)
         for (bytes in texts) {
-            val text = bytes.decodeToString()
-            // A constant can contain the folder as well, but hardly ever the path of a source file.
-            val root = prefixes.firstOrNull { text.startsWith(it) && text.endsWith(".kt") }
-            val rest = if (root == null) bytes else text.removePrefix(root).toByteArray()
-            data.writeBoolean(root != null)
+            val source = sourceOf(bytes.decodeToString(), prefixes)
+            val rest = source?.toByteArray() ?: bytes
+            data.writeBoolean(source != null)
             data.writeInt(rest.size)
             data.write(rest)
         }
     }
     return out.toByteArray()
+}
+
+/**
+ * The path of a source file without the folder of the build, and nothing for every other text. A
+ * constant can contain that folder as well, but hardly ever the path of a source file.
+ */
+private fun sourceOf(text: String, prefixes: List<String>): String? {
+    if (!text.endsWith(".kt")) return null
+    prefixes.firstOrNull(text::startsWith)?.let {
+        return text.removePrefix(it)
+    }
+    // Gradle's build cache has the module from another folder, but with the same source.
+    if (!text.startsWith("/") && !text.contains(":/")) return null
+    return generateSequence(text.substringAfter('/')) { it.substringAfter('/', "") }
+        .takeWhile { it.isNotEmpty() }
+        .firstOrNull { end -> prefixes.any { File(it + end).isFile } }
 }
 
 /**

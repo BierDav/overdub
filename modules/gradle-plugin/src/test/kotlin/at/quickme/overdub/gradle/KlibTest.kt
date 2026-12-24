@@ -11,35 +11,48 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 
 /** The same source gives the same digest and the same build in every folder. */
 class KlibTest {
-    /** A module for JavaScript, because every computer can build it. The format is the same. */
     @Test
     fun `the folder of a build is not a part of a digest, but every text is`() {
-        fun digest(currency: String, strict: Boolean = false): String {
-            val app = TestApp()
-            app.write("gradle.properties", PROPERTIES)
-            app.write(
-                "build.gradle.kts",
-                "plugins { kotlin(\"multiplatform\") version \"2.5.0\" }\nkotlin { js { browser() } }",
-            )
-            app.write("src/commonMain/kotlin/Core.kt", core(currency))
-            app.run("compileKotlinJs")
-            val klib = File(app.dir, "build/classes/kotlin/js/main")
-            val tables = klib.walk().filter { it.name == "strings.knt" }.toList()
-            assertTrue(tables.isNotEmpty())
-            // otherwise this test would no longer test anything
-            assertTrue(tables.any { app.dir.canonicalPath in it.readBytes().decodeToString() })
-            val roots = listOf(app.dir.path, app.dir.canonicalPath)
-            return digestOf(klib, if (strict) emptyList() else roots).also { app.delete() }
-        }
-        assertEquals(digest("EUR"), digest("EUR"))
-        assertNotEquals(digest("EUR"), digest("USD"))
-        assertNotEquals(digest("EUR", strict = true), digest("EUR", strict = true))
+        val (app, other) = List(2) { TestApp() }
+        assertEquals(digest(app, "EUR"), digest(other, "EUR"))
+        assertNotEquals(digest(app, "EUR"), digest(app, "USD"))
+        assertNotEquals(digest(app, "EUR", roots = false), digest(other, "EUR", roots = false))
+        app.delete()
+        other.delete()
+    }
+
+    @Test
+    fun `a module from the build cache has the folder of another build`() {
+        val (app, other) = List(2) { TestApp() }
+        val new = "EUR ${System.nanoTime()}" // not in the cache yet
+        assertEquals(digest(app, new, "--build-cache"), digest(other, new, "--build-cache"))
+        val table = File(other.dir, "$KLIB/default/ir/strings.knt").readBytes().decodeToString()
+        assertContains(table, app.dir.name, message = "otherwise this tests nothing")
+        app.delete()
+        other.delete()
+    }
+
+    /** A module for JavaScript, because every computer can build it. The format is the same. */
+    private fun digest(
+        app: TestApp,
+        currency: String,
+        vararg arguments: String,
+        roots: Boolean = true,
+    ): String {
+        app.write("gradle.properties", PROPERTIES)
+        app.write(
+            "build.gradle.kts",
+            "plugins { kotlin(\"multiplatform\") version \"2.5.0\" }\nkotlin { js { browser() } }",
+        )
+        app.write("src/commonMain/kotlin/Core.kt", core(currency))
+        app.run("compileKotlinJs", *arguments)
+        val folders = listOf(app.dir.path, app.dir.canonicalPath)
+        return digestOf(File(app.dir, KLIB), if (roots) folders else emptyList())
     }
 
     @Test
@@ -54,6 +67,8 @@ class KlibTest {
             of("/a", other)?.toList(),
             other,
         )
+        // not a source file of this build, so it may be a constant
+        assertNotEquals(of("/a", "/x/A.kt")?.toList(), of("/a", "/y/A.kt")?.toList())
         // a constant with the folder is different in every folder, and so is the app
         assertNotEquals(of("/a", "/a/data")?.toList(), of("/b", "/b/data")?.toList())
         // the same letters, but two other texts
@@ -162,6 +177,7 @@ class KlibTest {
     }
 
     private companion object {
+        const val KLIB = "build/classes/kotlin/js/main"
         const val PROPERTIES = "org.gradle.jvmargs=-Xmx1g\norg.gradle.workers.max=2\n"
     }
 }
