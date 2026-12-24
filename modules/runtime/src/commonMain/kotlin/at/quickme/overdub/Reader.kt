@@ -53,8 +53,9 @@ internal class Reader(private val b: ByteArray) {
     fun file(): ResourceFile {
         val path = str()
         val name = str()
+        val needsDisk = v() == 1
         val size = size()
-        return ResourceFile(path, name, b, i, size).also { i += size }
+        return ResourceFile(path, name, needsDisk, b, i, size).also { i += size }
     }
 
     private fun checked(n: Int): Int {

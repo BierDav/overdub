@@ -14,6 +14,9 @@ internal expect class Folder(path: String) {
     fun delete(name: String)
 
     fun names(): List<String>
+
+    /** Where a file with this name is, for others who read it. */
+    fun placeOf(name: String): String
 }
 
 /** Whether an exception that nobody catches always ends the app, or only its thread. */

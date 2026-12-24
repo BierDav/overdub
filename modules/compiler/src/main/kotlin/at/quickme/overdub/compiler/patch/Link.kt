@@ -272,6 +272,7 @@ class Link(
         for (x in files) {
             str(x.path)
             str(x.name)
+            v(if (x.needsDisk) 1 else 0)
             v(x.content.size)
             o.write(x.content)
         }

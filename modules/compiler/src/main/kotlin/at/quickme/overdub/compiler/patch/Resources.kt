@@ -26,7 +26,10 @@ internal class InstalledResources {
     /** A hash of every file, by its path in the app. */
     val files = HashMap<String, String>()
 
-    /** `texts` and `files`: what the app can take from an update. */
+    /**
+     * `texts` and `files`: what the app can take from an update. `fontFiles`: it reads fonts only
+     * from the disk.
+     */
     val takes = HashSet<String>()
 }
 
@@ -39,6 +42,7 @@ internal class PatchFile(
     val label: String,
     val content: ByteArray,
     val isRemoved: Boolean = false,
+    val needsDisk: Boolean = false,
 ) {
     /** Compose keeps what it has read under its path, so another content needs another one. */
     val name = if (isRemoved) "" else "overdub/${sha(content)}/$path"
@@ -77,8 +81,10 @@ internal class Resources(
         (different
                 .filter { !isText(it) }
                 .mapNotNull { path ->
+                    val label = prepared.label(path)
                     prepared.file(path)?.let {
-                        PatchFile(path, prepared.label(path), it.readBytes())
+                        val needsDisk = "fontFiles" in installed.takes && isFont(label)
+                        PatchFile(path, label, it.readBytes(), needsDisk = needsDisk)
                     }
                 } +
                 removed.map { PatchFile(it, prepared.label(it), ByteArray(0), isRemoved = true) })
@@ -89,6 +95,19 @@ internal class Resources(
 
     /** Why there can be no update. */
     val problems = ArrayList<String>()
+
+    /** What the update does right, but maybe not as expected. */
+    val notes: List<String>
+        get() {
+            val old =
+                carried.filter { !it.isText && it.p.visibility.isPublicAPI }.flatMap { it.paths() }
+            val labels = old.distinct().mapNotNull { changed[it]?.label }
+            if (labels.isEmpty()) return emptyList()
+            return listOf(
+                "Res is public, and code outside of this module still shows the old " +
+                    labels.joinToString()
+            )
+        }
 
     val patchTexts: Collection<PatchText>
         get() = texts.texts.values
@@ -129,7 +148,9 @@ internal class Resources(
         if (paths.isEmpty() || paths.size < r.items.size) return false
         if (paths.any { it !in prepared.hashes || it in different && it !in changed }) return false
         for ((item, path) in r.items.zip(paths)) {
-            val file = changed[path] ?: continue
+            // Code that Overdub cannot lead to the update still finds the file of the installed
+            // app.
+            val file = changed[path]?.takeIf { path !in installed.files } ?: continue
             item.arguments[item.index("path")] =
                 IrConstImpl.string(-1, -1, ctx.irBuiltIns.stringType, file.name)
         }
@@ -141,7 +162,7 @@ internal class Resources(
      * if the update arrives while the app runs.
      */
     private fun rename(r: Res) {
-        val version = sha(r.code + r.paths())
+        val version = sha(r.code + r.paths().map { changed[it]?.name ?: it })
         r.p.acceptVoid(
             object : IrVisitorVoid() {
                 override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
@@ -187,7 +208,8 @@ internal class Resources(
                     "files" !in installed.takes -> UNKNOWN_COMPOSE
                     prepared.root.isEmpty() -> "the class Res is not as Compose generates it"
                     file == null -> IN_SEVERAL
-                    prepared.label(path).startsWith("files/") || file.name in known -> continue
+                    prepared.label(path).startsWith("files/") -> continue
+                    path in known || file.name in known -> continue
                     else -> "no accessor as Compose generates it reads the file"
                 }
             problems +=
@@ -202,6 +224,9 @@ internal class Resources(
 
     /** All texts of a language are in one file, and their accessors know which of them changed. */
     private fun isText(path: String) = prepared.label(path).startsWith("values")
+
+    /** From `font/` or, for example, `font-de/`. */
+    private fun isFont(label: String) = label.substringBefore('/').substringBefore('-') == "font"
 
     internal companion object {
         /** How many accessors a message names. */

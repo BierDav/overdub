@@ -6,26 +6,40 @@ import at.quickme.overdub.compiler.ComposeFiles
 import at.quickme.overdub.compiler.KnownText
 import at.quickme.overdub.compiler.Res
 import at.quickme.overdub.compiler.codegen.outerFile
+import at.quickme.overdub.compiler.codegen.real
 import at.quickme.overdub.compiler.host.ResourceCalls
 import at.quickme.overdub.compiler.host.ResourceCalls.Companion.isReader
 import at.quickme.overdub.compiler.isOfCompose
 import at.quickme.overdub.compiler.known
+import org.jetbrains.kotlin.descriptors.Modality
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrFile
 import org.jetbrains.kotlin.ir.declarations.IrFunction
 import org.jetbrains.kotlin.ir.declarations.IrModuleFragment
-import org.jetbrains.kotlin.ir.declarations.IrPackageFragment
 import org.jetbrains.kotlin.ir.declarations.IrProperty
+import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
 import org.jetbrains.kotlin.ir.expressions.IrCall
+import org.jetbrains.kotlin.ir.expressions.IrContainerExpression
 import org.jetbrains.kotlin.ir.expressions.IrExpression
 import org.jetbrains.kotlin.ir.expressions.IrFunctionAccessExpression
+import org.jetbrains.kotlin.ir.expressions.IrFunctionExpression
 import org.jetbrains.kotlin.ir.expressions.IrFunctionReference
+import org.jetbrains.kotlin.ir.expressions.IrGetField
+import org.jetbrains.kotlin.ir.expressions.IrReturn
+import org.jetbrains.kotlin.ir.expressions.IrTypeOperator
+import org.jetbrains.kotlin.ir.expressions.IrTypeOperatorCall
+import org.jetbrains.kotlin.ir.expressions.IrWhen
 import org.jetbrains.kotlin.ir.types.IrSimpleType
 import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.classFqName
 import org.jetbrains.kotlin.ir.types.classOrNull
+import org.jetbrains.kotlin.ir.types.isAny
+import org.jetbrains.kotlin.ir.types.makeNotNull
 import org.jetbrains.kotlin.ir.types.typeOrNull
+import org.jetbrains.kotlin.ir.util.allOverridden
+import org.jetbrains.kotlin.ir.util.functions
+import org.jetbrains.kotlin.ir.util.getPackageFragment
 import org.jetbrains.kotlin.ir.util.kotlinFqName
 import org.jetbrains.kotlin.ir.util.parentClassOrNull
 import org.jetbrains.kotlin.ir.visitors.IrVisitorVoid
@@ -43,19 +57,24 @@ internal class ResourceUses(
     private val accessors: Set<IrProperty>,
 ) {
     /** `Res.getUri` for a [path]. */
-    private class Address(val path: KnownText, val place: String) {
+    private inner class Address(val path: KnownText, val place: String) {
         fun leadsTo(file: String): Boolean {
             if (path.canBe(file)) return true
-            // a page has its pictures and styles next to it
+            // a page can have its pictures and styles anywhere, `../css/style.css`
             if (path.end.substringAfterLast('.', "").lowercase() in ALONE) return false
-            return file.startsWith(path.start.substring(0, path.start.lastIndexOf('/') + 1))
+            return file.startsWith("${prepared.root}files/") ||
+                file.startsWith(path.start.substring(0, path.start.lastIndexOf('/') + 1))
         }
     }
 
-    /** An image or a font in the hands of a function that reads it without asking the update. */
+    /**
+     * An image or a font in the hands of a function that reads it without asking the update.
+     *
+     * @property accessors which ones it can be, null if nobody can tell
+     */
     private class Gift(
         val type: String,
-        val accessor: IrProperty?,
+        val accessors: Set<IrProperty>?,
         val to: String,
         val place: String,
     )
@@ -101,8 +120,8 @@ internal class ResourceUses(
         for (g in gifts) {
             val files =
                 carried
-                    .filter { it.p == g.accessor || g.accessor == null && it.isA(g.type) }
-                    .flatMap { r -> r.paths().mapNotNull { byName[it] } }
+                    .filter { g.accessors?.contains(it.p) ?: it.isA(g.type) }
+                    .flatMap { r -> r.paths().mapNotNull { changed[it] ?: byName[it] } }
                     .distinct()
             if (files.isNotEmpty())
                 refuse(
@@ -160,7 +179,34 @@ internal class ResourceUses(
                 if (e.startOffset < 0) "" else ":${file.fileEntry.getLineNumber(e.startOffset) + 1}"
 
         override fun visitFunction(declaration: IrFunction) {
-            if (declaration !in passing) super.visitFunction(declaration)
+            if (declaration in passing) return
+            if (declaration is IrSimpleFunction) offer(declaration)
+            super.visitFunction(declaration)
+        }
+
+        /** `override val icon get() = Res.drawable.icon`, and a library calls it. */
+        private fun offer(f: IrSimpleFunction) {
+            f.allOverridden()
+                .firstOrNull { !it.isFakeOverride && isLibrary(it) }
+                ?.let { offer(f, it, f) }
+        }
+
+        private fun offer(f: IrSimpleFunction, asked: IrSimpleFunction, place: IrElement) {
+            val type = f.returnType.resource() ?: return
+            if (isLibrary(asked) && !cannotRead(asked))
+                gifts += Gift(type, f.returned(), nameOf(asked), at(place))
+        }
+
+        /** `Source { Res.drawable.icon }`, where `Source` is an interface of a library. */
+        override fun visitTypeOperator(expression: IrTypeOperatorCall) {
+            val lambda = (expression.argument as? IrFunctionExpression)?.function
+            if (expression.operator == IrTypeOperator.SAM_CONVERSION && lambda != null)
+                expression.typeOperand.classOrNull
+                    ?.owner
+                    ?.functions
+                    ?.singleOrNull { it.modality == Modality.ABSTRACT }
+                    ?.let { offer(lambda, it.real(), expression) }
+            super.visitTypeOperator(expression)
         }
 
         override fun visitClass(declaration: IrClass) {
@@ -187,26 +233,68 @@ internal class ResourceUses(
                     addresses += Address(path?.known() ?: KnownText.NOTHING, at(expression))
                 f.isOfCompose("<get-LocalResourceReader>") ||
                     f.parentClassOrNull?.isReaderClass() == true -> ownReader = at(expression)
-                isLibrary(f) && !f.isReader() -> gift(f, expression)
+                isLibrary(f) && !f.isReader() && !isOwnMember(f) -> gift(f, expression)
             }
             super.visitFunctionAccess(expression)
         }
 
         private fun gift(f: IrFunction, e: IrFunctionAccessExpression) {
             for ((p, a) in f.parameters.zip(e.arguments)) {
-                val type = p.type.resource() ?: continue
-                val name =
-                    (f.parentClassOrNull?.kotlinFqName
-                            ?: (f.parent as? IrPackageFragment)?.packageFqName)
-                        ?.asString()
-                gifts += Gift(type, a?.accessor(), "$name.${f.name.asString()}", at(e))
+                // some libraries take an image as `Any`
+                val hidden = a?.type?.takeIf { p.type.makeNotNull().isAny() && !cannotRead(f) }
+                val type = p.type.resource() ?: hidden?.resource() ?: continue
+                gifts += Gift(type, a?.accessors(), nameOf(f), at(e))
             }
         }
     }
 
-    private fun IrExpression.accessor(): IrProperty? =
-        (this as? IrCall)?.symbol?.owner?.correspondingPropertySymbol?.owner?.takeIf {
-            it in accessors
+    /** `icon.hashCode()`, which every data class with an image calls. */
+    private fun isOwnMember(f: IrFunction) = f.parentClassOrNull?.kotlinFqName?.asString() in TYPES
+
+    /** A function of a library that does not know the resources of Compose. */
+    private fun cannotRead(f: IrFunction): Boolean {
+        val name = f.getPackageFragment().packageFqName.asString() + "."
+        return !name.startsWith("${ResourceCalls.COMPOSE_RESOURCES}.") &&
+            OTHERS.any { name.startsWith(it) }
+    }
+
+    private fun nameOf(f: IrFunction): String {
+        val of = f.parentClassOrNull?.kotlinFqName ?: f.getPackageFragment().packageFqName
+        val property = (f as? IrSimpleFunction)?.correspondingPropertySymbol?.owner
+        return "${of.asString()}.${(property?.name ?: f.name).asString()}"
+    }
+
+    /** What a function returns, see [Gift.accessors]. */
+    private fun IrSimpleFunction.returned(): Set<IrProperty>? {
+        val all = ArrayList<Set<IrProperty>?>()
+        body?.acceptVoid(
+            object : Everything() {
+                override fun visitReturn(expression: IrReturn) {
+                    if (expression.returnTargetSymbol == symbol) all += expression.value.accessors()
+                    super.visitReturn(expression)
+                }
+            }
+        )
+        return all.union()
+    }
+
+    /** Null if one of them is, or if there is none. */
+    private fun List<Set<IrProperty>?>.union(): Set<IrProperty>? =
+        if (isEmpty() || any { it == null }) null else filterNotNull().flatten().toSet()
+
+    private fun IrExpression.accessors(): Set<IrProperty>? =
+        when (this) {
+            is IrCall ->
+                symbol.owner.correspondingPropertySymbol
+                    ?.owner
+                    ?.takeIf { it in accessors }
+                    ?.let(::setOf)
+            is IrTypeOperatorCall -> argument.accessors()
+            is IrWhen -> branches.map { it.result.accessors() }.union()
+            is IrContainerExpression -> (statements.lastOrNull() as? IrExpression)?.accessors()
+            is IrGetField ->
+                symbol.owner.takeIf { it.isFinal }?.initializer?.expression?.accessors()
+            else -> null
         }
 
     /** The kind of image or font in this type, also as a type argument, null if there is none. */
@@ -230,6 +318,11 @@ internal class ResourceUses(
                 "${ResourceCalls.COMPOSE_RESOURCES}.DrawableResource",
                 "${ResourceCalls.COMPOSE_RESOURCES}.FontResource",
             )
+
+        /** Where the libraries come from that cannot show an image of Compose resources. */
+        val OTHERS =
+            listOf("android", "androidx", "java", "javax", "kotlin", "kotlinx", "org.jetbrains")
+                .map { "$it." }
 
         /** Types of files that never point to other files. */
         val ALONE =

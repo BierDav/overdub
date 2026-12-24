@@ -128,10 +128,13 @@ class ResourceFilesTest {
         refused(version("two", "val address: (String) -> String = Res::getUri"))
         app.compilePatch(version("two", "fun address() = Res.getUri(\"files/film.mp4\")"))
         app.compilePatch(version("two", "fun address(n: Int) = Res.getUri(\"files/${'$'}n.mp4\")"))
-        // a page finds what is next to it, and nothing else
+        // a page finds what is next to it
         val site = "fun address() = Res.getUri(\"files/site/index.html\")"
-        app.compilePatch(version("two", site))
-        assertContains(refused(version("two", site, page = "b")), "file files/site/style.css")
+        assertContains(refused(version("one", site, page = "b")), "file files/site/style.css")
+        // or in a folder next to its own, or any other
+        val deep = "fun address() = Res.getUri(\"files/pages/html/index.html\")"
+        assertContains(refused(version("two", deep)), "file files/data.txt")
+        assertContains(refused(version("one", deep, page = "b")), "file files/site/style.css")
     }
 
     @Test
@@ -156,6 +159,139 @@ class ResourceFilesTest {
             refused("@Composable fun use() = LocalResourceReader.current"),
             "uses a ResourceReader itself",
         )
+    }
+
+    @Test
+    fun `a class of the app can hold an image`() {
+        fun version(icon: String) =
+            app(
+                """
+                data class Entry(val icon: DrawableResource, val more: List<DrawableResource>)
+                @JvmInline value class Icon(val icon: DrawableResource)
+                val entries = setOf(Entry(Res.drawable.icon, listOf(Res.drawable.icon)))
+                val icons = setOf(Icon(Res.drawable.icon))
+                $USE_ALL
+                """,
+                accessor("drawable", "icon", icon),
+            )
+        val app = Build(version("one"))
+        app.compileHost()
+        assertContains(app.compilePatch(version("two")), "  file drawable/icon.png, ")
+    }
+
+    @Test
+    fun `a library that Overdub cannot see still shows the old image`() {
+        fun version(icon: String) =
+            app(
+                composeApp(
+                    """
+                    @Composable fun App() {
+                        Text(textOf(Res.drawable.icon))
+                        Text((painterResource(Res.drawable.icon) as Picture).text)
+                        Text(textOf(Res.drawable.icon))
+                    }
+                    """
+                ),
+                accessor("drawable", "icon", icon),
+            )
+        val app = Build(version("old"))
+        app.compileHost()
+        val report = app.compilePatch(version("new"))
+        assertContains(app.run(app.host, patched = true), "root[old[], new[], old[]]")
+
+        val note = "note: Res is public, and code outside of this module still shows the old "
+        assertContains(report, note + "drawable/icon.png")
+        fun ofModule(icon: String) =
+            version(icon).replace("val Res.drawable", "internal val Res.drawable")
+        val other = Build(ofModule("old"))
+        other.compileHost()
+        assertFalse(note in other.compilePatch(ofModule("new")))
+    }
+
+    @Test
+    fun `an image that a library asks for refuses the update`() {
+        fun version(icon: String, more: String) =
+            app(
+                "$USE_ALL\n$more",
+                accessor("drawable", "icon", icon),
+                accessor("drawable", "other", "other"),
+            )
+        val app = Build(version("one", ""))
+        app.compileHost()
+        fun home(icon: String) = "class Home(val dark: Boolean) : Tab { override val icon $icon }"
+        fun refused(more: String) = app.compilePatch(version("two", more), expectSuccess = false)
+        val asked = refused(home("get() = Res.drawable.icon"))
+        assertContains(asked, "file drawable/icon.png changed or is new, but App.kt:")
+        assertContains(asked, "gives it to org.jetbrains.compose.resources.Tab.icon")
+        refused(home("= Res.drawable.icon"))
+        refused(home("get() = if (dark) Res.drawable.other else Res.drawable.icon"))
+        refused("class Home(override val icon: DrawableResource) : Tab")
+        app.compilePatch(version("two", home("get() = Res.drawable.other")))
+        refused(
+            """
+            class Home : Tab {
+                override var icon: DrawableResource = Res.drawable.other
+                fun mark() { icon = Res.drawable.icon }
+            }
+            """
+        )
+        assertContains(
+            refused("val source = Source { Res.drawable.icon }"),
+            "resources.Source.icon,",
+        )
+        app.compilePatch(version("two", "val source = Source { Res.drawable.other }"))
+        // it shows nothing itself
+        val list = "object : AbstractList<DrawableResource>() { override val size = 1"
+        val get = "override fun get(index: Int) = Res.drawable.icon }"
+        app.compilePatch(version("two", "fun icons(): List<DrawableResource> = $list; $get"))
+
+        assertContains(refused("fun use() = load(Res.drawable.icon)"), "resources.load, which")
+        refused("fun use(icon: DrawableResource) = load(icon)")
+        app.compilePatch(version("two", "fun use() = load(Res.drawable.other)"))
+        app.compilePatch(
+            version("two", "fun use() = java.util.Objects.hashCode(Res.drawable.icon)")
+        )
+    }
+
+    @Test
+    fun `an app does not collect every font that it has shown`() {
+        fun version(block: String) =
+            app(
+                composeApp(
+                    """
+                    fun kept(): Int {
+                        val fonts = Class.forName("at.quickme.overdub.templates.ResourceFilesKt").getDeclaredField("fonts")
+                        fonts.isAccessible = true
+                        return (fonts.get(null) as Collection<*>).size
+                    }
+                    @Composable fun App() {
+                        val first = Font(Res.font.block, androidx.compose.ui.text.font.FontWeight(1))
+                        val same = Font(Res.font.block, androidx.compose.ui.text.font.FontWeight(1))
+                        for (i in 2..200) Font(Res.font.block, androidx.compose.ui.text.font.FontWeight(i))
+                        Text("${'$'}{first === same}")
+                        Text("${'$'}{kept()}")
+                    }
+                    """
+                ),
+                accessor("font", "block", block),
+            )
+        val app = Build(version("one"))
+        app.compileHost()
+        app.compilePatch(version("two"))
+        assertContains(app.run(app.host, patched = true), "root[true[], 32[]]")
+    }
+
+    @Test
+    fun `the manifest of an older Overdub is refused with the reason`() {
+        val app = Build(app(USE_ALL, file("files/data.txt", "one")))
+        app.compileHost()
+        val old =
+            app.manifestLines()
+                .filter { !it.startsWith("T\t") && !it.startsWith("U\t") }
+                .map { if (it.startsWith("V\t")) "V\tkotlin 2.5.0\tplugin 0123" else it }
+        app.manifest.writeText((old + "T").joinToString("\n"))
+        val messages = app.compilePatch(app(USE_ALL), expectSuccess = false)
+        assertContains(messages, "the installed app was built with another toolchain")
     }
 
     @Test

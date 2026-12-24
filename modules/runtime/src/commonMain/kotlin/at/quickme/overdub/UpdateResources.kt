@@ -16,14 +16,24 @@ class ResourceFile
 internal constructor(
     val path: String,
     val name: String,
+    /** Whether the system reads it only from the disk, as Android does with a font. */
+    val needsDisk: Boolean,
     private val update: ByteArray,
     private val start: Int,
     val size: Int,
 ) {
+    /** Where [Updates] has put it, if it [needsDisk]. */
+    @Volatile
+    var place: String? = null
+        internal set
+
     val isRemoved: Boolean
         get() = name.isEmpty()
 
     fun read(): ByteArray = update.copyOfRange(start, start + size)
+
+    internal fun isSame(content: ByteArray): Boolean =
+        content.size == size && content.indices.all { content[it] == update[start + it] }
 }
 
 /**
@@ -44,8 +54,14 @@ object UpdateResources {
     val isEmpty: Boolean
         get() = names == null
 
-    /** What an accessor of the update stands for. */
+    /** What an update has under a name of its own. */
     fun named(name: String): ResourceFile? = names?.get(name)
+
+    /**
+     * What to show instead of the file at this path. The accessor of a new image has the name as
+     * its path, the one of a changed image the path in the installed app.
+     */
+    fun find(path: String): ResourceFile? = named(path) ?: at(path)?.takeIf { !it.isRemoved }
 
     /** What `Res.readBytes` has to return instead of the file in the installed app. */
     fun at(path: String): ResourceFile? = paths[path]

@@ -110,6 +110,8 @@ class CheckInTest {
 
     @Test
     fun `a crash is told once, without its message, as soon as the server listens`() {
+        // the ID is random, so it can look like a part of the message
+        java.io.File(directory, "id").writeText("5678".repeat(8))
         offer(7, payload = 1)
         start().download(address)
         start()
@@ -127,7 +129,7 @@ class CheckInTest {
         after.download(address)
         assertEquals(listOf("7"), lines("failed"))
         assertEquals(listOf("7"), lines("crash"))
-        val text = said.last().joinToString("\n")
+        val text = said.last().filter { !it.startsWith("id ") }.joinToString("\n")
         assertContains(
             text,
             "java.lang.IllegalStateException\n    at at.quickme.overdub.CheckInTest",
