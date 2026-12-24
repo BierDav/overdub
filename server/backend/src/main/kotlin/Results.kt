@@ -188,6 +188,7 @@ internal fun Transaction.details(row: Row, time: Long): Rollout {
                     .sortedByDescending { it.devices }
                     .take(MAX_CRASHES),
             signals = signals(row),
+            undelivered = undelivered(row.id),
             events =
                 query(
                     "SELECT happened_at, who, what FROM events WHERE rollout = ? ORDER BY happened_at DESC LIMIT 100",

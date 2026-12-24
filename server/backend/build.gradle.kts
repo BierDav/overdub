@@ -15,6 +15,7 @@ dependencies {
     implementation("io.ktor:ktor-server-compression:3.6.3")
     implementation("io.ktor:ktor-serialization-kotlinx-json:3.6.3")
     implementation("io.ktor:ktor-client-java:3.6.3")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("com.zaxxer:HikariCP:7.1.0")
     implementation("com.auth0:java-jwt:4.6.2")
     implementation("com.auth0:jwks-rsa:0.24.3")

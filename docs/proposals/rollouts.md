@@ -62,6 +62,8 @@ A **plan** says how it proceeds. The console edits it:
 - **When it pauses by itself:** more than 2 % of the devices went back, and at least three. Or a signal comes too often or too rarely per check-in, compared to devices of the same builds without the update (case 2): `checkout-failed 1.5` is an upper limit, `checkout-done 0.8` a lower one. Nothing counts during a pause, and of each device only one check-in in ten minutes.
 - **Enough devices:** no step ends before 20 devices have run it, also not the last one. If your app has fewer, lower the number, or go on by hand.
 
+**It says so.** An app can have one address, such as a webhook of a chat. It gets a message when a rollout has paused by itself or waits for approval.
+
 **Only people take an update back.** Anybody can send a check-in, so a server that did it alone could be made to do it.
 
 **Taking back without the key** (case 5): `overdub publish` signs a second file for every update, with the next number. It holds what was live before (`--before`) or nothing, which is the app as it was shipped. The server can only hand it out. Whoever controls the server cannot run code of their own, but they can take an update back. `--no-undo` leaves the second file out.

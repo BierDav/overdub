@@ -81,7 +81,7 @@ class WholeWayTest {
         val db = Database("jdbc:sqlite:$folder/server.db")
         val rollouts = Rollouts(db)
         val auth = Auth(settings, db, HttpClient(Java))
-        val apps = Apps(db, Git(auth, HttpClient(Java)), rollouts)
+        val apps = Apps(db, Git(auth, HttpClient(Java)), rollouts, Messages(settings, db))
         val server =
             embeddedServer(Netty, port = 0, host = "127.0.0.1") {
                     overdub(settings, auth, apps, rollouts, GitHubActions(""))
