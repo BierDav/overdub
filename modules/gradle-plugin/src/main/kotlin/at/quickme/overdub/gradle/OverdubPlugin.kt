@@ -335,7 +335,8 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 .files(files)
                 .withPropertyName("overdub.files")
                 .withPathSensitivity(PathSensitivity.RELATIVE)
-            // The module that starts the app looks after the libraries of all of them. In the others
+            // The module that starts the app looks after the libraries of all of them. In the
+            // others
             // the compiler compares the files.
             if (isApp) keepOrCompare(this, mode, libraryList, contents, output)
             // after the other `doFirst`, so that it runs before them
@@ -533,7 +534,8 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             all.map { "prepareComposeResourcesTaskFor" + it.replaceFirstChar(Char::uppercase) }
                 .filter { it in project.tasks.names }
         }
-        return project.files(
+        return project
+            .files(
                 names.map { all ->
                     all.map { project.fileTree(folder.get().dir("$it/composeResources/files")) }
                 }

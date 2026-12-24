@@ -111,6 +111,57 @@ class UpdateCommandTest {
         app.delete()
     }
 
+    /** Its images and files cannot be in an update yet, its texts can. */
+    @Test
+    fun `a change in another module with the plugin is a part of the update`() {
+        app.append("settings.gradle.kts", "include(\":core\")\n")
+        app.write("core/build.gradle.kts", CORE)
+        fun core(price: String, file: String = "1", image: String = "1") {
+            app.write("core/src/desktopMain/kotlin/Core.kt", "fun currency(): String = $price")
+            app.write("core/src/desktopMain/resources/prices.txt", file)
+            app.write("core/src/commonMain/composeResources/files/prices.json", file)
+            app.write(
+                "core/src/commonMain/composeResources/drawable/dot.xml",
+                "<vector android:width=\"${image}dp\" xmlns:android=\"http://schemas.android.com/apk/res/android\"/>",
+            )
+        }
+        build(coroutines = "1.10.2", "implementation(project(\":core\"))")
+        source(text = "first", price = "currency()")
+        core("\"EUR\"")
+        app.run("overdubRelease", "classpath")
+        install("1.0")
+        File(dir, "core/build/classes").copyRecursively(File(dir, "installed/core"))
+
+        source(text = "now", price = "currency() + \"!\"")
+        core("\"USD\"")
+        val both = update()
+        assertEquals(0, both.exit, both.output)
+        assertContains(both.output, "1.0      desktop  update, ")
+        assertEquals("first EUR", start("1.0"))
+        assertEquals("now USD!", start("1.0", File(updates, "1.0/desktop.ovd")))
+
+        core(CURRENCY)
+        val refused = update("--check")
+        assertEquals(0, refused.exit, refused.output)
+        assertContains(refused.output, "1.0      desktop  needs a store release")
+        assertContains(refused.output, Regex("    :core \\S*Core.kt:1: "))
+
+        core("\"USD\"", file = "2", image = "2")
+        val files = update()
+        assertEquals(1, files.exit, files.output)
+        val changed = ":core files changed since the store build: file '"
+        assertContains(
+            files.output,
+            "${changed}src/desktopMain/resources/prices.txt' has other content",
+        )
+        assertContains(
+            files.output,
+            "${changed}commonMain/composeResources/files/prices.json' has other content",
+        )
+        assertContains(files.output, ":core resource file drawable/dot.xml changed or is new")
+        app.delete()
+    }
+
     @Test
     fun `what is not Kotlin counts as well`() {
         build(coroutines = "1.11.0")
@@ -202,7 +253,14 @@ class UpdateCommandTest {
         val classes = File(dir, "installed/$release").path
         val libraries = File(dir, "build/classpath.txt").readText()
         val java = File(System.getProperty("java.home"), "bin/java").path
-        val classpath = classes + File.pathSeparator + libraries
+        val classpath =
+            libraries.split(File.pathSeparator).joinToString(
+                File.pathSeparator,
+                classes + File.pathSeparator,
+            ) {
+                if ("/core/build/" in it) File(dir, "installed/core/kotlin/desktop/main").path
+                else it
+            }
         return app.output(
             java,
             "-cp",
@@ -247,6 +305,21 @@ class UpdateCommandTest {
 
     private companion object {
         const val CURRENCY = "java.util.Currency.getInstance(\"EUR\").currencyCode"
+        const val CORE =
+            """
+            plugins {
+                kotlin("multiplatform")
+                kotlin("plugin.compose")
+                id("org.jetbrains.compose") version "1.13.0"
+                id("at.quickme.overdub")
+            }
+            kotlin {
+                jvm("desktop")
+                sourceSets.commonMain.dependencies {
+                    implementation("org.jetbrains.compose.components:components-resources:1.13.0")
+                }
+            }
+            """
         const val MAIN =
             """
             import at.quickme.overdub.Overdub
