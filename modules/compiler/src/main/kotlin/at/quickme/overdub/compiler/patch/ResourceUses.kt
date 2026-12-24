@@ -20,6 +20,7 @@ import org.jetbrains.kotlin.ir.declarations.IrModuleFragment
 import org.jetbrains.kotlin.ir.declarations.IrProperty
 import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
 import org.jetbrains.kotlin.ir.expressions.IrCall
+import org.jetbrains.kotlin.ir.expressions.IrConst
 import org.jetbrains.kotlin.ir.expressions.IrContainerExpression
 import org.jetbrains.kotlin.ir.expressions.IrExpression
 import org.jetbrains.kotlin.ir.expressions.IrFunctionAccessExpression
@@ -27,6 +28,7 @@ import org.jetbrains.kotlin.ir.expressions.IrFunctionExpression
 import org.jetbrains.kotlin.ir.expressions.IrFunctionReference
 import org.jetbrains.kotlin.ir.expressions.IrGetField
 import org.jetbrains.kotlin.ir.expressions.IrReturn
+import org.jetbrains.kotlin.ir.expressions.IrTry
 import org.jetbrains.kotlin.ir.expressions.IrTypeOperator
 import org.jetbrains.kotlin.ir.expressions.IrTypeOperatorCall
 import org.jetbrains.kotlin.ir.expressions.IrWhen
@@ -35,6 +37,7 @@ import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.classFqName
 import org.jetbrains.kotlin.ir.types.classOrNull
 import org.jetbrains.kotlin.ir.types.isAny
+import org.jetbrains.kotlin.ir.types.isNothing
 import org.jetbrains.kotlin.ir.types.makeNotNull
 import org.jetbrains.kotlin.ir.types.typeOrNull
 import org.jetbrains.kotlin.ir.util.allOverridden
@@ -240,10 +243,15 @@ internal class ResourceUses(
 
         private fun gift(f: IrFunction, e: IrFunctionAccessExpression) {
             for ((p, a) in f.parameters.zip(e.arguments)) {
+                // the library has a value of its own, and that is no image of this app
+                if (a == null) continue
+                val type = p.type.resource()
+                if (type != null) gifts += Gift(type, a.accessors(), nameOf(f), at(e))
                 // some libraries take an image as `Any`
-                val hidden = a?.type?.takeIf { p.type.makeNotNull().isAny() && !cannotRead(f) }
-                val type = p.type.resource() ?: hidden?.resource() ?: continue
-                gifts += Gift(type, a?.accessors(), nameOf(f), at(e))
+                else if (p.type.makeNotNull().isAny() && !cannotRead(f))
+                    for (one in a.results()) one?.type?.resource()?.let {
+                        gifts += Gift(it, one.accessors(), nameOf(f), at(e))
+                    }
             }
         }
     }
@@ -282,20 +290,45 @@ internal class ResourceUses(
     private fun List<Set<IrProperty>?>.union(): Set<IrProperty>? =
         if (isEmpty() || any { it == null }) null else filterNotNull().flatten().toSet()
 
-    private fun IrExpression.accessors(): Set<IrProperty>? =
+    /**
+     * Everything that an expression can be: `url ?: Res.drawable.icon` is one of two. Null stands
+     * for what nobody can tell.
+     */
+    private fun IrExpression.results(): List<IrExpression?> =
         when (this) {
-            is IrCall ->
-                symbol.owner.correspondingPropertySymbol
-                    ?.owner
-                    ?.takeIf { it in accessors }
-                    ?.let(::setOf)
-            is IrTypeOperatorCall -> argument.accessors()
-            is IrWhen -> branches.map { it.result.accessors() }.union()
-            is IrContainerExpression -> (statements.lastOrNull() as? IrExpression)?.accessors()
-            is IrGetField ->
-                symbol.owner.takeIf { it.isFinal }?.initializer?.expression?.accessors()
-            else -> null
+            is IrWhen -> branches.flatMap { it.result.results() }
+            is IrTry -> tryResult.results() + catches.flatMap { it.result.results() }
+            is IrContainerExpression ->
+                (statements.lastOrNull() as? IrExpression)?.results() ?: listOf(null)
+            is IrTypeOperatorCall -> {
+                val inner = if (operator in CASTS) argument.results() else listOf(this)
+                // after `if (model is DrawableResource)` only the cast knows what it is
+                val isLost = type.resource() != null && inner.all { it?.type?.resource() == null }
+                if (isLost && !inner.all { it.isNothing() }) listOf(this) else inner
+            }
+            else -> listOf(this)
         }
+
+    /** `null`, or something like `error("…")` that never gives a value. */
+    private fun IrExpression?.isNothing() =
+        this is IrConst && value == null || this != null && type.isNothing()
+
+    private fun IrExpression.accessors(): Set<IrProperty>? =
+        results()
+            .map { one ->
+                when {
+                    one.isNothing() -> emptySet()
+                    one is IrCall ->
+                        one.symbol.owner.correspondingPropertySymbol
+                            ?.owner
+                            ?.takeIf { it in accessors }
+                            ?.let(::setOf)
+                    one is IrGetField ->
+                        one.symbol.owner.takeIf { it.isFinal }?.initializer?.expression?.accessors()
+                    else -> null
+                }
+            }
+            .union()
 
     /** The kind of image or font in this type, also as a type argument, null if there is none. */
     private fun IrType.resource(): String? =
@@ -324,10 +357,22 @@ internal class ResourceUses(
             listOf("android", "androidx", "java", "javax", "kotlin", "kotlinx", "org.jetbrains")
                 .map { "$it." }
 
-        /** Types of files that never point to other files. */
+        val CASTS =
+            setOf(
+                IrTypeOperator.CAST,
+                IrTypeOperator.IMPLICIT_CAST,
+                IrTypeOperator.IMPLICIT_NOTNULL,
+                IrTypeOperator.SAFE_CAST,
+            )
+
+        /**
+         * Types of files that never point to other files. An SVG could, but whoever shows it as an
+         * image does not load them: neither image libraries do, nor a browser for `<img>`.
+         */
         val ALONE =
-            ("aac avif bin bmp csv db flac gif heic ico jpeg jpg json m4a m4v mkv mov mp3 mp4 oga " +
-                    "ogg ogv opus otf pdf png ttf txt wav webm webp woff woff2 zip")
+            ("aac aiff avif bin bmp caf csv db flac gif heic ico jpeg jpg json lottie m4a m4v mkv " +
+                    "mov mp3 mp4 oga ogg ogv opus otf pdf png riv srt svg ttf txt vtt wav webm " +
+                    "webp woff woff2 zip")
                 .split(' ')
                 .toSet()
     }

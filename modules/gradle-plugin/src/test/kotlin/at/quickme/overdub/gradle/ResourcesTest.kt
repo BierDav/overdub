@@ -29,6 +29,7 @@ class ResourcesTest {
         val first = update("first")
         assertEquals(
             listOf(
+                "drawable-de/photo.png",
                 "drawable-de/tongue.png",
                 "drawable-xhdpi/dense.png",
                 "drawable/added.png",
@@ -44,6 +45,8 @@ class ResourcesTest {
         assertEquals(CHANGED, start(first))
         assertContains(start(first, screen = "2 en"), "dense yellow, tongue red")
         assertContains(start(first, screen = "1 de"), "dense red, tongue yellow")
+        assertContains(start(first, screen = "1 de"), "photo blue blue")
+        assertContains(start("-", screen = "1 de"), "photo red red")
         assertContains(start("-", screen = "2 de"), "dense blue, tongue blue")
 
         // another update of the same image, and the way back, all in one process
@@ -210,6 +213,7 @@ class ResourcesTest {
         app.write("$RESOURCES/drawable/sign.svg", sign("#FF00FF"))
         photo("dense", Color.YELLOW, "-xhdpi")
         photo("tongue", Color.YELLOW, "-de")
+        photo("photo", Color.BLUE, "-de") // the first one for a language
         font("block", "right.ttf")
         app.write("$RESOURCES/files/deep/rates.json", "two")
         // and changed functions with a new image and a new font
