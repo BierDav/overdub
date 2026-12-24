@@ -39,6 +39,7 @@ Nothing is released yet. Until 1.0 every version can break the format of updates
 
 ### Fixed
 
+- `Updates.problem` is null again as soon as the server answers. It also says when an answer is no update, such as the login page of a hotel. Such a page no longer counts as a receipt, so a crash report is not lost to it.
 - **Changes in other modules were lost without a word:** an update contains only the module with the plugin, but the build succeeded when another module had changed as well. It is refused now and names the module, also if your app uses it only through another module. The same goes for the versions of their libraries.
 - An Android app that consists of several modules could not be built with Overdub: Gradle did not know in which form to compare them.
 - An iOS app with a native view of its own, such as `class Dot : UIView(…)`, could not be built with Overdub.

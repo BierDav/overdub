@@ -86,6 +86,25 @@ class DownloadTest {
     }
 
     @Test
+    fun `a problem with the server is over when it answers again`() {
+        publish(1)
+        val app = start()
+        val latest = files.remove("/updates/host/${"1".padStart(32, '0')}.ovd")
+        assertFalse(app.download(address))
+        assertContains(app.problem.orEmpty(), "could not be downloaded: 404")
+        files["/updates/host/${"1".padStart(32, '0')}.ovd"] = checkNotNull(latest).copyOf(100)
+        assertFalse(app.download(address))
+        assertContains(app.problem.orEmpty(), "refused an update")
+        publish(1)
+        assertTrue(app.download(address))
+        assertNull(app.problem)
+        start().crashed(crash)
+        val back = start()
+        assertFalse(back.download(address))
+        assertContains(back.problem.orEmpty(), "went back", message = "no download changes that")
+    }
+
+    @Test
     fun `an update that is damaged after its download is fetched again`() {
         publish(1)
         start().download(address)
@@ -96,15 +115,16 @@ class DownloadTest {
     }
 
     @Test
-    fun `other answers are ignored`() {
+    fun `other answers are no update, and the app says so`() {
         val app = start()
-        for (answer in listOf("", "<html>Log in</html>", "../../secret", "no-hash.ovd")) {
+        for (answer in listOf("<html>Log in</html>", "../../secret", "no-hash.ovd", "")) {
             files["/updates/host/latest"] = answer.toByteArray()
             asked.clear()
             assertFalse(app.download(address))
             assertEquals(listOf("/updates/host/latest"), asked)
+            if (answer == "") assertNull(app.problem, "there is no update, which is no problem")
+            else assertContains(app.problem.orEmpty(), "is no update")
         }
-        assertNull(app.problem)
         for (wrong in
             listOf(
                 "example.com/updates",
