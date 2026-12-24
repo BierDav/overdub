@@ -46,17 +46,17 @@ naming:
     ignoreAnnotated: ["Composable"]
   MatchingDeclarationName:
     active: false
-  # Templates move into the app, and the opcodes are shared source.
+  # Templates move into the app.
   InvalidPackageDeclaration:
-    excludes: ["**/templates/**", "**/op/**"]
+    excludes: ["**/templates/**"]
 
 exceptions:
   # A command line shows a message instead of a stack trace.
   SwallowedException:
-    excludes: ["**/overdub-cli/**"]
+    excludes: ["**/cli/**"]
   # The interpreter has to pass on whatever the code of the app throws.
   TooGenericExceptionCaught:
     active: false
   # `x!!` throws one without a message, so the interpreter does as well.
   ThrowingExceptionsWithoutMessageOrCause:
-    excludes: ["**/overdub-runtime/**"]
+    excludes: ["**/runtime/**"]

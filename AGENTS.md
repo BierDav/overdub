@@ -12,8 +12,8 @@ Entry point for agents that work on **Overdub**. Keep it short, details belong i
 
 ## Agreements
 
-- A change to `FnGen.kt`, `Thunks.kt`, `Interp.kt` or the opcodes needs the whole conformance suite, not only the unit tests.
+- A change to the package `codegen`, `Thunks.kt`, `Interp.kt` or the opcodes needs the whole conformance suite, not only the unit tests.
 - A new test counts once you have seen it fail without your change.
-- Never add an entry to a detekt baseline. Add one to `known-failures.txt` only with a reason.
+- Never add an entry to a detekt baseline. If code moves to another file, its entry moves along. Add an entry to `known-failures.txt` only with a reason.
 - Update docs, the map of parts and `CHANGELOG.md` in the same change. `python3 scripts/check-docs.py` finds what is missing.
 - If the same review comment comes twice, turn it into a check.

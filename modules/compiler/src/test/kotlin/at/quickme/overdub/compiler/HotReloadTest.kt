@@ -1,0 +1,368 @@
+package at.quickme.overdub.compiler
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** Changes a running app several times and looks at its screen after every change. */
+class HotReloadTest {
+    @Test
+    fun `an edit keeps the state of the function`() {
+        val app = { text: String ->
+            """
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Text("$text ${'$'}taps")
+            }
+            """
+        }
+        assertEquals(
+            listOf("taps 0", "taps 1", "clicks 1", "clicks 2", "touches 2", "touches 3"),
+            screens(app("taps"), app("clicks"), app("touches")),
+        )
+    }
+
+    @Test
+    fun `an edit that was undone keeps the state`() {
+        val app = { text: String ->
+            """
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Text("$text ${'$'}taps")
+            }
+            """
+        }
+        assertEquals(
+            listOf("a 0", "a 1", "b 1", "b 2", "a 2", "a 3"),
+            screens(app("a"), app("b"), app("a")),
+        )
+    }
+
+    @Test
+    fun `functions that read no state, inside of others`() {
+        val app = { word: String, title: String ->
+            """
+            fun word() = "$word"
+            @Composable fun Title() { Text("$title") }
+            @Composable fun Word() { Text(word()) }
+            @Composable fun Counter() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Text("taps ${'$'}taps")
+            }
+            @Composable fun Screen() { Title(); Word(); Counter() }
+            @Composable fun App() { Screen() }
+            """
+        }
+        assertEquals(
+            listOf(
+                "a,b,taps 0",
+                "a,b,taps 1",
+                "a,c,taps 1",
+                "a,c,taps 2",
+                "d,c,taps 2",
+                "d,c,taps 3",
+            ),
+            screens(app("b", "a"), app("c", "a"), app("c", "d")),
+        )
+    }
+
+    @Test
+    fun `an edit further up in the file moves everything behind it`() {
+        val app = { word: String ->
+            """
+            fun word(n: Int) = "$word ${'$'}n"
+            @Composable fun Frame(title: String, content: @Composable () -> Unit) { Text(title); content() }
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                Frame("frame") {
+                    tap = { taps++ }
+                    Text(word(taps))
+                }
+            }
+            """
+        }
+        assertEquals(
+            listOf("frame,a 0", "frame,a 1", "frame,much longer 1", "frame,much longer 2"),
+            screens(app("a"), app("much longer")),
+        )
+    }
+
+    @Test
+    fun `constant arguments, which Compose never compares`() {
+        val app = { label: String, title: String ->
+            """
+            @Composable fun Label(text: String) {
+                val upper = remember(text) { text.uppercase() }
+                Text(upper)
+            }
+            @Composable fun Counter(start: Int) {
+                var taps by remember(start) { mutableStateOf(start) }
+                tap = { taps++ }
+                Text("taps ${'$'}taps")
+            }
+            @Composable fun App() {
+                Label("$label")
+                Counter(5)
+                Label("$title")
+            }
+            """
+        }
+        assertEquals(
+            listOf("A,taps 5,T", "A,taps 6,T", "B,taps 6,T", "B,taps 7,T") +
+                listOf("B,taps 7,U", "B,taps 8,U", "A,taps 8,U", "A,taps 9,U") +
+                listOf("A,taps 5,T", "A,taps 6,T"),
+            // The last one is the installed version. It cannot tell its arguments apart, so its
+            // function starts again.
+            screens(app("a", "t"), app("b", "t"), app("b", "u"), app("a", "u"), app("a", "t")),
+        )
+    }
+
+    @Test
+    fun `other remembered values start again`() {
+        val app = { start: Int ->
+            """
+            @Composable fun App() {
+                var taps by remember { mutableStateOf($start) }
+                tap = { taps++ }
+                Text("taps ${'$'}taps")
+            }
+            """
+        }
+        assertEquals(
+            listOf("taps 0", "taps 1", "taps 10", "taps 11"),
+            screens(app(0), app(10)),
+        )
+    }
+
+    /**
+     * Like `UIKitView` and `AndroidView`, which are not there on the JVM. In machine code Compose
+     * does not remember a lambda without captured values, and neither does it here.
+     */
+    @Test
+    fun `another factory makes the native view again`() {
+        val app = { view: String, title: String ->
+            """
+            @Composable fun NativeView(factory: () -> String, title: String) {
+                val view = remember { factory() }
+                Text(view + title)
+            }
+            @Composable fun Map() { NativeView(factory = @DontMemoize { "$view" }, title = "$title") }
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Map()
+                Text("taps ${'$'}taps")
+            }
+            """
+        }
+        assertEquals(
+            listOf("a!,taps 0", "a!,taps 1", "a?,taps 1", "a?,taps 2", "b?,taps 2", "b?,taps 3"),
+            screens(app("a", "!"), app("a", "?"), app("b", "?")),
+        )
+    }
+
+    @Test
+    fun `one more remembered value starts only this function again`() {
+        val app = { more: String ->
+            """
+            @Composable fun Row() {
+                $more
+                val own = remember { Any().hashCode() != 0 }
+                Text("row ${'$'}own")
+            }
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Text("taps ${'$'}taps")
+                Row()
+            }
+            """
+        }
+        assertEquals(
+            listOf(
+                "taps 0,row true",
+                "taps 1,row true",
+                "taps 1,new,row true",
+                "taps 2,new,row true",
+            ),
+            screens(app(""), app("val x = remember { \"new\" }; Text(x)")),
+        )
+    }
+
+    @Test
+    fun `functions and values that a composable uses`() {
+        val app = { word: String, number: Int ->
+            """
+            val number = $number
+            fun word() = "$word"
+            object Theme { val color get() = word() + number }
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Text(Theme.color + " ${'$'}taps")
+            }
+            """
+        }
+        assertEquals(
+            listOf("red1 0", "red1 1", "blue1 1", "blue1 2", "blue2 2", "blue2 3"),
+            screens(app("red", 1), app("blue", 1), app("blue", 2)),
+        )
+    }
+
+    @Test
+    fun `state behind an edit further up in the function`() {
+        val app = { top: String ->
+            """
+            @Composable fun Counter() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Text("taps ${'$'}taps")
+            }
+            @Composable fun App() {
+                Text($top)
+                if (Store.count == 0) { Counter() } else Text("no")
+            }
+            """
+        }
+        assertEquals(
+            listOf("a,taps 0", "a,taps 1", "a longer text,taps 1", "a longer text,taps 2"),
+            screens(app("\"a\""), app("\"a \" + \"longer \" + \"text\"")),
+        )
+    }
+
+    @Test
+    fun `a click handler of an old update calls the newest functions`() {
+        val app = { text: String, step: Int ->
+            """
+            object Total { var value by mutableStateOf(0) }
+            fun step() { Total.value += $step }
+            @Composable fun App() {
+                val handler = remember { if ("$text".isEmpty()) ({}) else ({ step() }) }
+                tap = handler
+                Text("$text ${'$'}{Total.value}")
+            }
+            """
+        }
+        assertEquals(
+            listOf("a 0", "a 1", "b 1", "b 11", "b 11", "b 111"),
+            screens(app("a", 1), app("b", 10), app("b", 100)),
+        )
+    }
+
+    @Test
+    fun `a composition inside of the composition`() {
+        val app = { text: String ->
+            """
+            @Composable fun Row() { Text("$text") }
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Text("taps ${'$'}taps")
+                Nested { Row() }
+            }
+            """
+        }
+        assertEquals(
+            listOf("taps 0,a", "taps 1,a", "taps 1,b", "taps 2,b"),
+            screens(app("a"), app("b")),
+        )
+    }
+
+    @Test
+    fun `a class that an update replaces starts the screen again`() {
+        val app = { type: String, value: String ->
+            """
+            class Item(val name: $type)
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                val item = remember { Item($value) }
+                tap = { taps++ }
+                Text("${'$'}{item.name} ${'$'}taps")
+            }
+            """
+        }
+        assertEquals(
+            listOf("a 0", "a 1", "7 0", "7 1", "8 0", "8 1"),
+            screens(app("String", "\"a\""), app("Int", "7"), app("Int", "8")),
+        )
+    }
+
+    /** What every version shows at first and after one tap, all in the same process. */
+    private fun screens(vararg versions: String): List<String> {
+        val app = Build(source(versions[0]))
+        app.compileHost()
+        val updates =
+            versions.drop(1).map { version ->
+                app.compilePatch(source(version), mode = "dev")
+                app.patch.readBytes()
+            }
+        return Compiler.classLoader(app.host).use { loader ->
+            @Suppress("UNCHECKED_CAST")
+            loader
+                .loadClass("sample.AppKt")
+                .getMethod("screens", List::class.java)
+                .invoke(
+                    null,
+                    updates,
+                ) as List<String>
+        }
+    }
+
+    private fun source(ui: String) = composeApp(ui) + SESSION
+
+    private companion object {
+        const val SESSION =
+            """
+            var tap: () -> Unit = {}
+            @Composable fun Nested(content: @Composable () -> Unit) {
+                val context = rememberCompositionContext()
+                val node = remember { Node() }
+                ComposeNode<Node, NodeApplier>({ node }) { set(Unit) { text = "nested" } }
+                val inner = remember { Composition(NodeApplier(node), context).also { it.setContent { content() } } }
+                DisposableEffect(Unit) { onDispose { inner.dispose() } }
+            }
+            fun Node.texts(): List<String> = (if (text in setOf("root", "nested")) emptyList() else listOf(text)) + children.flatMap { it.texts() }
+
+            fun screens(updates: List<ByteArray>): List<String> = runBlocking {
+                val clock = BroadcastFrameClock()
+                val root = Node()
+                val recomposer = Recomposer(coroutineContext + clock)
+                val job = launch(clock, start = CoroutineStart.UNDISPATCHED) { recomposer.runRecomposeAndApplyChanges() }
+                var start by mutableStateOf(0)
+                lateinit var reloader: at.quickme.overdub.dev.HotReloader
+                val outer = Composition(NodeApplier(root), recomposer)
+                outer.setContent {
+                    reloader = at.quickme.overdub.dev.rememberHotReloader(Host) { start++ }
+                    key(start) { App() }
+                }
+                var time = 0L
+                suspend fun frames() = repeat(4) {
+                    Snapshot.sendApplyNotifications()
+                    yield()
+                    clock.sendFrame(++time)
+                    yield()
+                }
+                val screens = ArrayList<String>()
+                suspend fun look() {
+                    frames()
+                    screens += root.texts().joinToString(",")
+                    tap()
+                    frames()
+                    screens += root.texts().joinToString(",")
+                }
+                look()
+                for (update in updates) {
+                    val showing = launch(clock) { reloader.show(at.quickme.overdub.Overdub.parse(update, Host)) }
+                    while (!showing.isCompleted) frames()
+                    look()
+                }
+                outer.dispose()
+                recomposer.cancel()
+                job.join()
+                screens
+            }
+            """
+    }
+}
