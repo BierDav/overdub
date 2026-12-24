@@ -191,16 +191,33 @@ class OverdubPluginTest {
         app.write("gradle.properties", "org.gradle.jvmargs=-Xmx1g\n")
         app.write("libs/readme.txt", "")
         write(File(dir, "libs/plain.jar"))
-        app.write("build.gradle.kts", build("1.11.0", """implementation("test:lib:1")"""))
+        val libraries = """implementation(project(":core")); implementation("test:lib:1")"""
+        app.write("build.gradle.kts", build("1.11.0", libraries))
+        app.write(
+            "core/build.gradle.kts",
+            "plugins { kotlin(\"multiplatform\") }\nkotlin { jvm(\"desktop\") }\n",
+        )
         app.write("src/desktopMain/kotlin/Main.kt", MAIN)
         app.write("src/commonMain/kotlin/App.kt", code("\"count \" + count"))
-        val settings = File(dir, "settings.gradle.kts").readText()
-        val repositories = settings.substringBefore("rootProject")
-        app.write("first/settings.gradle.kts", repositories + "rootProject.name = \"lib\"")
+        val original = File(dir, "settings.gradle.kts").readText()
+        val settings = "$original\ninclude(\":core\")"
+        val repositories = original.substringBefore("rootProject")
+        app.write(
+            "first/settings.gradle.kts",
+            repositories + "rootProject.name = \"lib\"\ninclude(\":core\")",
+        )
         app.write(
             "first/build.gradle.kts",
-            "plugins { kotlin(\"jvm\") version \"2.5.0\" }\ngroup = \"test\"\nversion = \"1\"\n",
+            """
+            plugins { kotlin("jvm") version "2.5.0" }
+            group = "test"
+            version = "1"
+            dependencies { implementation(project(":core")) }
+            """,
         )
+        // The app has a module of this name too, and is not compiled against this one.
+        app.write("first/core/build.gradle.kts", "plugins { kotlin(\"jvm\") }\ngroup = \"test\"")
+        app.write("first/core/src/main/kotlin/Tax.kt", "fun tax() = 1")
         app.write("first/src/main/kotlin/Lib.kt", "fun lib() = 1")
         app.write("first/src/main/resources/names.txt", "a")
         app.write("settings.gradle.kts", settings + "\nincludeBuild(\"first\")\n")
@@ -214,6 +231,12 @@ class OverdubPluginTest {
         assertContains(
             app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output,
             "project ':lib' has other code",
+        )
+        app.write("second/src/main/resources/names.txt", "a")
+        app.write("second/core/src/main/kotlin/Tax.kt", "fun tax() = 2")
+        assertContains(
+            app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output,
+            "project ':core' has other code",
         )
         app.delete()
     }
@@ -345,6 +368,9 @@ class OverdubPluginTest {
         val other = jar("c.klib", 0, "default/ir/bodies.knb" to "other")
         assertEquals(digestOf(first), digestOf(again))
         assertNotEquals(digestOf(first), digestOf(other))
+        // Compose packs the resources of a module this way.
+        val resources = listOf(0L, 9_000_000L).map { jar("$it.zip", it, "files/a.txt" to "a") }
+        assertEquals(digestOf(resources[0]), digestOf(resources[1]))
         val classes = File(dir, "classes/default/ir").apply { mkdirs() }
         File(classes, "bodies.knb").writeText("code")
         assertEquals(digestOf(first), digestOf(File(dir, "classes")))

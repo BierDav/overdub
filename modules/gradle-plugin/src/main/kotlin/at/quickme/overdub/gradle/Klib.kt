@@ -12,20 +12,18 @@ internal fun isTextTable(path: String) =
 
 /**
  * The texts of a KLIB in a form that is the same in every folder: Kotlin writes the whole path of a
- * source file between them, and this leaves out the folder of the build.
+ * source file between them, and this leaves out the folder of the module.
  *
- * @param roots folders with the source of the app, with `/` between their parts
  * @return nothing if the table looks different from what Kotlin 2.5 writes. Then every byte counts
  */
-internal fun textsWithoutRoot(table: ByteArray, roots: List<String>): ByteArray? {
-    val prefixes = roots.map { it.trimEnd('/') + "/" }.distinct().sortedByDescending { it.length }
+internal fun textsWithoutRoot(table: ByteArray, folders: SourceFolders): ByteArray? {
     val out = ByteArrayOutputStream()
     val data = DataOutputStream(out)
     for (file in partsOf(table) ?: return null) {
         val texts = partsOf(file) ?: return null
         data.writeInt(texts.size)
         for (bytes in texts) {
-            val source = sourceOf(bytes.decodeToString(), prefixes)
+            val source = folders.pathOf(bytes.decodeToString())
             val rest = source?.toByteArray() ?: bytes
             data.writeBoolean(source != null)
             data.writeInt(rest.size)
@@ -35,20 +33,33 @@ internal fun textsWithoutRoot(table: ByteArray, roots: List<String>): ByteArray?
     return out.toByteArray()
 }
 
-/**
- * The path of a source file without the folder of the build, and nothing for every other text. A
- * constant can contain that folder as well, but hardly ever the path of a source file.
- */
-private fun sourceOf(text: String, prefixes: List<String>): String? {
-    if (!text.endsWith(".kt")) return null
-    prefixes.firstOrNull(text::startsWith)?.let {
-        return text.removePrefix(it)
+/** The [folders] of all modules, to find the paths of source files between other texts. */
+internal class SourceFolders(folders: Collection<File> = emptyList()) {
+    private val all = folders.map { it.invariantSeparatorsPath.trimEnd('/') + "/" }.distinct()
+    private val outer = all.filter { folder -> all.none { it != folder && folder.startsWith(it) } }
+
+    /**
+     * [text] without the folder of its module, if it is nothing but the path of a source file.
+     *
+     * Gradle's build cache can have the module from another folder, so only the end of the path
+     * counts. The shortest one that is a file here is the same for every folder before it.
+     */
+    fun pathOf(text: String): String? {
+        if (!PATH.matches(text) || "://" in text) return null
+        val parts = text.split('/').drop(1)
+        val file =
+            parts.indices
+                .reversed()
+                .asSequence()
+                .map { parts.drop(it).joinToString("/") }
+                .flatMap { end -> outer.map { it + end } }
+                .firstOrNull { File(it).isFile } ?: return null
+        return file.removePrefix(all.filter(file::startsWith).maxBy { it.length })
     }
-    // Gradle's build cache has the module from another folder, but with the same source.
-    if (!text.startsWith("/") && !text.contains(":/")) return null
-    return generateSequence(text.substringAfter('/')) { it.substringAfter('/', "") }
-        .takeWhile { it.isNotEmpty() }
-        .firstOrNull { end -> prefixes.any { File(it + end).isFile } }
+
+    private companion object {
+        val PATH = Regex("(/|[A-Za-z]:/).*\\.kt")
+    }
 }
 
 /**
