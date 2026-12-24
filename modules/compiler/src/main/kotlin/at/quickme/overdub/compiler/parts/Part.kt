@@ -77,6 +77,9 @@ internal class Part(
     /** Classes that exist only in the update, with the names of all that is above them. */
     var classes: Map<String, Set<String>> = emptyMap()
 
+    /** All of its classes, and whether anything in them is different from the installed app. */
+    var ownClasses: Map<String, Boolean> = emptyMap()
+
     /** It replaces classes of the app, so it can only take over at a start. */
     var replaces = false
 

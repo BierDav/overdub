@@ -46,10 +46,16 @@ internal class Neighbors(others: Others, private val g: Gen, context: IrPluginCo
 
     private val offered = (uses + compileOnly).flatMapTo(HashSet()) { it.offered }
 
-    /** Removes the entry points that another module has already. */
+    /**
+     * Removes the entry points that another module has already. One for something of this module
+     * stays: a class can be in both, and only the module that has an entry point opens what is
+     * private for it. The app loads one of the two classes, and that can be ours.
+     */
     fun leaveOut(natives: MutableCollection<Native>) {
-        natives.removeIf { it.key in offered }
+        natives.removeIf { it.key in offered && !isOwn(it) }
     }
+
+    private fun isOwn(n: Native) = (n.target as? IrDeclaration)?.let(g::isApp) == true
 
     /**
      * Whether only this module may use the entry point. Two modules can each have an internal

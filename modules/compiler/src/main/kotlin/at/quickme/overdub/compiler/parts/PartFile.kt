@@ -102,6 +102,10 @@ internal object PartFile {
                 o.text(name)
                 o.many(supers) { o.text(it) }
             }
+            o.many(part.ownClasses.entries) { (name, isDifferent) ->
+                o.text(name)
+                o.writeBoolean(isDifferent)
+            }
             o.writeBoolean(part.replaces)
             o.writeBoolean(part.isChanged)
             o.writeBoolean(part.isBroken)
@@ -118,6 +122,7 @@ internal object PartFile {
             val installed = Manifest(i.many { i.text() })
             val part = Part(installed, Exports.of(i.many { i.text() }))
             part.classes = i.many { i.text() to i.many { i.text() }.toSet() }.toMap()
+            part.ownClasses = i.many { i.text() to i.readBoolean() }.toMap()
             part.replaces = i.readBoolean()
             part.isChanged = i.readBoolean()
             part.isBroken = i.readBoolean()
