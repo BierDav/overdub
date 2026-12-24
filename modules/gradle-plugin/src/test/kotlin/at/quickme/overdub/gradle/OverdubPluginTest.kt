@@ -158,6 +158,20 @@ class OverdubPluginTest {
         price("currency() + cents")
         app.run("overdubUpdateDesktop", "-Poverdub.mode=patch")
 
+        // what the app is compiled against does not have to contain it
+        app.write("data/src/commonMain/resources/names.txt", "new")
+        assertContains(
+            app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output,
+            "project ':data' has other code",
+        )
+        File(dir, "data/src/commonMain/resources/names.txt").delete()
+        app.write("core/src/commonMain/resources/names.txt", "new")
+        assertContains(
+            app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output,
+            "project ':core' has other code",
+        )
+        File(dir, "core/src/commonMain/resources/names.txt").delete()
+
         currency("EUR ")
         assertContains(
             app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output,
@@ -213,6 +227,24 @@ class OverdubPluginTest {
         )
         fun price(text: String) =
             app.write("core/src/commonMain/kotlin/Core.kt", "fun price() = \"$text\"")
+        fun files(name: String) {
+            app.write("core/src/commonMain/resources/plain.txt", name)
+            app.write("core/src/androidMain/assets/a.txt", name)
+            app.write("core/src/androidMain/jniLibs/arm64-v8a/liba.so", name)
+            val text = "<resources><string name=\"a\">$name</string></resources>"
+            app.write("core/src/androidMain/res/values/names.xml", text)
+            val permission = "<uses-permission android:name=\"test.$name\" />"
+            val schema = "http://schemas.android.com/apk/res/android"
+            app.write(
+                "core/src/androidMain/AndroidManifest.xml",
+                "<manifest xmlns:android=\"$schema\">$permission</manifest>",
+            )
+        }
+        files("a")
+        app.append(
+            "core/build.gradle.kts",
+            "kotlin { android { androidResources { enable = true } } }",
+        )
         price("3 EUR")
         app.write("src/commonMain/kotlin/App.kt", "fun tea() = \"tea \" + price()")
         app.run("overdubReleaseAndroid")
@@ -224,6 +256,16 @@ class OverdubPluginTest {
         app.write("src/commonMain/kotlin/App.kt", "fun tea() = \"green tea \" + price()")
         app.run("overdubUpdateAndroid", "-Poverdub.mode=patch")
         assertTrue(File(dir, "build/overdub/patch/android/update.ovd").exists())
+
+        files("b")
+        val refused =
+            app.runner("overdubUpdateAndroid", "-Poverdub.mode=patch").buildAndFail().output
+        for (part in listOf("java-res", "res", "assets", "jni", "manifest")) assertContains(
+            refused,
+            "android-$part of project ':core' has other content",
+        )
+        files("a")
+        app.run("overdubUpdateAndroid", "-Poverdub.mode=patch")
 
         price("4 EUR")
         assertContains(
