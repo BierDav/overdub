@@ -6,3 +6,5 @@ local.properties
 .DS_Store
 *.key
 /benchmarks/app/
+*.db
+*.db-*

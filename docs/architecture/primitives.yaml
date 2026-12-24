@@ -82,11 +82,14 @@ primitives:
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/UpdateStore.kt
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/Files.kt
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/Fetch.kt
+      - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/Reports.kt
+      - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/CrashTrace.kt
     docs:
       - README.md
     adrs:
       - docs/decisions/0007-signed-static-files.md
       - docs/decisions/0009-updates-go-back-by-themselves.md
+      - docs/decisions/0010-optional-deployment-server.md
 
   - id: hot-reload
     group: device
@@ -112,6 +115,19 @@ primitives:
       - README.md
     adrs:
       - docs/decisions/0007-signed-static-files.md
+
+  - id: deployment-server
+    group: delivery
+    name: Deployment server
+    summary: Optional. Gives an update to more and more devices, pauses if it does badly, and shows how it goes in a console for the web and the desktop.
+    code:
+      - server/
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/DeploymentServer.kt
+    docs:
+      - server/README.md
+      - docs/proposals/rollouts.md
+    adrs:
+      - docs/decisions/0010-optional-deployment-server.md
 
   - id: tests
     group: quality

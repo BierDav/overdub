@@ -1,0 +1,28 @@
+# ADR 0010: An optional server for rollouts, without the key
+
+- **Status:** accepted
+- **Date:** 2026-12-24
+
+## Context
+
+A folder of static files gives an update to everybody at once ([ADR 0007](0007-signed-static-files.md)). Whoever has many users wants to begin with a few, see how the update does, and stop it. That needs something that decides for each device and that listens. [The proposal](../proposals/rollouts.md) has the cases and the protocol.
+
+## Decision
+
+**The server is optional, and the app does not know which of both it talks to.** The same address works for a folder and for the server. The app only says something about itself after the server has asked.
+
+**The server never gets the key.** It chooses among files that `overdub publish` has signed. To take an update back it needs a file with a higher number, so `publish` signs that one, too. Its number has a mark: an app that takes it forgets the update before it, so it cannot return to what was taken back.
+
+**A rollout pauses by itself, but only people take it back.** Reports come from devices that nobody has checked. False ones can pause a rollout, and many healthy ones can hide that it crashes. They can never take an update away, nor bring one.
+
+**Whoever can push to the repository manages the app.** The server has no roles or invitations. It asks GitHub or Gitea with the account that is linked at the sign-in provider (OpenID Connect).
+
+**It is a Gradle build of its own** in `server/`, so that nobody who builds Overdub or an app needs it. Server, web console and desktop console are Kotlin. The desktop console gets its own updates through Overdub. The web console cannot: Overdub does not support WebAssembly.
+
+## Consequences
+
+- Whoever controls the server can take an update back, or keep it away from devices, but not run code of their own. `--no-undo` takes the first of these away.
+- The server knows a random ID for each installation, its build, its groups and the traces of its crashes, without messages. It does not store addresses of the network. A reverse proxy in front of it may.
+- Somebody can make up devices. They pause a rollout, or make its numbers look better than they are. The proxy in front of the server should limit check-ins. Devices that were away for half a year are forgotten, and a rollout keeps at most 1,000 crash reports.
+- Taking back an update brings the shipped app back, unless the one before was passed with `--before`. The server has no key to sign another way back later, so `publish` says so.
+- One process runs the steps. Several at the same time do no harm, because every change of state is conditional, and the database allows one unfinished rollout per app.

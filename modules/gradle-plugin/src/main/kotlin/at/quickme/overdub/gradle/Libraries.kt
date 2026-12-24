@@ -1,6 +1,8 @@
 package at.quickme.overdub.gradle
 
 import java.io.File
+import java.io.InputStream
+import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 import org.gradle.api.Action
 import org.gradle.api.GradleException
@@ -11,26 +13,26 @@ import org.gradle.api.provider.Provider
 /** Records the libraries of a store build next to its manifest. */
 internal class WriteLibraries(
     private val file: Provider<RegularFile>,
-    private val libraries: Provider<List<String>>,
+    private val libraries: Provider<List<Library>>,
 ) : Action<Task> {
     override fun execute(task: Task) {
         val out = file.get().asFile
         out.parentFile.mkdirs()
-        out.writeText(libraries.get().joinToString("") { it + "\n" })
+        out.writeText(linesOf(libraries.get()).joinToString("") { it + "\n" })
     }
 }
 
 /** Refuses an update that was compiled against other libraries than the installed app contains. */
 internal class CompareLibraries(
     private val file: Provider<RegularFile>,
-    private val libraries: Provider<List<String>>,
+    private val libraries: Provider<List<Library>>,
 ) : Action<Task> {
     override fun execute(task: Task) {
-        val changes = libraryChanges(file.get().asFile.readLines(), libraries.get())
+        val changes = libraryChanges(file.get().asFile.readLines(), linesOf(libraries.get()))
         if (changes.isNotEmpty())
             throw GradleException(
-                "Overdub: libraries changed since the store build. An update cannot contain them, " +
-                    "so undo the change or ship a new store build:\n" +
+                "Overdub: libraries changed since the store build. An update contains only code " +
+                    "of this module, so undo the change or ship a new store build:\n" +
                     changes.joinToString("\n") { "  $it" }
             )
     }
@@ -78,12 +80,89 @@ internal fun packagesOf(library: File): Set<String> {
     }
 }
 
-/** Both lists have entries like `group:name:version` or `project :name`. */
+/**
+ * Something that the code is compiled against.
+ *
+ * @property name like `group:name:version`, `project ':name'` or `plain.jar`
+ * @property file what is in it, if [name] does not say so: another module of the build, or a file
+ */
+internal class Library(val name: String, val file: File?) : java.io.Serializable
+
+/** One line for every library, with a digest of those whose name stays the same if they change. */
+internal fun linesOf(libraries: List<Library>): List<String> =
+    libraries.groupBy({ it.name }, { it.file }).toSortedMap().map { (name, files) ->
+        val contents = files.filterNotNull().map(::digestOf).sorted()
+        if (contents.isEmpty()) name else name + DIGEST + sha256(contents.joinToString())
+    }
+
+/**
+ * What is in a JAR, AAR or KLIB file or a directory. The same code gives the same digest on every
+ * computer: when a file was packed and where the source was does not count.
+ */
+internal fun digestOf(library: File): String {
+    fun names(zip: ZipInputStream): List<String> = buildList {
+        for (entry in generateSequence { zip.nextEntry }) if (counts(entry.name))
+            add(
+                entry.name +
+                    if (entry.name.endsWith(".jar")) names(ZipInputStream(zip)).sorted().toString()
+                    else sha256(zip)
+            )
+    }
+    return sha256(
+        when {
+                library.isDirectory ->
+                    library
+                        .walkTopDown()
+                        .filter { it.isFile }
+                        .map { it.relativeTo(library).invariantSeparatorsPath to it }
+                        .filter { (path, _) -> counts(path) }
+                        .map { (path, file) -> path + file.inputStream().buffered().use(::sha256) }
+                        .toList()
+                !library.exists() -> emptyList()
+                library.extension in setOf("jar", "aar", "klib") ->
+                    library.inputStream().buffered().use { names(ZipInputStream(it)) }
+                else -> listOf(library.inputStream().buffered().use(::sha256))
+            }
+            .sorted()
+            .joinToString("\n")
+    )
+}
+
+/**
+ * Not directories and manifests. In a KLIB, `manifest` has the versions of its libraries, and
+ * `files.knf` the paths of the source on the computer that built it.
+ */
+private fun counts(path: String) =
+    !path.endsWith("/") &&
+        !path.endsWith("META-INF/MANIFEST.MF") &&
+        path.substringAfterLast('/') != "manifest" &&
+        !path.endsWith(".knf")
+
+private fun sha256(text: String) = sha256(text.byteInputStream())
+
+private fun sha256(content: InputStream): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    val buffer = ByteArray(1 shl 16)
+    while (true) {
+        val size = content.read(buffer)
+        if (size < 0) return digest.digest().toHexString()
+        digest.update(buffer, 0, size)
+    }
+}
+
+private const val DIGEST = " sha256:"
+
+/** Both lists have entries like `group:name:version` or `project ':name' sha256:…`. */
 internal fun libraryChanges(old: List<String>, new: List<String>): List<String> {
+    fun separator(line: String) = if (DIGEST in line) DIGEST else ":"
     fun versions(l: List<String>) =
         l.filter { it.isNotBlank() }
-            .groupBy({ it.substringBeforeLast(':') }, { it.substringAfterLast(':') })
-            .mapValues { (_, v) -> v.sorted().joinToString() }
+            .groupBy(
+                { it.substringBeforeLast(separator(it)) },
+                { separator(it) + it.substringAfterLast(separator(it), "") },
+            )
+            .mapValues { (_, v) -> v.sorted().joinToString("") }
+    fun shown(version: String) = version.takeIf { DIGEST !in it }.orEmpty()
     val a = versions(old)
     val b = versions(new)
     return (a.keys + b.keys).sorted().mapNotNull { name ->
@@ -91,9 +170,10 @@ internal fun libraryChanges(old: List<String>, new: List<String>): List<String> 
         val y = b[name]
         when {
             x == y -> null
-            x == null -> "$name:$y is new"
-            y == null -> "$name:$x was removed"
-            else -> "$name: $x -> $y"
+            x == null -> "$name${shown(y.orEmpty())} is new"
+            y == null -> "$name${shown(x)} was removed"
+            DIGEST in x && DIGEST in y -> "$name has other code"
+            else -> "$name: ${x.removePrefix(":")} -> ${y.removePrefix(":")}"
         }
     }
 }

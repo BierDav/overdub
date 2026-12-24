@@ -9,6 +9,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+private val crash = IllegalStateException("a secret")
+
 /** Every [UpdateStore] is one start of the app, all with the same files. */
 class UpdateStoreTest {
     private val path = "build/tmp/updates/${Random.nextLong().toULong()}"
@@ -60,7 +62,7 @@ class UpdateStoreTest {
     @Test
     fun oneCrashIsEnoughForAnUpdateThatNeverWorked() {
         start().accept(Signed.update(1))
-        start().crashed()
+        start().crashed(crash)
         assertRuns(1)
         val next = start()
         assertRuns(null)
@@ -71,13 +73,13 @@ class UpdateStoreTest {
     fun theAppGoesBackToTheLastUpdateThatWorked() {
         history(1, 2)
         start().accept(Signed.update(3))
-        start().crashed()
+        start().crashed(crash)
         assertRuns(3)
         goodRun()
         assertRuns(2)
         // the one that crashed takes the place of nothing
         start().accept(Signed.update(4))
-        start().crashed()
+        start().crashed(crash)
         goodRun()
         assertRuns(2)
     }
@@ -89,7 +91,7 @@ class UpdateStoreTest {
         val crashing = start()
         assertRuns(2)
         assertTrue(crashing.accept(Signed.update(3)))
-        crashing.crashed()
+        crashing.crashed(crash)
         start()
         assertRuns(3)
         start()
@@ -102,7 +104,7 @@ class UpdateStoreTest {
         history(1)
         start().accept(Signed.update(2))
         start().accept(Signed.update(3))
-        start().crashed()
+        start().crashed(crash)
         assertRuns(3)
         start()
         assertRuns(1)
@@ -113,7 +115,7 @@ class UpdateStoreTest {
         start().accept(Signed.update(1))
         // the UI thread goes on while a crash reporter sends the exception
         start().run {
-            crashed()
+            crashed(crash)
             worked()
         }
         start()
@@ -136,7 +138,7 @@ class UpdateStoreTest {
         history(1, 2)
         repeat(2) { start() }
         goodRun()
-        repeat(2) { start().crashed() }
+        repeat(2) { start().crashed(crash) }
         goodRun()
         assertRuns(2)
         repeat(3) {
@@ -151,7 +153,7 @@ class UpdateStoreTest {
     fun crashesLongAfterTheStartCountOnPhones() {
         history(1)
         repeat(3) {
-            goodRun().crashed()
+            goodRun().crashed(crash)
             assertRuns(1)
         }
         start()
@@ -163,7 +165,7 @@ class UpdateStoreTest {
     fun anUpdateThatCrashedIsNeverTakenAgain() {
         history(1)
         start().accept(Signed.update(2))
-        start().crashed()
+        start().crashed(crash)
         val next = start()
         assertFalse(next.accept(Signed.update(2)))
         start()
@@ -233,7 +235,7 @@ class UpdateStoreTest {
     fun aDamagedUpdateDoesNotBringBackOneThatCrashed() {
         history(1)
         start().accept(Signed.update(2))
-        start().crashed()
+        start().crashed(crash)
         folder.delete("1.ovd")
         val next = start()
         assertRuns(null)
@@ -259,7 +261,7 @@ class UpdateStoreTest {
         repeat(5) { start(withUi = false) }
         assertRuns(1)
         // but an exception is one, with or without a UI
-        start(withUi = false).crashed()
+        start(withUi = false).crashed(crash)
         start(withUi = false)
         assertRuns(null)
     }
@@ -282,7 +284,7 @@ class UpdateStoreTest {
     fun aUiThatStartsDuringACrashDoesNotHideIt() {
         start().accept(Signed.update(1))
         start(withUi = false).run {
-            crashed()
+            crashed(crash)
             opened()
         }
         start()
@@ -307,9 +309,10 @@ class UpdateStoreTest {
         history(1, 2, 3)
         assertEquals(setOf("2.ovd", "3.ovd", "memory"), folder.names().toSet())
         assertTrue(start().accept(Signed.update(4)))
-        start().crashed()
+        start().crashed(crash)
         start()
-        assertEquals(setOf("3.ovd", "memory"), folder.names().toSet())
+        // the last two are for a deployment server
+        assertEquals(setOf("3.ovd", "memory", "failed", "crash"), folder.names().toSet())
     }
 
     @Test
@@ -317,7 +320,7 @@ class UpdateStoreTest {
         val first = start()
         first.accept(Signed.update(1))
         first.worked()
-        start().crashed()
+        start().crashed(crash)
         start()
         assertRuns(null)
     }

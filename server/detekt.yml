@@ -1,0 +1,5 @@
+# Only what differs from ../config/detekt/detekt.yml.
+naming:
+  # Every module has one package, and its files are directly in the source folder.
+  InvalidPackageDeclaration:
+    active: false
