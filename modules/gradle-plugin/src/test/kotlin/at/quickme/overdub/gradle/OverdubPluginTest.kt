@@ -186,6 +186,38 @@ class OverdubPluginTest {
         app.delete()
     }
 
+    @Test
+    fun `an included build counts by its content and not by its folder`() {
+        app.write("gradle.properties", "org.gradle.jvmargs=-Xmx1g\n")
+        app.write("libs/readme.txt", "")
+        write(File(dir, "libs/plain.jar"))
+        app.write("build.gradle.kts", build("1.11.0", """implementation("test:lib:1")"""))
+        app.write("src/desktopMain/kotlin/Main.kt", MAIN)
+        app.write("src/commonMain/kotlin/App.kt", code("\"count \" + count"))
+        val settings = File(dir, "settings.gradle.kts").readText()
+        val repositories = settings.substringBefore("rootProject")
+        app.write("first/settings.gradle.kts", repositories + "rootProject.name = \"lib\"")
+        app.write(
+            "first/build.gradle.kts",
+            "plugins { kotlin(\"jvm\") version \"2.5.0\" }\ngroup = \"test\"\nversion = \"1\"\n",
+        )
+        app.write("first/src/main/kotlin/Lib.kt", "fun lib() = 1")
+        app.write("first/src/main/resources/names.txt", "a")
+        app.write("settings.gradle.kts", settings + "\nincludeBuild(\"first\")\n")
+        app.run("overdubRelease")
+
+        assertTrue(File(dir, "first").renameTo(File(dir, "second")))
+        app.write("settings.gradle.kts", settings + "\nincludeBuild(\"second\")\n")
+        app.run("overdubRelease") // refuses another build
+
+        app.write("second/src/main/resources/names.txt", "b")
+        assertContains(
+            app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output,
+            "project ':lib' has other code",
+        )
+        app.delete()
+    }
+
     /** A module for Android offers its classes in many forms, unlike one for the desktop. */
     @Test
     @EnabledIfEnvironmentVariable(named = "ANDROID_HOME", matches = ".+")
