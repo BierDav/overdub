@@ -47,7 +47,7 @@ internal class Modules(source: String) {
     val update = File(dir, "update.ovd")
     private val report = File(dir, "report.txt")
 
-    private class Source(
+    class Source(
         val name: String,
         val uses: List<String>,
         val hasPlugin: Boolean,
