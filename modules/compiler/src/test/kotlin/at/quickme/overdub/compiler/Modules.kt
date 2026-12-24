@@ -1,6 +1,7 @@
 package at.quickme.overdub.compiler
 
 import java.io.File
+import java.net.URLClassLoader
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 
@@ -59,7 +60,7 @@ internal class Modules(source: String) {
     }
 
     private fun parse(source: String): List<Source> =
-        source.trimIndent().split(Regex("(?m)^// (?=MODULE: |PLAIN: )")).drop(1).map { text ->
+        source.split(Regex("(?m)^ *// (?=MODULE: |PLAIN: )")).drop(1).map { text ->
             val (kind, name, uses) =
                 checkNotNull(HEAD.matchAt(text, 0)) { "no module: $text" }.destructured
             val names = uses.split(',').map { it.trim() }.filter { it.isNotEmpty() }
@@ -123,7 +124,7 @@ internal class Modules(source: String) {
         for (m in modules) {
             val behind = behind(m, modules)
             val sources = File(root, "${m.name}.src").apply { mkdirs() }
-            val files = m.code.split(Regex("(?m)^// FILE: "))
+            val files = m.code.split(Regex("(?m)^ *// FILE: "))
             File(sources, "${m.file}.kt").writeText(Build.HEADER + files.first())
             for (file in files.drop(1)) File(sources, file.substringBefore('\n'))
                 .also { it.parentFile.mkdirs() }
@@ -186,13 +187,16 @@ internal class Modules(source: String) {
     }
 
     /** Runs `result()` in a class loader of its own, with an [update] installed or without. */
-    fun run(classes: File, update: File? = null): String {
-        val all = modules.map { File(classes, it.name) }
-        return Compiler.classLoader(all.last(), all.dropLast(1) + Compiler.LIBRARIES).use { loader
-            ->
+    fun run(classes: File, update: File? = null): String =
+        loader(classes).use { loader ->
             if (update != null) Compiler.install(loader, update.readBytes(), "sample.Host")
             loader.loadClass("sample.AppKt").getMethod("result").invoke(null) as String
         }
+
+    /** @param classes the directory with the classes of all modules */
+    fun loader(classes: File): URLClassLoader {
+        val all = modules.map { File(classes, it.name) }
+        return Compiler.classLoader(all.last(), all.dropLast(1) + Compiler.LIBRARIES)
     }
 
     companion object {
