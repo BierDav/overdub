@@ -159,13 +159,13 @@ class CliTest {
 
     @Test
     fun `apps are found in the build folders of their modules`() {
-        for (path in listOf("shared/build/overdub/installed", "build/overdub/installed")) File(
-                dir,
-                path,
-            )
-            .apply { mkdirs() }
-            .resolve("desktop.manifest")
-            .writeText("H\tx")
+        fun built(module: String, manifest: String) =
+            File(dir, "$module/build/overdub/installed/desktop.manifest")
+                .apply { parentFile.mkdirs() }
+                .writeText(manifest)
+        built("shared", "H\tx\nV\t2.5.0")
+        built(".", "H\tx\nV\t2.5.0")
+        built("core", "H\tx\nV\t2.5.0\n@\t:core\tcore.Host") // only a part of the others
         val apps = installedApps(dir).associate { it.name to it.task }
         assertEquals(
             mapOf(

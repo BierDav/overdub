@@ -29,7 +29,7 @@ internal fun pathOf(module: File, root: File) =
 
 internal fun taskOf(path: String, name: String) = (if (path.isEmpty()) ":" else ":$path:") + name
 
-/** The manifests of store builds, those that were kept and those in the build folders. */
+/** The manifests of apps in the store, those that were kept and those in the build folders. */
 internal fun manifestsIn(root: File): Sequence<File> =
     root
         .walkTopDown()
@@ -37,9 +37,15 @@ internal fun manifestsIn(root: File): Sequence<File> =
             it == root || !it.name.startsWith(".") && it.name !in setOf("node_modules", "src")
         }
         .maxDepth(MODULE_DEPTH)
-        .filter { it.name.endsWith(".manifest") }
+        .filter { it.name.endsWith(".manifest") && !isPart(it) }
+
+/** Other modules have a manifest, too. It starts with the ID, the versions and their name. */
+private fun isPart(manifest: File) = manifest.useLines { lines ->
+    lines.take(HEAD).any { it.startsWith("@\t") }
+}
 
 private const val MODULE_DEPTH = 8
+private const val HEAD = 3
 
 /** Leaves only what is wrong with the code. */
 internal class GradleLog(private val verbose: Boolean, private val out: (String) -> Unit) {

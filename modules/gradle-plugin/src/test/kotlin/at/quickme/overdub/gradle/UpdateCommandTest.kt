@@ -116,37 +116,42 @@ class UpdateCommandTest {
     fun `a change in another module with the plugin is a part of the update`() {
         app.append("settings.gradle.kts", "include(\":core\")\n")
         app.write("core/build.gradle.kts", CORE)
-        fun core(price: String, file: String = "1", image: String = "1") {
+        fun core(price: String, title: String, content: String = "1") {
             app.write("core/src/desktopMain/kotlin/Core.kt", "fun currency(): String = $price")
-            app.write("core/src/desktopMain/resources/prices.txt", file)
-            app.write("core/src/commonMain/composeResources/files/prices.json", file)
+            app.write("core/src/desktopMain/resources/prices.txt", content)
+            val resources = "core/src/commonMain/composeResources"
+            app.write("$resources/files/prices.json", content)
             app.write(
-                "core/src/commonMain/composeResources/drawable/dot.xml",
-                "<vector android:width=\"${image}dp\" xmlns:android=\"http://schemas.android.com/apk/res/android\"/>",
+                "$resources/drawable/dot.xml",
+                "<vector android:width=\"${content}dp\" xmlns:android=\"http://schemas.android.com/apk/res/android\"/>",
+            )
+            app.write(
+                "$resources/values/strings.xml",
+                "<resources><string name=\"title\">$title</string></resources>",
             )
         }
+        app.write("core/src/desktopMain/kotlin/Title.kt", TITLE)
         build(coroutines = "1.10.2", "implementation(project(\":core\"))")
-        source(text = "first", price = "currency()")
-        core("\"EUR\"")
+        source(text = "first", price = "currency() + title()")
+        core("\"EUR\"", title = " Shop")
         app.run("overdubRelease", "classpath")
         install("1.0")
-        File(dir, "core/build/classes").copyRecursively(File(dir, "installed/core"))
 
-        source(text = "now", price = "currency() + \"!\"")
-        core("\"USD\"")
+        source(text = "now", price = "currency() + title() + \"!\"")
+        core("\"USD\"", title = " Store")
         val both = update()
         assertEquals(0, both.exit, both.output)
         assertContains(both.output, "1.0      desktop  update, ")
-        assertEquals("first EUR", start("1.0"))
-        assertEquals("now USD!", start("1.0", File(updates, "1.0/desktop.ovd")))
+        assertEquals("first EUR Shop", start("1.0"))
+        assertEquals("now USD Store!", start("1.0", File(updates, "1.0/desktop.ovd")))
 
-        core(CURRENCY)
+        core(CURRENCY, title = " Store")
         val refused = update("--check")
         assertEquals(0, refused.exit, refused.output)
         assertContains(refused.output, "1.0      desktop  needs a store release")
         assertContains(refused.output, Regex("    :core \\S*Core.kt:1: "))
 
-        core("\"USD\"", file = "2", image = "2")
+        core("\"USD\"", title = " Store", content = "2")
         val files = update()
         assertEquals(1, files.exit, files.output)
         val changed = ":core files changed since the store build: file '"
@@ -253,14 +258,7 @@ class UpdateCommandTest {
         val classes = File(dir, "installed/$release").path
         val libraries = File(dir, "build/classpath.txt").readText()
         val java = File(System.getProperty("java.home"), "bin/java").path
-        val classpath =
-            libraries.split(File.pathSeparator).joinToString(
-                File.pathSeparator,
-                classes + File.pathSeparator,
-            ) {
-                if ("/core/build/" in it) File(dir, "installed/core/kotlin/desktop/main").path
-                else it
-            }
+        val classpath = classes + File.pathSeparator + libraries
         return app.output(
             java,
             "-cp",
@@ -316,9 +314,27 @@ class UpdateCommandTest {
             kotlin {
                 jvm("desktop")
                 sourceSets.commonMain.dependencies {
+                    implementation("org.jetbrains.compose.runtime:runtime:1.13.0")
                     implementation("org.jetbrains.compose.components:components-resources:1.13.0")
+                    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
                 }
             }
+            """
+        // Compose would ask the screen what it is like, and a server has none.
+        const val TITLE =
+            """
+            import app.core.generated.resources.*
+            import kotlinx.coroutines.runBlocking
+            import org.jetbrains.compose.resources.*
+
+            @OptIn(InternalResourceApi::class)
+            private val screen =
+                ResourceEnvironment::class.java.constructors.single().newInstance(
+                    LanguageQualifier("en"), ScriptQualifier(""), RegionQualifier("US"),
+                    ThemeQualifier.LIGHT, DensityQualifier.MDPI,
+                ) as ResourceEnvironment
+
+            fun title(): String = runBlocking { getString(screen, Res.string.title) }
             """
         const val MAIN =
             """

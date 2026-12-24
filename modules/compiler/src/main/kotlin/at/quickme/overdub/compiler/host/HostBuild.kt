@@ -578,6 +578,8 @@ internal fun OverdubExtension.hostBuild(
     val lines = buildList {
         add("H\t$hostId")
         add("V\t" + toolchain)
+        // First its name, so that `overdub` sees at once that this is not an app.
+        if (isPart) addAll(exports.lines())
         for (p in neighbors.uses) add("U\t${p.exports.name}\t${p.installed.hostId}")
         for (p in neighbors.cutOff) add("Z\t${p.exports.name}\t${p.installed.hostId}")
         for ((k, v) in th.ids) add(
@@ -603,7 +605,6 @@ internal fun OverdubExtension.hostBuild(
         )
         if (takesTexts) add("T")
         if (isPart) for (c in contents) add("I\t$c")
-        if (isPart) addAll(exports.lines())
         if (isPart) for (p in surface.packages) add("c\t$p")
         for (i in bad) add("X\t${i.key}\t${i.loc} ${i.bad ?: i.g?.bad ?: i.why}")
         for ((k, v) in th.failed) add("Y\t$k\t$v")
