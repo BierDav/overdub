@@ -46,6 +46,9 @@ internal class UpdateStore(
     var problem: String? = null
         private set
 
+    /** [problem] is about the last download, so it is over when the next one works. */
+    @Volatile private var isPassing = false
+
     fun start(withUi: Boolean) {
         try {
             memory = remembered()
@@ -115,6 +118,7 @@ internal class UpdateStore(
         if (!isReady || !isDownloading.compareAndSet(expectedValue = false, newValue = true))
             return false
         return try {
+            if (isPassing) problem = null
             fetch("${server.trimEnd('/')}/${host.hostId}", groups)
             // also one that an earlier download has brought
             (folder.read(NEXT)?.let(::numberOf) ?: 0) > memory.newest
@@ -131,14 +135,16 @@ internal class UpdateStore(
         if (name == Reports.CHECK_IN) name = checkIn("$directory/check-in", groups)
         else if (latest == null || latest.status !in setOf(Answer.OK, Answer.NOT_FOUND))
             offline("no answer from the server", latest)
+        if (name.isNullOrEmpty()) return
         // Whatever else a server says, such as the login page of a hotel, is no name.
-        if (name == null || !NAME.matches(name)) return
+        if (!NAME.matches(name)) return offline("the answer of the server is no update", null)
         if (folder.read(LATEST)?.decodeToString() == name) return
         val answer = ask("$directory/$name")
         if (answer?.status != Answer.OK)
             return offline("the update could not be downloaded", answer)
         // A damaged one may be whole next time.
-        if (check(answer.body) != Answers.REFUSED) folder.write(LATEST, name.encodeToByteArray())
+        if (check(answer.body) == Answers.REFUSED) isPassing = true
+        else folder.write(LATEST, name.encodeToByteArray())
     }
 
     /** The server answers with the name of the update for this installation, if there is one. */
@@ -148,7 +154,8 @@ internal class UpdateStore(
         val answer = ask(address, sent.text.encodeToByteArray())
         val name = answer?.text
         if (name == null) offline("the server did not take the check-in", answer)
-        else reports.arrived(sent)
+        // a login page is no receipt, and what the app has to tell must not get lost
+        else if (name.isEmpty() || NAME.matches(name)) reports.arrived(sent)
         return name
     }
 
@@ -282,12 +289,15 @@ internal class UpdateStore(
 
     private fun report(text: String) {
         problem = text
+        isPassing = false
         println("[overdub] $text")
     }
 
     /** Less important than why the app went back, which only this start knows. */
     private fun offline(text: String, answer: Answer?) {
-        if (problem == null) report(text + answer?.run { ": $status" }.orEmpty())
+        if (problem != null) return
+        report(text + answer?.run { ": $status" }.orEmpty())
+        isPassing = true
     }
 
     private fun numberOf(update: ByteArray): Long =

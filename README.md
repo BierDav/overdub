@@ -166,6 +166,8 @@ LaunchedEffect(Unit) {
 }
 ```
 
+If this code is in another module than your shared code, such as `androidApp`, that module needs the runtime, too: `implementation("at.quickme.overdub:overdub-runtime:0.1.0-SNAPSHOT")`.
+
 A downloaded update is used from the next start on. An app takes only updates that are signed with your key, made for exactly this build, and newer than all it had before.
 
 `download` returns `true` if an update waits for the next start. An app that runs for weeks, such as a kiosk, can use that: `if (Updates.download(server)) restartWhenIdle()`.
