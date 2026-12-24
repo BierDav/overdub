@@ -35,6 +35,9 @@ internal fun refusal(a: String, b: String): String {
  * `// MODULE: name(other, …)` starts a module that uses others, `// PLAIN: …` one without the
  * plugin. The last one starts the app and has a function `result()`. Everything is in the package
  * `sample`. `// FILE: folder/Name.kt` starts another file of a module.
+ *
+ * A module only sees what it uses itself, like with `implementation` in Gradle. Those who use a
+ * module with `(api other)` see the other one as well.
  */
 internal class Modules(source: String) {
     private val dir =
@@ -48,9 +51,13 @@ internal class Modules(source: String) {
     val update = File(dir, "update.ovd")
     private val report = File(dir, "report.txt")
 
+    /** Manifests of modules without any code. */
+    private val more = ArrayList<String>()
+
     class Source(
         val name: String,
         val uses: List<String>,
+        val api: Set<String>,
         val hasPlugin: Boolean,
         val code: String,
     ) {
@@ -63,8 +70,10 @@ internal class Modules(source: String) {
         source.split(Regex("(?m)^ *// (?=MODULE: |PLAIN: )")).drop(1).map { text ->
             val (kind, name, uses) =
                 checkNotNull(HEAD.matchAt(text, 0)) { "no module: $text" }.destructured
-            val names = uses.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-            Source(name, names, kind == "MODULE", text.substringAfter('\n'))
+            val all = uses.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            val names = all.map { it.removePrefix("api ") }
+            val api = names.filterTo(HashSet()) { "api $it" in all }
+            Source(name, names, api, kind == "MODULE", text.substringAfter('\n'))
         }
 
     /** All modules behind [m], the ones that it needs itself first. */
@@ -73,8 +82,33 @@ internal class Modules(source: String) {
         return (direct + direct.flatMap { behind(it, all) }).distinct()
     }
 
+    /** What the compiler sees of the others when it compiles [m]. */
+    private fun visible(
+        m: Source,
+        all: List<Source>,
+        names: Collection<String> = m.uses,
+    ): List<Source> {
+        val direct = names.map { name -> all.single { it.name == name } }
+        return (direct + direct.flatMap { visible(it, all, it.api) }).distinct()
+    }
+
     fun compileHost(): File =
         compile("host") { m -> listOf("mode" to "host", "manifest" to manifest(m)) }
+
+    /** What the store build says if `core` uses [others] as well. They are there only by name. */
+    fun compileHostWith(others: List<String>): String {
+        var messages = ""
+        for (name in others) File(dir, "$name.manifest").let {
+            it.writeText("H\t$name\n@\t$name\tsample.$name.Host\n")
+            more += it.path
+        }
+        compile("host", failed = { messages = it }) { m ->
+            if (m.isApp)
+                File(dir, "core.manifest").appendText(others.joinToString("") { "U\t$it\t$it\n" })
+            listOf("mode" to "host", "manifest" to manifest(m))
+        }
+        return messages
+    }
 
     fun compileUpdate(
         changed: String,
@@ -126,9 +160,13 @@ internal class Modules(source: String) {
             val sources = File(root, "${m.name}.src").apply { mkdirs() }
             val files = m.code.split(Regex("(?m)^ *// FILE: "))
             File(sources, "${m.file}.kt").writeText(Build.HEADER + files.first())
-            for (file in files.drop(1)) File(sources, file.substringBefore('\n'))
-                .also { it.parentFile.mkdirs() }
-                .writeText(Build.HEADER + file.substringAfter('\n'))
+            for (file in files.drop(1)) {
+                val (first, code) =
+                    file.lines().drop(1).partition { it.trimStart().startsWith("@file:") }
+                File(sources, file.substringBefore('\n'))
+                    .also { it.parentFile.mkdirs() }
+                    .writeText((first + Build.HEADER + code).joinToString("\n"))
+            }
             var arguments = emptyList<String>()
             if (m.hasPlugin) {
                 generate(m, sources)
@@ -139,8 +177,9 @@ internal class Modules(source: String) {
                 Compiler.compile(
                     sources,
                     File(root, m.name),
-                    arguments,
-                    behind.map { File(root, it.name) },
+                    // on the JVM it is a part of the names of internal members
+                    arguments + listOf("-module-name", m.name),
+                    visible(m, modules).map { File(root, it.name) },
                 )
             if (!success) {
                 failed(messages)
@@ -166,7 +205,7 @@ internal class Modules(source: String) {
                     val users = behind.filter { !it.hasPlugin && x in behind(it, all) }
                     val file = if (mode == "host") manifest(x) else part(mode, x)
                     file + "\t" + users.joinToString(",") { it.name } + "\n"
-                }
+                } + if (m.isApp) more.joinToString("") { "$it\n" } else ""
         )
         val host = listOf("host" to m.hostName, "modules" to list.path)
         return Compiler.overdubArguments(

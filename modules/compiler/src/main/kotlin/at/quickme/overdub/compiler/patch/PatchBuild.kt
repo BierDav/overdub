@@ -30,7 +30,9 @@ import at.quickme.overdub.compiler.parts.Look
 import at.quickme.overdub.compiler.parts.Manifest
 import at.quickme.overdub.compiler.parts.Part
 import at.quickme.overdub.compiler.parts.PartFile
+import at.quickme.overdub.compiler.parts.forJava
 import at.quickme.overdub.compiler.parts.isForOthers
+import at.quickme.overdub.compiler.parts.isJava
 import at.quickme.overdub.compiler.parts.superNames
 import java.io.File
 import org.jetbrains.kotlin.backend.common.extensions.*
@@ -69,7 +71,13 @@ internal fun OverdubExtension.patch(
     if (others.parts.any { it.isBroken }) {
         // without them, everything that uses them would look wrong, too
         val errs = others.parts.flatMapTo(LinkedHashSet()) { it.errors }
-        if (others.name == "") neighborsOf(Part(installed, Exports("", "")), others.parts, errs)
+        // the module that starts the app does not know this one
+        for (p in others.parts) if (p.isCompileOnly && p.isBroken && p.errors.isEmpty())
+            errs.add(
+                "the release has no files of the module '${p.exports.name}', which this one only uses to compile (compileOnly). Let the app depend on it, and make a new store build"
+            )
+        if (others.name == "")
+            neighborsOf(Part(installed, Exports("", "")), others.parts, errs, jvm)
         return refuse(installed, errs)
     }
     val built = installed.toolchain
@@ -82,10 +90,7 @@ internal fun OverdubExtension.patch(
     val sync = installed.synchronized
     val fields = installed.fields
     val olds = installed.overridable
-    val offered =
-        others.parts.flatMapTo(HashSet(ids.keys)) {
-            it.installed.natives.keys - it.installed.hidden
-        }
+    val offered = others.parts.flatMapTo(HashSet(ids.keys)) { it.offered }
     fun refuse(reasons: Collection<String>) = refuse(installed, reasons)
     if (built != "" && built != toolchain) {
         val app = built.replace('\t', ' ')
@@ -106,8 +111,7 @@ internal fun OverdubExtension.patch(
             listOf("a full patch can only be made for an app with the plugin in one single module")
         )
     findGlued(m, host)
-    // The code of a resource points into files of the installed app. A patch can carry texts,
-    // but
+    // The code of a resource points into files of the installed app. A patch can carry texts, but
     // no other files.
     val resources = resources(m, Safety(gen(emptySet(), emptySet()), ::constKey))
     val files =
@@ -537,10 +541,18 @@ internal fun OverdubExtension.patch(
     for (i in changed) if (i.g != null && i.bad == null && i.id >= 0)
         part.entries.add(Entry(i.id, i.g!!, "$module${i.loc}: "))
     val exporter =
-        Exporter(this, g, Hash(g, ::constKey), t, exports) {
-            it in set || "call:" + Keys.fn(it) !in ids
-        }
+        Exporter(
+            this,
+            g,
+            Hash(g, ::constKey),
+            t,
+            exports,
+            direct = { it in set || "call:" + Keys.fn(it) !in ids },
+        )
     if (others.name != "") exporter.addAll(m, host)
+    forJava(g, Hash(g, ::constKey), t, m, host, direct = { false })
+        ?.let { changedOutside(Exports.of(installed.forJava), it, emptyList()) }
+        ?.let { errs.add("$it changed, and ${javaIn(others.name)}") }
     newMembers.filter { it.isForOthers() }.mapTo(exports.newMembers) { Keys.fn(it) }
     fresher.filter { it.isForOthers() }.mapTo(exports.fresher) { Keys.prop(it) }
     part.versions = g.versions()
@@ -595,7 +607,7 @@ internal fun OverdubExtension.patch(
         return
     }
     others.parts.flatMapTo(errs) { it.errors }
-    val parts = neighborsOf(part, others.parts, errs)
+    val parts = neighborsOf(part, others.parts, errs, jvm, contents().any(::isJava))
     val l = Link(g, part, parts)
     l.debugNames = o["names"] != "false"
     l.throughApp = reload != null
@@ -637,14 +649,24 @@ private fun OverdubExtension.refuse(installed: Manifest, reasons: Collection<Str
 /**
  * The [modules] that the update can change, with their places in the installed app. What it cannot
  * change must not be different.
+ *
+ * @param jvm Kotlin/Native takes only one of several functions with the same name and signature,
+ *   the JVM only one of several classes
+ * @param hasJava whether the module that starts the app has Java code
  */
 private fun neighborsOf(
     own: Part,
     modules: List<Part>,
     errs: MutableCollection<String>,
+    jvm: Boolean,
+    hasJava: Boolean = false,
 ): List<Part> {
     val places = own.installed.uses.keys.withIndex().associate { (i, name) -> name to i + 1 }
+    val withJava =
+        modules.filter { it.installed.contents.any(::isJava) } +
+            listOfNotNull(own.takeIf { hasJava })
     for (p in modules) {
+        if (p.isCompileOnly) continue
         val name = p.exports.name
         val place = places[name]
         if (place != null && (!p.isBroken || p.installed.hostId != "")) {
@@ -662,13 +684,27 @@ private fun neighborsOf(
                 else
                     "the module '$name' is new in the app or did not have the plugin in the store build. Ship it with the next store build"
             )
-        if (p.users.isNotEmpty() && !p.isBroken)
-            changedOutside(p)?.let {
-                errs.add(
-                    "the module '$name' changed $it, and ${p.users.joinToString { u -> "'$u'" }} uses this module without the plugin and would keep the old version. Apply the plugin at.quickme.overdub there, too, and make a new store build"
-                )
-            }
+        val java = withJava.filter { name in it.installed.uses }
+        if (p.isBroken || p.users.isEmpty() && java.isEmpty()) continue
+        val changed = changedOutside(p.shipped, p.exports, modules - p) ?: continue
+        if (p.users.isNotEmpty())
+            errs.add(
+                "the module '$name' changed $changed, and ${p.users.joinToString { if ("'" in it) it else "'$it'" }} uses this module without the plugin and would keep the old version. Apply the plugin at.quickme.overdub there, too, and make a new store build"
+            )
+        for (user in java) errs.add(
+            "the module '$name' changed $changed, and ${javaIn(user.exports.name)}"
+        )
     }
+    fun unique(p: Part) =
+        p.exports.classes.keys.map { "the class " + it.removeSuffix("'") } +
+            if (jvm) emptyList() else p.exports.functions.keys.filter(Keys::isOwn)
+    val all = modules.flatMap { p -> unique(p).map { it to p } }
+    for ((name, both) in all.groupBy({ it.first }, { it.second })) if (
+        both.size > 1 && both.any { it.isChanged }
+    )
+        errs.add(
+            "the modules ${both.joinToString(" and ") { "'${it.exports.name}'" }} both have $name, and the app can only use one of them. Rename the other one"
+        )
     for (name in places.keys - modules.map { it.exports.name }.toSet()) errs.add(
         "the module '$name' of the installed app is missing in this build. Keep it as a dependency until the next store build"
     )
@@ -678,18 +714,24 @@ private fun neighborsOf(
 /**
  * What the installed code of another module could contain or rely on without a way for an update to
  * change it. Null if only the inside of functions is different.
+ *
+ * @param others where a function that is gone could be now. The compiled code of its callers can
+ *   look the same as before.
  */
-private fun changedOutside(p: Part): String? {
-    val now = p.exports
-    val old = p.shipped
-    for ((k, f) in old.functions) now.functions[k]?.let {
-        if (it.sig != f.sig || it.content != f.content) return k
+private fun changedOutside(old: Exports, now: Exports, others: List<Part>): String? {
+    for ((k, f) in old.functions) {
+        val new = now.functions[k]
+        if (new == null && others.any { k in it.exports.functions }) return k
+        if (new != null && (new.sig != f.sig || new.content != f.content)) return k
     }
     for ((k, f) in old.defaults) if (now.defaults[k]?.let { it.content == f.content } == false)
         return "the default value $k"
     for (k in old.classes.keys) if (k !in now.classes) return k
     return null
 }
+
+private fun javaIn(module: String) =
+    "Java code in the module ${if (module == "") "that starts the app" else "'$module'"} would keep the old version. An update cannot change Java code: undo the change or ship it with the next store build"
 
 /**
  * Files of a module that does not start the app, such as Java sources. For the one that starts it,

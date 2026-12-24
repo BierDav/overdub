@@ -22,6 +22,7 @@ import org.jetbrains.kotlin.ir.util.*
 import org.jetbrains.kotlin.name.FqName
 
 private val PUBLISHED = FqName("kotlin.PublishedApi")
+private val OVERLOADS = FqName("kotlin.jvm.JvmOverloads")
 private val UNUSED = OtherEffect(null, false, emptySet())
 
 /** Whether code of other modules can use this, also inside of an inline function. */
@@ -39,6 +40,35 @@ internal fun IrDeclaration.isForOthers(): Boolean {
         d = d.parent as? IrDeclaration ?: return true
     }
 }
+
+private fun IrDeclaration.isForJava(): Boolean {
+    val v = (this as? IrDeclarationWithVisibility)?.visibility
+    if (v == DescriptorVisibilities.PRIVATE || parent is IrFunction) return false
+    return (parent as? IrDeclaration)?.isForJava() != false
+}
+
+/**
+ * What the Java code of this module can use. An update cannot change Java code, and that contains
+ * the values of constants, for example.
+ *
+ * @return null if there is no Java code
+ */
+internal fun OverdubExtension.forJava(
+    g: Gen,
+    hash: Hash,
+    safety: Safety,
+    m: IrModuleFragment,
+    host: IrClass,
+    direct: ((IrFunction) -> Boolean)? = null,
+): Exports? {
+    if (contents().none(::isJava)) return null
+    val exports = Exports(others.name, host.kotlinFqName.asString())
+    Exporter(this, g, hash, safety, exports, direct, forJava = true).addAll(m, host)
+    return exports
+}
+
+/** @param line one of `OverdubExtension.contents` */
+internal fun isJava(line: String) = line.startsWith("file '") && ".java'" in line
 
 private fun IrDeclaration.isPublished() =
     hasAnnotation(PUBLISHED) ||
@@ -61,6 +91,7 @@ internal fun superNames(c: IrClass): Set<String> {
  *
  * @param direct null for a store build. For an update, the functions that others may have to call
  *   without the installed app in between.
+ * @param forJava for the Java code of this module instead, which also sees what is internal
  */
 internal class Exporter(
     private val ext: OverdubExtension,
@@ -69,12 +100,13 @@ internal class Exporter(
     private val safety: Safety,
     private val exports: Exports,
     private val direct: ((IrFunction) -> Boolean)?,
+    private val forJava: Boolean = false,
 ) {
     /** What others can refer to. */
     val names = LinkedHashMap<String, Any>()
 
     fun add(d: IrDeclaration) {
-        if (!d.isForOthers()) return
+        if (!(if (forJava) d.isForJava() else d.isForOthers())) return
         when (d) {
             is IrFunction -> function(d)
             is IrProperty -> listOfNotNull(d.getter, d.setter).forEach(::add)
@@ -131,6 +163,8 @@ internal class Exporter(
                 bad,
                 safety.effectForOthers(f),
             )
+        // Java can only leave out an argument with a function that Kotlin has made for it
+        if (forJava && !f.hasAnnotation(OVERLOADS)) return
         for ((i, p) in f.parameters.withIndex()) p.defaultValue?.expression?.let { e ->
             val (c, b) = code("default:$key#$i", e) { g.defaultFn(f, i) }
             exports.defaults["$key#$i"] =

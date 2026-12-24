@@ -6,13 +6,12 @@ import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Native
 import at.quickme.overdub.compiler.parts.Others
 import at.quickme.overdub.compiler.parts.Part
+import at.quickme.overdub.compiler.parts.hostOf
 import at.quickme.overdub.compiler.parts.isForOthers
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.types.*
 import org.jetbrains.kotlin.ir.util.*
-import org.jetbrains.kotlin.name.ClassId
-import org.jetbrains.kotlin.name.FqName
 
 /** The other modules that updates can change, from the view of a store build. */
 internal class Neighbors(others: Others, private val g: Gen, context: IrPluginContext) {
@@ -21,10 +20,8 @@ internal class Neighbors(others: Others, private val g: Gen, context: IrPluginCo
     private val direct = LinkedHashMap<Part, IrClass>()
 
     init {
-        for (p in others.parts) context
-            .referenceClass(ClassId.topLevel(FqName(p.exports.host)))
-            ?.owner
-            ?.let { direct[p] = it }
+        // the app may not have the others, and then their objects are not there either
+        for (p in others.parts) if (!p.isCompileOnly) context.hostOf(p)?.let { direct[p] = it }
     }
 
     /** The host objects of the modules that this one is compiled against. */
@@ -42,22 +39,17 @@ internal class Neighbors(others: Others, private val g: Gen, context: IrPluginCo
         found.sortedBy { it.exports.name }
     }
 
+    private val compileOnly = others.parts.filter { it.isCompileOnly }
+
     /** The others are behind a module without the plugin. */
-    val cutOff: List<Part> = others.parts - uses.toSet()
+    val cutOff: List<Part> = others.parts - uses.toSet() - compileOnly.toSet()
 
-    private val offered =
-        uses.flatMapTo(HashSet()) { p -> p.installed.natives.keys - p.installed.hidden }
+    private val offered = (uses + compileOnly).flatMapTo(HashSet()) { it.offered }
 
-    /**
-     * Removes the entry points that another module has already. One for something of this module
-     * stays, also if a module further down happens to have a function with the same name.
-     */
+    /** Removes the entry points that another module has already. */
     fun leaveOut(natives: MutableCollection<Native>) {
-        natives.removeIf { it.key in offered && !isOwn(it) }
+        natives.removeIf { it.key in offered }
     }
-
-    private fun isOwn(n: Native) =
-        n.kind == "touch" || (n.target as? IrDeclaration)?.let(g::isApp) == true
 
     /**
      * Whether only this module may use the entry point. Two modules can each have an internal

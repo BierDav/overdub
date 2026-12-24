@@ -53,7 +53,7 @@ internal fun slots(f: IrFunction, text: (IrElement) -> String): Slots? {
     val keys = ArrayList<IrConst>()
     val calls = ArrayList<ComposableCall>()
     val count = HashMap<String, Int>()
-    val self = Keys.fn(f)
+    val self = Keys.forAll(Keys.fn(f))
     val shape = StringBuilder()
     /** The source of an argument, also of a lambda that Compose has moved into an object. */
     fun source(e: IrExpression): String =
@@ -265,16 +265,18 @@ internal class HotReload(
         different: Set<Item>,
         at: (Item) -> Int,
         more: Map<String, GFn>,
-    ): List<ReloadItem> =
-        items.map { i ->
+    ): List<ReloadItem> {
+        fun Set<String>.forAll() = mapTo(LinkedHashSet(), Keys::forAll)
+        return items.map { i ->
             ReloadItem(
-                names(i),
-                uses(i.g),
+                names(i).forAll(),
+                uses(i.g).forAll(),
                 if (i in different) i.key + "=" + i.hash else null,
                 // the code of an inline function belongs to its callers
                 slots[i]?.takeIf { i.fn?.isInline != true }?.let { group(i, it, at(i)) },
             )
-        } + more.map { (name, f) -> ReloadItem(setOf(name), uses(f), null, null) }
+        } + more.map { (name, f) -> ReloadItem(setOf(name).forAll(), uses(f).forAll(), null, null) }
+    }
 
     private fun group(i: Item, own: Slots, entry: Int) =
         DirtyGroup(

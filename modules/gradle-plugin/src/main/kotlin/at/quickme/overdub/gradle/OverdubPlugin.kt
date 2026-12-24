@@ -292,6 +292,8 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         val absentPackages = project.layout.buildDirectory.file("overdub/absent/${target.name}.txt")
         val compileOnly = compileOnly(kotlinCompilation)
         val used = modules.usedBy(kotlinCompilation)
+        val onlyToCompile = modules.onlyToCompile(kotlinCompilation)
+        val checkStarter = CheckStarter(project.path, modules.otherStarters(kotlinCompilation))
         val users = modules.users(kotlinCompilation)
         val moduleList = build.file("overdub/modules/${target.name}.txt")
         if (!isApp) {
@@ -318,8 +320,12 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         kotlinCompilation.compileTaskProvider.configure {
             dependsOn(switch)
             doFirst(WriteCompileOnlyPackages(absentPackages, compileOnly))
-            doFirst(WriteModules(moduleList, used, users))
-            inputs.files(used.map { it.values }).withPropertyName("overdub.data")
+            doFirst(WriteModules(moduleList, used, onlyToCompile, users))
+            if (isApp && mode == OverdubMode.PATCH) doFirst(checkStarter)
+            inputs
+                .files(used.map { it.values }, onlyToCompile.map { it.values })
+                .withPropertyName("overdub.data")
+            inputs.property("overdub.compileOnly", onlyToCompile.map { it.keys })
             inputs.property("overdub.users", users)
             inputs.property("overdub.version", VERSION)
             inputs.property("overdub.api", overdub.api)
@@ -377,7 +383,8 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             registerRelease(kotlinCompilation, overdub.releases, release) {
                 this.manifest.set(manifest)
                 this.libraries.set(libraryList)
-                this.modules.set(used)
+                this.modules.set(used.zip(onlyToCompile) { a, b -> a + b })
+                doFirst(checkStarter)
             }
 
         return project.provider {
@@ -545,6 +552,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
     /** Libraries that the code is compiled against, but that are not in the finished app. */
     private fun compileOnly(kotlinCompilation: KotlinCompilation<*>): Provider<List<File>> {
         val project = kotlinCompilation.target.project
+        val modules = AppModules(project)
         fun name(id: ComponentIdentifier) =
             when (id) {
                 is ModuleComponentIdentifier -> id.moduleIdentifier.toString()
@@ -568,7 +576,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 kotlinCompilation,
                 kotlinCompilation.compileDependencyConfigurationName,
             ) {
-                true
+                !modules.isPart(it)
             }
             .zip(components) { artifacts, root ->
                 val present = componentsOf(root).map(::name).toSet()

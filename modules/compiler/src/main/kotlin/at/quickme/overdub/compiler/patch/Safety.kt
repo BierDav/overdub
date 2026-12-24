@@ -158,8 +158,20 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                         )
                             g.defaultOf(f, i)?.let { if (seen.add(it)) more.add(it) }
                     }
+                    home(f)
                     if (g.isOther(f)) ref.addAll(ofOther(f, expression))
                     super.visitFunctionAccess(expression)
+                }
+
+                override fun visitCallableReference(expression: IrCallableReference<*>) {
+                    (expression.symbol.owner as? IrDeclaration)?.let(::home)
+                    super.visitCallableReference(expression)
+                }
+
+                /** Otherwise the text looks the same when a function is in another module. */
+                private fun home(d: IrDeclaration) {
+                    if (d is IrDeclarationWithName && d.parent.let { it is IrPackageFragment })
+                        if (!g.isApp(d)) ref.add(Keys.parent(d) + d.name)
                 }
             }
         )
@@ -248,7 +260,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         return OtherEffect(
             r.impure,
             r.acts,
-            r.reads.mapTo(LinkedHashSet()) { Keys.prop(it) } + r.readsOfOthers,
+            r.reads.mapTo(LinkedHashSet()) { Keys.forAll(Keys.prop(it)) } + r.readsOfOthers,
         )
     }
 

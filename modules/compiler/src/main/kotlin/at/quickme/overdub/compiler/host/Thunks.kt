@@ -1033,9 +1033,8 @@ class Thunks(
         // A dispatcher is a top-level function, and calling one runs the initializers of its file.
         // For classes in a file with initializers that would be too early, so those go into a
         // helper object. So do those of JVM files without top-level functions and properties: such
-        // a
-        // file has no class of its own, and the new one could clash with a file of the same name in
-        // another source set.
+        // files have no class of their own, and the new one could clash with a file of the same
+        // name in another source set.
         val noFacade = HashMap<IrFile, Boolean>()
         fun inHolder(n: Native) =
             n.file != null &&

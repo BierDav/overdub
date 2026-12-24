@@ -67,9 +67,16 @@ internal class Link(
     // ---- references to other modules
     private val linked = HashMap<String, Any>()
 
-    /** What stands behind a name. Two modules never show the same name to others. */
-    private fun find(x: Ext): Any? =
-        linked[x.name] ?: others.firstNotNullOfOrNull { it.find(x.name) }
+    private fun named(module: String) = others.firstOrNull { it.exports.name == module }
+
+    /** What stands behind a name. Without a module in it, it is a class or a member of one. */
+    private fun find(x: Ext): Any? {
+        linked[x.name]?.let {
+            return it
+        }
+        val module = Keys.moduleOf(x.name) ?: return others.firstNotNullOfOrNull { it.find(x.name) }
+        return named(module)?.find?.invoke(Keys.inside(x.name))
+    }
 
     private fun real(f: GFn): GFn {
         val x = f.ext ?: return f
@@ -115,10 +122,18 @@ internal class Link(
     }
 
     /**
-     * The number of a native function. Every module has its own; those for libraries are the same
-     * in all of them, so any will do.
+     * The number of a native function. Those for libraries and classes are the same in all modules,
+     * so any will do.
      */
     private fun native(key: String, home: Part): Int? {
+        if (Keys.isOwn(key)) return home.installed.natives[key]?.let(home::at)
+        Keys.moduleOf(key)?.let(::named)?.let { p ->
+            val own = Keys.inside(key)
+            if (own !in p.installed.hidden)
+                p.installed.natives[own]?.let {
+                    return p.at(it)
+                }
+        }
         val at = asked[key] ?: home
         // all code has to agree on the bridge class of an object
         val order = if (BRIDGES.any(key::startsWith)) parts else listOf(at) + parts
@@ -151,10 +166,17 @@ internal class Link(
         val c =
             x.v as? Callee
                 ?: Callee(Keys.fn(ir!!), false, ir.isInline && ir.body != null, ir.isOverridable())
-        val to = if (c.other) others.firstOrNull { c.key in it.exports.functions } ?: home else home
-        val id = to.installed.natives["call:" + c.key]
-        val patched = to.isPatched(c.key, ir) && !c.overridable && !throughApp
-        if (!c.inline && id != null && !patched && !to.isDirect(c.key, ir)) {
+        val key = Keys.inside(c.key)
+        val to =
+            if (!c.other) home
+            else
+                Keys.moduleOf(c.key).let { module ->
+                    if (module != null) named(module)
+                    else others.firstOrNull { key in it.exports.functions }
+                } ?: home
+        val id = to.installed.natives["call:$key"]
+        val patched = to.isPatched(key, ir) && !c.overridable && !throughApp
+        if (!c.inline && id != null && !patched && !to.isDirect(key, ir)) {
             f.code[x.pos] = to.at(id)
             return
         }
@@ -162,7 +184,7 @@ internal class Link(
         val code =
             try {
                 if (ir != null) g.function(ir).also { g.drain() }
-                else c.code ?: to.find("fn:" + c.key) as GFn?
+                else c.code ?: to.find("fn:$key") as GFn?
             } catch (e: Unsupported) {
                 errors.add("${where(f)}${f.name} -> ${ir!!.name}: ${e.message}")
                 f.code[x.pos] = 0

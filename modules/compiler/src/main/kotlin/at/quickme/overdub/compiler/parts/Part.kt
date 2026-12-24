@@ -1,6 +1,7 @@
 package at.quickme.overdub.compiler.parts
 
 import at.quickme.overdub.compiler.codegen.GFn
+import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.patch.PatchText
 import at.quickme.overdub.compiler.patch.ReloadItem
 import at.quickme.overdub.op.Op
@@ -56,6 +57,11 @@ internal class Part(
     /** What the installed app has of it. */
     val shipped: Exports by lazy { Exports.of(installed.lines) }
 
+    /** The entry points that the code of other modules can use, with the names they have there. */
+    val offered: Set<String> by lazy {
+        (installed.natives.keys - installed.hidden).mapTo(HashSet()) { Keys.of(exports.name, it) }
+    }
+
     /** The place in the list of modules, see `Op.PART`. */
     var number = 0
 
@@ -76,6 +82,9 @@ internal class Part(
 
     /** Modules of the app without the plugin that use this one. */
     var users: List<String> = emptyList()
+
+    /** The code is compiled against it, but only another module can put it into the app. */
+    var isCompileOnly = false
 
     /** Whether the module is another one than in the installed app. */
     var isChanged = false

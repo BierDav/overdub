@@ -25,7 +25,7 @@ internal object PartFile {
     private const val MAGIC = "OVERDUB-PART"
 
     /** Lines of the manifest that other modules need. */
-    private val NEEDED = setOf("H", "V", "U", "Z", "N", "n", "B", "@", "D", "A", "L", "E")
+    private val NEEDED = setOf("H", "V", "U", "Z", "N", "n", "B", "@", "D", "A", "L", "E", "I")
 
     fun isOne(file: File) =
         file.length() > MAGIC.length &&

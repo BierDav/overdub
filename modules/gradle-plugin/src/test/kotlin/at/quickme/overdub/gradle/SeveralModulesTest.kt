@@ -91,6 +91,119 @@ class SeveralModulesTest {
         app.delete()
     }
 
+    /** The code of `:design` looks the same, but it contains or calls something old. */
+    @Test
+    fun `a module without the plugin can see another one through api`() {
+        project("jvm(\"desktop\")")
+        val home = File(app.dir, "feature/home/build.gradle.kts")
+        home.writeText(home.readText().replace("implementation(project", "api(project"))
+        app.write(
+            "design/build.gradle.kts",
+            module(target, plugin = false, uses = "implementation(project(\":feature:home\"))"),
+        )
+        write(old = true)
+        val core = File(app.dir, "core/src/commonMain/kotlin/Core.kt")
+        val old = "public fun tax(rate: Int = 1): Int = rate\npublic var start: Int = 1\n"
+        core.appendText(old)
+        app.write(
+            "design/src/commonMain/kotlin/Design.kt",
+            "import core.*\nfun frame(s: String) = s + tax() + start",
+        )
+        app.run("overdubRelease")
+        val text = core.readText()
+        for ((from, to) in
+            listOf("rate: Int = 1" to "rate: Int = 2", "start: Int = 1" to "start: Int = 2")) {
+            core.writeText(text.replace(from, to))
+            val refused =
+                app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output
+            assertContains(refused, "the module ':core' changed ")
+            assertContains(refused, "and project ':design' uses this module without the plugin")
+        }
+        app.delete()
+    }
+
+    /** Java copies the value of a constant, and no update can change that copy. */
+    @Test
+    fun `Java code that uses Kotlin code is like a module without the plugin`() {
+        project("jvm(\"desktop\")")
+        write(old = true)
+        // on its own it would refuse the same changes
+        app.write("design/build.gradle.kts", module(target, plugin = false))
+        app.write("design/src/commonMain/kotlin/Design.kt", "fun frame(s: String) = s")
+        val core = File(app.dir, "core/src/commonMain/kotlin/Core.kt")
+        core.appendText("public const val LIMIT: Int = 1\ninternal const val INSIDE: Int = 1\n")
+        app.write(
+            "feature/home/src/desktopMain/java/home/Limits.java",
+            "package home;\npublic class Limits { public static int limit() { return core.CoreKt.LIMIT; } }",
+        )
+        app.write(
+            "core/src/desktopMain/java/core/Own.java",
+            "package core;\npublic class Own { public static int limit() { return CoreKt.INSIDE; } }",
+        )
+        app.run("overdubRelease")
+        val text = core.readText()
+        fun refused(changed: String): String {
+            core.writeText(changed)
+            return app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output
+        }
+        val limit = refused(text.replace("LIMIT: Int = 1", "LIMIT: Int = 2"))
+        assertContains(limit, "Java code in the module ':feature:home'")
+        assertContains(limit, "Java code in the module ':core'")
+        val inside = refused(text.replace("INSIDE: Int = 1", "INSIDE: Int = 2"))
+        assertContains(inside, "Java code in the module ':core'")
+        assertFalse("':feature:home'" in inside, "it cannot see that one")
+        core.writeText(text.replace("\"\$cents ct\"", "\"\$cents\""))
+        app.run("overdubUpdateDesktop", "-Poverdub.mode=patch")
+        app.delete()
+    }
+
+    @Test
+    fun `a module that is only there to compile another one`() {
+        project("jvm(\"desktop\")")
+        app.write("app/src/desktopMain/kotlin/Main.kt", MAIN)
+        app.append("app/build.gradle.kts", CLASSPATH)
+        val home = File(app.dir, "feature/home/build.gradle.kts")
+        home.writeText(home.readText().replace("implementation(project", "compileOnly(project"))
+        app.append(
+            "app/build.gradle.kts",
+            "kotlin { sourceSets.commonMain.dependencies { implementation(project(\":core\")) } }",
+        )
+        write(old = true)
+        app.run("overdubRelease", ":app:classpath")
+        installAt("installed")
+        assertEquals(OLD, start())
+        app.append("app/src/commonMain/kotlin/App.kt", "fun more() = 1")
+        app.run("overdubUpdateDesktop", "-Poverdub.mode=patch")
+        write(old = false)
+        app.run("overdubUpdateDesktop", "-Poverdub.mode=patch")
+        assertEquals(NEW, start("app/build/overdub/patch/desktop/update.ovd"))
+
+        // nobody brings this one into the app
+        app.append("settings.gradle.kts", "include(\":tools\")")
+        app.write("tools/build.gradle.kts", module(target))
+        app.write("tools/src/commonMain/kotlin/Tools.kt", "public fun tool(): Int = 1")
+        app.append(
+            "feature/home/build.gradle.kts",
+            "kotlin { sourceSets.commonMain.dependencies { compileOnly(project(\":tools\")) } }",
+        )
+        assertContains(
+            app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output,
+            "the release has no files of the module ':tools', which this one only uses to compile",
+        )
+        app.delete()
+    }
+
+    @Test
+    fun `only one module of an app can have a release`() {
+        project("jvm(\"desktop\")")
+        write(old = true)
+        app.append("core/build.gradle.kts", "overdub { release = \"1.0\" }")
+        val message = app.runner(":app:overdubRelease").buildAndFail().output
+        assertContains(message, "':app' and ':core' both have overdub { release")
+        assertContains(message, "only in the module that starts the app")
+        app.delete()
+    }
+
     @Test
     fun `without a release nothing is kept, and the message says where it belongs`() {
         project("jvm(\"desktop\")")
@@ -162,6 +275,17 @@ class SeveralModulesTest {
         )
         write(old = true)
         assertSameElsewhere()
+
+        // Kotlin/Native calls the same one everywhere, no matter which module a caller sees
+        app.append("feature/home/src/commonMain/kotlin/Home.kt", "public fun twice(): Int = 1")
+        app.write(
+            "core/src/commonMain/kotlin/Twice.kt",
+            "package home\npublic fun twice(): Int = 2",
+        )
+        assertContains(
+            app.runner("overdubUpdateMacosArm64", "-Poverdub.mode=patch").buildAndFail().output,
+            "the modules ':core' and ':feature:home' both have home/twice()",
+        )
         app.delete()
     }
 

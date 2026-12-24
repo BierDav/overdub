@@ -114,6 +114,36 @@ class UpdateTest {
         assertContains(unknown.output, "there is no release 2.0.0, only 1.3.0, 1.4.0")
     }
 
+    /** Gradle builds a module against the release of one app at a time. */
+    @Test
+    fun `only apps that share a module need a run each`() {
+        fun calls(): List<String> {
+            val file = File(dir, "calls.txt").also { it.delete() }
+            run("--check")
+            return file.readLines().map { it.substringBefore(" --continue") }
+        }
+        val rest = "-Poverdub.mode=patch -Poverdub.release=1.4.0"
+        for (app in listOf("one", "two")) {
+            write("$app/overdub/1.4.0/desktop.manifest", byteArrayOf())
+            write("$app/overdub/1.4.0/android.manifest", byteArrayOf())
+            write("$app/overdub/1.4.0/of/$app/desktop.manifest", PART)
+        }
+        File(dir, "gradle/1.4.0").mkdirs()
+        val together = ":one:overdubUpdate :two:overdubUpdate $rest -Poverdub.refused=ok"
+        assertEquals(listOf(together), calls())
+
+        for (app in listOf("one", "two")) write(
+            "$app/overdub/1.4.0/feature/core/desktop.manifest",
+            PART,
+        )
+        assertEquals(
+            listOf("one", "two").map {
+                ":$it:overdubUpdate $rest -Poverdub.app=:$it -Poverdub.refused=ok"
+            },
+            calls(),
+        )
+    }
+
     @Test
     fun `nothing of an earlier run is left`() {
         release("1.4.0", "desktop", "update.ovd", UPDATE)
@@ -206,5 +236,6 @@ class UpdateTest {
 
     private companion object {
         val UPDATE = CliTest.UPDATE.hexToByteArray()
+        val PART = "H\tid\nV\tkotlin\n@\t:core\tHost\n".toByteArray()
     }
 }

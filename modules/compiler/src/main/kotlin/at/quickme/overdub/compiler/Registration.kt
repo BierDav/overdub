@@ -40,7 +40,8 @@ class Options {
 
     /**
      * The other modules that this one uses and that updates can change: the manifests of their
-     * store builds, or for an update what they contribute to it.
+     * store builds, or for an update what they contribute to it. A line can also have the modules
+     * without the plugin that use this one, and `compileOnly`.
      */
     internal val modules: List<Part> by lazy {
         val list = main["modules"] ?: surface["modules"]
@@ -49,11 +50,13 @@ class Options {
             .orEmpty()
             .filter { it.isNotEmpty() }
             .map { line ->
-                val file = File(line.substringBefore('\t'))
+                val columns = line.split('\t')
+                val file = File(columns[0])
                 val part =
                     if (PartFile.isOne(file)) PartFile.read(file)
                     else Manifest(file.readLines()).let { Part(it, Exports.of(it.lines)) }
-                part.users = line.substringAfter('\t', "").split(',').filter { it.isNotEmpty() }
+                part.users = columns.getOrElse(1) { "" }.split(',').filter { it.isNotEmpty() }
+                part.isCompileOnly = columns.getOrNull(2) == "compileOnly"
                 part
             }
             .sortedBy { it.exports.name }

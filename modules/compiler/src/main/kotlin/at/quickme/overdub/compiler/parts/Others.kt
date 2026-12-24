@@ -5,13 +5,20 @@ package at.quickme.overdub.compiler.parts
 import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.no
 import at.quickme.overdub.compiler.codegen.sha
+import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.util.*
+import org.jetbrains.kotlin.name.ClassId
+import org.jetbrains.kotlin.name.FqName
 
 /**
  * The other modules that updates can change, as far as this one is compiled against them. The
  * compiler shows only the outside of their declarations. What is behind them comes from their
  * [Exports], by name.
+ *
+ * Two modules can each have a function with the same name, and so can a module without the plugin.
+ * So a name outside of classes contains the module, see [Keys.of]. The [Origin] of a declaration
+ * tells which one it is.
  *
  * @param name the name of this module, empty for the one that starts the app
  * @param allReplaced for the store build, which looks for what an update might need one day: as if
@@ -31,59 +38,92 @@ internal class Others(
     /** Static properties with another value than in the installed app. */
     val fresher = HashSet<String>()
 
-    /** `package/name` of everything outside of classes: enough to know whom it belongs to. */
+    /** `package/name` of every function outside of classes. */
     private val topLevel = HashSet<String>()
 
-    /** Declared by more than one of the modules, so nobody can tell which one is meant. */
+    /** Members of a class that is in more than one of the modules. */
     private val ambiguous = HashSet<String>()
 
+    /** The modules that this one is compiled against, by the [Origin.place] of their code. */
+    private var places: Map<String, Part> = emptyMap()
+
+    /** The module of a declaration, empty if it is not one of the [parts]. */
+    private val modules = HashMap<IrDeclaration, String>()
+    private val homes = HashMap<IrDeclaration, String>()
+
     init {
-        for (e in parts.map { it.exports }) {
+        for (p in parts) {
+            val e = p.exports
             for ((k, c) in e.classes) classes[k.removeSuffix("'")] = c
-            for ((k, f) in e.functions) if (functions.put(k, f) != null) ambiguous.add(k)
-            defaults.putAll(e.defaults)
-            newMembers.addAll(e.newMembers)
-            fresher.addAll(e.fresher)
-            for (k in e.functions.keys) k.substringBefore('(').let {
-                if ('/' in it) topLevel.add(it)
+            for ((k, f) in e.functions) Keys.of(e.name, k).let {
+                if (functions.put(it, f) != null) ambiguous.add(it)
+                if (Keys.moduleOf(it) != null) topLevel.add(k.substringBefore('('))
             }
+            for ((k, f) in e.defaults) defaults[Keys.of(e.name, k)] = f
+            newMembers.addAll(e.newMembers)
+            e.fresher.mapTo(fresher) { Keys.of(e.name, it) }
+            for ((k, f) in p.shipped.functions) before[Keys.of(e.name, k)] = f.content
         }
-        for (p in parts) for ((k, f) in p.shipped.functions) before[k] = f.content
     }
 
-    val packages: Set<String> by lazy {
-        topLevel.mapTo(HashSet()) { it.substringBefore('/') } +
-            classes.keys.map { it.substringBeforeLast('.', "") }
+    /** Has to run before anything asks about a declaration. */
+    fun locate(context: IrPluginContext) {
+        places =
+            parts
+                .mapNotNull { p ->
+                    val place = context.hostOf(p)?.let(::origin)?.place
+                    place?.let { it to p }
+                }
+                .toMap()
     }
 
-    fun asReplaced() = Others(name, parts, allReplaced = true)
+    fun asReplaced() = Others(name, parts, allReplaced = true).also { it.places = places }
 
     private fun name(c: IrClass) = c.kotlinFqName.asString()
 
-    fun has(d: IrDeclaration): Boolean {
-        if (parts.isEmpty()) return false
-        var x = d
-        while (true) x = x.parent as? IrDeclaration ?: break
-        if (x.parent is IrFile) return false
-        if (x is IrClass) return name(x) in classes
-        val p = (x.parent as? IrPackageFragment)?.packageFqName?.asString() ?: return false
+    /** The module with [d], [UNCLEAR], or null for a library and for this module. */
+    private fun module(d: IrDeclaration): String? {
+        if (parts.isEmpty()) return null
+        val x = d.outermost()
+        val home = x.parent as? IrPackageFragment ?: return null
+        if (home is IrFile) return null
+        return modules
+            .getOrPut(x) { find(x, home.packageFqName.asString()).orEmpty() }
+            .ifEmpty { null }
+    }
+
+    private fun find(x: IrDeclaration, home: String): String? {
+        val place = origin(x)?.place
+        val known = places[place]?.exports
+        if (x is IrClass) {
+            val all = if (place == null) parts.map { it.exports } else listOfNotNull(known)
+            return all.firstOrNull { name(x) in it.classes || name(x) + "'" in it.classes }?.name
+        }
+        if (place != null) return known?.name
         val name =
             when (x) {
                 is IrProperty -> "<get-${x.name}>"
-                is IrField -> "<get-${x.correspondingPropertySymbol?.owner?.name ?: return false}>"
+                is IrField -> "<get-${x.correspondingPropertySymbol?.owner?.name ?: return null}>"
                 is IrDeclarationWithName -> x.name.asString()
-                else -> return false
+                else -> return null
             }
-        return "$p/$name" in topLevel
+        return UNCLEAR.takeIf { "$home/$name" in topLevel }
     }
 
-    fun cls(c: IrClass): OtherClass? = if (parts.isEmpty()) null else classes[name(c)]
+    /** What stands behind the package in the name of [d], which is outside of classes. */
+    fun home(d: IrDeclaration): String =
+        homes.getOrPut(d) { module(d)?.let(Keys::quoted) ?: origin(d)?.name ?: "_" }
+
+    /** The name of the module with [d], empty for a library and for the one that starts the app. */
+    fun moduleOf(d: IrDeclaration): String =
+        if (d.outermost().parent is IrFile) name else module(d).orEmpty()
+
+    fun has(d: IrDeclaration): Boolean = module(d) != null
+
+    fun cls(c: IrClass): OtherClass? = if (has(c)) classes[name(c)] else null
 
     /** Whether the class exists only in the update. */
-    fun replaced(c: IrClass): Boolean =
-        parts.isNotEmpty() &&
-            c.parent !is IrFile &&
-            cls(c)?.let { allReplaced || it.replaced } == true
+    fun replaced(c: IrClass): Boolean = cls(c)?.let { allReplaced || it.replaced } == true
 
     fun isKnown(key: String) = key in functions
 
@@ -93,7 +133,10 @@ internal class Others(
     fun function(f: IrFunction): OtherFunction =
         find(f)
             ?: no(
-                if (Keys.fn(f) in ambiguous) "two modules of the app have ${Keys.fn(f)}"
+                if (Keys.fn(f) in ambiguous)
+                    "two modules of the app have the class of ${Keys.fn(f)}"
+                else if (module(f) == UNCLEAR)
+                    "the compiler does not say to which module ${Keys.fn(f)} belongs"
                 else "${Keys.fn(f)} of another module of the app is not known, please report this"
             )
 
@@ -137,6 +180,15 @@ internal class Others(
     companion object {
         /** In front of the name of an `object` among the functions: what its first use does. */
         const val OBJECT = "object "
+
+        /**
+         * Instead of the name of a module: one of them has it, but the compiler hides which one.
+         */
+        private const val UNCLEAR = "?"
         private val UNKNOWN = OtherFunction("", "", null, OtherEffect(null, false, emptySet()))
     }
 }
+
+/** The object with the entry points of [p], if this module is compiled against it. */
+internal fun IrPluginContext.hostOf(p: Part): IrClass? =
+    referenceClass(ClassId.topLevel(FqName(p.exports.host)))?.owner

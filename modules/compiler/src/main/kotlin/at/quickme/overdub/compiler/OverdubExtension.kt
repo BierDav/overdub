@@ -434,7 +434,7 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
      * property has moved to another file, the patch has to bring its own.
      */
     internal fun staticSig(p: IrProperty) =
-        propSig(p) + ((p.parent as? IrFile)?.let { "@" + File(it.fileEntry.name).name } ?: "")
+        propSig(p) + ((p.parent as? IrFile)?.let { "@" + Keys.file(it) } ?: "")
 
     /** A field keeps its value in the installed class as long as this stays the same. */
     internal fun fieldKey(f: IrField) =
@@ -592,6 +592,8 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
         val m = moduleFragment
         val mode = o["mode"] ?: return
         val jvm = pluginContext.platform?.isJvm() == true
+        others.locate(pluginContext)
+        Keys.others = others
         val classes = appClasses(m)
         val host =
             classes.firstOrNull { it.kotlinFqName.asString() == o["host"] }
@@ -616,9 +618,8 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
             patch(m, classes, host, templates, rt, jvm, pluginContext)
             // The update is written, and nobody uses the classes of this build. For hot reload this
             // saves the compiler the second half of its work on the JVM, and the next save does not
-            // have to wait. Some mistakes are only found there, so a real update needs it, and so
-            // do
-            // the modules that are compiled against this one.
+            // have to wait. Some mistakes are only found there, so a real update needs it. The
+            // modules that are compiled against this one need it, too.
             if (jvm && mode == "dev" && others.name == "") for (f in m.files) f.declarations.clear()
         } else hostBuild(m, classes, host, templates, rt, jvm, pluginContext, mode, options)
     }

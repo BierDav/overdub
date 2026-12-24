@@ -46,8 +46,7 @@ internal fun OverdubExtension.force(
     names: Map<String, Any>,
 ) {
     val prob = HashMap<Any, String?>()
-    val offered =
-        g.others.parts.flatMapTo(HashSet()) { it.installed.natives.keys - it.installed.hidden }
+    val offered = g.others.parts.flatMapTo(HashSet()) { it.offered }
     fun p(f: GFn): String? {
         if (f in prob) return prob[f]
         prob[f] = null
@@ -142,8 +141,10 @@ internal fun OverdubExtension.force(
         PartFile.write(out, part, names, patched, emptySet(), g::codeOf)
         return File(out.path + ".info").writeText(info)
     }
-    val l = Link(g, part, g.others.parts)
-    for (p in g.others.parts) p.number = part.installed.uses.keys.indexOf(p.exports.name) + 1
+    val places = part.installed.uses.keys.toList()
+    val modules = g.others.parts.filter { it.exports.name in places }
+    for (p in modules) p.number = places.indexOf(p.exports.name) + 1
+    val l = Link(g, part, modules)
     val bytes = l.write(o["label"] ?: "force")
     if (l.errors.isNotEmpty()) warn("force link: " + l.errors.take(5))
     out.writeBytes(bytes)
