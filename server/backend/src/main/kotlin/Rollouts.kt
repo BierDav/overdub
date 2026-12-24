@@ -487,8 +487,8 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
                         CONFLICT,
                     )
             }
-            fun mustBeSeen(reason: String? = seen?.reason) {
-                if (seen != Seen(rollout.step, rollout.plan, reason))
+            fun mustBeSeen() {
+                if (seen != Seen(rollout.step, rollout.plan, rollout.stepSince))
                     throw Refused(MOVED_ON, CONFLICT)
             }
             fun become(state: State, reason: String?, what: String) {
@@ -502,8 +502,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
                 }
                 "resume" -> {
                     must(State.PAUSED)
-                    // it may have paused again since, and for something worse
-                    mustBeSeen(rollout.reason)
+                    mustBeSeen()
                     // what stopped it is known, so only new failures count from here on
                     run("UPDATE rollouts SET step_since = ? WHERE id = ?", now(), id)
                     run("DELETE FROM signals WHERE rollout = ?", id)

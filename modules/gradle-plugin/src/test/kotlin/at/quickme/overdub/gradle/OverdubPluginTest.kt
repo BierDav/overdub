@@ -9,6 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.opentest4j.AssertionFailedError
 
 /** Uses the published plugin in a small app, the way an app project does. */
@@ -167,6 +168,67 @@ class OverdubPluginTest {
         assertContains(
             app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output,
             "com.google.code.gson:gson: 2.11.0 -> 2.12.1",
+        )
+        app.delete()
+    }
+
+    /** A module for Android offers its classes in many forms, unlike one for the desktop. */
+    @Test
+    @EnabledIfEnvironmentVariable(named = "ANDROID_HOME", matches = ".+")
+    fun `an Android app with a second module`() {
+        app.write("gradle.properties", "org.gradle.jvmargs=-Xmx1g\n")
+        app.append("settings.gradle.kts", "include(\":core\")\n")
+        fun module(name: String, plugins: String) =
+            """
+            plugins {
+                $plugins
+            }
+            kotlin { android {
+                namespace = "test.$name"
+                compileSdk { version = release(37) { minorApiLevel = 1 } }
+                minSdk = 26
+            } }
+            """
+        val android = "com.android.kotlin.multiplatform.library"
+        app.write(
+            "core/build.gradle.kts",
+            module("core", "kotlin(\"multiplatform\"); id(\"$android\")"),
+        )
+        val plugins =
+            """
+                kotlin("multiplatform") version "2.5.0"
+                id("$android") version "9.5.3"
+                id("at.quickme.overdub") version "${app.version}"
+            """
+        app.write(
+            "build.gradle.kts",
+            module("app", plugins) +
+                """
+                overdub { release = "1.0" }
+                kotlin { sourceSets.commonMain.dependencies {
+                    implementation(project(":core"))
+                    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+                } }
+                """,
+        )
+        fun price(text: String) =
+            app.write("core/src/commonMain/kotlin/Core.kt", "fun price() = \"$text\"")
+        price("3 EUR")
+        app.write("src/commonMain/kotlin/App.kt", "fun tea() = \"tea \" + price()")
+        app.run("overdubReleaseAndroid")
+        assertContains(
+            File(dir, "overdub/1.0/android.libraries").readText(),
+            Regex("project ':core' sha256:[0-9a-f]{64}"),
+        )
+
+        app.write("src/commonMain/kotlin/App.kt", "fun tea() = \"green tea \" + price()")
+        app.run("overdubUpdateAndroid", "-Poverdub.mode=patch")
+        assertTrue(File(dir, "build/overdub/patch/android/update.ovd").exists())
+
+        price("4 EUR")
+        assertContains(
+            app.runner("overdubUpdateAndroid", "-Poverdub.mode=patch").buildAndFail().output,
+            "project ':core' has other code",
         )
         app.delete()
     }

@@ -186,7 +186,7 @@ internal class RolloutTest : TestServer() {
         publish()
         val seen = rollout()
         suspend fun goOn(body: String?) = send("POST", "/rollouts/${seen.id}/continue", body).status
-        val body = Json.encodeToString(Seen(seen.step, seen.plan))
+        val body = Json.encodeToString(Seen(seen.step, seen.plan, seen.stepSince))
         // somebody else makes the next step larger
         val other = Json.encodeToString(Plan(listOf(Step(1), Step(100)), stop))
         assertEquals(HttpStatusCode.OK, send("PUT", "/rollouts/${seen.id}/plan", other).status)
@@ -260,7 +260,7 @@ internal class RolloutTest : TestServer() {
         val update = publish()
         val seen = rollout()
         suspend fun resume(plan: Plan) =
-            Json.encodeToString(Seen(seen.step, plan, seen.reason)).let {
+            Json.encodeToString(Seen(seen.step, plan, seen.stepSince)).let {
                 send("POST", "/rollouts/${seen.id}/resume", it).status
             }
         // somebody else lets the next step reach everybody at once
@@ -278,19 +278,26 @@ internal class RolloutTest : TestServer() {
     fun `resuming is only for the pause that was on the screen`() = test {
         connect(Plan(listOf(Step(50, hours = 24), Step(100)), Stop(failed = 2.0, devices = 0)))
         val update = publish()
+        fun screen(it: Rollout) = Json.encodeToString(Seen(it.step, it.plan, it.stepSince))
+        suspend fun resume(body: String) =
+            send("POST", "/rollouts/${rollout().id}/resume", body).status
         act("pause")
-        val seen = rollout()
+        val first = rollout()
+        time += 1
+        assertEquals(HttpStatusCode.OK, resume(screen(first)))
+        act("pause")
+        assertEquals(first.reason, rollout().reason, "the same words, but another pause")
+        assertEquals(HttpStatusCode.Conflict, resume(screen(first)))
+
+        time += 1
         act("resume")
         val with = (1..40).filter { device(it) == update }.take(3)
         with.forEach { device(it, "running $update new") }
         with.forEach { device(it, "failed $update") }
         assertContains(rollout().reason.orEmpty(), "3 devices went back")
-        val body = Json.encodeToString(Seen(seen.step, seen.plan, seen.reason))
-        val late = send("POST", "/rollouts/${seen.id}/resume", body)
-        assertEquals(HttpStatusCode.Conflict, late.status, late.bodyAsText())
+        assertEquals(HttpStatusCode.Conflict, resume(screen(first)))
         assertEquals(State.PAUSED, rollout().state)
-        act("resume")
-        assertEquals(State.RUNNING, rollout().state)
+        assertEquals(HttpStatusCode.OK, resume(screen(rollout())))
     }
 
     @Test

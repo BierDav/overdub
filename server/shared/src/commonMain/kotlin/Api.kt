@@ -204,9 +204,9 @@ data class AppSettings(
 /**
  * What somebody saw when they resumed it or went on, so that they never allow something else.
  *
- * @property reason why it paused. Only counts for resuming: while it runs, the server changes it.
+ * @property stepSince changes whenever somebody resumes it, so it is another one in the next pause.
  */
-@Serializable data class Seen(val step: Int, val plan: Plan, val reason: String? = null)
+@Serializable data class Seen(val step: Int, val plan: Plan, val stepSince: Long)
 
 @Serializable data class Name(val name: String)
 
