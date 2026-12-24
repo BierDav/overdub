@@ -11,7 +11,7 @@ The prototype read them from `surface/compose-1.13.txt`, a list with 4,446 entri
 
 ## Decision
 
-The list is now a page of **package names** in [`LibraryApi.kt`](../../overdub-compiler/src/main/kotlin/at/quickme/overdub/compiler/LibraryApi.kt): Compose, coroutines and the core of the standard library. The compiler plugin looks up what is public in them, in the versions that the app really has.
+The list is now a page of **package names** in [`LibraryApi.kt`](../../modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/host/LibraryApi.kt): Compose, coroutines and the core of the standard library. The compiler plugin looks up what is public in them, in the versions that the app really has.
 
 - Every package of a Kotlin library that the app already uses is added by itself.
 - An app adds more with `overdub { api.add("kotlin.io") }`, or a single function with `kotlin.io/println`.

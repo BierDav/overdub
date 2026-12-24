@@ -1,0 +1,923 @@
+// Objects: types, fields, lambdas, references and new objects.
+@file:OptIn(org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI::class)
+
+package at.quickme.overdub.compiler.codegen
+
+import at.quickme.overdub.op.Op
+import org.jetbrains.kotlin.descriptors.*
+import org.jetbrains.kotlin.ir.*
+import org.jetbrains.kotlin.ir.declarations.*
+import org.jetbrains.kotlin.ir.expressions.*
+import org.jetbrains.kotlin.ir.symbols.*
+import org.jetbrains.kotlin.ir.types.*
+import org.jetbrains.kotlin.ir.types.isNullable
+import org.jetbrains.kotlin.ir.util.*
+import org.jetbrains.kotlin.ir.visitors.*
+
+// ---- types
+fun FnGen.subst(t: IrType): IrType {
+    if (curT.isEmpty() || t !is IrSimpleType) return t
+    val c = t.classifier
+    if (c is IrTypeParameterSymbol) {
+        val s = curT[c] ?: return t
+        return if (t.isMarkedNullable()) s.makeNullable() else s
+    }
+    return if (t.arguments.isEmpty()) t else t.substitute(curT)
+}
+
+/**
+ * Type of `is`/`as`: a type parameter that is not reified is erased to its bound, also after
+ * inlining.
+ */
+private fun FnGen.opType(t: IrType): IrType =
+    if (((t as? IrSimpleType)?.classifier as? IrTypeParameterSymbol)?.owner?.isReified == false) t
+    else subst(t)
+
+fun FnGen.isType(r: Int, t0: IrType, d: Int) {
+    val t = opType(t0) as? IrSimpleType ?: no("dynamic")
+    val nul = t.isMarkedNullable()
+    val end = Label()
+    val c = t.classifier
+    if (c is IrTypeParameterSymbol) {
+        val b = c.owner.superTypes.firstOrNull()
+        if (b == null || (b.isNullableAny())) {
+            emit(Op.LDI, d, 1)
+            return
+        }
+        return isType(r, if (t.isMarkedNullable()) b.makeNullable() else b, d)
+    }
+    if (nul) {
+        emit(Op.LDI, d, 1)
+        jmp(end, Op.JNUL, r)
+    }
+    val o = (c as IrClassSymbol).owner
+    if (g.isInterp(o)) emit(Op.ISC, d, r).also { fix('C', g.cls(o, emptyMap()), f.n - 3) }
+    else if (o.isAny()) {
+        val y = Label()
+        emit(Op.LDI, d, 1)
+        jmp(y, Op.JNN, r)
+        emit(Op.LDI, d, 0)
+        mark(y)
+    } else {
+        val b = tmp()
+        emit(Op.MOVO, b, r)
+        native(Native("is:" + Keys.cls(o), if (g.isApp(o)) o.outerFile() else null, "is", o), b)
+        emit(Op.MOVP, d, b)
+    }
+    mark(end)
+}
+
+internal fun FnGen.typeOp(e: IrTypeOperatorCall, w: Int): Int {
+    val a = e.argument
+    val ek = kindOf(e.type)
+    when (e.operator) {
+        IrTypeOperator.IMPLICIT_CAST,
+        IrTypeOperator.IMPLICIT_DYNAMIC_CAST,
+        IrTypeOperator.REINTERPRET_CAST,
+        IrTypeOperator.IMPLICIT_INTEGER_COERCION -> {
+            val ak = kindOf(a.type)
+            if (ak == ek) return ev(a, w)
+            val t = tmp()
+            evTo(a, t, ak)
+            val r = d(w)
+            if (e.operator == IrTypeOperator.REINTERPRET_CAST && ak == 1 && ek == 5) {
+                emit(Op.MOVP, r, t)
+                return r
+            } // since 2.5.20 Compose reads a Boolean as an Int on the JVM; registers already
+            // hold 0 or 1
+            conv(t, ak, r, ek)
+            return r
+        }
+        IrTypeOperator.IMPLICIT_NOTNULL -> {
+            val t = tmp()
+            evTo(a, t, 0)
+            emit(Op.NPE, t)
+            val r = d(w)
+            conv(t, 0, r, ek)
+            return r
+        }
+        IrTypeOperator.IMPLICIT_COERCION_TO_UNIT -> {
+            effect(a)
+            return d(w).also { emit(Op.UNT, it) }
+        }
+        IrTypeOperator.INSTANCEOF,
+        IrTypeOperator.NOT_INSTANCEOF -> {
+            val t = tmp()
+            evTo(a, t, 0)
+            val r = tmp()
+            isType(t, e.typeOperand, r)
+            if (e.operator == IrTypeOperator.NOT_INSTANCEOF) emit(Op.NOT, r, r)
+            return r
+        }
+        IrTypeOperator.CAST -> {
+            val to = opType(e.typeOperand)
+            val t = tmp()
+            evTo(a, t, 0)
+            if (
+                (e.typeOperand as? IrSimpleType)?.nullability ==
+                    SimpleTypeNullability.DEFINITELY_NOT_NULL
+            )
+                emit(Op.NPE, t)
+            if (
+                to.isNullableAny() ||
+                    (to.classifierOrNull is IrTypeParameterSymbol &&
+                        (to.classifierOrNull as IrTypeParameterSymbol).owner.superTypes.all {
+                            it.isNullableAny()
+                        })
+            ) {
+                val r = d(w)
+                conv(t, 0, r, ek)
+                return r
+            }
+            val b = tmp()
+            isType(t, to, b)
+            val ok = Label()
+            jmp(ok, Op.JNZ, b)
+            val p = f.n
+            f.add(Op.CCE)
+            f.add(t)
+            fix('S', (to.classOrNull?.owner?.kotlinFqName?.asString() ?: "T"), p)
+            mark(ok)
+            val r = d(w)
+            conv(t, 0, r, ek)
+            return r
+        }
+        IrTypeOperator.SAFE_CAST -> {
+            val t = tmp()
+            evTo(a, t, 0)
+            val b = tmp()
+            isType(t, e.typeOperand, b)
+            val ok = Label()
+            jmp(ok, Op.JNZ, b)
+            emit(Op.NUL, t)
+            mark(ok)
+            val r = d(w)
+            conv(t, 0, r, ek)
+            return r
+        }
+        IrTypeOperator.SAM_CONVERSION -> {
+            val c = e.typeOperand.classOrNull!!.owner
+            val b = tmp()
+            evTo(a, b, 0)
+            val end = Label()
+            if (a.type.isNullable()) jmp(end, Op.JNUL, b)
+            if (g.isInterp(c)) {
+                emit(Op.MOVO, b, samObj(c, b))
+                mark(end)
+                return b
+            }
+            checkSam(c)
+            native(
+                Native(
+                    "sam:" + Keys.cls(c),
+                    if (g.isApp(c)) c.outerFile() else null,
+                    "sam",
+                    e.typeOperand,
+                    extra = a.type,
+                ),
+                b,
+            )
+            mark(end)
+            return b
+        }
+        else -> no("type operator ${e.operator}")
+    }
+}
+
+/**
+ * Kotlin/JVM wraps a function value wrongly if it is `suspend` and returns a value class around an
+ * object, such as a [Result]: the caller gets a result inside of a result (KT-84305 fixed this only
+ * for lambdas).
+ */
+private fun FnGen.checkSam(c: IrClass) {
+    val wrong =
+        g.jvm &&
+            c.functions.any { m ->
+                val r = m.returnType.classOrNull?.owner?.valueClassRepresentation
+                m.isSuspend &&
+                    r is InlineClassRepresentation<*> &&
+                    kindOf(r.underlyingType as IrType) == 0
+            }
+    if (wrong) no("lambda as ${c.name}, a suspend function that returns a value class")
+}
+
+/** Lambda as an object of a `fun interface` that exists only in the patch. */
+private fun FnGen.samObj(c: IrClass, clo: Int): Int {
+    val o = tmp()
+    emit2(Op.NEW, o, 'C', g.samCls(c))
+    emit(Op.SFO, o, 0, clo)
+    return o
+}
+
+/**
+ * kotlinx.serialization finds a serializer through a reified type, which an interpreted class does
+ * not have: put it together from the generated `serializer()` functions.
+ */
+internal fun FnGen.serializer(t0: IrType): Int {
+    val t = subst(t0) as? IrSimpleType ?: no("serializer of a dynamic type")
+    val builtins = "kotlinx.serialization.builtins"
+    fun call(f: IrSimpleFunction, a: List<Int>): Int =
+        invoke(f, List(f.typeParameters.size) { null }, null, null) { i, dst, k ->
+                if (i < a.size) {
+                    conv(a[i], 0, dst, k)
+                    true
+                } else false
+            }
+            .first
+    fun arg(i: Int) =
+        serializer(
+            (t.arguments[i] as? IrTypeProjection)?.type ?: no("serializer of a star projection")
+        )
+    val c = t.classOrNull?.owner ?: no("serializer of a type parameter")
+    val n = c.kotlinFqName.asString()
+    val s =
+        when {
+            n == "kotlin.collections.List" || n == "kotlin.collections.Collection" ->
+                call(g.refs(builtins, "ListSerializer").single(), listOf(arg(0)))
+            n == "kotlin.collections.Set" ->
+                call(g.refs(builtins, "SetSerializer").single(), listOf(arg(0)))
+            n == "kotlin.collections.Map" ->
+                call(g.refs(builtins, "MapSerializer").single(), listOf(arg(0), arg(1)))
+            g.isApp(c) -> {
+                val co =
+                    if (c.kind == ClassKind.OBJECT) c
+                    else c.companionObject() ?: no("no serializer for ${c.name}")
+                val f =
+                    co.functions.firstOrNull {
+                        it.name.asString() == "serializer" &&
+                            it.parameters.size == c.typeParameters.size + 1
+                    } ?: no("no serializer for ${c.name}")
+                call(f, listOf(obj(co, -1)) + c.typeParameters.indices.map { arg(it) })
+            }
+            else -> {
+                val f =
+                    g.refs(builtins, "serializer").firstOrNull {
+                        it.parameters.size == 1 &&
+                            (it.parameters[0].type.classOrNull?.owner?.parent as? IrClass) === c
+                    } ?: no("serializer for $n")
+                call(f, listOf(obj(f.parameters[0].type.classOrNull!!.owner, -1)))
+            }
+        }
+    if (!t.isMarkedNullable()) return s
+    return call(g.refs(builtins, "<get-nullable>").single(), listOf(s))
+}
+
+internal fun FnGen.appType(t: IrType?): Boolean =
+    t is IrSimpleType &&
+        (t.classOrNull?.owner?.let { g.isApp(it) } == true ||
+            t.arguments.any { appType((it as? IrTypeProjection)?.type) })
+
+/** The number of an array type of unsigned values, or -1. */
+internal fun FnGen.unsignedArray(t: IrType): Int =
+    UNSIGNED_ARRAYS.indexOf(t.classOrNull?.owner?.kotlinFqName?.asString())
+
+internal fun FnGen.unsigned(kind: Int, elements: List<IrVarargElement>): Int {
+    val b = alloc(3)
+    native(rtn("spreadNew"), b)
+    val l = tmp()
+    emit(Op.MOVO, l, b)
+    for (el in elements) {
+        emit(Op.MOVO, b, l)
+        if (el is IrSpreadElement) {
+            evTo(el.expression, b + 1, 0)
+            native(rtn("spreadAll"), b)
+        } else {
+            evTo(el as IrExpression, b + 1, 0)
+            native(rtn("spreadAdd"), b)
+        }
+    }
+    emit(Op.MOVO, b, l)
+    emit(Op.LDI, b + 1, kind)
+    native(rtn("unsignedArr"), b)
+    return b
+}
+
+internal fun FnGen.vararg(e: IrVararg, w: Int): Int {
+    val un = unsignedArray(e.type)
+    if (un >= 0) return unsigned(un, e.elements)
+    val et = subst(e.varargElementType)
+    val ak = kindOf(e.varargElementType).let { if (e.type.isPrimArray()) it else 0 }
+    val els = e.elements
+    val arr = tmp()
+    val i = tmp()
+    if (els.none { it is IrSpreadElement }) {
+        emit(Op.LDI, i, els.size)
+        newArr(arr, i, ak, et)
+        for ((x, el) in els.withIndex()) {
+            val m = top
+            val t = tmp()
+            evTo(el as IrExpression, t, ak)
+            val ix = tmp()
+            emit(Op.LDI, ix, x)
+            aset(ak, arr, ix, t)
+            top = m
+        }
+        return arr
+    }
+    val b = alloc(3)
+    native(rtn("spreadNew"), b)
+    val l = tmp()
+    emit(Op.MOVO, l, b)
+    for (el in els) {
+        emit(Op.MOVO, b, l)
+        if (el is IrSpreadElement) {
+            evTo(el.expression, b + 1, 0)
+            native(rtn("spreadAll"), b)
+        } else {
+            evTo(el as IrExpression, b + 1, 0)
+            native(rtn("spreadAdd"), b)
+        }
+    }
+    emit(Op.MOVO, b, l)
+    native(rtn("spreadSize"), b)
+    emit(Op.MOVP, i, b)
+    newArr(arr, i, ak, et)
+    emit(Op.MOVO, b, l)
+    emit(Op.MOVO, b + 1, arr)
+    native(rtn("spreadFill"), b)
+    return arr
+}
+
+internal fun IrType.isPrimArray() =
+    classOrNull?.owner?.let {
+        val n = it.name.asString()
+        n.endsWith("Array") &&
+            n != "Array" &&
+            (it.parent as? IrPackageFragment)?.packageFqName?.asString() == "kotlin"
+    } == true
+
+internal fun FnGen.newArr(d: Int, n: Int, k: Int, et: IrType) {
+    if (
+        k == 0 &&
+            g.jvm &&
+            !(et.classifierOrNull is IrTypeParameterSymbol) &&
+            !(et.classOrNull?.owner?.let { g.isInterp(it) || it.isAny() } ?: true)
+    ) {
+        val b = tmp()
+        emit(Op.MOVP, b, n)
+        // an array of arrays may also be a more general one if the installed app has only that
+        val exact = "arr:" + Keys.element(et.makeNotNull())
+        native(
+            Native(
+                if (g.have?.invoke(exact) != false) exact else "arr:" + Keys.ty(et.makeNotNull()),
+                et.classOrNull!!.owner.fileIfApp(),
+                "arr",
+                et,
+            ),
+            b,
+        )
+        emit(Op.MOVO, d, b)
+    } else emit(Op.NAR, d, n, k)
+}
+
+internal fun FnGen.aset(k: Int, a: Int, i: Int, v: Int) {
+    when (k) {
+        0 -> emit(Op.ASO, a, i, v)
+        5 -> emit(Op.ASI, a, i, v)
+        else -> emit(Op.AST, a, i, v, k)
+    }
+}
+
+fun FnGen.rtn(n: String): Native {
+    val s = g.rt(n)
+    return Native("call:" + Keys.fn(s), null, "call", s)
+}
+
+// ---- fields
+private fun FnGen.fieldOwner(fl: IrField): IrClass? = fl.parent as? IrClass
+
+internal fun FnGen.getField(e: IrGetField, w: Int): Int {
+    val fl = e.symbol.owner
+    val c = fieldOwner(fl)
+    val k = kindOf(fl.type)
+    val p = fl.correspondingPropertySymbol?.owner
+    val r: Int
+    if (p != null && p in g.newProps) {
+        e.receiver?.let { effect(it) }
+        val t = tmp()
+        emit2(Op.GST, t, 'V', g.propStatic(p))
+        r = tmp()
+        conv(t, 0, r, k)
+    } else if (g.added(fl) != null) {
+        val x = g.added(fl)!!
+        val o = addedOf(ev(e.receiver!!), x, fl)
+        r = tmp()
+        emit(if (k == 0) Op.GFO else Op.GFP, r, o, g.addedCls(x).fieldIdx[fl]!!)
+    } else if (c != null && g.isInterp(c) && fl.name.asString() == "\$stable") {
+        r = d(w)
+        emit(Op.LDI, r, ((fl.initializer?.expression as? IrConst)?.value as? Int) ?: 8)
+    } else if (c != null && g.isInterp(c)) {
+        val o = ev(e.receiver ?: no("static field in patch class"))
+        r = d(if (k == kindOf(e.type)) w else -1)
+        emit(
+            if (k == 0) Op.GFO else Op.GFP,
+            r,
+            o,
+            g.cls(c, curT, curInst).let { it.fieldIdx[fl.symbol] ?: no("field ${fl.name}") },
+        )
+    } else {
+        val b = tmp()
+        e.receiver?.let { if (fl.isStatic) effect(it) else evTo(it, b, 0) }
+        native(
+            protectedMember(fl, e.receiver?.type)
+                ?: Native(
+                    "gf:" + Keys.fld(fl),
+                    if (g.isApp(fl)) fl.outerFile() else null,
+                    "gf",
+                    fl,
+                ),
+            b,
+        )
+        r = b
+    }
+    if (p?.isLateinit == true) {
+        val ok = Label()
+        jmp(ok, Op.JNN, r)
+        emitErr(1, "lateinit property ${p.name} has not been initialized")
+        mark(ok)
+    }
+    if (k != kindOf(e.type)) {
+        val t = tmp()
+        conv(r, k, t, kindOf(e.type))
+        return t
+    }
+    return r
+}
+
+/** The object with the added fields of [o]. */
+private fun FnGen.addedOf(o: Int, x: Extended, fl: IrField): Int {
+    val b = tmp()
+    emit(Op.MOVO, b, o)
+    native(Native("gx:" + Keys.cls(x.c), x.c.outerFile(), "gx", x.c), b)
+    val ok = Label()
+    jmp(ok, Op.JNN, b)
+    emitErr(
+        4,
+        "this ${x.c.name} was created by native code with a constructor that the patch does not know, so it has no ${fl.name}",
+    )
+    mark(ok)
+    return b
+}
+
+internal fun FnGen.isSet(o: Int, x: Extended, fl: IrField): Int {
+    val t = tmp()
+    emit(Op.GFO, t, addedOf(o, x, fl), g.addedCls(x).fieldIdx[fl]!!)
+    val z = tmp()
+    emit(Op.NUL, z)
+    val r = tmp()
+    emit(Op.EQR, r, t, z)
+    emit(Op.NOT, r, r)
+    return r
+}
+
+internal fun FnGen.setAdded(o: Int, x: Extended, fl: IrField, v: Int) =
+    emit(
+        if (kindOf(fl.type) == 0) Op.SFO else Op.SFP,
+        addedOf(o, x, fl),
+        g.addedCls(x).fieldIdx[fl]!!,
+        v,
+    )
+
+internal fun FnGen.setField(e: IrSetField) {
+    val fl = e.symbol.owner
+    val c = fieldOwner(fl)
+    val k = kindOf(fl.type)
+    val p = fl.correspondingPropertySymbol?.owner
+    if (p != null && p in g.newProps) {
+        e.receiver?.let { effect(it) }
+        val t = tmp()
+        evTo(e.value, t, 0)
+        fix1(Op.SST, 'V', g.propStatic(p), t)
+    } else if (g.added(fl) != null) {
+        val o = tmp()
+        evTo(e.receiver!!, o, 0)
+        val v = tmp()
+        evTo(e.value, v, k)
+        setAdded(o, g.added(fl)!!, fl, v)
+    } else if (c != null && g.isInterp(c)) {
+        val o = tmp()
+        evTo(e.receiver!!, o, 0)
+        val v = tmp()
+        evTo(e.value, v, k)
+        emit(
+            if (k == 0) Op.SFO else Op.SFP,
+            o,
+            g.cls(c, curT, curInst).fieldIdx[fl.symbol]!!,
+            v,
+        )
+    } else {
+        val b = alloc(2)
+        if (e.receiver != null && !fl.isStatic) {
+            evTo(e.receiver!!, b, 0)
+            evTo(e.value, b + 1, k)
+        } else evTo(e.value, b, k)
+        native(
+            protectedMember(fl, e.receiver?.type, set = true)
+                ?: Native(
+                    "sf:" + Keys.fld(fl),
+                    if (g.isApp(fl)) fl.outerFile() else null,
+                    "sf",
+                    fl,
+                ),
+            b,
+        )
+    }
+}
+
+// ---- lambdas and references
+/**
+ * Kotlin 2.5 form of ::f, SAM lambdas and adapted references: a wrapper function plus bound values.
+ * Closure layout: free parameters, bound values, captures.
+ */
+private fun FnGen.richClosure(
+    fn: IrSimpleFunction,
+    br: List<Pair<Int, Int>>,
+    d: Int,
+    key: String?,
+) {
+    val nb = br.size
+    val order = fn.parameters.drop(nb) + fn.parameters.take(nb)
+    val caps = g.an.free[fn].orEmpty().toList()
+    val m = top
+    val r =
+        GFn(
+            fn.name.asString() + "@" + f.name,
+            order.map { kindOf(it.type) } + caps.map { if (it in g.an.refs) 0 else capKind(it) },
+            if (fn.isSuspend) 0 else kindOf(fn.returnType),
+            fn.isSuspend,
+        )
+    r.capsList = caps
+    FnGen(g, r, fn, this, cls, curT, curInst).function(fn, order)
+    closure(d, r, br + capRegs(caps), order.size - nb, fn.isSuspend, key)
+    top = maxOf(m, d + 1)
+}
+
+private fun FnGen.bounds(l: List<IrExpression>, fn: IrSimpleFunction) = l.mapIndexed { i, e ->
+    val t = tmp()
+    val k = kindOf(fn.parameters[i].type)
+    evTo(e, t, k)
+    t to k
+}
+
+internal fun FnGen.richFn(e: IrRichFunctionReference, w: Int): Int {
+    val fn = e.invokeFunction
+    val d = d(w)
+    val br = bounds(e.boundValues, fn)
+    val sam =
+        e.type.classOrNull?.owner?.takeIf {
+            !isFn(it) && !it.isAny() && it.kotlinFqName.asString() != "kotlin.Function"
+        }
+    richClosure(
+        fn,
+        br,
+        d,
+        e.reflectionTargetSymbol?.let {
+            Keys.fn(it.owner as IrFunction) +
+                "~" +
+                fn.parameters.size +
+                (if (e.hasUnitConversion) "u" else "") +
+                (if (e.hasSuspendConversion) "s" else "") +
+                (if (e.hasVarargConversion) "v" else "")
+        },
+    )
+    if (sam == null) return d
+    if (g.isInterp(sam)) return samObj(sam, d)
+    checkSam(sam)
+    val n = fn.parameters.size - br.size
+    val b = tmp()
+    emit(Op.MOVO, b, d)
+    val bi = g.builtIns
+    native(
+        Native(
+            "sam:" + Keys.cls(sam) + (if (fn.isSuspend) "!s" else ""),
+            if (g.isApp(sam)) sam.outerFile() else null,
+            "sam",
+            e.type,
+            extra =
+                (if (fn.isSuspend) bi.suspendFunctionN(n) else bi.functionN(n))
+                    .symbol
+                    .typeWith(List(n + 1) { bi.anyNType }),
+        ),
+        b,
+    )
+    return b
+}
+
+internal fun FnGen.richProp(e: IrRichPropertyReference, w: Int): Int {
+    val gf = e.getterFunction
+    val br = bounds(e.boundValues, gf)
+    val b = alloc(2)
+    val pk = (e.reflectionTargetSymbol?.owner as? IrProperty)?.let { "prop " + Keys.prop(it) }
+    if (gf.body != null) richClosure(gf, br, b, pk) else emit(Op.NUL, b)
+    val st = e.setterFunction
+    if (st != null && st.body != null) richClosure(st, br, b + 1, null) else emit(Op.NUL, b + 1)
+    val nm =
+        when (val o = e.reflectionTargetSymbol?.owner) {
+            is IrProperty -> o.name
+            is IrLocalDelegatedProperty -> o.name
+            else -> gf.name
+        }.asString()
+    val r = d(w)
+    f.add(Op.PREF)
+    f.add(r)
+    fix('S', nm, f.n - 2)
+    f.add(b)
+    f.add(
+        if (e.reflectionTargetSymbol?.owner is IrLocalDelegatedProperty) 0
+        else gf.parameters.size - br.size
+    )
+    return r
+}
+
+private fun FnGen.closure(
+    d: Int,
+    fn: GFn,
+    capRegs: List<Pair<Int, Int>>,
+    arity: Int,
+    susp: Boolean,
+    key: String?,
+) {
+    if (arity > 22) no("lambda with more than 22 parameters")
+    val b = alloc(capRegs.size)
+    for ((i, c) in capRegs.withIndex()) conv(c.first, c.second, b + i, c.second)
+    val p = f.n
+    f.add(Op.CLO)
+    f.add(d)
+    fix('I', fn, p)
+    f.add(b)
+    f.add(capRegs.size)
+    f.add(arity)
+    f.add(if (susp) 1 else 0)
+    if (key == null) f.add(-1) else fix('S', key, p)
+}
+
+internal fun FnGen.capRegs(cs: Collection<Any>): List<Pair<Int, Int>> = cs.map { s ->
+    val l = lookup(s)
+    if (l !is Loc) no("inline lambda parameter captured by a real lambda")
+    l.reg to (if (l.ref) 0 else l.k)
+}
+
+private fun FnGen.child(fn: IrFunction): GFn {
+    val caps = g.an.free[fn].orEmpty().toList()
+    val r =
+        GFn(
+            fn.name.asString() + "@" + f.name,
+            fn.parameters.map { kindOf(it.type) } +
+                caps.map { if (it in g.an.refs) 0 else capKind(it) },
+            if (fn.isSusp) 0 else kindOf(fn.returnType),
+            fn.isSusp,
+        )
+    r.capsList = caps
+    FnGen(g, r, fn, this, cls, curT, curInst).function(fn)
+    return r
+}
+
+fun FnGen.lambda(e: IrFunctionExpression, d: Int): Int {
+    val fn = e.function
+    val m = top
+    val c = child(fn)
+    closure(d, c, capRegs(c.capsList), fn.parameters.size, fn.isSuspend, null)
+    top = maxOf(m, d + 1)
+    return d
+}
+
+internal fun FnGen.localFn(fn: IrFunction): GFn {
+    var p: FnGen? = this
+    while (p != null) {
+        p.localFns[fn]?.let {
+            return it
+        }
+        p = p.parent
+    }
+    val caps = g.an.free[fn].orEmpty().toList()
+    val r =
+        GFn(
+            fn.name.asString() + "@" + f.name,
+            fn.parameters.map { kindOf(it.type) } +
+                caps.map { if (it in g.an.refs) 0 else capKind(it) },
+            if (fn.isSusp) 0 else kindOf(fn.returnType),
+            fn.isSusp,
+        )
+    r.capsList = caps
+    localFns[fn] = r
+    FnGen(g, r, fn, this, cls, curT, curInst).function(fn)
+    return r
+}
+
+internal fun FnGen.fnRef(e: IrFunctionReference, w: Int): Int {
+    val fn = e.symbol.owner
+    val n = fn.parameters.size
+    val bound = (0 until n).filter { e.arguments.getOrNull(it) != null }
+    val br = bound.map { i ->
+        val t = tmp()
+        val k = kindOf(fn.parameters[i].type)
+        evTo(e.arguments[i]!!, t, k)
+        t to k
+    }
+    val d = d(w)
+    refClosure(
+        fn,
+        bound,
+        br,
+        d,
+        (0 until e.typeArguments.size).map { e.typeArguments[it]?.let { t -> subst(t) } },
+        true,
+    )
+    return d
+}
+
+private fun FnGen.refClosure(
+    fn: IrFunction,
+    bound: List<Int>,
+    br: List<Pair<Int, Int>>,
+    d: Int,
+    targs: List<IrType?>,
+    named: Boolean,
+) {
+    val n = fn.parameters.size
+    val un = (0 until n) - bound.toSet()
+    val m = top
+    val caps =
+        if (fn.isLocalFn()) g.an.free[fn].orEmpty().toList()
+        else if (fn is IrConstructor && fn.parentAsClass.isInsideCode())
+            g.an.free[fn.parentAsClass].orEmpty().toList()
+        else emptyList()
+    val r =
+        GFn(
+            "ref " + fn.name,
+            un.map { 0 } +
+                br.map { it.second } +
+                caps.map { if (it in g.an.refs) 0 else capKind(it) },
+            0,
+            fn.isSusp,
+        )
+    r.capsList = caps
+    val x = FnGen(g, r, r, this, cls, curT, curInst)
+    val un0 = un.map { x.tmp() }
+    val b0 = br.map { x.tmp() }
+    for (c in caps) {
+        x.bindParam(c, capKind(c))
+        x.vars[c] = Loc((x.vars[c] as Loc).reg, capKind(c), c in g.an.refs)
+    }
+    val rk =
+        x.invoke(
+            fn,
+            targs,
+            null,
+            null,
+            { i, dst, k ->
+                val u = un.indexOf(i)
+                if (u >= 0) x.conv(un0[u], 0, dst, k)
+                else x.conv(b0[bound.indexOf(i)], br[bound.indexOf(i)].second, dst, k)
+                true
+            },
+        )
+    x.conv(rk.first, rk.second, rk.first, 0)
+    if (fn !is IrConstructor && fn.returnType.isUnit()) x.emit(Op.RTU) else x.emit(Op.RTO, rk.first)
+    x.finish()
+    closure(d, r, br + capRegs(caps), un.size, fn.isSusp, if (named) Keys.fn(fn) else null)
+    top = maxOf(m, d + 1)
+}
+
+internal fun FnGen.propRef(e: IrPropertyReference, w: Int): Int {
+    val p = e.symbol.owner
+    val gt = e.getter?.owner
+    val n = e.arguments.size
+    val bound = (0 until n).filter { e.arguments[it] != null }
+    val br = bound.map { i ->
+        val t = tmp()
+        evTo(e.arguments[i]!!, t, 0)
+        t to 0
+    }
+    val b = alloc(2)
+    val ar = n - bound.size
+    if (gt != null) refClosure(gt, bound, br, b, emptyList(), true)
+    else no("property reference without getter")
+    val st = e.setter?.owner
+    if (st != null) refClosure(st, bound, br, b + 1, emptyList(), false) else emit(Op.NUL, b + 1)
+    val r = d(w)
+    f.add(Op.PREF)
+    f.add(r)
+    fix('S', p.name.asString(), f.n - 2)
+    f.add(b)
+    f.add(ar)
+    return r
+}
+
+// ---- new objects
+internal fun FnGen.primElem(n: String): IrType? {
+    val b = g.builtIns
+    return when (n) {
+        "IntArray" -> b.intType
+        "LongArray" -> b.longType
+        "ByteArray" -> b.byteType
+        "ShortArray" -> b.shortType
+        "CharArray" -> b.charType
+        "BooleanArray" -> b.booleanType
+        "FloatArray" -> b.floatType
+        "DoubleArray" -> b.doubleType
+        else -> null
+    }
+}
+
+fun FnGen.newObj(
+    c: IrClass,
+    ctor: IrConstructor,
+    targs: Map<IrTypeParameterSymbol, IrType>,
+    arg: (Int) -> IrExpression?,
+): Int =
+    newObjA(c, ctor) { i, dst, k ->
+        val a = arg(i)
+        if (a != null) {
+            evTo(a, dst, k)
+            true
+        } else false
+    }
+
+internal fun FnGen.newObjA(c: IrClass, ctor: IrConstructor, arg: (Int, Int, Int) -> Boolean): Int {
+    val gc = g.cls(c, if (c.isInsideCode()) curT else emptyMap(), curInst)
+    val o = tmp()
+    emit2(Op.NEW, o, 'C', gc)
+    var cc: GCls? = gc
+    while (cc != null) {
+        for (s in cc.caps) {
+            val l = lookup(s) as? Loc ?: no("inline lambda captured by local class")
+            emit(if (l.ref || l.k == 0) Op.SFO else Op.SFP, o, cc.fieldIdx[s]!!, l.reg)
+        }
+        cc = cc.sup
+    } // a base class keeps its own copy of a captured value
+    if (gc.nativeBridge != null && !gc.nativeRootArgs) {
+        val b = tmp()
+        emit(Op.MOVO, b, o)
+        bridgeNew(gc, null, b)
+        emit(Op.MOVO, o, b)
+    }
+    callCtorA(o, ctor, arg)
+    return o
+}
+
+private fun GCls.allCaps(): List<Any> {
+    val r = ArrayList(caps)
+    var s = sup
+    while (s != null) {
+        r.addAll(s.caps)
+        s = s.sup
+    }
+    return r.distinct()
+}
+
+private fun GCls.fieldIdx2(s: Any): Int = fieldIdx[s] ?: sup!!.fieldIdx2(s)
+
+fun FnGen.bridgeNew(gc: GCls, superCtor: IrConstructor?, b: Int) {
+    val info = g.bridgeInfo[gc.nativeBridge!!]!!
+    native(
+        Native(
+            gc.nativeBridge!! + (superCtor?.let { "#" + Keys.fn(it) } ?: ""),
+            appFileOf(info),
+            "bridge",
+            superCtor,
+            extra = info,
+        ),
+        b,
+    )
+}
+
+internal fun FnGen.appFileOf(i: Pair<IrClass?, List<IrClass>>): IrFile? =
+    (listOfNotNull(i.first) + i.second)
+        .firstOrNull { g.isApp(it) && it.visibility == DescriptorVisibilities.PRIVATE }
+        ?.outerFile()
+        ?: (listOfNotNull(i.first) + i.second).firstOrNull { g.isApp(it) }?.outerFile()
+
+fun FnGen.callCtorOn(o: Int, ctor: IrConstructor, arg: (Int) -> IrExpression?) =
+    callCtorA(o, ctor) { i, dst, k ->
+        val a = arg(i)
+        if (a != null) {
+            evTo(a, dst, k)
+            true
+        } else false
+    }
+
+private fun FnGen.callCtorA(o: Int, ctor: IrConstructor, arg: (Int, Int, Int) -> Boolean) {
+    val ps = ctor.parameters
+    val cf = g.ctorFn(ctor, curT, curInst)
+    val b = alloc(ps.size + 1)
+    emit(Op.MOVO, b, o)
+    args(ctor, b + 1, arg)
+    if (ctor.parentAsClass.isInner) {
+        val i = ps.indexOfFirst { it.kind == IrParameterKind.DispatchReceiver }
+        if (i >= 0) {
+            val gc = g.cls(ctor.parentAsClass, emptyMap())
+            emit(
+                Op.SFO,
+                o,
+                gc.fieldIdx[(ctor.parentAsClass.parent as IrClass).thisReceiver!!.symbol]!!,
+                b + 1 + i,
+            )
+        }
+    }
+    op(Op.CALI, 'I', cf, b)
+    emit(Op.MOVO, o, b)
+}
+
+private val UNSIGNED_ARRAYS =
+    listOf("kotlin.UByteArray", "kotlin.UShortArray", "kotlin.UIntArray", "kotlin.ULongArray")

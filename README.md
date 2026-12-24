@@ -10,7 +10,7 @@ Over-the-air updates for Compose Multiplatform apps, written in nothing but Kotl
 Your app ships fully native. An update replaces only the functions you changed and runs them in a small interpreter; everything else stays native. In music, an overdub is a new part recorded over a finished track that itself stays untouched.
 
 > [!WARNING]
-> Overdub is an experiment. It has only been tried in test builds of a few apps, on Android on one physical phone and on iOS only in the simulator, and its Kotlin API, compiler options and update format will change. Do not ship it in an app people rely on.
+> Overdub is an experiment. It has only been tried in test builds of a few apps and on two phones, an iPhone 15 and a Pixel 11 Pro. Its Kotlin API, compiler options and update format will change. Do not ship it in an app people rely on.
 
 ## How it works
 
@@ -24,13 +24,13 @@ There is no JavaScript engine, no second heap and no downloaded native code. If 
 
 | Module | Content |
 |---|---|
-| [`overdub-gradle-plugin`](overdub-gradle-plugin) | Gradle plugin that sets all of this up in an app |
-| [`overdub-compiler`](overdub-compiler) | Kotlin compiler plugin: instruments the store build, writes updates |
-| [`overdub-runtime`](overdub-runtime) | Interpreter and loader for JVM, Android, iOS and macOS |
-| [`overdub-cli`](overdub-cli) | Command line tool: keys, publishing, inspecting, hot reload |
-| [`overdub-dev`](overdub-dev) | Hot reload in debug builds of an app |
+| [`overdub-gradle-plugin`](modules/gradle-plugin) | Gradle plugin that sets all of this up in an app |
+| [`overdub-compiler`](modules/compiler) | Kotlin compiler plugin: instruments the store build, writes updates |
+| [`overdub-runtime`](modules/runtime) | Interpreter, loader and stored updates for JVM, Android, iOS and macOS |
+| [`overdub-cli`](modules/cli) | Command line tool: keys, publishing, inspecting, hot reload |
+| [`overdub-dev`](modules/dev) | Hot reload in debug builds of an app |
 
-[`samples/counter`](samples/counter) is a small app for the desktop, Android and the iOS Simulator with all of it. [`docs`](docs/decisions/index.md) explains why things are the way they are.
+[`samples/counter`](samples/counter) is a small app for the desktop, Android and iOS with all of it. [`docs`](docs/decisions/index.md) explains why things are the way they are, and [`benchmarks`](docs/benchmarks.md) shows how fast and how large they are.
 
 ## Use it in an app
 
@@ -68,26 +68,50 @@ The update is `build/overdub/patch/<target>/update.ovd`, and `report.txt` next t
 
 ### Bring it to the app
 
-Build the command line tool with `./gradlew :overdub-cli:installDist`. You find it in `overdub-cli/build/install/overdub/bin/overdub`.
+Build the command line tool with `./gradlew :overdub-cli:installDist`. You find it in `modules/cli/build/install/overdub/bin/overdub`.
 
 ```sh
 overdub keygen                                                # once; prints the public key
 overdub publish update.ovd --key overdub.key --to public/     # signs it
 overdub inspect update.ovd                                    # what is in it?
-overdub withdraw <build> --from public/                       # back to the shipped app
+overdub withdraw <build> --key overdub.key --from public/     # back to the shipped app
 ```
 
-`public/` is a folder of plain files that any web server can serve. The app asks for `<build>/latest`, which holds the name of the current update or nothing, and downloads that file. It loads the update before its UI starts:
+`public/` is a folder of plain files that any web server can serve. In the app, `Updates` does the rest:
 
 ```kotlin
-import at.quickme.overdub.app.OverdubApp // generated, OverdubApp.hostId is <build>
+import at.quickme.overdub.Updates
+import at.quickme.overdub.app.OverdubApp // generated
 
-Overdub.install(Overdub.open(bytes, PUBLIC_KEY, OverdubApp))
+// before anything else in the app, for example in Application.onCreate()
+Updates.start(filesDir.path, PUBLIC_KEY, OverdubApp)
+thread { Updates.download("https://example.com/updates") } // for the next start
+
+// in the UI
+LaunchedEffect(Unit) {
+    delay(5.seconds)
+    Updates.worked()
+}
 ```
 
-`open` throws a `PatchError` if the update is damaged, for another build or not signed with your key. `parse` does the same without a signature. Use it only for files that nobody else can change, because an update can do everything that your app can.
+A downloaded update is used from the next start on. An app takes only updates that are signed with your key, made for exactly this build, and newer than all it had before.
 
-Overdub does not download or store updates for you yet, and it does not go back by itself if an update crashes the app.
+### If an update does not work
+
+The app goes back to the last update that worked, or to what you shipped. You do not have to do anything for that, except for calling `worked()`:
+
+- **A new update** is gone after one uncaught exception, or after two starts that did not come as far as `worked()`, because the app hung or crashed outside of Kotlin.
+- **One that has worked before** is gone after three runs in a row that ended like this.
+
+It is not downloaded again. Publish a repair, and the apps get it like every other update. `Updates.problem` says what happened, for your logs.
+
+Three things to know:
+
+- Without the call of `worked()`, every update is gone after two starts.
+- Start `download` early and not in the UI. If the app crashes, the repair should arrive before that.
+- If the system can start your app without a UI, call `Updates.start(…, withUi = false)`, and `Updates.opened()` when an activity starts or a scene enters the foreground. Otherwise such starts look like some that did not work. Android does it for push messages, for example, and iOS for silent push messages and background tasks.
+
+[ADR 0009](docs/decisions/0009-updates-go-back-by-themselves.md) explains the rules. If you want to store updates in your own way, use `Overdub.open` and `Overdub.install`, which `Updates` is made of. They do not go back and do not notice an old update.
 
 ### Library functions in updates
 
@@ -120,7 +144,7 @@ The same updates can show every saved change in the running app, with its state.
 OverdubDev(OverdubApp) { App() }
 ```
 
-Start the app, then run `overdub dev` next to it. With the small sample a change takes 1 to 3 seconds. This was tried on the desktop and once on an Android phone, not yet on iOS. [The proposal](docs/proposals/hot-reload.md) says how it works, what is missing, and which other tools there are.
+Start the app, then run `overdub dev` next to it. With the small sample a change takes 1 to 3 seconds, also on a real iPhone. [The proposal](docs/proposals/hot-reload.md) says how it works, what is missing, and which other tools there are.
 
 ## Compiler options
 
@@ -151,27 +175,28 @@ You need JDK 17 or newer. Building the runtime for iOS also needs a Mac with Xco
 ./gradlew spotlessApply detekt               # format and check
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 6,684 programs, almost all of them Kotlin's own tests, give the same result in the interpreter. 46 do not yet, and each of those is [listed with its reason](overdub-compiler/src/conformanceTest/known-failures.txt).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 6,684 programs, almost all of them Kotlin's own tests, give the same result in the interpreter. 46 do not yet, and each of those is [listed with its reason](modules/compiler/src/conformanceTest/known-failures.txt).
 
 ## Known limits
 
-- The store build gets bigger by more than half a megabyte, because of the entry points for updates.
-- An old update stays valid for its build. Whoever controls your web server can offer it again, so use HTTPS.
+- The store build gets bigger because of the entry points for updates: a small Android app by 1.5 MB, a small iOS app by 7 MB zipped.
+- Whoever controls your web server can keep new updates away from the apps, and offer an old one to an app that has just been installed. Use HTTPS.
+- The app goes back after a crash, not after a mistake. An update that shows wrong prices stays until you publish the next one or withdraw it.
 - An iOS app links every Objective-C class that your code names, also if it is only the type of a parameter, and those that offered functions of Kotlin libraries use. If a class is newer than the oldest iOS you support, the app may not start there.
 - One Gradle module per app. Code in other modules is treated as a library.
 - The update build needs the same Kotlin version and plugin as the store build.
 - An update can contain new and changed Compose texts, but no other resources and no libraries or native code. Texts have to be read through the accessors that Compose generates, and the installed app needs a version of Compose with the internal function `getStringItem` (1.13 has it). Otherwise the update is refused.
-- An update can call the public functions of the packages that the store build offers, not those of others. Of library functions with more than six optional parameters, only the most common combinations are available, except for `copy` and the text styles of Compose. Otherwise the update is refused, and the message names the function.
+- An update can call the public functions of the packages that the store build offers, not those of others. Of Apple's frameworks these are only the classes that your app uses, and it cannot add a new subclass of one ([native views on iOS](docs/proposals/hot-reload.md#native-views-on-ios)). Of library functions with more than six optional parameters, only the most common combinations are available, except for `copy` and the text styles of Compose. Otherwise the update is refused, and the message names the function.
 - Installing into a running app (`live = true`) can lose the entries of a changed top-level list. Prefer the next start.
 - A class that an update replaces cannot be a type argument of a library function such as Koin's `single<T>()`. Such an update is refused.
 - `@Volatile` has no effect in classes that exist only in an update, and on fields that an update adds.
 - Code outside the module, such as Swift, can still call a constructor that an update changed. Such an object lacks the new fields, and reading one throws an exception that says so.
 - On the JVM and Android, the `val` fields of your classes are not `final` in the store build, because an update has to be able to set them. If threads share an object without any synchronization, they lose the guarantee that `final` gives.
-- Heavy calculations in changed functions are several times slower than native code.
+- Changed functions run slower than machine code: a calculation 14 to 40 times, a whole screen not at all on an iPhone and twice as slow on the JVM. [Benchmarks](docs/benchmarks.md) has the numbers.
 - Kotlin's compiler plugin API is unstable, so every Kotlin release needs a new version of Overdub. This one is for Kotlin 2.5.0.
 
 App stores have their own rules about downloaded code. Read them before you use this.
 
 ## License
 
-[Apache License, Version 2.0](LICENSE). `overdub-compiler/src/templates` follows inline functions of the Kotlin standard library and Compose, both under the same license.
+[Apache License, Version 2.0](LICENSE). `modules/compiler/src/templates` follows inline functions of the Kotlin standard library and Compose, both under the same license.
