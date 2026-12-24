@@ -96,6 +96,12 @@ class Database(url: String) : AutoCloseable {
                 hash TEXT PRIMARY KEY, id TEXT NOT NULL,
                 app TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE, name TEXT NOT NULL,
                 created_at BIGINT NOT NULL, used_at BIGINT);
+            CREATE TABLE IF NOT EXISTS hooks (
+                app TEXT PRIMARY KEY REFERENCES apps(id) ON DELETE CASCADE, address TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS messages (
+                id TEXT PRIMARY KEY, rollout TEXT NOT NULL REFERENCES rollouts(id) ON DELETE CASCADE,
+                event TEXT NOT NULL, reason TEXT NOT NULL, created_at BIGINT NOT NULL,
+                tries INTEGER NOT NULL, next_at BIGINT, problem TEXT);
             CREATE TABLE IF NOT EXISTS sessions (
                 id TEXT PRIMARY KEY, secret TEXT NOT NULL, expires_at BIGINT NOT NULL)
             """
