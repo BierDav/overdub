@@ -398,6 +398,94 @@ class HotReloadTest {
     }
 
     @Test
+    fun `remembered values and a click handler inside of content in an object`() {
+        val app = { word: String ->
+            """
+            val said = mutableStateOf("")
+            object Contents {
+                val content: @Composable () -> Unit = {
+                    val word = "$word"
+                    tap = { said.value = word }
+                    Text(remember { "$word" } + said.value)
+                    if (said.value == "never") Contents.content()
+                }
+            }
+            @Composable fun Frame(content: @Composable () -> Unit) { content() }
+            @Composable fun App() { Frame(Contents.content) }
+            """
+        }
+        assertEquals(listOf("a", "aa", "ba", "bb"), screens(app("a"), app("b")))
+    }
+
+    @Test
+    fun `new content in an object keeps the state of the screen`() {
+        val app = { content: String, use: String ->
+            """
+            object Contents { $content }
+            @Composable fun Frame(content: @Composable () -> Unit) { content() }
+            @Composable fun Part() { $use }
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Text("taps ${'$'}taps")
+                Part()
+            }
+            """
+        }
+        val content = { text: String ->
+            "val content: @Composable () -> Unit = { Text(\"$text\") }"
+        }
+        assertEquals(
+            listOf("taps 0", "taps 1", "taps 1,b", "taps 2,b", "taps 2,c", "taps 3,c"),
+            screens(
+                app("", ""),
+                app(content("b"), "Frame(Contents.content)"),
+                app(content("c"), "Frame(Contents.content)"),
+            ),
+        )
+    }
+
+    @Test
+    fun `changed content next to a constant argument`() {
+        val app = { text: String ->
+            """
+            @Composable fun Frame(start: Int, content: @Composable () -> Unit) {
+                var taps by remember(start) { mutableStateOf(start) }
+                tap = { taps++ }
+                Text("taps ${'$'}taps")
+                content()
+            }
+            @Composable fun App() { Frame(0) { Text("$text") } }
+            """
+        }
+        assertEquals(
+            listOf("taps 0,a", "taps 1,a", "taps 1,b", "taps 2,b"),
+            screens(app("a"), app("b")),
+        )
+    }
+
+    @Test
+    fun `changed content next to an argument that is passed on`() {
+        val app = { text: String ->
+            """
+            @Composable fun Frame(title: String, content: @Composable () -> Unit) {
+                var taps by remember(title) { mutableStateOf(0) }
+                tap = { taps++ }
+                Text("${'$'}title ${'$'}taps")
+                val shown = remember(content) { content }
+                shown()
+            }
+            @Composable fun Screen(title: String) { Frame(title) { Text("$text") } }
+            @Composable fun App() { Screen("title") }
+            """
+        }
+        assertEquals(
+            listOf("title 0,a", "title 1,a", "title 1,b", "title 2,b"),
+            screens(app("a"), app("b")),
+        )
+    }
+
+    @Test
     fun `the first content in a file keeps the state of the screen`() {
         val app = { more: String, text: String ->
             source(
@@ -427,6 +515,25 @@ class HotReloadTest {
         assertEquals(
             listOf("a 0", "a 1", "a 1,new", "a 2,new", "b 2,new", "b 3,new"),
             screensOf(app("", "a"), app(more, "a"), app(more, "b")),
+        )
+    }
+
+    @Test
+    fun `undoing the removal of a call keeps the state`() {
+        val app = { more: String ->
+            """
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Text("taps ${'$'}taps")
+                $more
+            }
+            """
+        }
+        val more = "Text(\"more\")"
+        assertEquals(
+            listOf("taps 0,more", "taps 1,more", "taps 1", "taps 2", "taps 2,more", "taps 3,more"),
+            screens(app(more), app(""), app(more)),
         )
     }
 

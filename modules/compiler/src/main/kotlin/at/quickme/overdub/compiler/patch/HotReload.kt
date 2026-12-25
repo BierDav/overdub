@@ -10,9 +10,11 @@ import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.allOverridden
 import at.quickme.overdub.compiler.codegen.constant
+import at.quickme.overdub.compiler.codegen.isDefaultAccessor
 import at.quickme.overdub.compiler.codegen.isInsideCode
 import at.quickme.overdub.compiler.codegen.sha
 import java.util.IdentityHashMap
+import org.jetbrains.kotlin.descriptors.ClassKind
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.expressions.*
@@ -26,17 +28,21 @@ import org.jetbrains.kotlin.ir.visitors.*
  *
  * @property keys the keys of the groups, first that of the function itself
  */
-internal class Slots(val keys: List<IrConst>, val shape: String, val calls: List<ComposableCall>)
+internal class Slots(val keys: List<IrConst>, val shape: String, val calls: List<ComposableCall>) {
+    val arguments
+        get() = calls.flatMap { it.arguments.entries }.associate { it.key to it.value }
+}
 
 /**
  * A call for which Compose knows at compile time that some arguments never change. That is not true
  * for an update, so the runtime has to find the calls with other arguments.
  *
- * @property name the called function and which of its calls this is
- * @property arguments a hash of their source code
- * @property flags the constants that tell the called function which arguments never change
+ * @property flags the constant that tells the called function which arguments never change
+ * @property name the called function, which of its calls this is, and which of its flags
+ * @property arguments a hash of the source code of every such argument, by [name] plus its first
+ *   bit in the flags
  */
-internal class ComposableCall(val name: Int, val arguments: Int, val flags: List<IrConst>)
+internal class ComposableCall(val flags: IrConst, val name: Int, val arguments: Map<Int, Int>)
 
 /** The [Slots] that the installed app has, from its manifest. */
 internal class InstalledSlots(val keys: List<Int>, val shape: String, val calls: Map<Int, Int>)
@@ -49,27 +55,34 @@ internal fun slots(f: IrFunction, text: (IrElement) -> String): Slots? {
     val count = HashMap<String, Int>()
     val self = Keys.fn(f)
     val shape = StringBuilder()
+    val moved = HashSet<IrElement>()
     /** The source of an argument, also of a lambda that Compose has moved into an object. */
     fun source(e: IrExpression): String =
         text(e) + ((e as? IrCall)?.symbol?.owner?.movedLambda()?.let(text) ?: "")
     fun composable(e: IrCall) {
         val t = e.symbol.owner
-        val flags = ArrayList<IrConst>()
-        val source = StringBuilder()
+        val flags = ArrayList<IrConst?>()
+        val sources = ArrayList<String>()
         for ((p, a) in t.parameters.zip(e.arguments)) {
             val name = p.name.asString()
-            if (name.startsWith("\$changed"))
-                (a as? IrConst)?.takeIf { hasStatic(it.value as Int) }?.let(flags::add)
-            else if (name != "\$composer" && a != null) source.append(source(a)).append(';')
+            if (name.startsWith("\$changed")) flags.add(a?.staticFlags())
+            else if (name != "\$composer") sources.add(a?.let(::source).orEmpty())
             // UIKitView, AndroidView and the like call this once and keep the view
             if (name == "factory" && a != null) shape.append('f').append(source(a))
         }
         val name = Keys.fn(t)
         val n = count.merge(name, 1, Int::plus)
-        if (flags.isNotEmpty())
-            calls.add(
-                ComposableCall("$self $name $n".hashCode(), source.toString().hashCode(), flags)
-            )
+        // Compose has its own place for receivers, so there all arguments count as one
+        val single = t.parameters.all { it.kind == IrParameterKind.Regular }
+        for ((i, flag) in flags.withIndex()) if (flag != null) {
+            val call = "$self $name $n $i".hashCode()
+            val arguments =
+                staticBits(flag).associate { bit ->
+                    val source = if (single) sources.getOrNull(i * 10 + bit / 3) else null
+                    call + bit to (source ?: "$sources").hashCode()
+                }
+            calls.add(ComposableCall(flag, call, arguments))
+        }
     }
     f.acceptChildrenVoid(
         object : IrVisitorVoid() {
@@ -98,7 +111,7 @@ internal fun slots(f: IrFunction, text: (IrElement) -> String): Slots? {
                         shape.append('L')
                     }
                     t.isComposable() -> composable(expression)
-                    else -> t.movedLambda()?.acceptVoid(this)
+                    else -> t.movedLambda()?.takeIf(moved::add)?.acceptVoid(this)
                 }
                 expression.acceptChildrenVoid(this)
             }
@@ -108,7 +121,17 @@ internal fun slots(f: IrFunction, text: (IrElement) -> String): Slots? {
 }
 
 /** Compose has three bits for every argument, and 011 means that it never changes. */
-private fun hasStatic(flags: Int) = (1..28 step 3).any { flags ushr it and 7 == 3 }
+private fun staticBits(flags: IrConst) =
+    (1..28 step 3).filter { (flags.value as Int) ushr it and 7 == 3 }
+
+/** The constant with [staticBits], also if the flags of other arguments are added with `or`. */
+private fun IrExpression.staticFlags(): IrConst? =
+    when {
+        this is IrConst -> takeIf { staticBits(it).isNotEmpty() }
+        this is IrCall && symbol.owner.name.asString() == "or" ->
+            arguments.firstNotNullOfOrNull { it?.staticFlags() }
+        else -> null
+    }
 
 private fun IrFunction.isComposable() = parameters.any { it.name.asString() == "\$composer" }
 
@@ -151,11 +174,19 @@ private class LocalUses(private val use: (IrElement) -> Unit) : IrVisitorVoid() 
 
 /**
  * Compose moves lambdas that capture nothing into objects of their own: the lambda behind it. The
- * getter makes it when somebody asks for it the first time, in older versions the object does.
+ * getter makes it when somebody asks for it the first time, in older versions the object does. The
+ * code may also keep such a lambda in a `val` of a file or an object.
  */
 internal fun IrSimpleFunction.movedLambda(): IrExpression? {
-    if (parentClassOrNull?.holdsMovedLambdas() != true) return null
-    val field = correspondingPropertySymbol?.owner?.backingField ?: return null
+    val property = correspondingPropertySymbol?.owner ?: return null
+    val field = property.backingField ?: return null
+    val owner = parentClassOrNull
+    if (owner?.holdsMovedLambdas() != true) {
+        if (property.isVar || property.isDelegated || !isDefaultAccessor()) return null
+        if (owner != null && owner.kind != ClassKind.OBJECT) return null
+        val getter = (field.initializer?.expression as? IrCall)?.symbol?.owner
+        return getter?.takeIf { it.parentClassOrNull?.holdsMovedLambdas() == true }?.movedLambda()
+    }
     var made = field.initializer?.expression
     body?.acceptChildrenVoid(
         object : IrVisitorVoid() {
@@ -219,7 +250,7 @@ internal class HotReload(
         // give new keys to all groups behind it, and their state would be lost. Groups that have
         // the same shape as before get the same keys as before.
         for ((item, own) in slots) {
-            for (call in own.calls) for (flag in call.flags) callFlags[flag] = call.name
+            for (call in own.calls) callFlags[call.flags] = call.name
             val old = installed[item.key]?.takeIf { it.shape == own.shape }
             for ((n, key) in own.keys.withIndex()) keptKeys[key] =
                 old?.keys?.get(n)
@@ -281,7 +312,7 @@ internal class HotReload(
                     sha(reasons.joinToString("\n")),
                     own.shape,
                     installed[item.key]?.shape,
-                    own.calls.associate { it.name to it.arguments },
+                    own.arguments,
                     installed[item.key]?.calls.orEmpty(),
                 )
         }
