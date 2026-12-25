@@ -574,6 +574,8 @@ class Hash(val g: Gen, val constKey: (IrFunction) -> String) {
                     c.sup?.let { cls(it) } +
                     c.ifaces.map { cls(it) } +
                     c.methods.map { it.key + of(it.value) } +
+                    // native code only finds these members by the names of what they override
+                    c.bridge.keys.sorted() +
                     c.nativeBridge
             )
         open.remove(c)

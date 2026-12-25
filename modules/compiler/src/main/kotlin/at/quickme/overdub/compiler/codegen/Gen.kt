@@ -173,7 +173,10 @@ internal constructor(
     /** Whether the installed app has this native function. Null for a store build. */
     var offered: ((String) -> Boolean)? = null
 
-    /** New members that a native class has through a function it inherits. */
+    /**
+     * New members that a native class has through a function it inherits, or through one it had
+     * before: with `abstract fun make(): Any` as `: Word`, `override fun make(): Word` stays.
+     */
     var inherited: Map<IrSimpleFunction, List<Pair<IrClass, IrSimpleFunction>>> = emptyMap()
 
     /**
