@@ -14,7 +14,7 @@ In one sentence: save a file and see the change in the running app, with its sta
 | A real iPhone | no | no | no | yes |
 | How | exchanges classes | exchanges classes; on iOS loads a small library | links new machine code into the app | installs an update |
 | `remember` | stays on the desktop, is lost on Android | stays; limited on iOS | stays if only the body of a function changed | stays if the `remember` calls of a function stay the same |
-| Several modules | yes | see there | yes | no |
+| Several modules | yes | see there | yes | those with the plugin |
 
 This is what the projects say about themselves in December 2026. We did not try them.
 
@@ -121,7 +121,7 @@ Two things about glass that have nothing to do with hot reload:
 - **Put what you edit into a function of its own**, such as `OverdubDev(…) { App() }`. A change to content that stands directly in `setContent { … }` shows after a restart of the app.
 - **Rows of lazy lists** and everything else with a composition of its own start anew, too.
 - **The whole UI starts anew** if a class gets another supertype or an existing field gets another type.
-- One Gradle module, like every update. Changes in other modules need a normal build.
+- Only modules with the plugin, like every update. Changes in others need a normal build. A change in one module also compiles the modules that use it.
 - A changed file in `files/` is read when the app asks for it the next time. If it keeps what it has read, start it again.
 - After a change to libraries, start the app again.
 

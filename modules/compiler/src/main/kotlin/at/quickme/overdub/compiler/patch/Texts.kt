@@ -3,6 +3,7 @@
 package at.quickme.overdub.compiler.patch
 
 import at.quickme.overdub.compiler.ComposeFiles
+import at.quickme.overdub.compiler.TEMPLATES
 import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.index
 import at.quickme.overdub.compiler.value
@@ -33,8 +34,7 @@ object Texts {
                 .filterIsInstance<IrSimpleFunction>()
                 .firstOrNull {
                     it.name.asString() == "loadText" &&
-                        (it.parent as IrFile).packageFqName.asString() ==
-                            "at.quickme.overdub.templates"
+                        (it.parent as IrFile).packageFqName.asString().startsWith(TEMPLATES)
                 } ?: return false
         val id = CallableId(FqName(RESOURCES), Name.identifier("getStringItem"))
         val compose =

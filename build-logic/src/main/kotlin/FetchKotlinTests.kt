@@ -24,7 +24,7 @@ abstract class FetchKotlinTests : DefaultTask() {
         files.delete { delete(root) }
         git("clone", "--quiet", "--depth=1", "--filter=blob:none", "--sparse",
             "--branch=v${version.get()}", "-c", "advice.detachedHead=false", REPOSITORY, root.path)
-        git("-C", root.path, "sparse-checkout", "set", PROGRAMS, HELPERS)
+        git("-C", root.path, "sparse-checkout", "set", PROGRAMS, INLINE, HELPERS)
         files.delete { delete(root.resolve(".git")) }
     }
 
@@ -34,6 +34,8 @@ abstract class FetchKotlinTests : DefaultTask() {
 
     companion object {
         const val PROGRAMS = "compiler/testData/codegen/box"
+        /** Most of them consist of a module with an inline function and one that calls it. */
+        const val INLINE = "compiler/testData/codegen/boxInline"
         const val HELPERS = "compiler/testData/diagnostics/helpers/coroutines"
         private const val REPOSITORY = "https://github.com/JetBrains/kotlin.git"
     }

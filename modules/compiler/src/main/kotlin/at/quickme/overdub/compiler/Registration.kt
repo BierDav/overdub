@@ -4,6 +4,11 @@ package at.quickme.overdub.compiler
 
 import at.quickme.overdub.compiler.host.LibrarySurface
 import at.quickme.overdub.compiler.host.SurfaceExtension
+import at.quickme.overdub.compiler.parts.Compiled
+import at.quickme.overdub.compiler.parts.Exports
+import at.quickme.overdub.compiler.parts.Manifest
+import at.quickme.overdub.compiler.parts.Part
+import at.quickme.overdub.compiler.parts.PartFile
 import java.io.File
 import org.jetbrains.kotlin.backend.common.extensions.IrGenerationExtension
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
@@ -33,6 +38,48 @@ class Options {
 
     /** Found by [SurfaceExtension] before Compose runs, used by [OverdubExtension] after it. */
     val found = LibrarySurface()
+
+    /**
+     * The other modules that this one uses and that updates can change: the manifests of their
+     * store builds, or for an update what they contribute to it. A line can also have the modules
+     * without the plugin that use this one, and `compileOnly`.
+     *
+     * A line with `classes` at its end is such a module itself, see [Compiled].
+     */
+    internal val modules: List<Part> by lazy {
+        val list = main["modules"] ?: surface["modules"]
+        val (compiled, parts) =
+            list
+                ?.let { File(it).readLines() }
+                .orEmpty()
+                .filter { it.isNotEmpty() }
+                .map { it.split('\t') }
+                .partition { it.getOrNull(2) == "classes" }
+        val libraries = compiled.map { Compiled(it[1], File(it[0])) }
+        val all = parts.map { columns ->
+            val file = File(columns[0])
+            val part =
+                if (PartFile.isOne(file)) PartFile.read(file)
+                else Manifest(file.readLines()).let { Part(it, Exports.of(it.lines)) }
+            part.users = columns.getOrElse(1) { "" }.split(',').filter { it.isNotEmpty() }
+            part.isCompileOnly = columns.getOrNull(2) == "compileOnly"
+            part
+        }
+        // Only an update has to know, and only if there is something new for them.
+        val changed = all.filter { it.isChanged }
+        if (changed.isNotEmpty() && libraries.isNotEmpty()) {
+            val above = HashMap<String, Set<String>>()
+            // two modules can have a class with the same name
+            for (part in all) for ((name, supers) in part.above) above.merge(
+                name,
+                supers,
+                Set<String>::plus,
+            )
+            for (part in changed) part.users =
+                (part.users + libraries.filter { it.uses(part, above) }.map { it.name }).distinct()
+        }
+        all.sortedBy { it.exports.name }
+    }
 
     val absentPackages: Set<String>
         get() =
@@ -67,6 +114,8 @@ class OverdubCommandLineProcessor : CommandLineProcessor {
                 option("full", "1 puts the whole module into the update"),
                 option("resources", "directories with the files that Compose has prepared"),
                 option("absent", "file with the packages that the finished app may not contain"),
+                option("part", "name of this module, if another one starts the app"),
+                option("modules", "file that lists the data of the other modules, see Options"),
             )
             // only for tests and measurements
             .plus(listOf("names", "also", "cls", "repl").map { option(it, "for tests") })
@@ -113,6 +162,7 @@ class SurfaceCommandLineProcessor : CommandLineProcessor {
             option("defaults", "off leaves out the library API that every store build offers"),
             option("libraries", "off leaves out the packages that the app uses"),
             option("absent", "file with the packages that the finished app may not contain"),
+            option("modules", "file that lists the data of the other modules, see Options"),
         )
 
     override fun processOption(

@@ -7,7 +7,8 @@ Until 1.0 every version can break the format of updates and manifests: build the
 ### Added
 
 - **Use Overdub without a checkout:** from version 0.1.0 on, the plugin and the libraries are made for Maven Central, and every GitHub release has them as a Maven repository in a ZIP file, next to the command line tool.
-- **Images, fonts and files in updates:** an update brings the new and changed files of Compose resources, not only texts, and native code shows them as well. Going back shows the old ones again. Hot reload shows a changed image, too. What an update cannot do right is refused with the name of the file, for example `Res.getUri` of a changed file. See [what we tried on Android and iOS](docs/testing.md#images-and-fonts).
+- **Updates of apps with several modules:** apply the plugin to every module that updates should be able to change. One update contains the changes of all of them, also where they use each other. Hot reload and `-Poverdub.mode=force` do the same.
+- **Images, fonts and files in updates:** an update brings the new and changed files of Compose resources, not only texts, and native code shows them as well. Going back shows the old ones again. Hot reload shows a changed image, too. In an app with several modules, every module with the plugin can have such files, and code in the others shows them as well. What an update cannot do right is refused with the name of the file, for example `Res.getUri` of a changed file. See [what we tried on Android and iOS](docs/testing.md#images-and-fonts).
 - **An optional deployment server** in [`server`](server/README.md): gives an update to more and more devices, pauses by itself if it crashes or a signal of the app gets worse, takes it back, and shows all of it on the web and on the desktop. It sends a message to Slack, Mattermost, Discord, Matrix or your own program when a rollout has paused by itself or waits for approval. Whoever can push to the repository manages the app.
 - `overdub publish --server` sends one rollout for all builds. It takes several updates now, also with `--to`.
 - `Updates.download` returns whether an update waits for the next start, and can name `groups`. `Updates.signal` counts what matters to you. Both are only sent to a server that asks for them.
@@ -29,6 +30,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ### Changed
 
+- Set `overdub { release = … }` in the module that starts the app. A module without it is a part of the app, and `project.version` no longer counts as the release.
 - Updates have another format, and the manifest of a store build lists the files of Compose. Make a new store build before you update resources.
 - `overdub withdraw` says so if the published update has another format than it writes. The apps would refuse it and keep their update.
 - If a change cannot be an update, `overdubUpdate<Target>` fails and not the compile task before it. The reasons are in `refused.txt`. With other libraries the code is compiled first, so a mistake in it is found as well.
@@ -47,6 +49,17 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ### Fixed
 
+- **If Java code in your module used a constant, a changed value was lost there without a word.** Java copies it, and an update cannot change Java code. Such an update is refused now. The same goes for `@JvmOverloads` with another default value.
+- **An update could change the wrong private function or property** if two files in the same package have the same name, such as `Platform.kt` in `commonMain` and in `iosMain`, and both have one with this name.
+- On the desktop, an app with the same class in two of its modules could crash with an update that uses the class. If the class itself changes, the update is refused, because the app can only use one of the two.
+- **Java code kept calling the old code without a word** if a function with `@JvmOverloads` got another parameter, or if another change made its call mean another function. Such an update is refused now.
+- A module without the Compose plugin of Kotlin offered no functions of libraries to updates.
+- **Two builds that differ only in a default value could have the same ID,** so an app could take the update of the other one. The ID covers everything now that the build writes down about the app.
+- **If a line like `var count = 12` moved behind an `init` block that uses it, or the other way round, the update kept the old order without a word.** Now it replaces the whole object. For code outside of classes it is refused. If nothing uses the value in between, such lines can still move, and new ones can come.
+- An object that an update replaces was `null` for other code that uses it while it starts.
+- If `abstract fun make(): Any` became `: Word`, an update crashed with a class that already had `override fun make(): Word`.
+- An update could take a function of your own for one of Kotlin if it was in another module and had the same name, such as `forEach`, `arrayOf` or `typeOf`.
+- A module with the plugin but without kotlinx-coroutines could not be compiled.
 - **A changed or removed file in `files/` was lost without a word:** the update build succeeded, and the app went on to read its old file.
 - Hot reload did not show a changed text if the function that shows it had not changed.
 - The deployment server lists all of your repositories and finds releases in those of every account. `/health` answers with 503 without the database, and the admin token also signs in on the web if there is a provider. Updates go out without gzip, and to as many devices at once as the memory allows: a slow download takes 1.8 MB, and the others ask again later.
@@ -57,7 +70,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 - On Android, changed resources, assets, native libraries and manifests of other modules were lost without a word. The same went for their `composeResources` on iOS and macOS.
 - On the JVM and Android, an update was built from code with a mistake that Kotlin only finds at the end, such as two functions with the same signature for Java.
 - `Updates.problem` is null again as soon as the server answers. It also says when an answer is no update, such as the login page of a hotel. Such a page no longer counts as a receipt, so a crash report is not lost to it.
-- **Changes in other modules were lost without a word:** an update contains only the module with the plugin, but the build succeeded when another module had changed as well. It is refused now and names the module, also if your app uses it only through another module. The same goes for the versions of their libraries.
+- **Changes in other modules were lost without a word:** an update contains only modules with the plugin, but the build succeeded when another one had changed as well. It is refused now and names the module, also if your app uses it only through another module. The same goes for the versions of their libraries.
 - An Android app that consists of several modules could not be built with Overdub: Gradle did not know in which form to compare them.
 - An iOS app with a native view of its own, such as `class Dot : UIView(…)`, could not be built with Overdub.
 - The sample did not start on iOS 27, which requires apps to use scenes.

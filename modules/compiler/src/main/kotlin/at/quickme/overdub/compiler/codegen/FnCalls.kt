@@ -13,6 +13,11 @@ import org.jetbrains.kotlin.ir.types.*
 import org.jetbrains.kotlin.ir.util.*
 import org.jetbrains.kotlin.ir.visitors.*
 
+/** Functions of Kotlin that the compiler replaces itself. */
+private val SPECIAL =
+    listOf("arrayOf", "arrayOfNulls", "emptyArray", "enumValues", "enumValueOf", "reflect.typeOf")
+        .mapTo(HashSet()) { "kotlin.$it" } + "kotlinx.cinterop.staticCFunction"
+
 private val CCALL = org.jetbrains.kotlin.name.FqName("kotlinx.cinterop.internal.CCall")
 
 private val skip =
@@ -98,8 +103,10 @@ private fun FnGen.call0(e: IrCall, w: Int): Pair<Int, Int> {
         if (lam != null)
             return inlineLambda(lam, a.drop(1).map { it!! }, w, kindOf(e.type)) to kindOf(e.type)
         val b = alloc(a.size)
-        for (i in a.indices) evTo(a[i]!!, b + i, 0)
-        val s = fn0.isSuspend
+        val suspends = (rc as? IrGetValue)?.let { vars[it.symbol] as? SuspArg }
+        for (i in a.indices) if (i == 0 && suspends != null) emit(Op.MOVO, b, suspends.reg)
+        else evTo(a[i]!!, b + i, 0)
+        val s = fn0.isSuspend || suspends != null
         emit(if (s) Op.CALFS else Op.CALF, a.size - 1, b)
         if (s) needSuspend("invoke")
         return b to 0
@@ -178,19 +185,13 @@ private fun FnGen.call0(e: IrCall, w: Int): Pair<Int, Int> {
     g.inlineTarget(e)?.let {
         return inline(it, e, w) to kindOf(e.type)
     }
-    if (fn0.isInline && fn0.body == null && !g.isApp(fn0)) {
-        val t = g.templates[g.tkey(fn0)]
-        if (t != null) {
-            /* not inlinable at this call, use the real function */
-        }
-    }
     val fr = fn0.real()
     val rc = fr.parentClassOrNull
     if (
         rc != null &&
             g.isInterp(rc) &&
             rc.kind == ClassKind.ENUM_CLASS &&
-            fr.body is IrSyntheticBody
+            (fr.body is IrSyntheticBody || g.isOther(rc) && isOfEnum(fr))
     ) {
         val b = alloc(2)
         if (n == "valueOf") {
@@ -268,10 +269,10 @@ internal fun FnGen.invoke(
 ): Pair<Int, Int> {
     if (fn0 is IrConstructor) {
         val c = fn0.parentAsClass
-        if (g.isInterp(c)) return newObjA(c, fn0, arg) to 0
+        if (g.isInterp(c) && !g.isOther(c)) return newObjA(c, fn0, arg) to 0
         val ps = fn0.parameters
         val b = alloc(maxOf(1, ps.size))
-        if (g.extended[c]?.let { fn0 !in it.entered } == true) {
+        if (g.createsItself(fn0)) {
             args(fn0, b, arg)
             op(Op.CALI, 'I', g.create(fn0), b)
             return b to 0
@@ -357,6 +358,7 @@ internal fun FnGen.invoke(
         (fn0 as IrSimpleFunction).real().let { r ->
             if (
                 !g.isApp(r) &&
+                    !g.isOther(r) &&
                     fn0.isFakeOverride &&
                     r.parentClassOrNull?.visibility?.let {
                         it != DescriptorVisibilities.PUBLIC
@@ -381,7 +383,7 @@ internal fun FnGen.invoke(
                     pc.kind != ClassKind.INTERFACE &&
                     pc.kind != ClassKind.ENUM_CLASS)
         if (direct) {
-            if (fn.body == null || fn.body is IrSyntheticBody) no("call of ${fn.name}")
+            if (!g.hasBody(fn)) no("call of ${fn.name}")
             op(
                 if (fn.isSuspend) Op.CALIS else Op.CALI,
                 'I',
@@ -415,9 +417,16 @@ internal fun FnGen.invoke(
         return b to rk
     }
     val b = alloc(maxOf(1, ps.size))
-    if (g.isApp(fn)) {
+    val other = g.isOther(fn)
+    if (other && fn.isInline && fn.typeParameters.any { it.isReified })
+        return reifiedOfOther(fn, targs, b, peek, arg) to rk
+    if ((other || g.isApp(fn)) && ps.indices.any { suspends(fn, it, peek?.invoke(it)) }) {
+        suspendingCall(fn, b, peek!!, arg)
+        return b to 0
+    }
+    if (g.isApp(fn) || other) {
         args(fn, b, arg)
-        if (fn in g.newMembers) {
+        if (g.isNewMember(fn)) {
             val t = if (superQ != null) g.function(fn) else g.virtual(fn)
             op(if (fn.isSuspend) Op.CALIS else Op.CALI, 'I', t, b)
             if (fn.isSuspend) needSuspend(fn.name.asString())
@@ -429,13 +438,11 @@ internal fun FnGen.invoke(
                 op(Op.CALI, 'I', g.function(fn), b)
                 return b to rk
             }
-            if (fn.isInline && fn.body != null) {
-                if (fn.typeParameters.any { it.isReified })
-                    no("reified inline function ${fn.name} could not be inlined")
-                f.deps.add(Keys.fn(fn))
-                g.inlineDeps.add(fn)
-            }
-            op(if (fn.isSuspend) Op.CALNS else Op.CALN, 'F', fn, b)
+            if (fn.isInline && fn.body != null && fn.typeParameters.any { it.isReified })
+                no("reified inline function ${fn.name} could not be inlined")
+            val target: Any = if (other) g.callee(fn) else fn
+            op(if (fn.isSuspend) Op.CALNS else Op.CALN, 'F', target, b)
+            if (other && fn.isInline && peek != null) for (i in ps.indices) leaves(peek(i))
             if (fn.isSuspend) needSuspend(fn.name.asString())
             return b to rk
         }
@@ -444,7 +451,9 @@ internal fun FnGen.invoke(
     }
     if (fn.hasAnnotation(CCALL) && ps.any { it.varargElementType != null })
         no("variadic C function ${fn.name}")
-    if (fn.name.asString() in setOf("staticCFunction", "typeOf"))
+    // a library can have a function with such a name, too
+    val special = fn.kotlinFqName.asString().takeIf { it in SPECIAL }?.substringAfterLast('.')
+    if (special == "staticCFunction" || special == "typeOf")
         no("${fn.name} needs a compile-time argument")
     // copy of a data class: an omitted value is the one that the object has
     val kept = filler(fn, peek)
@@ -462,22 +471,22 @@ internal fun FnGen.invoke(
         native(it, b)
         return b to rk
     }
-    if (fn.name.asString() == "arrayOfNulls" && ps.size == 1) {
+    if (special == "arrayOfNulls" && ps.size == 1) {
         newArr(b, b, 0, targs.single() ?: no("unknown type argument"))
         return b to 0
     }
     // the array of the arguments is already the result
-    if (fn.name.asString() == "arrayOf" && ps.size == 1 && mask == 0L) return b to 0
+    if (special == "arrayOf" && ps.size == 1 && mask == 0L) return b to 0
     val reif =
         if (
             fn.typeParameters.any { it.isReified } ||
-                fn.name.asString() in setOf("arrayOf", "emptyArray", "enumValues", "enumValueOf")
+                special in setOf("arrayOf", "emptyArray", "enumValues", "enumValueOf")
         )
             targs
                 .map { it ?: no("unknown type argument") }
                 .map { t ->
                     if (
-                        fn.name.asString() in setOf("arrayOf", "emptyArray") &&
+                        special in setOf("arrayOf", "emptyArray") &&
                             t.classifierOrNull is IrClassSymbol
                     )
                         t.classOrNull!!.starProjectedType.let { x ->
@@ -488,17 +497,17 @@ internal fun FnGen.invoke(
         else emptyList() // an array only knows the class of its elements
     for (t in reif) {
         val c = t.classifierOrNull
-        if (c is IrTypeParameterSymbol && fn.name.asString() !in setOf("arrayOf", "emptyArray"))
+        if (c is IrTypeParameterSymbol && special !in setOf("arrayOf", "emptyArray"))
             no("reified type parameter")
         if (c is IrClassSymbol && g.isInterp(c.owner))
             no("reified ${fn.name}<${c.owner.name}> with a class that only exists in the patch")
     }
     if (
-        fn.name.asString() in setOf("arrayOf", "emptyArray") &&
+        special in setOf("arrayOf", "emptyArray") &&
             (reif.any { it.classifierOrNull is IrTypeParameterSymbol })
     ) {
-        if (fn.name.asString() == "arrayOf") return b to 0
-        if (fn.name.asString() == "emptyArray") emit(Op.LDI, b, 0)
+        if (special == "arrayOf") return b to 0
+        if (special == "emptyArray") emit(Op.LDI, b, 0)
         emit(Op.NAR, b, b, 0)
         return b to 0
     }
@@ -597,15 +606,17 @@ internal fun FnGen.args(fn: IrFunction, b: Int, arg: (Int, Int, Int) -> Boolean)
     var mask = 0L
     val saved = LinkedHashMap<Any, Any?>()
     for (i in ps.indices) if (!arg(i, b + i, kindOf(ps[i].type))) mask = mask or (1L shl i)
-    if (mask != 0L && g.isApp(fn)) {
+    if (mask != 0L && (g.isApp(fn) || g.isOther(fn))) {
         for (i in ps.indices) {
             saved[ps[i].symbol] = vars[ps[i].symbol]
             vars[ps[i].symbol] = Loc(b + i, kindOf(ps[i].type), false)
         }
         for (i in ps.indices) if (mask and (1L shl i) != 0L) {
-            val dv = g.defaultOf(fn, i)
+            val owner = g.defaultOwner(fn, i)
             val m = top
-            if (dv != null) evTo(dv, b + i, kindOf(ps[i].type))
+            if (owner != null && g.isOther(owner)) defaultOfOther(owner, i, ps, b, mask)
+            else if (owner != null)
+                evTo(owner.parameters[i].defaultValue!!.expression, b + i, kindOf(ps[i].type))
             else if (unsignedArray(ps[i].type) >= 0)
                 emit(Op.MOVO, b + i, unsigned(unsignedArray(ps[i].type), emptyList()))
             else if (ps[i].varargElementType != null) {
@@ -624,6 +635,149 @@ internal fun FnGen.args(fn: IrFunction, b: Int, arg: (Int, Int, Int) -> Boolean)
         return 0
     }
     return mask
+}
+
+/**
+ * Whether [e] is a lambda for the parameter [i] of an inline function and calls suspend functions.
+ */
+private fun FnGen.suspends(fn: IrFunction, i: Int, e: IrExpression?): Boolean {
+    return g.inlinesLambda(fn, i) && e != null && callsSuspend(e)
+}
+
+private fun FnGen.callsSuspend(e: IrExpression): Boolean {
+    if (e is IrGetValue)
+        return when (val l = vars[e.symbol]) {
+            is SuspArg -> true
+            is LamArg -> callsSuspend(l.e)
+            else -> false
+        }
+    var found = false
+    (e as? IrFunctionExpression)
+        ?.function
+        ?.body
+        ?.acceptVoid(
+            object : IrVisitorVoid() {
+                override fun visitElement(element: IrElement) {
+                    if (!found) element.acceptChildrenVoid(this)
+                }
+
+                // these start on their own
+                override fun visitClass(declaration: IrClass) = Unit
+
+                override fun visitFunction(declaration: IrFunction) {
+                    if (!declaration.isSusp) super.visitFunction(declaration)
+                }
+
+                // such a lambda can only be called or go on to another inline function
+                override fun visitGetValue(expression: IrGetValue) {
+                    found = found || callsSuspend(expression)
+                }
+
+                override fun visitCall(expression: IrCall) {
+                    val f = expression.symbol.owner
+                    found = found || f.isSuspend || f.kotlinFqName.asString() == COROCTX
+                    super.visitCall(expression)
+                }
+            }
+        )
+    return found
+}
+
+/** Calls the version of [fn] for lambdas that suspend, see [Gen.suspending]. */
+private fun FnGen.suspendingCall(
+    fn: IrFunction,
+    b: Int,
+    peek: (Int) -> IrExpression?,
+    arg: (Int, Int, Int) -> Boolean,
+) {
+    needSuspend(fn.name.asString())
+    // stops here if that module does not know the function
+    if (g.isOther(fn)) g.others.function(fn)
+    args(fn, b) { i, dst, k ->
+        if (!g.inlinesLambda(fn, i)) return@args arg(i, dst, k)
+        val e = peek(i)
+        val given = (e as? IrGetValue)?.let { vars[it.symbol] }
+        if (given is SuspArg) emit(Op.MOVO, dst, given.reg)
+        else if (given is LamArg) lambda(given.e, dst, true)
+        else if (e is IrFunctionExpression) lambda(e, dst, true)
+        else {
+            // This version calls all of them as lambdas that can suspend. Others cannot be called
+            // like that, and what the other module has as a default value is one of those.
+            val name = fn.parameters[i].name
+            no(
+                "${fn.name} is in another module and gets a lambda that suspends. Then '$name' " +
+                    "has to be a lambda in the call as well, such as $name = { … }"
+            )
+        }
+        true
+    }
+    op(Op.CALIS, 'I', g.suspending(fn), b)
+    for (i in fn.parameters.indices) leaves(peek(i))
+}
+
+/** Lets the module of [owner] compute the argument [i] that is left out. */
+private fun FnGen.defaultOfOther(
+    owner: IrFunction,
+    i: Int,
+    ps: List<IrValueParameter>,
+    b: Int,
+    omitted: Long,
+) {
+    if (g.others.default(owner, i) == null)
+        no("the default value of ${ps[i].name} in ${Keys.fn(owner)} is not known")
+    val value = g.defaultFn(owner, i)
+    val c = alloc(ps.size)
+    // it can only use the parameters in front of it
+    for (j in ps.indices) if (j < i || omitted and (1L shl j) == 0L)
+        conv(b + j, kindOf(ps[j].type), c + j, value.pk[j])
+    op(Op.CALI, 'I', value, c)
+    conv(c, value.ret, b + i, kindOf(ps[i].type))
+}
+
+/** `values()`, `valueOf()` and `entries`, which the compiler adds to every enum class. */
+private fun isOfEnum(f: IrSimpleFunction) =
+    f.dispatchReceiverParameter == null &&
+        f.name.asString() in setOf("values", "valueOf", "<get-entries>")
+
+/**
+ * The interpreter does not know the type arguments that such a function asks for. So this calls
+ * native code with exactly these, which contains a copy of the function as the app has it.
+ */
+private fun FnGen.reifiedOfOther(
+    fn: IrSimpleFunction,
+    targs: List<IrType?>,
+    b: Int,
+    peek: ((Int) -> IrExpression?)?,
+    arg: (Int, Int, Int) -> Boolean,
+): Int {
+    val content = g.others.function(fn).content
+    if (!g.others.isUnchanged(fn))
+        no("${fn.name} with a reified type is in another module and has changed")
+    val types = targs.map { it ?: no("unknown type argument") }
+    for (t in types) {
+        val c = t.classifierOrNull
+        if (c is IrTypeParameterSymbol) no("reified type parameter")
+        if (c is IrClassSymbol && g.isInterp(c.owner))
+            no("reified ${fn.name}<${c.owner.name}> with a class that only exists in the patch")
+    }
+    args(fn, b, arg)
+    f.copied[Keys.fn(fn)] = content
+    val file = types.firstNotNullOfOrNull { t ->
+        t.classOrNull?.owner?.takeIf { g.isApp(it) }?.outerFile()
+    }
+    native(
+        Native(
+            "call:" + Keys.fn(fn) + types.joinToString(",", "<", ">") { Keys.tyFull(it) },
+            file,
+            "call",
+            fn,
+            targs = types,
+            suspend = fn.isSuspend,
+        ),
+        b,
+    )
+    if (peek != null) for (i in fn.parameters.indices) leaves(peek(i))
+    return b
 }
 
 /** The declaration outside of any code that contains [x]. */
@@ -672,9 +826,9 @@ internal fun FnGen.leaves(e: IrExpression?) {
 internal fun FnGen.filler(fn: IrFunction, peek: ((Int) -> IrExpression?)?): IrClass? {
     val c = fn.parentClassOrNull
     if (c == null || !fn.hasDefaultsInProperties()) return null
-    if (c.isData && fn !is IrConstructor) return c
+    if (c.isData && fn !is IrConstructor) return c.takeUnless { g.isOther(it) }
     val offered = g.offered
-    if (offered == null || peek == null || g.isApp(fn)) return null
+    if (offered == null || peek == null || g.isApp(fn) || g.isOther(fn)) return null
     val ps = fn.parameters
     val key = (if (fn is IrConstructor) "new:" else "call:") + Keys.fn(fn)
     val omitted =
@@ -726,11 +880,14 @@ internal fun FnGen.compact(ps: List<IrValueParameter>, mask: Long, b: Int) {
  */
 internal fun FnGen.protectedMember(d: IrDeclaration, recv: IrType?, set: Boolean = false): Native? {
     val v = (d as IrDeclarationWithVisibility).visibility.name
-    if (!g.jvm || g.isApp(d) || !v.startsWith("protected")) return null
+    if (!g.jvm || g.isApp(d) || g.isOther(d) || !v.startsWith("protected")) return null
     if (v == "protected_static") no("protected static member of a Java class")
     val owner = d.parentAsClass
     val key = if (d is IrFunction) Keys.fn(d) else Keys.fld(d as IrField) + if (set) "=" else ""
-    var c = recv?.classOrNull?.owner?.takeIf { g.isApp(it) && it.isSubclassOf(owner) }
+    var c =
+        recv?.classOrNull?.owner?.takeIf {
+            (g.isApp(it) || g.isOther(it)) && it.isSubclassOf(owner)
+        }
     var x: IrDeclaration? = cls?.ir ?: node as? IrDeclaration
     while (c == null && x != null) {
         c = (x as? IrClass)?.takeIf { it.isSubclassOf(owner) }
@@ -868,7 +1025,7 @@ private fun FnGen.inline(t: IrSimpleFunction, e: IrFunctionAccessExpression, w: 
                 binds.add(p.symbol to LamArg(a, saved, sT))
                 continue
             }
-            if (a is IrGetValue && vars[a.symbol] is LamArg) {
+            if (a is IrGetValue && vars[a.symbol].let { it is LamArg || it is SuspArg }) {
                 binds.add(p.symbol to vars[a.symbol]!!)
                 continue
             }

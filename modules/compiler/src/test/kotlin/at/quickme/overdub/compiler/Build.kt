@@ -138,6 +138,7 @@ internal class Build(
         val templates =
             listOfNotNull(
                 "Stdlib.kt",
+                "Coroutines.kt",
                 "Compose.kt",
                 "Resources.kt".takeIf { takesTexts },
                 "ResourceFiles.kt".takeIf { "fun painterResource(" in source },

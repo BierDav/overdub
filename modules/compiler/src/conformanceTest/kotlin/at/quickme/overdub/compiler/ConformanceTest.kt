@@ -48,7 +48,11 @@ class ConformanceTest {
                 .flatMap { dir ->
                     dir.walkTopDown()
                         .filter { it.extension == "kt" }
-                        .map { it.relativeTo(dir).invariantSeparatorsPath to it.readText() }
+                        .map {
+                            val path = it.relativeTo(dir).invariantSeparatorsPath
+                            val folder = if (dir.name == BoxProgram.INLINE) "${dir.name}/" else ""
+                            folder + path to it.readText()
+                        }
                 }
                 .map { (path, source) -> BoxProgram(path, source) }
                 .filter { selected(it.path) }
@@ -56,7 +60,8 @@ class ConformanceTest {
                 .partition { it.skipped != null }
         assertTrue(usable.isNotEmpty(), "no programs in $corpora")
 
-        val batches = usable.groupBy { it.arguments }.values.flatMap { it.chunked(BATCH) }
+        val batches =
+            usable.groupBy { it.hasLibrary to it.arguments }.values.flatMap { it.chunked(BATCH) }
         val pool = Executors.newFixedThreadPool(threads)
         try {
             pool.invokeAll(batches.map { Callable { batch(it) } }).forEach { it.get() }
@@ -90,9 +95,9 @@ class ConformanceTest {
         val dir = kotlin.io.path.createTempDirectory(work.toPath(), "batch").toFile()
         val mains =
             programs.withIndex().associate { (i, p) ->
-                p to p.write(File(dir, "src/t$i"), "t$i")
+                p to p.write(File(dir, "src/t$i"), File(dir, "library/src/t$i"), "t$i")
             }
-        val app = App(dir, programs[0].arguments)
+        val app = App(dir, programs[0])
         val result = app.compile()
         if (!result.success) {
             dir.deleteRecursively()
@@ -119,8 +124,9 @@ class ConformanceTest {
 
     private fun alone(program: BoxProgram) {
         val dir = kotlin.io.path.createTempDirectory(work.toPath(), "alone").toFile()
-        val main = mapOf(program to program.write(File(dir, "src/program"), null))
-        val app = App(dir, program.arguments)
+        val sources = File(dir, "src/program")
+        val main = mapOf(program to program.write(sources, File(dir, "library/src/program"), null))
+        val app = App(dir, program)
         val result = app.compile()
         val native = if (result.success) app.run(main, patched = false).getValue(program) else null
         outcomes[program.path] =
@@ -129,8 +135,13 @@ class ConformanceTest {
                 outcome(app.run(main, patched = true).getValue(program))
             } else {
                 // is it Overdub's fault?
-                val plain = App(File(dir, "plain"), program.arguments)
-                program.write(File(dir, "plain/src/program"), null)
+                val copy = File(dir, "plain")
+                val plain = App(copy, program)
+                program.write(
+                    File(copy, "src/program"),
+                    File(copy, "library/src/program"),
+                    null,
+                )
                 val compiled = plain.compile(overdub = false)
                 val expected =
                     if (compiled.success) plain.run(main, patched = false).getValue(program)
@@ -144,35 +155,63 @@ class ConformanceTest {
     private fun outcome(result: String) =
         if (result == "OK") Outcome.Passed else Outcome.Failed(result)
 
-    private inner class App(private val dir: File, private val arguments: List<String>) {
+    private inner class App(private val dir: File, private val program: BoxProgram) {
         private val classes = File(dir, "classes")
         private val patch = File(dir, "patch.bin")
+        private val library = File(dir, "library").takeIf { program.hasLibrary }
+        private val part = File(dir, "library/part.bin")
 
         fun compile(overdub: Boolean = true): Compiler.Result {
+            if (library != null) {
+                val result = compile(library, "LibraryHost", overdub, "part" to "library")
+                if (!result.success) return result
+            }
+            return compile(dir, "Host", overdub)
+        }
+
+        private fun compile(
+            dir: File,
+            hostName: String,
+            overdub: Boolean,
+            vararg options: Pair<String, String>,
+        ): Compiler.Result {
+            val isLibrary = dir == library
             val sources = File(dir, "src").apply { mkdirs() }
-            helpers.copyRecursively(File(sources, "helpers"), overwrite = true)
-            if (!overdub) return Compiler.compile(sources, classes, arguments)
-            File(sources, "Host.kt").writeText(Build.HOST)
-            for (name in listOf("Stdlib.kt", "Compose.kt")) File(Compiler.TEMPLATES, name)
-                .copyTo(File(sources, name))
-            val host = "host" to "sample.Host"
-            return Compiler.compile(
-                sources,
-                classes,
-                arguments +
+            val libraries =
+                listOfNotNull(library?.let { File(it, "classes") }?.takeIf { !isLibrary })
+            if (library == null || isLibrary)
+                helpers.copyRecursively(File(sources, "helpers"), overwrite = true)
+            var arguments = program.arguments
+            if (overdub) {
+                File(sources, "Host.kt")
+                    .writeText(Modules.HOST.replace("object Host", "object $hostName"))
+                for (name in listOf("Stdlib.kt", "Coroutines.kt", "Compose.kt")) {
+                    val text = File(Compiler.TEMPLATES, name).readText()
+                    val own = if (isLibrary) "package $TEMPLATES.library" else "package $TEMPLATES"
+                    File(sources, name).writeText(text.replace("package $TEMPLATES", own))
+                }
+                val list = File(dir, "modules.txt")
+                list.writeText(if (libraries.isEmpty()) "" else "${part.path}\n")
+                val out = if (isLibrary) part else patch
+                val host = listOf("host" to "sample.$hostName", "modules" to list.path)
+                arguments +=
                     Compiler.overdubArguments(
-                        listOf("mode" to "force", "out" to patch.path, host),
-                        listOf(host, "defaults" to "off", "libraries" to "off"),
-                    ),
-            )
+                        listOf("mode" to "force", "out" to out.path) + host + options,
+                        host + listOf("defaults" to "off", "libraries" to "off"),
+                    )
+            }
+            return Compiler.compile(sources, File(dir, "classes"), arguments, libraries)
         }
 
         /** Notes how many functions are in the update; the others would prove nothing. */
         fun count(programs: List<BoxProgram>) {
-            val lines = File(patch.path + ".info").readLines()
-            val (good, all) = Regex("good=(\\d+) of=(\\d+)").find(lines[0])!!.destructured
-            interpreted[programs[0].path] = good.toInt() to all.toInt()
-            for (l in lines) if (l.startsWith("NOT ")) {
+            val files = listOfNotNull(patch, part.takeIf { library != null })
+            val lines = files.map { File(it.path + ".info").readLines() }
+            val counts = lines.map { l ->
+                Regex("good=(\\d+) of=(\\d+)").find(l[0])!!.groupValues.drop(1).map(String::toInt)
+            }
+            interpreted[programs[0].path] = counts.sumOf { it[0] } to counts.sumOf { it[1] }
+            for (l in lines.flatten()) if (l.startsWith("NOT ")) {
                 val key = l.removePrefix("NOT ").substringBefore(": ")
                 val i = Regex("\\bt(\\d+)[./]").find(key)?.groupValues?.get(1)?.toIntOrNull() ?: 0
                 val program = if (programs.size == 1) programs[0] else programs[i]
@@ -181,10 +220,14 @@ class ConformanceTest {
         }
 
         fun run(mains: Map<BoxProgram, String>, patched: Boolean): Map<BoxProgram, String> =
-            Compiler.classLoader(classes).use { loader ->
-                if (patched) Compiler.install(loader, patch.readBytes(), "sample.Host")
-                mains.mapValues { (_, main) -> box(loader, main) }
-            }
+            Compiler.classLoader(
+                    classes,
+                    listOfNotNull(library?.let { File(it, "classes") }) + Compiler.LIBRARIES,
+                )
+                .use { loader ->
+                    if (patched) Compiler.install(loader, patch.readBytes(), "sample.Host")
+                    mains.mapValues { (_, main) -> box(loader, main) }
+                }
     }
 
     private fun box(loader: ClassLoader, main: String): String {

@@ -8,12 +8,12 @@ package at.quickme.overdub.compiler.host
 
 import at.quickme.overdub.compiler.ComposeFiles
 import at.quickme.overdub.compiler.Item
+import at.quickme.overdub.compiler.ModuleState
 import at.quickme.overdub.compiler.Options
 import at.quickme.overdub.compiler.OverdubExtension
 import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.Native
-import at.quickme.overdub.compiler.codegen.allOverridden
 import at.quickme.overdub.compiler.codegen.created
 import at.quickme.overdub.compiler.codegen.creation
 import at.quickme.overdub.compiler.codegen.delegation
@@ -35,6 +35,12 @@ import at.quickme.overdub.compiler.codegen.real
 import at.quickme.overdub.compiler.codegen.root
 import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.codegen.usesComposables
+import at.quickme.overdub.compiler.parts.Entry
+import at.quickme.overdub.compiler.parts.Exporter
+import at.quickme.overdub.compiler.parts.Exports
+import at.quickme.overdub.compiler.parts.Manifest
+import at.quickme.overdub.compiler.parts.Part
+import at.quickme.overdub.compiler.parts.forJava
 import at.quickme.overdub.compiler.patch.FullSwap
 import at.quickme.overdub.compiler.patch.Hash
 import at.quickme.overdub.compiler.patch.Link
@@ -42,6 +48,8 @@ import at.quickme.overdub.compiler.patch.Safety
 import at.quickme.overdub.compiler.patch.Texts
 import at.quickme.overdub.compiler.patch.force
 import at.quickme.overdub.compiler.patch.slots
+import at.quickme.overdub.compiler.sources
+import at.quickme.overdub.op.Op
 import java.io.File
 import org.jetbrains.kotlin.backend.common.extensions.*
 import org.jetbrains.kotlin.backend.common.lower.DeclarationIrBuilder
@@ -118,6 +126,7 @@ internal fun OverdubExtension.hostBuild(
         }
     )
     val takesTexts = Texts.connect(m, pluginContext)
+    val contents = contents()
     val resourceCalls = ResourceCalls(m, pluginContext)
     val takesFiles = resourceCalls.connect()
     val composeFiles = ComposeFiles(o["resources"], m)
@@ -131,6 +140,7 @@ internal fun OverdubExtension.hostBuild(
                 HashMap<String, IrSimpleFunction>(),
                 rt,
                 pluginContext.irBuiltIns,
+                others,
             )
             .also {
                 it.refs = refs(pluginContext)
@@ -159,9 +169,8 @@ internal fun OverdubExtension.hostBuild(
                 !c.isExpect
         ) {
             val y =
-                Gen(jvm, m, setOf(c), emptySet(), g.templates, rt, pluginContext.irBuiltIns).also {
-                    it.refs = refs(pluginContext)
-                }
+                Gen(jvm, m, setOf(c), emptySet(), g.templates, rt, pluginContext.irBuiltIns, others)
+                    .also { it.refs = refs(pluginContext) }
             y.translate(c)
             for ((k, v) in y.natives) if ("'" !in k) g.natives.getOrPut(k) { v }
         }
@@ -203,6 +212,7 @@ internal fun OverdubExtension.hostBuild(
     fun reg(n: Native) {
         g.native(n)
     }
+    fun isOfApp(d: IrDeclaration) = g.isApp(d) || g.isOther(d)
     for (c in classes) {
         if (c === host || c.isInsideCode() || c.kind == ClassKind.ANNOTATION_CLASS || c.isExpect)
             continue
@@ -255,7 +265,10 @@ internal fun OverdubExtension.hostBuild(
                         else -> emptyList()
                     }) if (
                     x.modality == Modality.OPEN &&
-                        x.real().let { it.body != null && !it.isFakeOverride && g.isApp(it) }
+                        x.real().let {
+                            (g.isApp(it) && it.body != null || g.isOther(it) && g.hasBody(it)) &&
+                                !it.isFakeOverride
+                        }
                 )
                     reg(
                         Native(
@@ -300,7 +313,7 @@ internal fun OverdubExtension.hostBuild(
             Native("$k:" + Keys.fld(f), file(c), k, f)
         )
         if (c.modality == Modality.FINAL && !c.isInner) {
-            for (k in c.constructors) k.creation(g::isApp)?.let(::reg)
+            for (k in c.constructors) k.creation(::isOfApp)?.let(::reg)
             val sup =
                 c.superTypes
                     .mapNotNull { it.classOrNull?.owner }
@@ -341,7 +354,7 @@ internal fun OverdubExtension.hostBuild(
             else -> {}
         }
     }
-    for (f in m.files) if (!skipFile(f)) f.declarations.forEach { walk(it) }
+    for (f in m.sources()) if (!skipFile(f)) f.declarations.forEach { walk(it) }
     // serializers a later patch may put together
     for ((p, n) in
         listOf(
@@ -404,16 +417,16 @@ internal fun OverdubExtension.hostBuild(
         ?.owner
         ?.getter
         ?.let { reg(Native("call:" + Keys.fn(it), null, "call", it, suspend = true)) }
-    for (f in m.files) if (!skipFile(f) && f.hasInit()) reg(Native(Keys.touch(f), f, "touch", null))
+    for (f in m.sources()) if (!skipFile(f) && f.hasInit())
+        reg(Native(Keys.touch(f), f, "touch", null))
     for (i in its) if (i.bad != null || i.g?.bad != null) harvest(g, i)
     for (i in its) if (i.reinit()) {
         val f = i.owner as IrField
         reg(Native("sf:" + Keys.fld(f), f.outerFile(), "sf", f))
         reg(Native("gf:" + Keys.fld(f), f.outerFile(), "gf", f))
     }
-    // JVM/Android only: the bytecode inliner cannot take library inline functions that suspend
-    // or
-    // that have to do with composables in this form, so only the ones the app uses get a thunk
+    // JVM/Android only: the bytecode inliner cannot take library inline functions in this form if
+    // they suspend or have to do with composables, so only the ones the app uses get a thunk
     for (f in calls) if (jvm && f.isInline && (f.isSuspend || f.usesComposables())) continue
     else if (f is IrConstructor) {
         if (
@@ -466,7 +479,7 @@ internal fun OverdubExtension.hostBuild(
     if (jvm)
         for (n in g.natives.values.filter { it.kind == "bridge" }) {
             val root = (n.extra as Pair<*, *>).first as IrClass? ?: continue
-            for (d in root.protectedLibraryMembers { g.isApp(it) }) {
+            for (d in root.protectedLibraryMembers(::isOfApp)) {
                 val key = n.key.substringBefore('#')
                 reg(protectedOfBridge(key, n.file, d, false))
                 if (d is IrField && !d.isFinal) reg(protectedOfBridge(key, n.file, d, true))
@@ -475,45 +488,33 @@ internal fun OverdubExtension.hostBuild(
     val h = Hash(g, ::constKey)
     hashes(h, its, txt!!)
     val resOf = resources(m, txt!!)
-    val order = LinkedHashMap<String, String>()
-    for (f in m.files) if (!skipFile(f))
-        order[Keys.touch(f)] = txt!!.line(txt!!.seq(f.declarations))
-    for (c in classes) if (
-        c.kind == ClassKind.OBJECT && !c.isInsideCode() && c !== host && !skipFile(c.file)
-    )
-        order[Keys.cls(c)] = txt!!.line(txt!!.seq(c.declarations))
     System.getenv("OVERDUB_SYM")?.let {
         File(it + "-a").writeText(h.text.entries.joinToString("\n") { e -> e.key + "\t" + e.value })
     }
+    val exports = Exports(others.name, host.kotlinFqName.asString())
+    val everything = { _: IrFunction -> true }
+    val exporter = Exporter(this, g, h, txt!!, exports, everything.takeIf { mode == "force" })
+    if (others.name != "") exporter.addAll(m, host)
+    val forJava = forJava(g, h, txt!!, m, host)
     g.natives.values.removeIf(absent::affects)
-    val th = Thunks(pluginContext, g, host.file, jvm)
-    val shapes =
-        classes
-            .filter { !it.isInsideCode() && it !== host && !skipFile(it.file) }
-            .associate { Keys.cls(it) to shape(it) }
-    val props =
-        statProps(classes, m)
-            .filter { it.backingField != null }
-            .associate { Keys.prop(it) to staticSig(it) }
-    val extendable = classes.filter {
-        it !== host && it.isExtendable() && !skipFile(it.file)
-    }
-    val layout = extendable.flatMap { c ->
-        listOf("G\t${base(c)}\t${Keys.cls(c)}") +
-            c.instanceFields().map { "J\t${fieldSig(it)}\t${fieldKey(it)}" } +
-            c.constructors
-                .filter { it.delegation() != null }
-                .map { "K\t${delegationSig(it)}\t${Keys.fn(it)}" }
-    }
-    val overridable =
-        classes
-            .filter { !it.isInsideCode() && it !== host && !skipFile(it.file) }
-            .flatMap { c ->
-                members(c).map { (f, sig) ->
-                    val o = f.allOverridden().filter { !it.isFakeOverride }.map { Keys.fn(it) }
-                    (listOf("E", Keys.cls(c), sig, Keys.fn(f)) + o).joinToString("\t")
-                }
-            }
+    val neighbors = Neighbors(others, g, pluginContext)
+    if (neighbors.uses.size > MOST_MODULES)
+        return log.report(
+            CompilerMessageSeverity.ERROR,
+            "[overdub] the app has ${neighbors.uses.size} other modules with the plugin, and an update can change no more than $MOST_MODULES. Leave out the plugin at.quickme.overdub in some of them",
+        )
+    neighbors.leaveOut(g.natives.values)
+    val isPart = others.name != ""
+    val th =
+        Thunks(
+            pluginContext,
+            g,
+            host.file,
+            jvm,
+            host.takeIf { isPart },
+            if (isPart) "_" + sha(others.name).take(8) else "",
+        )
+    val state = ModuleState(this, m, host, classes, its, resOf, composeFiles, jvm)
     var n = 0
     for (i in its) if (
         i.fn?.isInline != true &&
@@ -523,76 +524,68 @@ internal fun OverdubExtension.hostBuild(
     )
         i.id = n++
     val nativeN = g.natives.size
-    var hostId = ""
-    th.generate(
-        g.natives.values.toList(),
-        host,
-        {
-            // An update knows the content of the app, not only its functions, so two builds with
-            // different code must not take each other's updates.
-            val content =
-                listOf(th.ids, th.bmIds, shapes, props, order, resOf.mapValues { it.value.content })
-                    .joinToString("\n") { it.entries.joinToString() } +
-                    (layout + overridable + its.map { "${it.id} ${it.hash} ${it.key}" })
-                        .joinToString("\n") +
-                    composeFiles.hashes +
-                    toolchain +
-                    o["contents"]?.let { File(it).readText() }.orEmpty()
-            hostId = sha(content)
-            hostId
-        },
-        n,
-    )
+    th.generate(g.natives.values.toList(), host, n, neighbors.hosts)
     val slots = its.mapNotNull { i ->
         i.fn?.let { slots(it) { e -> txt!!.text(e) } }?.let { i.key to it }
     }
-    for (i in its) if (i.id >= 0) instrument(pluginContext, th, g, i)
+    for (i in its) if (i.id >= 0) instrument(pluginContext, th, g, i, host.takeIf { isPart })
     if (takesFiles) resourceCalls.redirect()
     val bad = its.filter { it.why != null }
+    val content = buildList {
+        add("V\t" + toolchain)
+        // First its name, so that `overdub` sees at once that this is not an app.
+        if (isPart) addAll(exports.lines())
+        for (p in neighbors.uses) add("m\t${p.exports.name}\t${p.installed.hostId}")
+        for (p in neighbors.cutOff) add("Z\t${p.exports.name}\t${p.installed.hostId}")
+        for (p in neighbors.compileOnly) add("c\t${p.exports.name}")
+        for ((k, v) in th.ids) add(
+            "${if (neighbors.isHidden(g.natives.getValue(k))) "n" else "N"}\t$v\t$k"
+        )
+        for ((k, v) in th.bmIds) add("B\t$v\t$k")
+        for (i in its) add("F\t${i.id}\t${i.hash}\t${i.key}")
+        addAll(state.lines)
+        for ((k, v) in state.hashes) add("k\t$v\t$k")
+        if (jvm) for ((n, f) in th.inFiles) add("d\t$n\t${state.nameOf(f)}")
+        for (i in its) if (i.g?.sync == true) add("M\t${i.key}")
+        for ((k, v) in slots) add(
+            listOf(
+                    "S",
+                    v.shape,
+                    v.keys.joinToString(",") { it.value.toString() },
+                    v.arguments.entries.joinToString(",") { "${it.key}=${it.value}" },
+                    k,
+                )
+                .joinToString("\t")
+        )
+        if (takesTexts) add("T\ttexts")
+        if (takesFiles) add("T\tfiles")
+        if (resourceCalls.needsFontFiles) add("T\tfontFiles")
+        if (isPart) for (c in contents) add("I\t$c")
+        for (line in forJava?.lines().orEmpty()) add("j\t$line")
+        for (i in bad) add("X\t${i.key}\t${i.loc} ${i.bad ?: i.g?.bad ?: i.why}")
+        for ((k, v) in th.failed) add("Y\t$k\t$v")
+    }
+    // Two builds with different code must not take each other's updates.
+    val hostId = Manifest.idOf(content, if (isPart) emptyList() else contents)
+    th.writeId(host, hostId)
+    // First of all, because that is where the update build looks for it.
+    val lines = listOf("H\t$hostId") + content
     info(
         "release: ${its.size} functions, $n with entry check, ${bad.size} not translatable, ${th.ids.size}/$nativeN thunks, ${th.failed.size} failed, ${th.bridges.size} bridges, host $hostId"
     )
-    o["manifest"]?.let { p ->
-        File(p).printWriter().use { w ->
-            w.println("H\t$hostId")
-            w.println("V\t" + toolchain)
-            for ((k, v) in th.ids) w.println("N\t$v\t$k")
-            for ((k, v) in th.bmIds) w.println("B\t$v\t$k")
-            for (i in its) w.println("F\t${i.id}\t${i.hash}\t${i.key}")
-            for ((k, v) in shapes) w.println("C\t$v\t$k")
-            for (l in layout + overridable) w.println(l)
-            for ((k, v) in props) w.println("P\t$v\t$k")
-            for ((k, v) in order) w.println("O\t$k\t$v")
-            for ((k, v) in resOf) w.println("R\t${v.content}\t$k\t${v.code}")
-            for (i in its) if (i.g?.sync == true) w.println("M\t${i.key}")
-            for ((k, v) in slots) w.println(
-                listOf(
-                        "S",
-                        v.shape,
-                        v.keys.joinToString(",") { it.value.toString() },
-                        v.arguments.entries.joinToString(",") { "${it.key}=${it.value}" },
-                        k,
-                    )
-                    .joinToString("\t")
-            )
-            for ((k, v) in composeFiles.hashes) w.println("U\t$v\t$k")
-            if (takesTexts) w.println("T\ttexts")
-            if (takesFiles) w.println("T\tfiles")
-            if (resourceCalls.needsFontFiles) w.println("T\tfontFiles")
-            for (i in bad) w.println("X\t${i.key}\t${i.loc} ${i.bad ?: i.g?.bad ?: i.why}")
-            for ((k, v) in th.failed) w.println("Y\t$k\t$v")
-        }
-    }
+    o["manifest"]?.let { File(it).writeText(lines.joinToString("\n", postfix = "\n")) }
     if (mode == "force") { // patch that contains every function, for differential tests
         val x = full
-        if (o["cls"] != "all" || x == null) force(g, its, its, th, hostId, n)
+        val part = Part(Manifest(lines), exports)
+        if (o["cls"] != "all" || x == null) force(g, its, th, part, exporter.names)
         else {
             Keys.isInterp = x.g::isInterp
-            val l = Link(x.g, { th.ids[it] }, th.bmIds, { !kept(it) })
-            l.known = { "call:" + Keys.fn(it) in th.ids }
-            l.replaces = true
+            part.isPatched = { _, f -> f != null && !kept(f) }
+            part.replaces = true
             val en = x.entries(its.associate { it.key to it.id })
-            val bytes = l.write(hostId, o["label"] ?: "full", en)
+            en.mapTo(part.entries) { (id, f) -> Entry(id, f, "") }
+            val l = Link(x.g, part)
+            val bytes = l.write(o["label"] ?: "full")
             if (l.errors.isNotEmpty()) warn("full link: " + l.errors.take(8))
             File(o["out"]!!).writeBytes(bytes)
             File(o["out"]!! + ".info")
@@ -602,6 +595,9 @@ internal fun OverdubExtension.hostBuild(
         }
     }
 }
+
+/** The numbers of the modules have to fit in front of [Op.PART], and 0 starts the app. */
+private const val MOST_MODULES = Int.MAX_VALUE ushr Op.PART
 
 /**
  * A function that cannot be translated today may be fixed by a patch tomorrow: keep the library
@@ -620,6 +616,7 @@ private fun OverdubExtension.harvest(g: Gen, i: Item) {
                 val f = expression.symbol.owner.real()
                 if (
                     g.isApp(f) ||
+                        g.isOther(f) ||
                         f.typeParameters.any { it.isReified } ||
                         f.hasAnnotation(FqName("kotlinx.cinterop.private.CCall")) &&
                             f.parameters.any { it.varargElementType != null }
@@ -716,7 +713,14 @@ private fun IrBuilderWithScope.guard(
     c: IrExpression,
 ): IrExpression = irIfThenElse(ctx.irBuiltIns.booleanType, irCall(on), c, irFalse())
 
-private fun OverdubExtension.instrument(ctx: IrPluginContext, th: Thunks, g: Gen, i: Item) {
+/** @param part the host object if this is not the module that starts the app */
+private fun OverdubExtension.instrument(
+    ctx: IrPluginContext,
+    th: Thunks,
+    g: Gen,
+    i: Item,
+    part: IrClass?,
+) {
     val on =
         ctx.referenceProperties(
                 CallableId(FqName("at.quickme.overdub"), Name.identifier("overdubOn"))
@@ -724,9 +728,16 @@ private fun OverdubExtension.instrument(ctx: IrPluginContext, th: Thunks, g: Gen
             .single()
             .owner
             .getter!!
-    val chk = th.rt("overdubCheck")
-    val call = th.rt("overdubCall")
-    val callS = th.rt("overdubCallS")
+    val suffix = if (part == null) "" else "In"
+    val chk = th.rt("overdubCheck$suffix")
+    val call = th.rt("overdubCall$suffix")
+    val callS = th.rt("overdubCall${suffix}S")
+    /** A call of one of these with the number of the function in front of [arguments]. */
+    fun IrBuilderWithScope.ask(f: IrSimpleFunctionSymbol, vararg arguments: IrExpression) =
+        irCall(f).also { c ->
+            val all = listOfNotNull(part?.let { irGetObject(it.symbol) }, irInt(i.id)) + arguments
+            all.forEachIndexed { n, a -> c.arguments[n] = a }
+        }
     val f = i.fn
     if (f != null) {
         // Kotlin/JVM takes for granted that a delegated member only passes the call on, and leaves
@@ -737,12 +748,14 @@ private fun OverdubExtension.instrument(ctx: IrPluginContext, th: Thunks, g: Gen
         val b = f.body!!
         val stm =
             with(bl) {
-                val c = irCall(if (f.isSusp) callS else call)
-                c.arguments[0] = irInt(i.id)
-                c.arguments[1] = irVararg(ctx.irBuiltIns.anyNType, f.parameters.map { irGet(it) })
+                val c =
+                    ask(
+                        if (f.isSusp) callS else call,
+                        irVararg(ctx.irBuiltIns.anyNType, f.parameters.map { irGet(it) }),
+                    )
                 irIfThen(
                     ctx.irBuiltIns.unitType,
-                    guard(ctx, on, irCall(chk).also { it.arguments[0] = irInt(i.id) }),
+                    guard(ctx, on, ask(chk)),
                     if (f.returnType.isUnit())
                         irBlock {
                             +c
@@ -762,15 +775,9 @@ private fun OverdubExtension.instrument(ctx: IrPluginContext, th: Thunks, g: Gen
     }
     fun run(sym: IrSymbol, t: IrType) =
         with(DeclarationIrBuilder(ctx, sym)) {
-            irCall(call).also { c ->
-                c.arguments[0] = irInt(i.id)
-                val self = i.owner.parentClassOrNull?.takeIf { g.loadsItself(it) }?.thisReceiver
-                c.arguments[1] =
-                    irVararg(
-                        ctx.irBuiltIns.anyNType,
-                        i.params.map { if (it === self) irNull() else irGet(it) },
-                    )
-            } to guard(ctx, on, irCall(chk).also { it.arguments[0] = irInt(i.id) })
+            val self = i.owner.parentClassOrNull?.takeIf { g.loadsItself(it) }?.thisReceiver
+            val arguments = i.params.map { if (it === self) irNull() else irGet(it) }
+            ask(call, irVararg(ctx.irBuiltIns.anyNType, arguments)) to guard(ctx, on, ask(chk))
         }
     if (i.kind == "ctor") {
         val ct = i.owner as IrConstructor

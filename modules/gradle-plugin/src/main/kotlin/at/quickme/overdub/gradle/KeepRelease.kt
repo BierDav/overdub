@@ -5,6 +5,7 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
@@ -24,6 +25,9 @@ abstract class KeepRelease : DefaultTask() {
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val libraries: RegularFileProperty
+
+    /** The manifests of the other modules that updates can change, by path of the module. */
+    @get:Internal abstract val modules: MapProperty<String, File>
 
     /** Belongs to the user, who commits it. */
     @get:Internal abstract val releases: DirectoryProperty
@@ -53,6 +57,10 @@ abstract class KeepRelease : DefaultTask() {
         dir.mkdirs()
         new.copyTo(kept, overwrite = true)
         libraries.get().asFile.copyTo(File(dir, "${target.get()}.libraries"), overwrite = true)
+        for ((path, file) in modules.get()) file.copyTo(
+            File(dir, "${AppModules.folderOf(path)}/${file.name}"),
+            overwrite = true,
+        )
         logger.lifecycle("Overdub: keep $dir in Git, updates of ${release.get()} need it")
     }
 

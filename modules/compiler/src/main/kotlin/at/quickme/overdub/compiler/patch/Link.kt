@@ -2,26 +2,40 @@
 
 package at.quickme.overdub.compiler.patch
 
+import at.quickme.overdub.compiler.ModuleState
+import at.quickme.overdub.compiler.codegen.Callee
+import at.quickme.overdub.compiler.codegen.Ext
+import at.quickme.overdub.compiler.codegen.Fix
+import at.quickme.overdub.compiler.codegen.FnGen
 import at.quickme.overdub.compiler.codegen.GCls
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.GStatic
 import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.Unsupported
-import at.quickme.overdub.compiler.codegen.isInsideCode
+import at.quickme.overdub.compiler.codegen.isOverridable
 import at.quickme.overdub.compiler.codegen.sha
+import at.quickme.overdub.compiler.codegen.virtual
+import at.quickme.overdub.compiler.parts.Entry
+import at.quickme.overdub.compiler.parts.Part
+import at.quickme.overdub.compiler.parts.Version
 import at.quickme.overdub.op.Op
 import java.io.*
+import java.util.IdentityHashMap
 import org.jetbrains.kotlin.descriptors.*
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.util.*
 
-class Link(
+/**
+ * Puts an update together: the code of [own], the module that starts the app, and that of the
+ * [others].
+ */
+internal class Link(
     val g: Gen,
-    val nativeId: (String) -> Int?,
-    val bmId: Map<String, Int>,
-    val patched: (IrFunction) -> Boolean,
+    private val own: Part,
+    private val others: List<Part> = emptyList(),
 ) {
+    private val parts = listOf(own) + others
     val fns = ArrayList<GFn>()
     val classes = ArrayList<GCls>()
     val statics = ArrayList<GStatic>()
@@ -29,15 +43,21 @@ class Link(
     val longs = LinkedHashMap<Long, Int>()
     val keys = LinkedHashMap<String, Int>()
     val errors = LinkedHashSet<String>()
-    var where: (GFn) -> String = { "" }
+
+    /** The place in the source whose code is linked now, and its module. */
     private var cur = ""
+    private var curPart = own
+
+    /** The same for all changed functions. Often a call leads to one before its turn comes. */
+    private val places = IdentityHashMap<GFn, Pair<Part, String>>()
+
+    /** Code that others refer to can be in another module. */
+    private fun where(f: GFn): String {
+        val p = f.part ?: own
+        return if (p === curPart) cur else if (p === own) "" else p.exports.name + " "
+    }
 
     private fun s(x: String) = strs.getOrPut(x) { strs.size }
-
-    private fun direct(f: IrFunction): Boolean =
-        f.isInline && f.body != null ||
-            !isNativeKnown(f) ||
-            (patched(f) && !overridable(f) && !throughApp)
 
     /**
      * Hot reload: calls of functions that the app has go through the app, so that code of an old
@@ -45,31 +65,185 @@ class Link(
      */
     var throughApp = false
 
-    /** Hot reload: what Compose has to run again. */
-    internal var groups: List<DirtyGroup> = emptyList()
+    // ---- references to other modules
+    private val linked = HashMap<String, Any>()
 
-    private fun overridable(f: IrFunction) =
-        f is IrSimpleFunction &&
-            f.parentClassOrNull != null &&
-            f.visibility != DescriptorVisibilities.PRIVATE &&
-            !(f.modality == Modality.FINAL && f.overriddenSymbols.isEmpty()) &&
-            !(f.parentAsClass.kind == ClassKind.OBJECT)
+    private fun named(module: String) = others.firstOrNull { it.exports.name == module }
 
-    var known: (IrFunction) -> Boolean = { true }
+    /** What stands behind a name. Without a module in it, it is a class or a member of one. */
+    private fun find(x: Ext): Any? {
+        linked[x.name]?.let {
+            return it
+        }
+        val module = Keys.moduleOf(x.name) ?: return others.firstNotNullOfOrNull { it.find(x.name) }
+        return named(module)?.find?.invoke(Keys.inside(x.name))
+    }
 
-    private fun isNativeKnown(f: IrFunction) = known(f)
+    private fun real(f: GFn): GFn {
+        val x = f.ext ?: return f
+        (find(x) as GFn?)?.let {
+            return it
+        }
+        val r = GFn(f.name, f.pk, f.ret, f.suspend)
+        linked[x.name] = r
+        if (x.name.startsWith("virtual:")) {
+            // the most special version first, and a class before the default of its interface
+            val versions =
+                parts
+                    .flatMap { it.versions }
+                    .filter { it.member == x.name }
+                    .sortedWith(
+                        compareBy<Version> { it.ofInterface }
+                            .thenByDescending { it.depth }
+                            .thenBy { it.cls.orEmpty() }
+                    )
+            for (v in versions) v.code.part?.let { asked["is:" + v.cls] = it }
+            FnGen(g, r, r, null, null).virtual(f, versions)
+        } else r.bad = "the module of ${f.name} does not have it"
+        return r
+    }
 
-    fun fn(f: GFn): Int {
+    private fun real(c: GCls): GCls {
+        val x = c.ext ?: return c
+        return find(x) as GCls?
+            ?: GCls(c.name, null).also {
+                errors.add("$cur${c.name}: its module does not have it")
+                linked[x.name] = it
+            }
+    }
+
+    private fun real(s: GStatic): GStatic {
+        val x = s.ext ?: return s
+        return find(x) as GStatic?
+            ?: GStatic(s.key).also {
+                it.init = GFn(s.key, emptyList(), 0, false)
+                it.init!!.bad = "its module does not have it"
+                linked[x.name] = it
+            }
+    }
+
+    /**
+     * The number of a native function. Those for libraries and classes are the same in all modules,
+     * so any will do.
+     */
+    private fun native(key: String, home: Part): Int? {
+        if (Keys.isOwn(key)) return reach(home, key)
+        Keys.moduleOf(key)?.let(::named)?.let { p ->
+            val own = Keys.inside(key)
+            if (p.offers(own))
+                reach(p, own)?.let {
+                    return it
+                }
+        }
+        val at = asked[key] ?: home
+        // all code has to agree on the bridge class of an object
+        val order = if (BRIDGES.any(key::startsWith)) parts else listOf(at) + parts
+        return order.firstNotNullOfOrNull { p ->
+            if (p === at || p.offers(key)) reach(p, key) else null
+        }
+    }
+
+    /**
+     * Classes that two modules of the installed app have, with those modules. The JVM has loaded
+     * the one of the other module, perhaps, and that has no entry points of this one.
+     */
+    var doubled: Map<String, String> = emptyMap()
+
+    /** See [at.quickme.overdub.compiler.parts.Clashes.mixed]. */
+    var mixed: Map<String, String> = emptyMap()
+
+    private val mixedNames by lazy {
+        mixed.map { (name, why) -> Regex("(?<![\\w.])${Regex.escape(name)}(?!\\w)") to why }
+    }
+
+    private fun reach(p: Part, key: String): Int? {
+        val id = p.installed.natives[key] ?: return null
+        val clash =
+            p.installed.placeOf(id)?.let { doubled[ModuleState.inApp(it)] }
+                ?: mixedNames.firstOrNull { (name, _) -> name.containsMatchIn(key) }?.second
+        clash?.let {
+            errors.add(
+                "$cur$it, and the installed app has only one of them. The update cannot tell which one, and it needs $key. Rename the other one, and make a new store build"
+            )
+        }
+        return p.at(id)
+    }
+
+    /** The modules of the classes that the calls of new members ask for. */
+    private val asked = HashMap<String, Part>()
+
+    private fun missing(key: String, home: Part): String {
+        val hint =
+            if (
+                others.isEmpty() ||
+                    !key.startsWith("call:") && !key.startsWith("new:") ||
+                    key.endsWith(">")
+            )
+                ""
+            else
+                ". Offer it in the next store build: overdub { api.add(\"…\") } in the module " +
+                    if (home === own) "of the app" else "'${home.exports.name}'"
+        return "native API not in this app build: $key$hint"
+    }
+
+    /** Sets the target of a call of a function of the app. */
+    private fun call(f: GFn, x: Fix) {
+        val home = f.part ?: own
+        val ir = x.v as? IrFunction
+        val c =
+            x.v as? Callee
+                ?: Callee(Keys.fn(ir!!), false, ir.isInline && ir.body != null, ir.isOverridable())
+        val key = Keys.inside(c.key)
+        val to =
+            if (!c.other) home
+            else
+                Keys.moduleOf(c.key).let { module ->
+                    if (module != null) named(module)
+                    else others.firstOrNull { key in it.exports.functions }
+                } ?: home
+        val patched = to.isPatched(key, ir) && !c.overridable && !throughApp
+        if (!c.inline && !patched && !to.isDirect(key, ir))
+            reach(to, "call:$key")?.let {
+                f.code[x.pos] = it
+                return
+            }
+        f.code[x.opPos] = if (f.code[x.opPos] == Op.CALNS) Op.CALIS else Op.CALI
+        val code =
+            try {
+                if (ir != null) g.function(ir).also { g.drain() }
+                else c.code ?: to.find("fn:$key") as GFn?
+            } catch (e: Unsupported) {
+                errors.add("${where(f)}${f.name} -> ${ir!!.name}: ${e.message}")
+                f.code[x.pos] = 0
+                return
+            }
+        if (code == null) errors.add("${where(f)}${f.name}: no thunk for ${c.key}")
+        f.code[x.pos] = if (code == null) 0 else fn(code)
+    }
+
+    fun fn(f0: GFn): Int {
+        val f = real(f0)
         if (f.id >= 0) return f.id
+        val caller = curPart to cur
+        val (part, place) = places[f] ?: caller
+        curPart = part
+        cur = place
+        link(f)
+        curPart = caller.first
+        cur = caller.second
+        return f.id
+    }
+
+    private fun link(f: GFn) {
         f.id = fns.size
         fns.add(f)
         if (f.bad != null) {
-            errors.add("$cur${f.name}: ${f.bad}")
-            return f.id
+            errors.add("${where(f)}${f.name}: ${f.bad}")
+            return
         }
         if (f.n == 0) {
-            errors.add("$cur${f.name}: not compiled")
-            return f.id
+            errors.add("${where(f)}${f.name}: not compiled")
+            return
         }
         for ((pos, key) in f.groupKeys) f.code[pos] = key
         for ((pos, call) in f.callFlags) {
@@ -77,45 +251,28 @@ class Link(
             f.code[pos - 2] = Op.LDF
             f.code[pos] = longs.getOrPut(both) { longs.size }
         }
-        for (x in f.fixes) f.code[x.pos] =
-            when (x.kind) {
-                'N' ->
-                    nativeId(x.v as String)
-                        ?: run {
-                            errors.add("$cur${f.name}: native API not in this app build: ${x.v}")
-                            0
-                        }
-                'F' -> {
-                    val t = x.v as IrFunction
-                    if (direct(t)) {
-                        f.code[x.opPos] = if (f.code[x.opPos] == Op.CALNS) Op.CALIS else Op.CALI
-                        val gf =
-                            try {
-                                g.function(t).also { g.drain() }
-                            } catch (e: Unsupported) {
-                                errors.add("$cur${f.name} -> ${t.name}: ${e.message}")
-                                null
-                            }
-                        if (gf == null) 0 else fn(gf)
-                    } else
-                        nativeId("call:" + Keys.fn(t))
+        for (x in f.fixes) if (x.kind == 'F') call(f, x)
+        else
+            f.code[x.pos] =
+                when (x.kind) {
+                    'N' ->
+                        native(x.v as String, f.part ?: own)
                             ?: run {
-                                errors.add("$cur${f.name}: no thunk for ${Keys.fn(t)}")
+                                errors.add("${where(f)}${f.name}: ${missing(x.v, f.part ?: own)}")
                                 0
                             }
+                    'I' -> fn(x.v as GFn)
+                    'S' -> s(x.v as String)
+                    'L' -> longs.getOrPut(x.v as Long) { longs.size }
+                    'C' -> cls(x.v as GCls)
+                    'V' -> st(x.v as GStatic)
+                    'K' -> keys.getOrPut(x.v as String) { keys.size }
+                    else -> error("fix")
                 }
-                'I' -> fn(x.v as GFn)
-                'S' -> s(x.v as String)
-                'L' -> longs.getOrPut(x.v as Long) { longs.size }
-                'C' -> cls(x.v as GCls)
-                'V' -> st(x.v as GStatic)
-                'K' -> keys.getOrPut(x.v as String) { keys.size }
-                else -> error("fix")
-            }
-        return f.id
     }
 
-    fun cls(c: GCls): Int {
+    fun cls(c0: GCls): Int {
+        val c = real(c0)
         if (c.id >= 0) return c.id
         c.sup?.let { cls(it) }
         for (i in c.ifaces) cls(i)
@@ -130,7 +287,8 @@ class Link(
         return c.id
     }
 
-    fun st(s: GStatic): Int {
+    fun st(s0: GStatic): Int {
+        val s = real(s0)
         if (s.id >= 0) return s.id
         s.id = statics.size
         statics.add(s)
@@ -138,15 +296,48 @@ class Link(
         return s.id
     }
 
-    fun write(hostId: String, label: String, entries: List<Pair<Int, GFn>>): ByteArray {
-        for (e in entries) {
-            cur = where(e.second)
-            fn(e.second)
-        }
-        val k =
-            listOf("equals(kotlin.Any?)", "hashCode()", "toString()", "compareTo").map {
-                keys.getOrPut(it) { keys.size }
+    /** Numbers of an overridable member in every module that has a bridge class with it. */
+    private fun members(key: String) = parts.mapNotNull { p ->
+        p.installed.members[key]?.let(p::at)
+    }
+
+    /**
+     * Native code with `x::class` that could meet an object of a class that another module has only
+     * in the update.
+     */
+    private fun looks(): List<Pair<Part, Entry>> = parts.flatMap { p ->
+        val classes = parts.filter { it !== p }.flatMap { it.classes.values }
+        val known = p.entries.mapTo(HashSet()) { it.id }
+        p.looks
+            .filter { l -> l.id !in known && classes.any(l::sees) }
+            .mapNotNull { l ->
+                if (l.why != null || l.code == null || l.id < 0) {
+                    errors.add(
+                        "${l.key} asks for the class of an object that may exist only in the update, but cannot be translated: ${l.why ?: "the installed app has no entry for it"}"
+                    )
+                    null
+                } else p to Entry(l.id, l.code, l.key + ": ")
             }
+    }
+
+    /** What the update says about itself, see [Op]. */
+    private fun flags(): Int {
+        val hasOwn =
+            classes.any { it.isDeclared && "obj:" + it.name !in (it.part ?: own).stateless } ||
+                statics.any {
+                    !it.key.startsWith("touch:") && it.key !in (it.init!!.part ?: own).stateless
+                }
+        return (if (parts.any { it.replaces }) Op.REPLACES else 0) or
+            (if (hasOwn) Op.HAS_OWN else 0) or
+            (if (own.installed.uses.isNotEmpty()) Op.HAS_PARTS else 0)
+    }
+
+    fun write(label: String): ByteArray {
+        val hostId = own.installed.hostId
+        val entries = parts.flatMap { p -> p.entries.map { p to it } } + looks()
+        for ((p, e) in entries) places[e.code] = p to e.where
+        for ((_, e) in entries) fn(e.code)
+        val k = ANY_KEYS.map { keys.getOrPut(it) { keys.size } }
         val o = ByteArrayOutputStream()
         fun v(x: Int) {
             var z = (x shl 1) xor (x shr 31)
@@ -181,21 +372,23 @@ class Link(
         v(classes.size)
         for ((i, c) in classes.withIndex()) {
             v(cn[i])
-            v(c.sup?.id ?: -1)
+            v(c.sup?.let(::real)?.id ?: -1)
             v(c.ifaces.size)
-            for (x in c.ifaces) v(x.id)
+            for (x in c.ifaces) v(real(x).id)
             v(c.nf)
             v(c.flags)
             v(c.methods.size)
             for ((kk, m) in c.methods) {
                 v(keys[kk]!!)
-                v(m.id)
+                v(real(m).id)
             }
-            val br = c.bridge.entries.mapNotNull { (kk, m) -> bmId[kk]?.let { it to m.id } }.toMap()
+            val br =
+                c.bridge.entries.flatMap { (kk, m) -> members(kk).map { it to real(m).id } }.toMap()
             // an override that native code cannot reach would silently not be called
             for ((m, kk) in c.bridge.entries.groupBy({ it.value }, { it.key })) if (
-                kk.none { k -> k in bmId || ANY_MEMBERS.any { k.endsWith(".$it") } } &&
-                    m !in c.methods.filterKeys { it == "compareTo" }.values
+                kk.none { k ->
+                    members(k).isNotEmpty() || ANY_MEMBERS.any { k.endsWith(".$it") }
+                } && m !in c.methods.filterKeys { it == "compareTo" }.values
             )
                 errors.add(
                     "${c.name} overrides ${m.name}, but the installed app cannot call the new version"
@@ -221,28 +414,21 @@ class Link(
         }
         v(keys.size)
         v(statics.size)
-        for (x in statics) v(x.init!!.id)
+        for (x in statics) v(real(x.init!!).id)
         v(entries.size)
-        for ((a, b) in entries) {
-            v(a)
-            v(b.id)
+        for ((p, e) in entries) {
+            v(p.at(e.id))
+            v(real(e.code).id)
         }
         for (x in k) v(x)
-        v(reinit.size)
-        for ((a, b, c) in reinit) {
-            v(a)
-            v(b)
-            v(c)
+        v(parts.sumOf { it.reinit.size })
+        for (p in parts) for ((a, b, c) in p.reinit) {
+            v(p.at(a))
+            v(p.at(b))
+            v(if (c < 0) c else p.at(c))
         }
-        v(
-            (if (replaces) 1 else 0) or
-                (if (
-                    classes.any { c -> c.ir?.let(::hasState) == true } ||
-                        statics.any { !it.key.startsWith("touch:") && it.key !in stateless }
-                )
-                    2
-                else 0)
-        )
+        v(flags())
+        val texts = parts.flatMap { it.texts }
         v(texts.size)
         for (t in texts) {
             str(t.path)
@@ -252,6 +438,7 @@ class Link(
             v(t.record.size)
             o.write(t.record)
         }
+        val groups = ReloadItem.dirty(parts)
         v(groups.size)
         for (x in groups) {
             v(x.key)
@@ -268,6 +455,7 @@ class Link(
                 }
             }
         }
+        val files = parts.flatMap { it.files }
         v(files.size)
         for (x in files) {
             str(x.path)
@@ -276,28 +464,17 @@ class Link(
             v(x.content.size)
             o.write(x.content)
         }
+        if (own.installed.uses.isNotEmpty()) {
+            v(own.installed.uses.size)
+            for ((name, id) in own.installed.uses) {
+                str(name)
+                str(id)
+            }
+        }
         return o.toByteArray()
     }
 
-    /** Static values and objects that a running app can lose: they always come out the same. */
-    var stateless: Set<String> = emptySet()
-
-    private fun hasState(c: IrClass) = !c.isInsideCode() && "obj:" + Keys.cls(c) !in stateless
-
-    var texts: Collection<PatchText> = emptyList()
-    internal var files: Collection<PatchFile> = emptyList()
-
     var debugNames = true
-    /**
-     * Changed initializers of static `val`s: function id in the app, field setter, field getter;
-     * run once when a patch is applied to the running app.
-     */
-    val reinit = ArrayList<Triple<Int, Int, Int>>()
-    /**
-     * The patch replaces classes of the app; objects of the old ones may be alive, so it cannot
-     * take over in a running app.
-     */
-    var replaces = false
 
     fun dump(): String =
         fns.joinToString("\n") { f ->
@@ -306,10 +483,11 @@ class Link(
         }
 }
 
-/**
- * Content hash of a function, stable across builds: symbols by key, nested functions and local
- * classes by content.
- */
+/** The runtime looks for these four. */
+private val ANY_KEYS = listOf("equals(kotlin.Any?)", "hashCode()", "toString()", "compareTo")
+
+private val BRIDGES = listOf("bridge:", "super:bridge:", "prot:bridge:")
+
 /** Every object of a patch class forwards these itself. */
 private val ANY_MEMBERS =
     listOf(
@@ -318,6 +496,10 @@ private val ANY_MEMBERS =
         "toString():kotlin.String",
     )
 
+/**
+ * Content hash of a function, stable across builds: symbols by key, nested functions and local
+ * classes by content.
+ */
 class Hash(val g: Gen, val constKey: (IrFunction) -> String) {
     val text = java.util.TreeMap<String, String>()
     private val memo = HashMap<Any, String>()
@@ -327,10 +509,14 @@ class Hash(val g: Gen, val constKey: (IrFunction) -> String) {
         memo[f]?.let {
             return it
         }
+        f.ext?.let { x ->
+            return x.name + g.others.content(x.name)?.content.orEmpty()
+        }
         if (!open.add(f)) return "rec:" + f.name
         val sb = StringBuilder()
         sb.append(f.pk).append(f.ret).append(f.suspend)
         if (f.sync) sb.append("sync")
+        for ((name, content) in f.copied) sb.append(name).append(content)
         f.bad?.let { sb.append("BAD").append(it) }
         var i = 0
         val fx = f.fixes.sortedBy { it.pos }
@@ -341,17 +527,19 @@ class Hash(val g: Gen, val constKey: (IrFunction) -> String) {
                 sb.append(x.kind)
                     .append(
                         when (x.kind) {
-                            'F' -> {
-                                val t = x.v as IrFunction
-                                Keys.fn(t) +
-                                    constKey(t) +
-                                    if (t.isInline && t.body != null)
-                                        of(g.function(t).also { g.drain() })
-                                    else ""
-                            }
+                            'F' ->
+                                if (x.v is Callee) of(x.v)
+                                else {
+                                    val t = x.v as IrFunction
+                                    Keys.fn(t) +
+                                        constKey(t) +
+                                        if (t.isInline && t.body != null)
+                                            of(g.function(t).also { g.drain() })
+                                        else ""
+                                }
                             'I' -> of(x.v as GFn)
                             'C' -> cls(x.v as GCls)
-                            'V' -> (x.v as GStatic).let { it.key + of(it.init!!) }
+                            'V' -> (x.v as GStatic).let { it.key + (it.init?.let(::of) ?: "") }
                             else -> x.v.toString()
                         }
                     )
@@ -367,10 +555,16 @@ class Hash(val g: Gen, val constKey: (IrFunction) -> String) {
         return r
     }
 
+    private fun of(c: Callee): String {
+        val f = g.others.content("fn:" + c.key)
+        return c.key + f?.sig.orEmpty() + if (c.inline) f?.content.orEmpty() else ""
+    }
+
     fun cls(c: GCls): String {
         memo[c]?.let {
             return it
         }
+        if (c.ext != null) return c.name
         if (!open.add(c)) return "rec:" + c.name
         val r =
             sha(
@@ -380,6 +574,8 @@ class Hash(val g: Gen, val constKey: (IrFunction) -> String) {
                     c.sup?.let { cls(it) } +
                     c.ifaces.map { cls(it) } +
                     c.methods.map { it.key + of(it.value) } +
+                    // native code only finds these members by the names of what they override
+                    c.bridge.keys.sorted() +
                     c.nativeBridge
             )
         open.remove(c)

@@ -89,6 +89,14 @@ Every normal build can now take updates. For the one that goes to the store, run
 
 A computer keeps only the targets that it can build. For iOS that is a Mac.
 
+If your app has several modules, apply the plugin to every one that updates should be able to change. In the others this line is all:
+
+```kotlin
+plugins { id("at.quickme.overdub") } // without `release`: that is for the module that starts the app
+```
+
+One update then contains the changes of all of them. Nothing else in the app is different.
+
 To make updates, change the code and run this in your project, with the [command line tool](#bring-it-to-the-app):
 
 ```sh
@@ -107,7 +115,7 @@ release  target    result
 This can go out as an update for some apps. The others need a store release. Not every target was built.
 ```
 
-The updates are in `build/overdub/updates/<release>/<target>.ovd` of your module, and the text file next to each lists what it contains, or every reason why there is none. Each run empties this folder first. The command fails if a change cannot be an update for one of the releases. `--release 1.4.0` builds only for this one. Delete the folder of a release that nobody uses any more.
+The updates are in `build/overdub/updates/<release>/<target>.ovd` of the module that starts the app, and the text file next to each lists what it contains, or every reason why there is none. Each run empties this folder first. The command fails if a change cannot be an update for one of the releases. `--release 1.4.0` builds only for this one. Delete the folder of a release that nobody uses any more.
 
 If nothing changed since a release, there is no file for it. So if you publish a change and then undo it in the code, the devices keep the update until you [take it back](#bring-it-to-the-app).
 
@@ -135,7 +143,7 @@ jobs:
 
 The answer is on the page of the run. The check fails if the code does not compile, but not because a change needs a store release. It needs no secret, so it also works for forks. If your Gradle project is in a folder, add `with: { project: app }`. Everywhere else, `overdub update --check` does the same.
 
-The check sees the module with the plugin, with its Java sources and resources, and its libraries. A change in the Xcode project or in the Android app around it needs a store release, too, but the check does not notice it.
+The check sees the modules with the plugin, with their Java sources and resources, and everything that they use. A change in the Xcode project or in the Android app around it needs a store release, too, but the check does not notice it.
 
 ### Bring it to the app
 
@@ -223,6 +231,8 @@ Of Java, C and Objective-C libraries it takes only the classes that the app uses
 - **Start values of top-level properties and objects:** they are computed when the update first reads them. Overdub refuses an update where that could give another result than a start of the new version.
 - **Resources of Compose:** new and changed texts, images, fonts and files from `files/`, also those for a language, for dark mode or for a density. Native code that has not changed shows the new image, too. An update contains only the files that differ, and `Res.readBytes` no longer finds a file that you removed.
 
+All of this also works from one module to another, if both have the plugin: a new function in `:core` that a changed screen in `:feature` calls, or a new field, a new default value and a changed inline function that `:feature` uses. The same goes for the images, fonts, texts and files of `:design` that `:app` shows, also if `:app` gets the resource library of Compose only through `api` in `:design`.
+
 ### Test an app
 
 `-Poverdub.mode=force` builds the app and an update that contains every function. Run your tests with that update installed: they have to pass just like without it.
@@ -255,8 +265,10 @@ The Gradle plugin sets these. Plugin ID `at.quickme.overdub`, ordered after `and
 | `full` | `1` puts the whole module into the update instead of only the changes |
 | `resources` | Directories with the files that Compose prepares, one for each source set and separated like a class path |
 | `absent` | File with packages that the finished app may not contain |
+| `part` | Name of the module, if another one starts the app. `out` is then a part of the update |
+| `modules` | File that names the data of the other modules, one path in each line: their manifests, or for an update their parts. After a tab come the modules without the plugin that use it, and after another one `compileOnly`, if only another module brings it into the app |
 
-Plugin ID `at.quickme.overdub.surface`, ordered before the Compose compiler, takes `host`, `absent`, `api` (a package, or `package/Name`; can be given more than once) and `libraries`. With `libraries=off`, updates can use only the packages that every store build offers and what the app already calls, which makes the store build smaller.
+Plugin ID `at.quickme.overdub.surface`, ordered before the Compose compiler, takes `host`, `absent`, `modules`, `api` (a package, or `package/Name`; can be given more than once), `defaults` and `libraries`. `defaults=off` leaves out what every store build offers, for the modules that do not start the app. With `libraries=off`, updates can use only the packages that every store build offers and what the app already calls, which makes the store build smaller.
 
 ## Develop
 
@@ -282,7 +294,7 @@ You need JDK 17 or newer. Building the runtime for iOS also needs a Mac with Xco
 ./gradlew spotlessApply detekt               # format and check
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 6,684 programs, almost all of them Kotlin's own tests, give the same result in the interpreter. 46 do not yet, and each of those is [listed with its reason](modules/compiler/src/conformanceTest/known-failures.txt).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 7,730 programs, almost all of them Kotlin's own tests, give the same result in the interpreter. 59 do not yet, and each of those is [listed with its reason](modules/compiler/src/conformanceTest/known-failures.txt).
 
 ## Known limits
 
@@ -290,19 +302,25 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 6
 - Whoever controls your web server can keep new updates away from the apps, and offer an old one to an app that has just been installed. Use HTTPS.
 - The app goes back after a crash, not after a mistake. An update that shows wrong prices stays until you publish the next one or withdraw it. The [deployment server](server/README.md) can pause it because of a signal of your app.
 - An iOS app links every Objective-C class that your code names, also if it is only the type of a parameter, and those that offered functions of Kotlin libraries use. If a class is newer than the oldest iOS you support, the app may not start there.
-- One Gradle module per app. Code in other modules is treated as a library: if it has changed, the update is refused, and the message names the module.
-- Overdub does not notice every change in what surrounds the module: not a library with other content but the same version, for example from `mavenLocal`, and not a text in another module that is nothing but the absolute path of one of your source files.
-- For iOS and macOS, build updates in the same folder as the release if a source folder lies outside of all modules, or if an included build includes another one. Kotlin writes that folder into the other modules, so the update is refused elsewhere.
+- An update changes only modules with the plugin. Those without it are treated like libraries: if one has changed, the update is refused, and the message names it. That also goes for a module without the plugin that contains a constant, a default value or an inline function that has changed in another one, or whose calls would now mean another function, for example because of a new parameter with `@JvmOverloads`. Java code is the same.
+- An inline function with a `reified` type that other modules call cannot be changed. The update is refused, and the message names the function.
+- If a call of an inline function of another module has a lambda that suspends, all its other lambdas have to be written there, too: `join({ load() }, { show() })` and not `join({ load() }, ::show)`. Otherwise an update with this call is refused, and the message names the parameter.
+- The modules have to belong to the same Gradle build. Those of an included build are libraries.
+- Overdub does not notice every change in what surrounds these modules: not a library with other content but the same version, for example from `mavenLocal`, and not a text in a module without the plugin that is nothing but the absolute path of one of your source files.
+- For iOS and macOS, build updates in the same folder as the release if a source folder lies outside of all modules, or if an included build includes another one. Kotlin writes that folder into the modules without the plugin, so the update is refused elsewhere.
 - The update build needs the same Kotlin version and plugin as the store build.
 - An update cannot contain libraries, Java or native code, nor resources that are not from Compose, such as `R.drawable` on Android. If such a file has changed, the update is refused, and the message names it. A change in the Xcode project, such as in its asset catalog, is not noticed.
-- Resources of Compose have to be read through the accessors that Compose generates or with `Res.readBytes`. The installed app needs a version of Compose with the internal functions `getStringItem` and `getResourceItemByEnvironment` (1.13 has them). Otherwise the update is refused.
+- Resources of Compose have to be read through the accessors that Compose generates or with `Res.readBytes`. The installed app needs a version of Compose with the internal functions `getStringItem` and `getResourceItemByEnvironment` (1.13 has them), and a module with images, fonts or files has to use Compose UI (`org.jetbrains.compose.ui:ui`) and the Compose plugin of Kotlin. Otherwise the update is refused.
 - `Res.getUri` always leads to a file of the installed app. If you change a file whose address the app asks for, the update is refused. If it is the address of a web page, that goes for every file in `files/`, because the page can use them. The same goes for an image or a font that the app gives to a function of a library or returns from a member that a library asks, and for every file if the app has a `ResourceReader` of its own.
-- Code outside of the module does not see the images, fonts and files of an update. If such code, for example in the Android app module, uses `Res.drawable.logo` of your module, it still shows the old image. If you add the first variant for the dark theme, a language or a density, it is even an error there. The report of the update has a note if `Res` is public. A library with a function such as `fun <T> show(model: T)` or `fun show(vararg models: Any?)` also shows the old image, and there is no note. The same goes for an image that gets there as `Any` through a `var`, a parameter, a property or the result of a function: the build only follows a local `val` with an initial value.
+- Code without the plugin does not see the images, fonts and files of an update. If a module without the plugin is between two that have it and can use a public `Res`, an update that changes an image, a font, a text or a file of that `Res` is refused: apply the plugin there, too, or make `Res` internal. The build does not know who uses the module that starts the app. If such code, for example in the Android app module, uses `Res.drawable.logo` of it, that code still shows the old image. If you add the first variant for the dark theme, a language or a density, it is even an error there. The report of the update has a note if this can happen. A library with a function such as `fun <T> show(model: T)` or `fun show(vararg models: Any?)` also shows the old image, and there is no note. The same goes for an image that gets there as `Any` through a `var`, a parameter, a property or the result of a function: the build only follows a local `val` with an initial value.
+- Two modules must not have the same package for their class `Res`: the app can have only one file with a path. If one of these files changes, the update is refused. `compose.resources { packageOfResClass = "…" }` gives a module another package.
 - The files of an update stay in memory while the app runs, and they are not compressed. Think of that before you send a font with thousands of characters.
 - An update can call the public functions of the packages that the store build offers, not those of others. Of Apple's frameworks these are only the classes that your app uses, and it cannot add a new subclass of one ([native views on iOS](docs/proposals/hot-reload.md#native-views-on-ios)). Of library functions with more than six optional parameters, only the most common combinations are available, except for `copy` and the text styles of Compose. Otherwise the update is refused, and the message names the function.
 - Installing into a running app (`live = true`) can lose the entries of a changed top-level list. If an image gets another variant, such as its first one for the dark theme, an object that already holds the image keeps the old variants, for example an entry of an enum. Prefer the next start.
 - A class that an update replaces cannot be a type argument of a library function such as Koin's `single<T>()`. Such an update is refused.
 - `@Volatile` has no effect in classes that exist only in an update, and on fields that an update adds.
+- If two start values change places and one reads the other only through a function that is kept in a variable, the update keeps the old order, and the build does not say so.
+- Reflection sees the annotations of the installed app. An update does not change them, and the build does not say so.
 - Code outside the module, such as Swift, can still call a constructor that an update changed. Such an object lacks the new fields, and reading one throws an exception that says so.
 - On the JVM and Android, the `val` fields of your classes are not `final` in the store build, because an update has to be able to set them. If threads share an object without any synchronization, they lose the guarantee that `final` gives.
 - Changed functions run slower than machine code: a calculation 14 to 40 times, a whole screen not at all on an iPhone and twice as slow on the JVM. [Benchmarks](docs/benchmarks.md) has the numbers.

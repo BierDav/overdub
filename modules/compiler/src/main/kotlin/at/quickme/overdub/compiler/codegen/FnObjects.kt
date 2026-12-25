@@ -405,6 +405,7 @@ internal fun FnGen.getField(e: IrGetField, w: Int): Int {
         emit(if (k == 0) Op.GFO else Op.GFP, r, o, g.addedCls(x).fieldIdx[fl]!!)
     } else if (c != null && g.isInterp(c) && fl.name.asString() == "\$stable") {
         r = d(w)
+        // of a class in another module nobody knows it, and 8 is always right: unstable
         emit(Op.LDI, r, ((fl.initializer?.expression as? IrConst)?.value as? Int) ?: 8)
     } else if (c != null && g.isInterp(c)) {
         val o = ev(e.receiver ?: no("static field in patch class"))
@@ -416,6 +417,7 @@ internal fun FnGen.getField(e: IrGetField, w: Int): Int {
             g.cls(c, curT, curInst).let { it.fieldIdx[fl.symbol] ?: no("field ${fl.name}") },
         )
     } else {
+        ofOther(fl)
         val b = tmp()
         e.receiver?.let { if (fl.isStatic) effect(it) else evTo(it, b, 0) }
         native(
@@ -442,6 +444,15 @@ internal fun FnGen.getField(e: IrGetField, w: Int): Int {
         return t
     }
     return r
+}
+
+/**
+ * Code of another module reads a field directly only with `@JvmField`. Then nobody asks that module
+ * whether an update has moved the field.
+ */
+private fun FnGen.ofOther(fl: IrField) {
+    if (!g.isOther(fl) || fl.name.asString() == "\$stable") return
+    no("the field ${fl.name} of another module: read it through a function there")
 }
 
 /** The object with the added fields of [o]. */
@@ -506,6 +517,7 @@ internal fun FnGen.setField(e: IrSetField) {
             v,
         )
     } else {
+        ofOther(fl)
         val b = alloc(2)
         if (e.receiver != null && !fl.isStatic) {
             evTo(e.receiver!!, b, 0)
@@ -648,35 +660,45 @@ private fun FnGen.closure(
     f.add(capRegs.size)
     f.add(arity)
     f.add(if (susp) 1 else 0)
-    if (key == null) f.add(-1) else fix('S', key, p)
+    // two references to the same function are equal, also if they come from two modules
+    if (key == null) f.add(-1) else fix('S', Keys.forAll(key), p)
 }
 
 internal fun FnGen.capRegs(cs: Collection<Any>): List<Pair<Int, Int>> = cs.map { s ->
-    val l = lookup(s)
-    if (l !is Loc) no("inline lambda parameter captured by a real lambda")
-    l.reg to (if (l.ref) 0 else l.k)
+    when (val l = lookup(s)) {
+        is Loc -> l.reg to (if (l.ref) 0 else l.k)
+        is SuspArg -> l.reg to 0
+        else -> no("inline lambda parameter captured by a real lambda")
+    }
 }
 
-private fun FnGen.child(fn: IrFunction): GFn {
+private fun FnGen.child(fn: IrFunction, suspends: Boolean): GFn {
     val caps = g.an.free[fn].orEmpty().toList()
     val r =
         GFn(
             fn.name.asString() + "@" + f.name,
             fn.parameters.map { kindOf(it.type) } +
                 caps.map { if (it in g.an.refs) 0 else capKind(it) },
-            if (fn.isSusp) 0 else kindOf(fn.returnType),
-            fn.isSusp,
+            if (suspends) 0 else kindOf(fn.returnType),
+            suspends,
         )
     r.capsList = caps
-    FnGen(g, r, fn, this, cls, curT, curInst).function(fn)
+    val x = FnGen(g, r, fn, this, cls, curT, curInst)
+    x.suspending = caps.filterTo(HashSet()) { vars[it] is SuspArg }
+    x.function(fn)
     return r
 }
 
-fun FnGen.lambda(e: IrFunctionExpression, d: Int): Int {
+/** @param suspends whether it may suspend, which its type only says if nobody inlines it */
+internal fun FnGen.lambda(
+    e: IrFunctionExpression,
+    d: Int,
+    suspends: Boolean = e.function.isSusp,
+): Int {
     val fn = e.function
     val m = top
-    val c = child(fn)
-    closure(d, c, capRegs(c.capsList), fn.parameters.size, fn.isSuspend, null)
+    val c = child(fn, suspends)
+    closure(d, c, capRegs(c.capsList), fn.parameters.size, suspends, null)
     top = maxOf(m, d + 1)
     return d
 }
@@ -834,7 +856,18 @@ fun FnGen.newObj(
         } else false
     }
 
-internal fun FnGen.newObjA(c: IrClass, ctor: IrConstructor, arg: (Int, Int, Int) -> Boolean): Int {
+internal fun FnGen.newObjA(c: IrClass, ctor: IrConstructor, arg: (Int, Int, Int) -> Boolean): Int =
+    newObjA(c, ctor, {}, arg)
+
+/**
+ * @param made gets the register with the object before its constructor runs, if that is possible
+ */
+internal fun FnGen.newObjA(
+    c: IrClass,
+    ctor: IrConstructor,
+    made: (Int) -> Unit,
+    arg: (Int, Int, Int) -> Boolean,
+): Int {
     val gc = g.cls(c, if (c.isInsideCode()) curT else emptyMap(), curInst)
     val o = tmp()
     emit2(Op.NEW, o, 'C', gc)
@@ -852,6 +885,8 @@ internal fun FnGen.newObjA(c: IrClass, ctor: IrConstructor, arg: (Int, Int, Int)
         bridgeNew(gc, null, b)
         emit(Op.MOVO, o, b)
     }
+    // Otherwise only the call of the library's constructor makes what native code gets to see.
+    if (gc.nativeBridge == null || !gc.nativeRootArgs) made(o)
     callCtorA(o, ctor, arg)
     return o
 }

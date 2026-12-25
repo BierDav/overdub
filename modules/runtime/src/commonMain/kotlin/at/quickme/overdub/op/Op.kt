@@ -134,4 +134,23 @@ object Op {
     /** Like LDI, for the flags of a call that hot reload may have to change. */
     const val LDF = 128
     const val FORMAT = 5
+
+    /**
+     * A number of the installed app, such as that of a function, has the place of its module in the
+     * bits from here on. The module that starts the app has the place 0.
+     */
+    const val PART = 24
+
+    /** The bits for the number inside of its module. */
+    const val IN_PART = (1 shl PART) - 1
+
+    // What an update says about itself.
+    /** It replaces classes of the app. */
+    const val REPLACES = 1
+
+    /** It has classes or static values of its own. */
+    const val HAS_OWN = 2
+
+    /** The app consists of several modules: at the end is a list of all but the first one. */
+    const val HAS_PARTS = 4
 }

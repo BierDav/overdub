@@ -35,6 +35,7 @@ primitives:
     summary: Puts a check at the start of every function, generates entry points and bridge classes, and writes the manifest.
     code:
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/host/HostBuild.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/ModuleState.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/host/Thunks.kt
     adrs:
       - docs/decisions/0001-interpret-updates-on-the-apps-heap.md
@@ -63,6 +64,19 @@ primitives:
     adrs:
       - docs/decisions/0001-interpret-updates-on-the-apps-heap.md
 
+  - id: modules
+    group: build
+    name: Apps with several modules
+    summary: What a module tells the ones that use it, the part of an update that each of them writes, and how Gradle brings these to the module that starts the app.
+    code:
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/parts/
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/host/Neighbors.kt
+      - modules/gradle-plugin/src/main/kotlin/at/quickme/overdub/gradle/AppModules.kt
+    docs:
+      - README.md
+    adrs:
+      - docs/decisions/0011-modules-are-compiled-apart-and-linked-in-the-build.md
+
   - id: resources
     group: build
     name: Resources of Compose
@@ -72,6 +86,8 @@ primitives:
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/host/ResourceCalls.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/Resources.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/ResourceUses.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/ModuleFiles.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/FileProblems.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/Texts.kt
       - modules/compiler/src/templates/kotlin/Resources.kt
       - modules/compiler/src/templates/kotlin/ResourceFiles.kt

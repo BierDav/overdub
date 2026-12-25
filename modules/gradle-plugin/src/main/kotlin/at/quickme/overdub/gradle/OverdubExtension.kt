@@ -4,14 +4,14 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 
-/** `overdub { … }` in the build file of the module that holds the app's code. */
+/** `overdub { … }` in the build file of a module that updates can change. */
 interface OverdubExtension {
     /** What the build produces, see [OverdubMode]. Also settable with `-Poverdub.mode=patch`. */
     val mode: Property<OverdubMode>
 
     /**
-     * The version in the store: `overdubRelease` keeps it, and an update is made for it.
-     * `-Poverdub.release=1.3.0` goes before it.
+     * The version in the store: `overdubRelease` keeps it, and an update is made for it. Only the
+     * module that starts the app has one. `-Poverdub.release=1.3.0` goes before it.
      */
     val release: Property<String>
 
