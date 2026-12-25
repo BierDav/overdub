@@ -49,7 +49,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 - **A changed or removed file in `files/` was lost without a word:** the update build succeeded, and the app went on to read its old file.
 - Hot reload did not show a changed text if the function that shows it had not changed.
-- Hot reload showed no change inside the content of another function if that content uses nothing from around it, as in `Card { Text("Hello") }`. It also kept a lambda, such as a click handler, if only a local value or function had changed that the lambda uses.
+- Hot reload showed no change inside the content of another function if that content uses nothing from around it, as in `Card { Text("Hello") }`. It also kept a lambda, such as a click handler, if only a local value, function or class had changed that the lambda uses.
 - **Two releases that differ only in a library or another module had the same ID,** so an app could take the update of the other one. The ID of a build covers its libraries now.
 - **Changes in Java sources and resources were lost without a word:** the update is refused now and names the file. On Android this includes `res`, `assets`, `jniLibs` and the manifest of the module.
 - **An app for iOS or macOS with several modules could only get updates from the folder where its release was built:** Kotlin writes the paths of the source into the other modules, and they counted as a change. The folder name of an included build counted, too.

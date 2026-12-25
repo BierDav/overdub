@@ -357,6 +357,80 @@ class HotReloadTest {
     }
 
     @Test
+    fun `remembered lambdas that are not written there directly`() {
+        val app = { word: String ->
+            """
+            val said = mutableStateOf("")
+            @Composable fun Frame(content: @Composable () -> Unit) { content() }
+            @Composable fun App() {
+                val body = remember { @Composable { Text("$word") } }
+                val word = "$word"
+                tap = remember { val copy = word; { said.value = copy } }
+                Text("said ${'$'}{said.value}")
+                Frame(body)
+            }
+            """
+        }
+        assertEquals(
+            listOf("said ,a", "said a,a", "said a,b", "said b,b"),
+            screens(app("a"), app("b")),
+        )
+    }
+
+    @Test
+    fun `content in an object`() {
+        val app = { text: String ->
+            """
+            object Contents { val content: @Composable () -> Unit = { Text("$text") } }
+            @Composable fun Frame(content: @Composable () -> Unit) { content() }
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Text("taps ${'$'}taps")
+                Frame(Contents.content)
+            }
+            """
+        }
+        assertEquals(
+            listOf("taps 0,a", "taps 1,a", "taps 1,b", "taps 2,b", "taps 2,c", "taps 3,c"),
+            screens(app("a"), app("b"), app("c")),
+        )
+    }
+
+    @Test
+    fun `the first content in a file keeps the state of the screen`() {
+        val app = { more: String, text: String ->
+            source(
+                """
+                @Composable fun Frame(content: @Composable () -> Unit) { content() }
+                @Composable fun App() {
+                    var taps by remember { mutableStateOf(0) }
+                    tap = { taps++ }
+                    Text(cache() + " ${'$'}taps")
+                    Part()
+                }
+                """
+            ) +
+                """
+                // FILE: Part.kt
+                package sample
+                import androidx.compose.runtime.*
+                @Composable fun Part() { $more }
+                // FILE: Cache.kt
+                package androidx.compose.runtime
+                fun cache() = "$text" // not the one that remembers values
+                """
+                    .trimIndent()
+                    .let { "\n$it" }
+        }
+        val more = "Frame { Text(\"new\") }"
+        assertEquals(
+            listOf("a 0", "a 1", "a 1,new", "a 2,new", "b 2,new", "b 3,new"),
+            screensOf(app("", "a"), app(more, "a"), app(more, "b")),
+        )
+    }
+
+    @Test
     fun `a composition inside of the composition`() {
         val app = { text: String ->
             """

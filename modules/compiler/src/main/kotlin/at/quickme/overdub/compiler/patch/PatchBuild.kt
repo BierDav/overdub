@@ -392,10 +392,16 @@ internal fun OverdubExtension.patch(
                 .writeText(h.text.entries.joinToString("\n") { e -> e.key + "\t" + e.value })
         }
         if (reload != null)
-            for (i in changed) (i.fn as? IrSimpleFunction)
-                ?.takeIf { it.movedLambda() != null }
-                ?.correspondingPropertySymbol
-                ?.let { again = movedLambdas.add(it.owner) || again }
+            for (i in changed) {
+                // the getter of a moved lambda, or a property that starts with one
+                val static = staticProp(i)?.takeIf { !it.isVar && !it.isDelegated }
+                val start = static?.backingField?.initializer?.expression as? IrCall
+                val getter = (i.fn ?: start?.symbol?.owner) as? IrSimpleFunction
+                if (getter?.movedLambda() == null) continue
+                (static ?: getter.correspondingPropertySymbol?.owner)?.let {
+                    again = movedLambdas.add(it) || again
+                }
+            }
         // the type of a private member can be an anonymous object: if that object changes,
         // everything that uses the member has to use the new one
         for (i in changed) if (i.kind == "init" && anon((i.owner as IrField).type)) {
@@ -527,9 +533,12 @@ internal fun OverdubExtension.patch(
     val l = Link(g, { ids[it] }, bm, { it in set })
     l.known = { "call:" + Keys.fn(it) in ids }
     l.debugNames = o["names"] != "false"
-    // for hot reload also the moved lambdas that are new
-    val moved = np.filter { reload != null && it.getter?.movedLambda() != null }
-    l.stateless = (ownAccessors + moved).mapTo(HashSet()) { "prop:" + Keys.prop(it) }
+    l.stateless = (ownAccessors + movedLambdas).mapTo(HashSet()) { "prop:" + Keys.prop(it) }
+    if (reload != null) {
+        // also the moved lambdas that are new, and the object for the first ones of a file
+        for (p in np) if (p.getter?.movedLambda() != null) l.stateless += "prop:" + Keys.prop(p)
+        for (c in interp) if (c.holdsMovedLambdas()) l.stateless += "obj:" + Keys.cls(c)
+    }
     l.replaces = replaced.isNotEmpty() || extended.values.any { it.added.isNotEmpty() }
     l.texts = brought.patchTexts
     l.files = brought.patchFiles
