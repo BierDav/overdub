@@ -3,8 +3,10 @@ package at.quickme.overdub.server
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
+import java.util.zip.GZIPOutputStream
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -91,6 +93,32 @@ internal class ServerTest : TestServer() {
         refused(400, "no update", ByteArray(0))
         refused(413, "too large", size(64 * 1024 * 1024 + 1) + file)
         assertEquals(HttpStatusCode.OK, publish(listOf(file)).status)
+    }
+
+    @Test
+    fun `nothing that arrives is unpacked, because it can become very large`() = test {
+        connect()
+        fun packed(body: ByteArray) =
+            ByteArrayOutputStream()
+                .also { out -> GZIPOutputStream(out).use { it.write(body) } }
+                .toByteArray()
+        val report = "check-in 1\nid ${"0".repeat(32)}\nplatform android"
+        val file = signed(BUILD, 5)
+        val upload = ByteBuffer.allocate(8 + file.size).putInt(1).putInt(file.size).put(file)
+        val json = "Content-Type" to "application/json"
+        val gzip = "Content-Encoding" to "gzip"
+        val answers =
+            listOf(
+                post(
+                    "/api/auth/token",
+                    packed("""{"name": "admin-token"}""".toByteArray()),
+                    json,
+                    gzip,
+                ),
+                post("/shop/$BUILD/check-in", packed(report.toByteArray()), gzip),
+                upload(packed(upload.array()), encoding = "gzip"),
+            )
+        assertEquals(List(3) { HttpStatusCode.BadRequest }, answers.map { it.status })
     }
 
     @Test
