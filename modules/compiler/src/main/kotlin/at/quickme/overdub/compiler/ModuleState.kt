@@ -11,9 +11,12 @@ import at.quickme.overdub.compiler.codegen.outerFile
 import at.quickme.overdub.compiler.codegen.sha
 import org.jetbrains.kotlin.descriptors.ClassKind
 import org.jetbrains.kotlin.descriptors.DescriptorVisibilities
+import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.declarations.*
+import org.jetbrains.kotlin.ir.expressions.IrBody
 import org.jetbrains.kotlin.ir.expressions.IrConst
 import org.jetbrains.kotlin.ir.util.*
+import org.jetbrains.kotlin.ir.visitors.*
 import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.name.NameUtils
@@ -102,6 +105,33 @@ internal class ModuleState(
                 .getOrPut(home(i.owner)) { ArrayList() }
                 .add("${i.hash} ${i.g?.sync == true} ${i.key}")
         }
+        defaults(m, host)
+    }
+
+    /**
+     * Compiled code can leave out an argument. Then the default value is a part of what the function
+     * does, but not of its code: that has only what its callers in this module do with it.
+     */
+    private fun defaults(m: IrModuleFragment, host: IrClass) {
+        val all =
+            object : IrVisitorVoid() {
+                override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
+
+                override fun visitBody(body: IrBody) = Unit
+
+                override fun visitClass(declaration: IrClass) {
+                    if (declaration !== host) super.visitClass(declaration)
+                }
+
+                override fun visitFunction(declaration: IrFunction) {
+                    for ((i, p) in declaration.parameters.withIndex()) p.defaultValue?.let {
+                        about
+                            .getOrPut(home(declaration)) { ArrayList() }
+                            .add("${Keys.fn(declaration)}#$i ${sha(ext.txt!!.text(it.expression))}")
+                    }
+                }
+            }
+        for (f in m.sources()) if (!ext.skipFile(f)) f.acceptChildrenVoid(all)
     }
 
     private fun layout(c: IrClass) {
