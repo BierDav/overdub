@@ -237,7 +237,7 @@ class Link(
         v(
             (if (replaces) 1 else 0) or
                 (if (
-                    classes.any { c -> c.ir?.isInsideCode() == false } ||
+                    classes.any { c -> c.ir?.let(::hasState) == true } ||
                         statics.any { !it.key.startsWith("touch:") && it.key !in stateless }
                 )
                     2
@@ -279,8 +279,10 @@ class Link(
         return o.toByteArray()
     }
 
-    /** Static values that a running app can lose, because they always come out the same. */
+    /** Static values and objects that a running app can lose: they always come out the same. */
     var stateless: Set<String> = emptySet()
+
+    private fun hasState(c: IrClass) = !c.isInsideCode() && "obj:" + Keys.cls(c) !in stateless
 
     var texts: Collection<PatchText> = emptyList()
     internal var files: Collection<PatchFile> = emptyList()
