@@ -4,9 +4,13 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+## 0.1.0-beta.1 (2026-12-25)
+
+The first version on Maven Central, for trying Overdub out.
+
 ### Added
 
-- **Use Overdub without a checkout:** from version 0.1.0 on, the plugin and the libraries are made for Maven Central, and every GitHub release has them as a Maven repository in a ZIP file, next to the command line tool.
+- **Use Overdub without a checkout:** the plugin and the libraries are on Maven Central, and every GitHub release has them as a Maven repository in a ZIP file, next to the command line tool.
 - **Updates of apps with several modules:** apply the plugin to every module that updates should be able to change. One update contains the changes of all of them, also where they use each other. Hot reload and `-Poverdub.mode=force` do the same.
 - **Images, fonts and files in updates:** an update brings the new and changed files of Compose resources, not only texts, and native code shows them as well. Going back shows the old ones again. Hot reload shows a changed image, too. In an app with several modules, every module with the plugin can have such files, and code in the others shows them as well. What an update cannot do right is refused with the name of the file, for example `Res.getUri` of a changed file. See [what we tried on Android and iOS](docs/testing.md#images-and-fonts).
 - **An optional deployment server** in [`server`](server/README.md): gives an update to more and more devices, pauses by itself if it crashes or a signal of the app gets worse, takes it back, and shows all of it on the web and on the desktop. It sends a message to Slack, Mattermost, Discord, Matrix or your own program when a rollout has paused by itself or waits for approval. Whoever can push to the repository manages the app.
@@ -16,7 +20,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 - **Updates that do not work go away by themselves:** `Updates` downloads and stores updates in the app, and goes back to the last one that worked if one crashes or hangs.
 - **Old updates cannot be offered again:** every signed update has a number that grows.
 - **`overdub update`** builds the updates for every release that you keep and every target that the computer can build, and says which of them need a store release and why. `overdub publish` takes all of them as one rollout.
-- **A check for pull requests:** `uses: BierDav/overdub/check@v0.1.0` in GitHub Actions, or `overdub update --check`, says whether a change can go out as an update.
+- **A check for pull requests:** `uses: BierDav/overdub/check@v0.1.0-beta.1` in GitHub Actions, or `overdub update --check`, says whether a change can go out as an update.
 - `./gradlew overdubUpdate` builds the updates of one release for all targets, and `-Poverdub.release=1.3.0` goes before `release` in the build file.
 - **Benchmarks** for updates, hot reload and the interpreter in `benchmarks`, with [the results](docs/benchmarks.md).
 - `overdub dev` says how long the app took to show a change.
