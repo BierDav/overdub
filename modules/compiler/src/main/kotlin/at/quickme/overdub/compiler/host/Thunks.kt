@@ -269,7 +269,15 @@ class Thunks(
     }
 
     private fun IrBuilderWithScope.emit(n: Native, e: Env, file: IrFile): IrExpression {
-        if (!jvm)
+        if (g.clr) {
+            // Dotkt represents a star projection by an interface without backing fields.
+            val owner = (n.target as? IrField)?.parent as? IrClass ?: n.target as? IrClass
+            if (
+                n.kind in setOf("gf", "sf", "gx", "sx", "isinit") &&
+                    owner?.typeParameters?.isNotEmpty() == true
+            )
+                throw Unsupported("CLR cannot access a field through star-projected " + owner.name)
+        } else if (!jvm)
             when (val t = n.target) {
                 is IrFunction -> checkInterop(t)
                 is IrClass -> checkDeclared(t)

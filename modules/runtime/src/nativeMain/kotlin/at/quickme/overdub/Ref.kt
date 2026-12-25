@@ -62,3 +62,5 @@ actual fun mkClass(c: ICls): Any = KC(c)
 
 actual fun badEnum(cls: String, n: String): Throwable =
     IllegalArgumentException("Invalid enum value name: $n")
+
+internal actual fun runCompiled(frame: Frame): Boolean = false

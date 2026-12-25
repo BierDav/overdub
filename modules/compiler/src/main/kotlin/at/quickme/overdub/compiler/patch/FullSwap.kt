@@ -62,17 +62,18 @@ internal class FullSwap(
             .filter { it.backingField != null && !it.isConst && !ext.kept(it) }
             .toSet()
     val g =
-        Gen(jvm, m, own, np, templates, rt, ctx.irBuiltIns, ext.others.asReplaced()).also { x ->
-            x.refs = ext.refs(ctx)
-            x.have = have
-            x.moved = { d -> !ext.kept(d) }
-            x.wholeFile = { f ->
-                f.declarations
-                    .filterIsInstance<IrProperty>()
-                    .filter { it in np }
-                    .takeIf { it.isNotEmpty() }
+        Gen(jvm, m, own, np, templates, rt, ctx.irBuiltIns, ext.others.asReplaced(), ext.clr)
+            .also { x ->
+                x.refs = ext.refs(ctx)
+                x.have = have
+                x.moved = { d -> !ext.kept(d) }
+                x.wholeFile = { f ->
+                    f.declarations
+                        .filterIsInstance<IrProperty>()
+                        .filter { it in np }
+                        .takeIf { it.isNotEmpty() }
+                }
             }
-        }
     val its: List<Item> =
         ext.items(m, host, g).also {
             for (i in it) if (

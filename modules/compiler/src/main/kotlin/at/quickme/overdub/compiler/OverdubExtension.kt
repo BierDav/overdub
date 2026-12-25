@@ -119,6 +119,9 @@ internal fun IrFile.isTemplate() =
 
 class OverdubExtension(private val options: Options, internal val log: MessageCollector) :
     IrGenerationExtension {
+    internal val clr: Boolean
+        get() = options.main["clr"] == "1"
+
     internal val o: Map<String, String>
         get() = options.main
 
@@ -581,7 +584,8 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
         val code = File(javaClass.protectionDomain.codeSource.location.toURI())
         for (f in code.walk().filter { it.isFile }.sorted()) plugin.update(f.readBytes())
         "kotlin ${KotlinCompilerVersion.VERSION}\tplugin " +
-            plugin.digest().take(8).joinToString("") { "%02x".format(it) }
+            plugin.digest().take(8).joinToString("") { "%02x".format(it) } +
+            if (clr) " clr" else ""
     }
 
     override fun generate(moduleFragment: IrModuleFragment, pluginContext: IrPluginContext) =

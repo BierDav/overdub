@@ -1,0 +1,37 @@
+<Project>
+  <!-- Only the app that opts in owns the manifest and the entry point. -->
+  <PropertyGroup Condition="'$(OverdubMode)' != ''">
+    <OverdubDirectory Condition="'$(OverdubDirectory)' == ''">$(MSBuildProjectDirectory)/overdub/$(TargetFramework)/$(Configuration)</OverdubDirectory>
+    <OverdubDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(OverdubDirectory)'))</OverdubDirectory>
+    <OverdubManifest Condition="'$(OverdubManifest)' == ''">$(OverdubDirectory)manifest</OverdubManifest>
+    <OverdubOutput Condition="'$(OverdubOutput)' == ''">$(OverdubDirectory)update.ovd</OverdubOutput>
+    <OverdubReport Condition="'$(OverdubReport)' == ''">$(OverdubDirectory)report.txt</OverdubReport>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(OverdubMode)' != ''">
+    <KotlinCompile Include="$(MSBuildThisFileDirectory)../tools/Host.kt;$(MSBuildThisFileDirectory)../tools/Stdlib.kt" />
+    <DotKtCompilerPlugin Include="$(MSBuildThisFileDirectory)../tools/overdub-compiler.jar" />
+    <DotKtCompilerPluginOption Include="at.quickme.overdub:mode" Value="$(OverdubMode)" />
+    <DotKtCompilerPluginOption Include="at.quickme.overdub:clr" Value="1" />
+    <DotKtCompilerPluginOption Include="at.quickme.overdub:host" Value="at.quickme.overdub.dotkt.Host" />
+    <DotKtCompilerPluginOption Include="at.quickme.overdub:manifest" Value="$(OverdubManifest)" />
+    <DotKtCompilerPluginOption Include="at.quickme.overdub:out" Value="$(OverdubOutput)" />
+    <DotKtCompilerPluginOption Include="at.quickme.overdub:report" Value="$(OverdubReport)" />
+    <DotKtCompilerPluginOption Include="at.quickme.overdub.surface:host" Value="at.quickme.overdub.dotkt.Host" />
+    <DotKtCompilerPluginOption Include="at.quickme.overdub.surface:libraries" Value="off" />
+    <DotKtCompilerPluginOption Include="at.quickme.overdub.surface:defaults" Value="off" />
+    <_OverdubApi Include="kotlin.collections/List;kotlin.collections/MutableList;kotlin.collections/Iterator;kotlin.collections/Map;kotlin.collections/MutableMap;kotlin.collections/Iterable;kotlin.collections/Collection;kotlin.collections/MutableCollection;kotlin.collections/listOf;kotlin.collections/mutableListOf;kotlin.collections/mutableMapOf;kotlin/to;kotlin/IllegalStateException;kotlin/Throwable;@(OverdubApi)" />
+  </ItemGroup>
+  <Target Name="OverdubCollectApi" BeforeTargets="DotKtComputeCompileOptions" Condition="'$(OverdubMode)' != ''">
+    <ItemGroup>
+      <DotKtCompilerPluginOption Include="at.quickme.overdub.surface:api" Value="%(_OverdubApi.Identity)" />
+    </ItemGroup>
+  </Target>
+  <Target Name="OverdubPrepare" BeforeTargets="KotlinCompile" Condition="'$(OverdubMode)' != ''">
+    <Error Condition="'$(OverdubMode)' != 'host' and '$(OverdubMode)' != 'patch'" Text="OverdubMode must be host or patch." />
+    <Error Condition="'$(OverdubMode)' == 'patch' and !Exists('$(OverdubManifest)')" Text="Missing Overdub store build manifest at $(OverdubManifest)." />
+    <MakeDir Directories="$(OverdubDirectory)" />
+    <!-- The SDK tracks plugin options, but the contents of the manifest and the update are external to its incremental build. -->
+    <Delete Files="$(OverdubOutput)" Condition="'$(OverdubMode)' == 'patch'" />
+    <Touch Files="$(DotKtCompileOptionsManifest)" AlwaysCreate="true" />
+  </Target>
+</Project>
