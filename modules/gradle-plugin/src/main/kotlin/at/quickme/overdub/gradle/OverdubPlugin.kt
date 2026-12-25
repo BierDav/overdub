@@ -6,11 +6,16 @@ import java.util.concurrent.Callable
 import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.Task
+import org.gradle.api.artifacts.ProjectDependency
 import org.gradle.api.artifacts.component.ComponentIdentifier
+import org.gradle.api.artifacts.component.ComponentSelector
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ModuleComponentSelector
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentSelector
 import org.gradle.api.artifacts.result.ResolvedArtifactResult
 import org.gradle.api.artifacts.result.ResolvedComponentResult
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.api.artifacts.type.ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE
 import org.gradle.api.attributes.Usage
 import org.gradle.api.file.Directory
@@ -65,7 +70,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         val sources =
             target.tasks.register("generateOverdubSources", GenerateOverdubSources::class.java) {
                 version.set(VERSION)
-                templates.set(target.provider { templatesFor(target) })
+                templates.set(commonLibraries(target).map { templatesFor(target, it) })
                 module.set(target.provider { moduleOf(target, overdub) })
                 output.set(target.layout.buildDirectory.dir("generated/overdub/commonMain/kotlin"))
             }
@@ -138,22 +143,58 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         compilation.defaultSourceSet.kotlin.srcDir(sources)
     }
 
-    private fun templatesFor(project: Project) = buildList {
+    private fun templatesFor(project: Project, libraries: Set<String>) = buildList {
         add("Stdlib.kt")
         if (project.plugins.hasPlugin("org.jetbrains.kotlin.plugin.compose")) add("Compose.kt")
         if (project.plugins.hasPlugin("org.jetbrains.kotlin.plugin.serialization"))
             add("Serialization.kt")
-        if (usesComposeResources(project)) {
+        if ("org.jetbrains.compose.components:components-resources" in libraries) {
             add("Resources.kt")
-            add("ResourceFiles.kt")
+            // Without these an update that changes what the module shows is refused.
+            if ("Compose.kt" in this && "org.jetbrains.compose.ui:ui" in libraries)
+                add("ResourceFiles.kt")
         }
     }
 
-    private fun usesComposeResources(project: Project) =
-        listOf("commonMainApi", "commonMainImplementation").any { name ->
-            project.configurations.findByName(name)?.dependencies.orEmpty().any {
-                it.group == "org.jetbrains.compose.components" && it.name == "components-resources"
+    /**
+     * The libraries that `commonMain` can use, also those that it only gets through `api` of
+     * another module. All targets have them, so any target can tell.
+     */
+    private fun commonLibraries(project: Project): Provider<Set<String>> {
+        val declared = project.provider {
+            listOf("commonMainApi", "commonMainImplementation")
+                .flatMap { project.configurations.findByName(it)?.allDependencies.orEmpty() }
+                .map { if (it is ProjectDependency) it.path else "${it.group}:${it.name}" }
+                .toSet()
+        }
+        return project
+            .provider {
+                project.extensions
+                    .findByType(KotlinMultiplatformExtension::class.java)
+                    ?.targets
+                    ?.firstOrNull { it.platformType != KotlinPlatformType.common }
+                    ?.compilations
+                    ?.findByName(KotlinCompilation.MAIN_COMPILATION_NAME)
+                    ?.compileDependencyConfigurationName
             }
+            .flatMap { project.configurations.named(it) }
+            .flatMap { it.incoming.resolutionResult.rootComponent }
+            .zip(declared) { root, names ->
+                root.dependencies
+                    .filterIsInstance<ResolvedDependencyResult>()
+                    .filter { nameOf(it.requested) in names }
+                    .flatMap { AppModules.allOf(it.selected) }
+                    .mapNotNull { (it.id as? ModuleComponentIdentifier)?.moduleIdentifier }
+                    .mapTo(HashSet<String>()) { it.toString() } as Set<String>
+            }
+            .orElse(emptySet())
+    }
+
+    private fun nameOf(wanted: ComponentSelector) =
+        when (wanted) {
+            is ProjectComponentSelector -> wanted.projectPath
+            is ModuleComponentSelector -> "${wanted.group}:${wanted.module}"
+            else -> wanted.displayName
         }
 
     override fun getCompilerPluginId() = GROUP

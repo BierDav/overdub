@@ -161,9 +161,11 @@ class UpdateCommandTest {
         )
         assertContains(
             files.output,
-            "${changed}commonMain/composeResources/files/prices.json' has other content",
+            ":core file files/prices.json changed or is new",
+            message = "without Compose UI nothing leads the module to the files of an update",
         )
         assertContains(files.output, ":core resource file drawable/dot.xml changed or is new")
+        assertContains(files.output, "or its module does not use org.jetbrains.compose.ui:ui")
         app.delete()
     }
 

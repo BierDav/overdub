@@ -11,10 +11,10 @@ import at.quickme.overdub.compiler.index
 import at.quickme.overdub.compiler.value
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.ir.IrElement
-import org.jetbrains.kotlin.ir.declarations.IrModuleFragment
 import org.jetbrains.kotlin.ir.expressions.IrConst
 import org.jetbrains.kotlin.ir.expressions.IrConstructorCall
 import org.jetbrains.kotlin.ir.expressions.impl.IrConstImpl
+import org.jetbrains.kotlin.ir.types.classFqName
 import org.jetbrains.kotlin.ir.visitors.IrVisitorVoid
 import org.jetbrains.kotlin.ir.visitors.acceptChildrenVoid
 import org.jetbrains.kotlin.ir.visitors.acceptVoid
@@ -56,7 +56,6 @@ internal class PatchFile(
  * @param full the update contains every accessor, not only the changed ones
  */
 internal class Resources(
-    private val m: IrModuleFragment,
     private val all: Map<String, Res>,
     private val installed: InstalledResources,
     private val prepared: ComposeFiles,
@@ -97,30 +96,31 @@ internal class Resources(
     /** Why there can be no update. */
     val problems = ArrayList<String>()
 
-    /** What the update does right, but maybe not as expected. */
-    val notes: List<String>
-        get() {
-            val seen =
-                carried
-                    .filter { !it.isText && it.p.visibility.isPublicAPI }
-                    .filter { Keys.prop(it.p) in installed.accessors }
-                    .flatMap { it.paths() }
-                    .distinct()
-            val names = changed.values.associateBy { it.name }
-            fun note(what: String, files: List<PatchFile>) =
-                files
-                    .takeIf { it.isNotEmpty() }
-                    ?.joinToString(
-                        prefix = "Res is public, and code outside of this module $what "
-                    ) {
-                        it.label
-                    }
-            return listOfNotNull(
-                note("still shows the old", seen.mapNotNull { changed[it] }),
-                // The accessor leads there, and the installed app has no such file.
-                note("fails when it needs the new", seen.mapNotNull { names[it] }),
-            )
-        }
+    /** For all modules: the accessors in the update, and what code without the plugin still has. */
+    fun forAll(found: ResourceUses): ModuleFiles {
+        val seen =
+            carried
+                .filter { !it.isText && it.p.visibility.isPublicAPI }
+                .filter { Keys.prop(it.p) in installed.accessors }
+                .flatMap { it.paths() }
+                .distinct()
+        val names = changed.values.associateBy { it.name }
+        return ModuleFiles(
+            if (prepared.hashes.isEmpty() && installed.files.isEmpty()) "" else prepared.root,
+            all.values.mapTo(HashSet()) { Keys.forAll(Keys.prop(it.p)) },
+            found.addressing,
+            carried.map {
+                CarriedAccessor(
+                    Keys.forAll(Keys.prop(it.p)),
+                    it.p.getter?.returnType?.classFqName?.asString().orEmpty(),
+                    it.paths(),
+                )
+            },
+            seen.mapNotNull { changed[it]?.label },
+            seen.mapNotNull { names[it]?.label },
+            found.found,
+        )
+    }
 
     val patchTexts: Collection<PatchText>
         get() = texts.texts.values
@@ -136,10 +136,6 @@ internal class Resources(
         carried = yes
         no.groupBy { it.path }.forEach { (path, accessors) -> refuse(path, accessors) }
         refuseFiles(no.flatMap { it.paths() }.toSet())
-        if (problems.isEmpty() && changed.isNotEmpty())
-            problems +=
-                ResourceUses(m, prepared, all.values.map { it.p }.toSet())
-                    .problems(changed, carried)
     }
 
     private fun isChanged(r: Res, old: Pair<String, String>?, full: Boolean): Boolean {
@@ -245,7 +241,8 @@ internal class Resources(
         /** How many accessors a message names. */
         private const val NAMES = 3
         private const val UNKNOWN_COMPOSE =
-            "it was built with a version of Compose that Overdub does not know"
+            "it was built with a version of Compose that Overdub does not know, or its module does " +
+                "not use org.jetbrains.compose.ui:ui"
         private const val IN_SEVERAL = "it is in several source sets, or in none"
         const val WAY_OUT = "Undo the change, or ship it with the next store build"
     }

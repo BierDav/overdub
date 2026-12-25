@@ -38,6 +38,8 @@ internal fun refusal(a: String, b: String): String {
  *
  * A module only sees what it uses itself, like with `implementation` in Gradle. Those who use a
  * module with `(api other)` see the other one as well.
+ *
+ * Files in `composeResources` are those of the module that has them, see [SmallResources].
  */
 internal class Modules(source: String) {
     private val dir =
@@ -63,6 +65,9 @@ internal class Modules(source: String) {
     ) {
         val isApp = name == "app"
         val file = name.replaceFirstChar(Char::uppercase)
+
+        /** Like the Gradle plugin: only with the library of Compose there are functions for it. */
+        val showsFiles = "import org.jetbrains.compose.resources" in code && NO_WRAPPERS !in code
         val hostName = "sample." + if (isApp) "Host" else "${file}Host"
     }
 
@@ -104,7 +109,7 @@ internal class Modules(source: String) {
         }
         compile("host", failed = { messages = it }) { m ->
             if (m.isApp)
-                File(dir, "core.manifest").appendText(others.joinToString("") { "Q\t$it\t$it\n" })
+                File(dir, "core.manifest").appendText(others.joinToString("") { "m\t$it\t$it\n" })
             listOf("mode" to "host", "manifest" to manifest(m))
         }
         return messages
@@ -161,11 +166,16 @@ internal class Modules(source: String) {
             val files = m.code.split(Regex("(?m)^ *// FILE: "))
             File(sources, "${m.file}.kt").writeText(Build.HEADER + files.first())
             for (file in files.drop(1)) {
+                if (file.startsWith("composeResources/")) {
+                    writeResource(m, file, listOf(File(root, "${m.name}.resources")), root)
+                    continue
+                }
+                val header = if ("\npackage " in file) emptyList() else listOf(Build.HEADER)
                 val (first, code) =
                     file.lines().drop(1).partition { it.trimStart().startsWith("@file:") }
                 File(sources, file.substringBefore('\n'))
                     .also { it.parentFile.mkdirs() }
-                    .writeText((first + Build.HEADER + code).joinToString("\n"))
+                    .writeText((first + header + code).joinToString("\n"))
             }
             var arguments = emptyList<String>()
             if (m.hasPlugin) {
@@ -189,6 +199,15 @@ internal class Modules(source: String) {
         return root
     }
 
+    /** Where Compose puts it for the compiler and in the app. */
+    private fun writeResource(m: Source, file: String, prepared: List<File>, root: File) {
+        val path = file.substringBefore('\n').trim().removePrefix("composeResources/")
+        val inApp = checkNotNull(PLACE.find(m.code)) { "no Res in ${m.name}" }.groupValues[1]
+        for (f in prepared + File(root, "${m.name}/composeResources/$inApp")) File(f, path)
+            .also { it.parentFile.mkdirs() }
+            .writeText(file.substringAfter('\n').trimEnd())
+    }
+
     private fun arguments(
         m: Source,
         behind: List<Source>,
@@ -208,16 +227,25 @@ internal class Modules(source: String) {
                 } + if (m.isApp) more.joinToString("") { "$it\n" } else ""
         )
         val host = listOf("host" to m.hostName, "modules" to list.path)
+        val resources = "resources" to File(root, "${m.name}.resources").path
         return Compiler.overdubArguments(
-            options + host + if (m.isApp) emptyList() else listOf("part" to m.name),
+            options + resources + host + if (m.isApp) emptyList() else listOf("part" to m.name),
             host + ("defaults" to "off") + if (m.isApp) API.map { "api" to it } else emptyList(),
         )
     }
 
     private fun generate(m: Source, sources: File) {
         File(sources, "Host.kt")
-            .writeText(HOST.replace("object Host", "object " + m.hostName.substringAfter('.')))
-        for (name in listOf("Stdlib.kt", "Coroutines.kt", "Compose.kt")) File(sources, name)
+            .writeText(
+                HOST.replace("object Host", "object " + m.hostName.substringAfter('.'))
+                    .replace(
+                        "\n}\n",
+                        if (m.showsFiles) TEXTS.replace(TEMPLATES, "$TEMPLATES.${m.name}")
+                        else "\n}\n",
+                    )
+            )
+        val more = if (m.showsFiles) listOf("Resources.kt", "ResourceFiles.kt") else emptyList()
+        for (name in listOf("Stdlib.kt", "Coroutines.kt", "Compose.kt") + more) File(sources, name)
             .writeText(
                 File(Compiler.TEMPLATES, name)
                     .readText()
@@ -246,6 +274,17 @@ internal class Modules(source: String) {
                 listOf("listOf", "joinToString", "plus", "take").map { "kotlin.collections/$it" }
 
         private val HEAD = Regex("""(MODULE|PLAIN): (\w+)(?:\((.*)\))?""")
+
+        /** In a module that does not ask updates for files, although it shows some. */
+        const val NO_WRAPPERS = "// no wrappers"
+
+        private val PLACE = Regex("\"composeResources/([^/\"]+)/")
+
+        private val TEXTS =
+            Build.TEXTS.replace(
+                "\n    override",
+                "\n    override val takesTexts: Boolean get() = true\n    override",
+            )
 
         const val HOST =
             """package sample

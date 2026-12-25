@@ -595,7 +595,7 @@ internal fun OverdubExtension.hostBuild(
         add("V\t" + toolchain)
         // First its name, so that `overdub` sees at once that this is not an app.
         if (isPart) addAll(exports.lines())
-        for (p in neighbors.uses) add("Q\t${p.exports.name}\t${p.installed.hostId}")
+        for (p in neighbors.uses) add("m\t${p.exports.name}\t${p.installed.hostId}")
         for (p in neighbors.cutOff) add("Z\t${p.exports.name}\t${p.installed.hostId}")
         for ((k, v) in th.ids) add(
             "${if (neighbors.isHidden(g.natives.getValue(k))) "n" else "N"}\t$v\t$k"

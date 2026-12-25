@@ -58,7 +58,7 @@ internal class Manifest(val lines: List<String>) {
         when (p[0]) {
             "H" -> hostId = p[1]
             "V" -> toolchain = p.drop(1).joinToString("\t")
-            "Q" -> uses[p[1]] = p[2]
+            "m" -> uses[p[1]] = p[2]
             "Z" -> cutOff[p[1]] = p[2]
             "N" -> natives[p[2]] = p[1].toInt()
             "n" -> {

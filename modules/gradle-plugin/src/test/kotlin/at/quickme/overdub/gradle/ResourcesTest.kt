@@ -19,6 +19,7 @@ import org.junit.jupiter.api.condition.OS
 class ResourcesTest {
     private val app = TestApp()
     private val installed = File(app.dir, "build/installed")
+    private var resources = RESOURCES
 
     @Test
     fun `an update brings new and changed images, fonts and files`() {
@@ -119,6 +120,67 @@ class ResourcesTest {
         app.delete()
     }
 
+    /** `:app` gets the library of Compose only through `:ui`, which has all of the files. */
+    @Test
+    fun `files of another module arrive there and in the module that uses them`() {
+        writeModules(BUILD, "jvm(\"desktop\")")
+        app.write("src/desktopMain/kotlin/Main.kt", MAIN)
+        app.write("src/desktopMain/kotlin/Show.kt", SHOW)
+        app.run("overdubRelease", "installApp")
+        val shipped = "photo red red, shape green green, sign blue"
+        assertContains(start("-"), shipped)
+        assertContains(start("-"), "font full, file one hello, bytes red 720")
+
+        photo("photo", Color.CYAN)
+        val image = update("image")
+        assertEquals(listOf("drawable/photo.png"), filesIn(image))
+        assertContains(start(image), "photo cyan cyan, shape green green, sign blue")
+
+        font("block", "right.ttf")
+        app.write("$resources/values/strings.xml", strings("bye"))
+        app.write("$resources/files/deep/rates.json", "two")
+        val all = update("all")
+        assertEquals(
+            listOf("drawable/photo.png", "files/deep/rates.json", "font/block.ttf"),
+            filesIn(all),
+        )
+        val (before, during, after) = start("-", all, "-").lines()
+        assertEquals(before, after)
+        assertContains(before, shipped)
+        assertContains(during, "font right, file two bye, bytes cyan 748")
+
+        app.write("src/commonMain/kotlin/Added.kt", added("null") + ADDRESS)
+        assertContains(
+            refuse(),
+            "file files/deep/rates.json of the module ':ui' changed or is new, but Added.kt:",
+        )
+        app.delete()
+    }
+
+    @Test
+    @EnabledOnOs(OS.MAC)
+    fun `an executable shows the files of another module`() {
+        writeModules(MAC_BUILD, "macosArm64()")
+        app.write("src/macosMain/kotlin/Main.kt", MAC_MAIN)
+        app.write("src/macosMain/kotlin/Show.kt", SHOW)
+        app.run("linkDebugExecutableMacosArm64", "overdubRelease")
+        File(app.dir, "build/bin/macosArm64/debugExecutable/app.kexe")
+            .copyTo(File(installed, "app.kexe"))
+            .setExecutable(true)
+        File(app.dir, resources).copyRecursively(File(installed, RESOURCES))
+        photo("photo", Color.CYAN)
+        font("block", "right.ttf")
+        app.run("overdubUpdateMacosArm64", "-Poverdub.mode=patch")
+        val update = File(app.dir, UPDATE.replace("desktop", "macosArm64")).path
+        val program = listOf(File(installed, "app.kexe").path)
+        val (before, during, after) = start(program, "1", "-", update, "-").lines()
+        assertEquals(before, after)
+        assertContains(before, "photo red red")
+        assertContains(during, "photo cyan cyan")
+        assertContains(during, "font right")
+        app.delete()
+    }
+
     /** The reader for macOS is another one than on the JVM, and like the one for iOS. */
     @Test
     @EnabledOnOs(OS.MAC)
@@ -199,23 +261,56 @@ class ResourcesTest {
         photo("dense", Color.BLUE, "-xhdpi")
         photo("tongue", Color.RED)
         photo("tongue", Color.BLUE, "-de")
-        app.write("$RESOURCES/drawable/shape.xml", shape("#00FF00"))
-        app.write("$RESOURCES/drawable/sign.svg", sign("#0000FF"))
+        app.write("$resources/drawable/shape.xml", shape("#00FF00"))
+        app.write("$resources/drawable/sign.svg", sign("#0000FF"))
         font("block", "full.ttf")
-        app.write("$RESOURCES/files/deep/rates.json", "one")
-        app.write("$RESOURCES/files/clip.mp4", "a film")
+        app.write("$resources/files/deep/rates.json", "one")
+        app.write("$resources/files/clip.mp4", "a film")
     }
+
+    /** `:ui` has the files and shows one of the images itself, `:app` shows the others. */
+    private fun writeModules(build: String, target: String) {
+        resources = "ui/$RESOURCES"
+        app.append("settings.gradle.kts", "include(\":ui\")")
+        write(build.replace(LIBRARIES, "implementation(project(\":ui\"))"))
+        app.write("$resources/values/strings.xml", strings("hello"))
+        app.write("ui/build.gradle.kts", UI_BUILD.replace("TARGET", target))
+        app.write(
+            "ui/src/commonMain/kotlin/Logo.kt",
+            """
+            import androidx.compose.runtime.Composable
+            import androidx.compose.ui.graphics.painter.BitmapPainter
+            import androidx.compose.ui.graphics.painter.Painter
+            import app.generated.resources.*
+            import org.jetbrains.compose.resources.imageResource
+
+            @Composable public fun logo(): Painter = BitmapPainter(imageResource(Res.drawable.photo))
+            """,
+        )
+        app.write(
+            "src/commonMain/kotlin/App.kt",
+            APP.replace("BitmapPainter(imageResource(Res.drawable.photo))", "logo()")
+                .replace(
+                    "Res.readBytes(\"files/deep/rates.json\").decodeToString()",
+                    "Res.readBytes(\"files/deep/rates.json\").decodeToString() + \" \" + " +
+                        "getString(Res.string.title)",
+                ),
+        )
+    }
+
+    private fun strings(title: String) =
+        "<resources><string name=\"title\">$title</string></resources>"
 
     private fun change() {
         // what native code shows without a change of its own
         photo("photo", Color.CYAN)
-        app.write("$RESOURCES/drawable/shape.xml", shape("#FFFF00"))
-        app.write("$RESOURCES/drawable/sign.svg", sign("#FF00FF"))
+        app.write("$resources/drawable/shape.xml", shape("#FFFF00"))
+        app.write("$resources/drawable/sign.svg", sign("#FF00FF"))
         photo("dense", Color.YELLOW, "-xhdpi")
         photo("tongue", Color.YELLOW, "-de")
         photo("photo", Color.BLUE, "-de") // the first one for a language
         font("block", "right.ttf")
-        app.write("$RESOURCES/files/deep/rates.json", "two")
+        app.write("$resources/files/deep/rates.json", "two")
         // and changed functions with a new image and a new font
         photo("added", Color.MAGENTA)
         font("added", "full.ttf")
@@ -266,14 +361,14 @@ class ResourcesTest {
     private fun photo(name: String, color: Color, qualifier: String = "") {
         val image = BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB)
         for (i in 0 until 64) image.setRGB(i % 8, i / 8, color.rgb)
-        val file = File(app.dir, "$RESOURCES/drawable$qualifier/$name.png")
+        val file = File(app.dir, "$resources/drawable$qualifier/$name.png")
         file.parentFile.mkdirs()
         ImageIO.write(image, "png", file)
     }
 
     private fun font(name: String, content: String) {
         val bytes = checkNotNull(javaClass.classLoader.getResource(content)).readBytes()
-        File(app.dir, "$RESOURCES/font/$name.ttf").apply { parentFile.mkdirs() }.writeBytes(bytes)
+        File(app.dir, "$resources/font/$name.ttf").apply { parentFile.mkdirs() }.writeBytes(bytes)
     }
 
     private fun shape(color: String) =
@@ -314,6 +409,32 @@ class ResourcesTest {
         const val UPDATE = "build/overdub/patch/desktop/update.ovd"
         const val ADDRESS = "\nfun address(name: String) = Res.getUri(\"files/deep/\$name.json\")\n"
 
+        const val LIBRARIES =
+            """implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
+                    implementation("org.jetbrains.compose.components:components-resources:1.13.0")"""
+
+        /** Without versions: the module that starts the app has loaded the plugins. */
+        const val UI_BUILD =
+            """
+            plugins {
+                kotlin("multiplatform")
+                kotlin("plugin.compose")
+                id("org.jetbrains.compose")
+                id("at.quickme.overdub")
+            }
+            compose.resources {
+                publicResClass = true
+                packageOfResClass = "app.generated.resources"
+            }
+            kotlin {
+                TARGET
+                sourceSets.commonMain.dependencies {
+                    api("org.jetbrains.compose.foundation:foundation:1.13.0")
+                    api("org.jetbrains.compose.components:components-resources:1.13.0")
+                }
+            }
+            """
+
         const val BUILD =
             """
             plugins {
@@ -328,8 +449,7 @@ class ResourcesTest {
                 compilerOptions { allWarningsAsErrors = true }
                 jvm("desktop")
                 sourceSets.commonMain.dependencies {
-                    implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
-                    implementation("org.jetbrains.compose.components:components-resources:1.13.0")
+                    $LIBRARIES
                 }
                 sourceSets.named("desktopMain") { dependencies { implementation(compose.desktop.currentOs) } }
             }
@@ -363,8 +483,7 @@ class ResourcesTest {
                     androidResources { enable = true }
                 }
                 sourceSets.commonMain.dependencies {
-                    implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
-                    implementation("org.jetbrains.compose.components:components-resources:1.13.0")
+                    $LIBRARIES
                 }
             }
             """
@@ -431,8 +550,7 @@ class ResourcesTest {
             kotlin {
                 macosArm64 { binaries.executable { entryPoint = "main" } }
                 sourceSets.commonMain.dependencies {
-                    implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
-                    implementation("org.jetbrains.compose.components:components-resources:1.13.0")
+                    $LIBRARIES
                 }
             }
             """

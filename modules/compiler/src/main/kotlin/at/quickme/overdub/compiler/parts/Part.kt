@@ -2,6 +2,7 @@ package at.quickme.overdub.compiler.parts
 
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.Keys
+import at.quickme.overdub.compiler.patch.ModuleFiles
 import at.quickme.overdub.compiler.patch.PatchFile
 import at.quickme.overdub.compiler.patch.PatchText
 import at.quickme.overdub.compiler.patch.ReloadItem
@@ -74,6 +75,9 @@ internal class Part(
     var looks: List<Look> = emptyList()
     var texts: Collection<PatchText> = emptyList()
     var files: Collection<PatchFile> = emptyList()
+
+    /** What its code does with files, and what others have to know about its own. */
+    var resources: ModuleFiles? = null
 
     /** Static values that a running app can lose, because they always come out the same. */
     var stateless: Set<String> = emptySet()

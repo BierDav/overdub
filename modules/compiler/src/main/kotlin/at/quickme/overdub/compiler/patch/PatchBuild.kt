@@ -115,11 +115,24 @@ internal fun OverdubExtension.patch(
     // that are new or changed.
     val resources = resources(m, Safety(gen(emptySet(), emptySet()), ::constKey))
     val prepared = ComposeFiles(o["resources"], m)
-    val brought = Resources(m, resources, installed.resources, prepared, pluginContext, full)
+    val brought = Resources(resources, installed.resources, prepared, pluginContext, full)
+    val takesFiles = "files" in installed.resources.takes
+    val accessorsOfRes = resources.values.mapTo(HashSet()) { it.p }
+    val filesForAll = brought.forAll(ResourceUses(m, prepared, accessorsOfRes, others, takesFiles))
     val problems = changedFiles(installed) + brought.problems
     if (problems.isNotEmpty()) return refuse(problems)
     val carried = brought.carried
-    val notes = LinkedHashSet(brought.notes)
+    val notes = LinkedHashSet<String>()
+    if (others.name == "") {
+        val own = Part(installed, Exports("", ""))
+        own.resources = filesForAll
+        own.files = brought.patchFiles
+        own.texts = brought.patchTexts
+        val all = FileProblems(listOf(own) + others.parts.filter { !it.isCompileOnly })
+        val stuck = all.find()
+        if (stuck.isNotEmpty()) return refuse(others.parts.flatMap { it.errors } + stuck)
+        notes += all.notes()
+    }
     if (full) {
         val x = FullSwap(this, m, classes, host, tm, rt, jvm, pluginContext) { it in ids }
         val en = x.entries(fns.mapValues { it.value.first })
@@ -535,6 +548,7 @@ internal fun OverdubExtension.patch(
     part.replaces = replaced.isNotEmpty() || extended.values.any { it.added.isNotEmpty() }
     part.texts = brought.patchTexts
     part.files = brought.patchFiles
+    part.resources = filesForAll
     part.stateless = ownAccessors.mapTo(HashSet()) { "prop:" + Keys.prop(it) }
     for (i in changed) if (
         i.kind == "init" &&

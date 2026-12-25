@@ -85,6 +85,8 @@ primitives:
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/host/ResourceCalls.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/Resources.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/ResourceUses.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/ModuleFiles.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/FileProblems.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/Texts.kt
       - modules/compiler/src/templates/kotlin/Resources.kt
       - modules/compiler/src/templates/kotlin/ResourceFiles.kt
