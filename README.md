@@ -37,12 +37,12 @@ There is no JavaScript engine, no second heap and no downloaded native code. If 
 Apply the plugin to the module with your shared code, next to the Kotlin Multiplatform and Compose plugins:
 
 ```kotlin
-plugins { id("at.quickme.overdub") version "0.1.0" }
+plugins { id("at.quickme.overdub") version "0.1.0-beta.1" }
 
 overdub { release = "1.4.0" } // the version in the store
 ```
 
-The [releases](https://github.com/BierDav/overdub/releases) list the versions there are. If the list is empty, 0.1.0 is not out yet: [use a checkout](#use-a-checkout) until then.
+The [releases](https://github.com/BierDav/overdub/releases) list the versions there are. 0.1.0-beta.1 is the first one, for trying Overdub out.
 
 Releases are published on Maven Central. Gradle does not look for plugins there by itself, so say it in `settings.gradle.kts`:
 
@@ -138,7 +138,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 21 }
-      - uses: BierDav/overdub/check@v0.1.0
+      - uses: BierDav/overdub/check@v0.1.0-beta.1
 ```
 
 The answer is on the page of the run. The check fails if the code does not compile, but not because a change needs a store release. It needs no secret, so it also works for forks. If your Gradle project is in a folder, add `with: { project: app }`. Everywhere else, `overdub update --check` does the same.
@@ -174,7 +174,7 @@ LaunchedEffect(Unit) {
 }
 ```
 
-If this code is in another module than your shared code, such as `androidApp`, that module needs the runtime, too: `implementation("at.quickme.overdub:overdub-runtime:0.1.0-SNAPSHOT")`.
+If this code is in another module than your shared code, such as `androidApp`, that module needs the runtime, too: `implementation("at.quickme.overdub:overdub-runtime:0.1.0-beta.1")`.
 
 A downloaded update is used from the next start on. An app takes only updates that are signed with your key, made for exactly this build, and newer than all it had before.
 
