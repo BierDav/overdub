@@ -615,13 +615,41 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         )
 
     /**
-     * One initializer of a file or object, in source order. Constants are left out, they have no
+     * One initializer of a file or object, in source order. A `const val` is left out, it has no
      * order.
+     *
+     * @param isFixed whether it only sets a value like `12`. Nothing but code that uses the
+     *   property can tell when that happens.
      */
-    class Ent(val name: String, val decl: IrDeclaration, val prop: IrProperty?, val eff: Eff) {
+    class Ent(
+        val name: String,
+        val decl: IrDeclaration,
+        val prop: IrProperty?,
+        val eff: Eff,
+        val isFixed: Boolean = false,
+    ) {
         val tag
-            get() = if (eff.acts) "!" else if (eff.impure != null) "?" else "~"
+            get() =
+                if (isFixed) "=" else if (eff.acts) "!" else if (eff.impure != null) "?" else "~"
     }
+
+    private val reach = Reach(g)
+
+    /** Whether [e] may read or write [p] while it runs. */
+    private fun uses(e: Ent, p: IrProperty?) =
+        p != null && (p in e.eff.reads || e.eff.acts && p in reach.of(e.decl))
+
+    /** Whether the order of the two makes a difference. */
+    private fun depend(a: Ent, b: Ent) =
+        when {
+            a.isFixed -> !b.isFixed && uses(b, a.prop)
+            b.isFixed -> uses(a, b.prop)
+            else ->
+                a.eff.impure != null ||
+                    b.eff.impure != null ||
+                    a.prop in b.eff.reads ||
+                    b.prop in a.eff.reads
+        }
 
     fun seq(ds: List<IrDeclaration>): List<Ent> = ds.mapNotNull { d ->
         when (d) {
@@ -629,8 +657,8 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                 d.backingField?.let { f ->
                     f.initializer
                         ?.expression
-                        ?.takeIf { it !is IrConst && !d.isConst }
-                        ?.let { Ent(Keys.fld(f), d, d, effect(it)) }
+                        ?.takeIf { !d.isConst }
+                        ?.let { Ent(Keys.fld(f), d, d, effect(it), it is IrConst) }
                 }
             is IrAnonymousInitializer -> Ent("{}", d, null, Eff().also { it.bad("init block") })
             else -> null
@@ -658,7 +686,19 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                 e.decl to
                     "${e.prop?.name} is new, and its start value depends on when it is computed (${e.eff.impure})"
             )
-        for (o in old) if (o[0] == '!' && o.drop(1) != "{}" && o.drop(1) !in names)
+        // The update computes it before anybody asks for it, so it must not matter to those who run
+        // earlier in the new version.
+        for ((i, e) in now.withIndex()) if (e.name != "{}" && (e.name !in on || late(e)))
+            now.take(i)
+                .firstOrNull { uses(it, e.prop) }
+                ?.let {
+                    r.add(
+                        e.decl to
+                            "${e.prop?.name} has a new start value, and ${it.prop?.name ?: "an init block"} uses it before that"
+                    )
+                }
+        val computed = now.filter { !it.isFixed }.mapTo(HashSet()) { it.name }
+        for (o in old) if (o[0] == '!' && o.drop(1) != "{}" && o.drop(1) !in computed)
             r.add(
                 null to
                     "${o.substringAfterLast('/').substringAfterLast('.')} was removed, but computing it had an effect"
@@ -672,13 +712,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         for (i in both.indices) for (j in i + 1 until both.size) {
             val a = both[i]
             val b = both[j]
-            if (
-                pos[a]!! > pos[b]!! &&
-                    (a.eff.impure != null ||
-                        b.eff.impure != null ||
-                        a.prop in b.eff.reads ||
-                        b.prop in a.eff.reads)
-            ) {
+            if (pos[a]!! > pos[b]!! && depend(a, b)) {
                 r.add(
                     b.decl to
                         "the order of ${b.prop?.name ?: "an init block"} and ${a.prop?.name ?: "an init block"} changed"

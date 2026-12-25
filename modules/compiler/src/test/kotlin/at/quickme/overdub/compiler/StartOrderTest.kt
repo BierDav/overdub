@@ -1,0 +1,80 @@
+package at.quickme.overdub.compiler
+
+import kotlin.test.Test
+import kotlin.test.assertContains
+
+/**
+ * A start value like `12` is set in the order of the source, and code between can see that. If the
+ * order changes, an update replaces the whole object. It cannot do that with a file.
+ */
+class StartOrderTest {
+    private fun app(vararg lines: String, more: String = "", show: String = "count") =
+        "object Stats {\n${lines.joinToString("\n")}\n$more\n}\nfun result() = \"\" + Stats.$show"
+
+    @Test
+    fun `an init block that writes moves before the start value`() {
+        val count = "var count = 12"
+        val start = "init { reset() }"
+        for (reset in listOf("count = 24", "listOf(24).forEach { count = it }", "Sets().run()")) {
+            val more = "private fun reset() { $reset }\nclass Sets : Runnable { override fun run() { count = 24 } }"
+            assertPatchMatchesNative(app(count, start, more = more), app(start, count, more = more))
+        }
+    }
+
+    @Test
+    fun `an init block that reads moves before the start value`() {
+        val count = "var count = 12"
+        val start = "init { look() }"
+        val seen = "val seen = ArrayList<Int>()"
+        val more = "private fun look() { seen += count }"
+        assertPatchMatchesNative(
+            app(seen, count, start, more = more, show = "seen"),
+            app(seen, start, count, more = more, show = "seen"),
+        )
+    }
+
+    @Test
+    fun `a new start value behind an init block that writes it`() {
+        assertPatchMatchesNative(
+            app("init { reset() }", more = "fun reset() {}\nval count get() = 1"),
+            app("init { reset() }", "var count = 12", more = "fun reset() { count = 24 }"),
+        )
+    }
+
+    @Test
+    fun `outside of classes`() {
+        val count = "var count = 12"
+        val other = "val other = listOf(24).onEach { count = it }"
+        fun file(vararg lines: String) = lines.joinToString("\n") + "\nfun result() = \"\" + count + other"
+        val app = Build(file(count, other))
+        app.compileHost()
+        val message = app.compilePatch(file(other, count), expectSuccess = false)
+        assertContains(message, "the order of count and other changed")
+    }
+
+    /** Nothing can see any of these. */
+    @Test
+    fun `start values move and new ones come where nobody looks`() {
+        val more = "val all = ArrayList<Int>()"
+        val start = "init { all += 1 }"
+        val a = app(more, "var count = 12", start, "val size = 3", "val word = \"a\"")
+        val moved = app("val word = \"b\"", more, start, "var count = 12", "val size = 3", show = "word")
+        assertPatchMatchesNative(a, moved)
+        val new =
+            app(
+                more,
+                "private const val LIMIT = 5",
+                "var count = 12",
+                start,
+                "val size = 3",
+                "private val more = 7",
+                "val word = \"a\"",
+                "val sum get() = count + LIMIT + more",
+                show = "sum",
+            )
+        assertPatchMatchesNative(a, new)
+        // the init block has a use for it, and it comes in front of that
+        val used = app(more, "val first = 2", "var count = 12", "init { all += first }", "val size = 3", "val word = \"a\"", show = "all")
+        assertPatchMatchesNative(a, used)
+    }
+}
