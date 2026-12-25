@@ -27,17 +27,8 @@
     <dict/>
     <key>CADisableMinimumFrameDurationOnPhone</key>
     <true/>
-    <!-- Hot reload asks your computer over plain HTTP. A released app needs none of this. -->
-    <key>OverdubServer</key>
-    <string>http://127.0.0.1:4280</string>
+    <!-- Only for hot reload: the shortest way to your computer. A released app does not need it. -->
     <key>NSLocalNetworkUsageDescription</key>
     <string>Shows the changes that you make on your computer.</string>
-    <key>NSAppTransportSecurity</key>
-    <dict>
-        <key>NSAllowsLocalNetworking</key>
-        <true/>
-        <key>NSAllowsArbitraryLoads</key>
-        <true/>
-    </dict>
 </dict>
 </plist>

@@ -27,6 +27,6 @@ fun main(arguments: Array<String>) {
             val time = measureTime { isNew = Updates.download(rest[1]) }
             println("download $isNew ${time.inWholeMicroseconds / 1e3} ms")
         }
-        "watch" -> watch(rest[0])
+        "watch" -> watch()
     }
 }

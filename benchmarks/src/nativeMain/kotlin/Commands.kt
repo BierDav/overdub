@@ -32,7 +32,7 @@ fun execute(
             val time = measureTime { isNew = Updates.download(rest[1]) }
             print("download $isNew ${time.inWholeMicroseconds / 1e3} ms")
         }
-        "watch" -> watch(rest[0])
+        "watch" -> watch()
         else -> print("no command")
     }
 }

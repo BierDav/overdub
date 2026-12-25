@@ -5,7 +5,6 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCObjectBase.OverrideInit
 import kotlinx.cinterop.autoreleasepool
-import platform.Foundation.NSBundle
 import platform.Foundation.NSStringFromClass
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDelegateProtocol
@@ -62,10 +61,7 @@ class SceneDelegate @OverrideInit constructor() : UIResponder(), UIWindowSceneDe
     ) {
         screen =
             UIWindow(windowScene = scene as UIWindowScene).apply {
-                val server = NSBundle.mainBundle.objectForInfoDictionaryKey("OverdubServer")
-                rootViewController = ComposeUIViewController {
-                    OverdubDev(OverdubApp, server.toString()) { App() }
-                }
+                rootViewController = ComposeUIViewController { OverdubDev(OverdubApp) { App() } }
                 makeKeyAndVisible()
             }
     }

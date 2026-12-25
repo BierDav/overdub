@@ -130,16 +130,21 @@ primitives:
   - id: hot-reload
     group: device
     name: Hot reload
-    summary: Fetches updates in a debug build and keeps the state of the running UI when Compose can reuse its groups and the slots for arguments and remembered values.
+    summary: Finds the computer from anywhere, fetches updates in a debug build and keeps the state of the running UI when Compose can reuse its groups and the slots for arguments and remembered values.
     code:
       - modules/dev/
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/HotReload.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Dev.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/DevServer.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/DevKey.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Cables.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Adb.kt
+      - modules/gradle-plugin/src/main/kotlin/at/quickme/overdub/gradle/DevKeySource.kt
     docs:
       - docs/proposals/hot-reload.md
     adrs:
       - docs/decisions/0008-hot-reload-sends-updates.md
+      - docs/decisions/0013-hot-reload-over-iroh.md
 
   - id: cli
     group: delivery
