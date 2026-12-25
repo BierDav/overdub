@@ -190,12 +190,12 @@ internal class Link(
                     if (module != null) named(module)
                     else others.firstOrNull { key in it.exports.functions }
                 } ?: home
-        val id = to.installed.natives["call:$key"]
         val patched = to.isPatched(key, ir) && !c.overridable && !throughApp
-        if (!c.inline && id != null && !patched && !to.isDirect(key, ir)) {
-            f.code[x.pos] = to.at(id)
-            return
-        }
+        if (!c.inline && !patched && !to.isDirect(key, ir))
+            reach(to, "call:$key")?.let {
+                f.code[x.pos] = it
+                return
+            }
         f.code[x.opPos] = if (f.code[x.opPos] == Op.CALNS) Op.CALIS else Op.CALI
         val code =
             try {

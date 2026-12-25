@@ -131,7 +131,7 @@ internal fun changedOutside(old: Exports, now: Exports, others: List<Part>): Str
     for ((call, f) in old.calls) {
         val new = now.calls[call]
         if (new != null && new != f || new == null && others.any { call in it.exports.calls })
-            return "what a call of $call means"
+            return "the meaning of the call $call"
     }
     return null
 }
