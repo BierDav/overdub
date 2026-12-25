@@ -35,6 +35,10 @@ class Database(url: String) : AutoCloseable {
                     // not as SQL: SQLite ignores it inside of a transaction
                     addDataSourceProperty("foreign_keys", "true")
                     addDataSourceProperty("journal_mode", "WAL")
+                } else {
+                    // Files come as they are from the first time on. As text, which is what the
+                    // driver begins with, one takes three times its size.
+                    addDataSourceProperty("prepareThreshold", "-1")
                 }
             }
         )
