@@ -211,6 +211,9 @@ internal fun OverdubExtension.patch(
         ownAccessors.filterTo(HashSet()) { p ->
             p.getter?.let { fns[Keys.fn(it)] }.let { it != null && it.first >= 0 }
         }
+    // Hot reload: the running app has kept the old ones, so the update needs fields of its own. The
+    // functions that use them come into the update, too, and can tell others about the new ones.
+    val movedLambdas = HashSet<IrProperty>()
     fun ofResource(i: Item): Boolean {
         var d: IrDeclaration = i.owner
         while (true) {
@@ -319,6 +322,7 @@ internal fun OverdubExtension.patch(
                         // A running app would keep the value that an accessor has already loaded.
                         (it in anonNp ||
                             it in ownAccessors ||
+                            it in movedLambdas ||
                             props[Keys.prop(it)] != staticSig(it))
                 }
                 .toSet()
@@ -387,6 +391,12 @@ internal fun OverdubExtension.patch(
             File(it + "-b")
                 .writeText(h.text.entries.joinToString("\n") { e -> e.key + "\t" + e.value })
         }
+        if (reload != null)
+            for (i in changed) {
+                val p =
+                    staticProp(i) ?: (i.fn as? IrSimpleFunction)?.correspondingPropertySymbol?.owner
+                if (p?.getter?.movedLambda() != null) again = movedLambdas.add(p) || again
+            }
         // the type of a private member can be an anonymous object: if that object changes,
         // everything that uses the member has to use the new one
         for (i in changed) if (i.kind == "init" && anon((i.owner as IrField).type)) {
@@ -518,7 +528,12 @@ internal fun OverdubExtension.patch(
     val l = Link(g, { ids[it] }, bm, { it in set })
     l.known = { "call:" + Keys.fn(it) in ids }
     l.debugNames = o["names"] != "false"
-    l.stateless = ownAccessors.mapTo(HashSet()) { "prop:" + Keys.prop(it) }
+    l.stateless = (ownAccessors + movedLambdas).mapTo(HashSet()) { "prop:" + Keys.prop(it) }
+    if (reload != null) {
+        // also the moved lambdas that are new, and the object for the first ones of a file
+        for (p in np) if (p.getter?.movedLambda() != null) l.stateless += "prop:" + Keys.prop(p)
+        for (c in interp) if (c.holdsMovedLambdas()) l.stateless += "obj:" + Keys.cls(c)
+    }
     l.replaces = replaced.isNotEmpty() || extended.values.any { it.added.isNotEmpty() }
     l.texts = brought.patchTexts
     l.files = brought.patchFiles

@@ -252,6 +252,40 @@ class HotReloadTest {
     }
 
     @Test
+    fun `the first content in a file keeps the state of the screen`() {
+        val app = { more: String, text: String ->
+            source(
+                """
+                @Composable fun Frame(content: @Composable () -> Unit) { content() }
+                fun named(`${'$'}composer`: Any?, `${'$'}changed`: Boolean) = `${'$'}changed`
+                @Composable fun App() {
+                    var taps by remember { mutableStateOf(0) }
+                    tap = { taps++ }
+                    Text(cache() + " ${'$'}taps")
+                    if (named(null, true or (taps > 0))) Part()
+                }
+                """
+            ) +
+                """
+                // FILE: Part.kt
+                package sample
+                import androidx.compose.runtime.*
+                @Composable fun Part() { $more }
+                // FILE: Cache.kt
+                package androidx.compose.runtime
+                fun cache() = "$text" // not the one that remembers values
+                """
+                    .trimIndent()
+                    .let { "\n$it" }
+        }
+        val more = "Frame { Text(\"new\") }"
+        assertEquals(
+            listOf("a 0", "a 1", "a 1,new", "a 2,new", "b 2,new", "b 3,new"),
+            screensOf(app("", "a"), app(more, "a"), app(more, "b")),
+        )
+    }
+
+    @Test
     fun `a composition inside of the composition`() {
         val app = { text: String ->
             """
@@ -327,7 +361,7 @@ class HotReloadTest {
     }
 
     /** What every version shows at first and after one tap, all in the same process. */
-    private fun screens(vararg versions: String): List<String> =
+    internal fun screens(vararg versions: String): List<String> =
         screensOf(*versions.map(::source).toTypedArray())
 
     private fun screensOf(vararg versions: String): List<String> {
