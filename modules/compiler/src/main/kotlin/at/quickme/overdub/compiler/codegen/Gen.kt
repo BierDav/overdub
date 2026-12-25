@@ -896,12 +896,13 @@ internal constructor(
             s.init = g
             gen(g) {
                 val x = FnGen(this, g, g, null, null)
-                // What it calls while it starts can already use it by its name.
+                // What it calls while it starts can already use it by its name. On the JVM only as
+                // soon as the constructor above it has run, so there its own constructor does this.
                 val r =
                     x.newObjA(
                         c,
                         c.primaryConstructor ?: c.constructors.first(),
-                        made = { x.fix1(Op.SST, 'V', s, it) },
+                        made = { if (!jvm) x.fix1(Op.SST, 'V', s, it) },
                         arg = { _, _, _ -> false },
                     )
                 x.emit(Op.RTO, r)

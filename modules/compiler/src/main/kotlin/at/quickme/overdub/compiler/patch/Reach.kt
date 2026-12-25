@@ -22,7 +22,8 @@ import org.jetbrains.kotlin.ir.visitors.*
  * Other modules cannot name anything of this one, so they only count with what they get from here.
  */
 internal class Reach(private val g: Gen) {
-    private val versions: Map<IrSimpleFunction, List<IrSimpleFunction>> by lazy {
+    /** All members of the app that override one, also over several classes. */
+    val versions: Map<IrSimpleFunction, List<IrSimpleFunction>> by lazy {
         val all = HashMap<IrSimpleFunction, ArrayList<IrSimpleFunction>>()
         g.appModule.acceptChildrenVoid(
             object : IrVisitorVoid() {

@@ -260,8 +260,9 @@ private fun FnGen.delegating(s: IrFunctionAccessExpression, k: IrClass) {
     val t = s.symbol.owner as IrConstructor
     val tc = t.parentAsClass
     val gc = g.cls(k, curT, curInst)
-    if (tc.isAny() || tc.kotlinFqName.asString() == "kotlin.Enum") return
-    if (g.isInterp(tc)) callCtorOn(thisReg, t) { s.arguments.getOrNull(it) }
+    if (tc.isAny() || tc.kotlinFqName.asString() == "kotlin.Enum") {
+        // nothing to call
+    } else if (g.isInterp(tc)) callCtorOn(thisReg, t) { s.arguments.getOrNull(it) }
     else {
         val ps = t.parameters
         val b = alloc(ps.size + 1)

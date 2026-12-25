@@ -308,7 +308,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
 
         override fun visitClass(declaration: IrClass) = Unit
 
-        // runs later, if at all
+        // runs later, if at all, see [runsNow]
         override fun visitFunctionExpression(expression: IrFunctionExpression) = Unit
 
         override fun visitFunctionReference(expression: IrFunctionReference) {
@@ -427,10 +427,16 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                         val sh = a.any { y -> y != null && y !== x && isShared(y) }
                         if (sh) x.function.parameters.forEach { shared.add(it.symbol) }
                         x.function.body?.acceptVoid(this)
-                    }
-                } else x?.acceptVoid(this)
+                    } else if (f.runsNow()) x.function.body?.acceptVoid(this)
+                } else {
+                    x?.acceptVoid(this)
+                    if (f.isInline && !f.parameters[i].isNoinline || f.runsNow()) called(x)
+                }
             }
             if (g.isApp(f)) {
+                // which one runs depends on the object
+                if (expression.superQualifierSymbol == null)
+                    for (v in reach.versions[f].orEmpty()) if (seen.add(v)) entered(v)
                 if (p != null && p.isStat()) {
                     read(p)
                     if (p.isDelegated) r.bad("reads the delegated ${p.name}")
@@ -477,6 +483,27 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             if (!libOk(n)) return r.bad("calls $n")
             if (a.any { it != null && isShared(it) })
                 r.bad("uses a value that can change in ${f.name}")
+        }
+
+        /** Such as `joinToString`, which is not inline and calls its lambda at once. */
+        private fun IrSimpleFunction.runsNow() = callingPackages.any {
+            kotlinFqName.asString().startsWith(it)
+        }
+
+        /** A function gets the reference [x], such as `::read`, and calls it at once. */
+        private fun called(x: IrExpression?) {
+            when (x) {
+                is IrRichFunctionReference -> x.invokeFunction.body?.acceptVoid(this)
+                is IrRichPropertyReference -> x.getterFunction.body?.acceptVoid(this)
+                is IrFunctionReference -> called(x.symbol.owner)
+                is IrPropertyReference -> x.getter?.owner?.let(::called)
+                else -> {}
+            }
+        }
+
+        private fun called(f: IrFunction) {
+            val code = (f as? IrSimpleFunction)?.real() ?: f
+            if (g.isApp(code) && seen.add(code)) entered(code)
         }
 
         /** Can other code reach and change this object? */
@@ -564,6 +591,9 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
 
     /** System properties that nobody changes while the app runs. */
     private val systemProperties = listOf("os.", "java.", "user.", "file.", "line.")
+
+    /** Their functions call a lambda at once, also those that are not inline. */
+    private val callingPackages = listOf("kotlin.collections.", "kotlin.sequences.", "kotlin.text.")
 
     /** Other results at other times, but calling them changes nothing the app can see. */
     private val readingCalls =
