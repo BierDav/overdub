@@ -37,8 +37,10 @@ class ChangesTest {
     ) {
         /** What the change is about. A refusal has to name one of these. */
         val things =
-            DECLARED.findAll(old + "\n" + new).map { it.groupValues[1] }.toSet() +
-                FILE.findAll(old + "\n" + new).map { it.groupValues[1] }
+            listOf(DECLARED, FOR_JAVA, FILE)
+                .flatMap { it.findAll(old + "\n" + new) }
+                .map { it.groupValues[1] }
+                .toSet()
     }
 
     @Test
@@ -204,7 +206,8 @@ class ChangesTest {
             val reason = app.tryUpdate(version(setOf(kind)))
             if (reason != "") {
                 val last = reason.lines().last { it.isNotBlank() }
-                val isNamed = "'ui'" in reason && (kind.things + FILE_CLASS).any { it in reason }
+                val isNamed =
+                    "'ui'" in reason && (kind.things.any { it in reason } || FILE_CLASS in reason)
                 return if ("[overdub] patch refused" !in reason) "DOES NOT COMPILE: $reason"
                 else if (isNamed) "refused: $last" else "REFUSED WITHOUT ITS NAME: $last"
             }
@@ -244,13 +247,17 @@ class ChangesTest {
          */
         val ASKED = System.getenv("OVERDUB_KINDS")?.split(", ")?.toSet()
 
-        /** The names that a piece of code declares, and the files of Compose in it. */
+        /** The names that a piece of code declares, also for Java, and the files of Compose. */
         val DECLARED =
             Regex("""\b(?:fun|val|var|class|object|interface|typealias) (?:\w+\.)?(\w+)""")
+        val FOR_JAVA = Regex("""@JvmName\("(\w+)"\)""")
         val FILE = Regex("""// FILE: \S*?/(\S+)""")
 
-        /** Where two modules have files with one name, this is what the message is about. */
-        const val FILE_CLASS = "class sample.KindsKt"
+        /**
+         * Where two modules have files with one name, this is what the message is about. Compose
+         * makes a class of its own for the content that is in a file.
+         */
+        val FILE_CLASS = Regex("""class sample\.(ComposableSingletons\$)?KindsKt""")
 
         /** Compiled code of others has a copy of it, or calls something else than before. */
         const val COMPILED_IN =
