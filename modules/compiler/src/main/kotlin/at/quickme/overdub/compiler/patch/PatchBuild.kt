@@ -378,7 +378,7 @@ internal fun OverdubExtension.patch(
                         is IrProperty -> listOfNotNull(d.getter, d.setter)
                         is IrSimpleFunction -> listOf(d)
                         else -> emptyList()
-                    }) if (f.isFakeOverride && f.real().modality != Modality.ABSTRACT)
+                    }) if (f.real().modality != Modality.ABSTRACT)
                     for (o in f.allOverridden()) if (g.isNewMember(o) && !g.isNewMember(f.real()))
                         inherited.getOrPut(o) { ArrayList() }.add(c to f.real())
         g.inherited = inherited

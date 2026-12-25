@@ -135,6 +135,25 @@ class ModulesTest {
     }
 
     @Test
+    fun `other result type of an abstract member in another module`() {
+        val app =
+            """
+            // MODULE: feature(core)
+            class Mine : Maker() { override fun make() = Word("mine") }
+            fun other(): Maker = object : Maker() { override fun make() = Word("other") }
+            // MODULE: app(feature, core)
+            fun result() = use(Mine()) + use(other()) + use(object : Maker() { override fun make() = Word("app") })
+            """
+        fun core(type: String, use: String) =
+            """
+            // MODULE: core
+            class Word(val text: String)
+            abstract class Maker { abstract fun make(): $type }
+            fun use(m: Maker) = $use"""
+        assertUpdateMatchesNative(core("Any", "\"old\"") + app, core("Word", "m.make().text") + app)
+    }
+
+    @Test
     fun `inline functions, constants and default arguments of another module`() {
         assertUpdateMatchesNative(
             """
@@ -309,12 +328,25 @@ class ModulesTest {
             """
         }
         val old = app("\"old\"")
-        for (other in listOf("join({ first() }, ::second)", "join({ first() }, stored)", "join({ first() })")) {
+        for (other in
+            listOf(
+                "join({ first() }, ::second)",
+                "join({ first() }, stored)",
+                "join({ first() })",
+            )) {
             val message = refusal(old, app(other))
             assertContains(message, "App.kt:")
-            assertContains(message, "join is in another module and gets a lambda that suspends. Then 'b'")
+            assertContains(
+                message,
+                "join is in another module and gets a lambda that suspends. Then 'b'",
+            )
         }
-        for (other in listOf("join({ first() }, { second() })", "join({ \"A\" }, ::second)", "join({ \"A\" })")) {
+        for (other in
+            listOf(
+                "join({ first() }, { second() })",
+                "join({ \"A\" }, ::second)",
+                "join({ \"A\" })",
+            )) {
             assertUpdateMatchesNative(old, app(other))
         }
     }
