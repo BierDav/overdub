@@ -56,7 +56,12 @@ internal class ComposableCall(val flags: IrConst?, val name: Int, val arguments:
 internal class InstalledSlots(val keys: List<Int>, val shape: String, val calls: Map<Int, Int>)
 
 /** Null if [f] has no group of its own and thus belongs to that of its caller. */
-internal fun slots(f: IrFunction, text: (IrElement) -> String): Slots? {
+internal fun slots(
+    f: IrFunction,
+    installed: Map<Int, Int> = emptyMap(),
+    replacements: MutableMap<IrConst, Int>? = null,
+    text: (IrElement) -> String,
+): Slots? {
     if (!f.isComposable()) return null
     val keys = ArrayList<IrConst>()
     val calls = ArrayList<ComposableCall>()
@@ -69,23 +74,39 @@ internal fun slots(f: IrFunction, text: (IrElement) -> String): Slots? {
         text(e) + ((e as? IrCall)?.symbol?.owner?.movedLambda()?.let(text) ?: "")
     fun composable(e: IrCall) {
         val t = e.symbol.owner
+        val callee = Keys.fn(t)
+        val n = count.merge(callee, 1, Int::plus)
         val flags = ArrayList<IrConst?>()
         val sources = ArrayList<String>()
         for ((p, a) in t.parameters.zip(e.arguments)) {
             val name = p.name.asString()
-            if (name.startsWith("\$changed")) flags.add(a?.staticFlags())
-            else if (name != "\$composer") sources.add(a?.let(::source).orEmpty())
+            if (name.startsWith("\$changed")) {
+                flags.add(a?.staticFlags())
+                // A computed argument can take a comparison slot before the first remember.
+                // Forwarded arguments get their flags from the caller, so keep the whole mask.
+                if (a != null && a !is IrConst)
+                    shape.append("flags $callee $n $name ").append(text(a))
+            } else if (name.startsWith("\$default")) {
+                if (a is IrConst && a.value != 0)
+                    shape.append("default $callee $n $name ").append(a.value)
+            } else if (name != "\$composer") sources.add(a?.let(::source).orEmpty())
             // UIKitView, AndroidView and the like call this once and keep the view
             if (name == "factory" && a != null) shape.append('f').append(source(a))
         }
-        val name = Keys.fn(t)
-        val n = count.merge(name, 1, Int::plus)
         // Compose has its own place for receivers, so there all arguments count as one
         val single = t.parameters.all { it.kind == IrParameterKind.Regular }
-        for ((i, flag) in flags.withIndex()) {
+        for ((i, original) in flags.withIndex()) {
             // the space at the end leaves room for the bits between two names
-            val call = "$self $name $n $i ".hashCode()
-            val static = flag?.let(::staticBits).orEmpty()
+            val call = "$self $callee $n $i ".hashCode()
+            val folded =
+                if (call + 1 in installed) e.foldedStringFlags(single, i, sources.size) else null
+            val flag = folded ?: original
+            if (folded != null) replacements?.put(folded, 6)
+            val static = if (folded != null) listOf(1) else flag?.let(::staticBits).orEmpty()
+            // A call with only constants needs no comparison slots. Adding or removing one
+            // should leave the other remembered values alone.
+            val size = (sources.size - i * 10).coerceIn(0, 10)
+            if (static.size < size) shape.append("compare $call $static")
             val arguments = static.associate { bit ->
                 val source = if (single) sources.getOrNull(i * 10 + bit / 3) else null
                 call + bit to (source ?: "$sources").hashCode()
@@ -127,6 +148,15 @@ internal fun slots(f: IrFunction, text: (IrElement) -> String): Slots? {
         }
     )
     return if (keys.isEmpty()) null else Slots(keys, sha(shape.toString()), calls)
+}
+
+/** Kotlin can fold a concatenation after Compose has marked its only argument as computed. */
+private fun IrCall.foldedStringFlags(single: Boolean, indexOfMask: Int, size: Int): IrConst? {
+    if (!single || indexOfMask != 0 || size != 1) return null
+    val parts = (arguments.firstOrNull() as? IrStringConcatenation)?.arguments ?: return null
+    if ((parts.singleOrNull() as? IrConst)?.value !is String) return null
+    val index = symbol.owner.parameters.indexOfFirst { it.name.asString() == "\$changed" }
+    return (arguments.getOrNull(index) as? IrConst)?.takeIf { it.value == 0 }
 }
 
 /** Compose has three bits for every argument, and 011 means that it never changes. */
@@ -330,7 +360,9 @@ internal class HotReload(
     private val slots = IdentityHashMap<Item, Slots>()
 
     init {
-        for (i in items) i.fn?.let { f -> slots(f, text)?.let { slots[i] = it } }
+        for (i in items) i.fn?.let { f ->
+            slots(f, installed[i.key]?.calls.orEmpty(), keptKeys, text)?.let { slots[i] = it }
+        }
         // Compose derives the keys of groups from their place in the source file, so an edit would
         // give new keys to all groups behind it, and their state would be lost. Groups that have
         // the same shape as before get the same keys as before.
