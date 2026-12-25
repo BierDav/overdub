@@ -2,7 +2,6 @@ package at.quickme.overdub.server
 
 import at.quickme.overdub.Overdub
 import io.ktor.client.statement.bodyAsText
-import io.ktor.client.statement.readRawBytes
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
@@ -177,62 +176,104 @@ internal class ServerTest : TestServer() {
     }
 
     @Test
-    fun `a slow device has its place until it has the file or goes away`() = test {
+    fun `a device has its place until it has the whole file or is gone`() = test {
         connect()
-        // more than what Ktor takes at once
-        val file = signed(BUILD, 5, Overdub.nothing(BUILD) + Random.nextBytes(5_000_000))
-        assertEquals(HttpStatusCode.OK, publish(listOf(file)).status)
-        val path = "/shop/$BUILD/${checkIn(1)}"
         val downloads = rollouts.downloads
+        val isMac = System.getProperty("os.name").startsWith("Mac")
         suspend fun wait(what: String, isSo: () -> Boolean) =
             assertNotNull(
                 withTimeoutOrNull(20.seconds) {
-                    while (!isSo()) delay(20.milliseconds)
+                    while (!isSo()) delay(5.milliseconds)
                     true
                 },
-                "$what: ${downloads.used} bytes",
+                "$what: ${downloads.used} bytes are reserved",
             )
+        suspend fun free(what: String) = wait(what) { downloads.used == 0L }
 
         val real =
-            embeddedServer(Netty, configure = { listen("127.0.0.1", 0) }) {
+            embeddedServer(
+                    Netty,
+                    configure = {
+                        listen("127.0.0.1", 0)
+                        responseWriteTimeoutSeconds = 5
+                    },
+                ) {
                     overdub(settings, auth, apps, rollouts, actions)
                 }
                 .start()
         try {
             val port = real.engine.resolvedConnectors().single().port
-            fun load() =
+            // Ktor and Netty take up to 1.8 MB before they wait for the device
+            val paths =
+                listOf(900_000, 1_850_000, 5_000_000).withIndex().map { (i, size) ->
+                    val content = Overdub.nothing(BUILD) + Random.nextBytes(size)
+                    val file = signed(BUILD, 10L * (i + 1), content)
+                    assertEquals(HttpStatusCode.OK, publish(listOf(file)).status)
+                    "/shop/$BUILD/${checkIn(i)}" to file
+                }
+
+            /** It has sent its requests, and has read nothing. */
+            suspend fun slow(path: String, file: ByteArray, close: Boolean, times: Int = 1) =
                 Socket().apply {
                     receiveBufferSize = 4096
                     connect(InetSocketAddress("127.0.0.1", port))
-                    getOutputStream()
-                        .write(
-                            "GET $path HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n"
-                                .toByteArray()
+                    val end = if (close) "Connection: close\r\n" else ""
+                    val request =
+                        "GET $path HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip\r\n$end\r\n"
+                    val before = downloads.used
+                    getOutputStream().write(request.repeat(times).toByteArray())
+                    // macOS itself takes up to 2 MB for a device, and then the server has none of
+                    // it
+                    if (!isMac || file.size > 4_000_000) {
+                        val what = "${file.size} bytes, close=$close"
+                        wait("$what, it loads") { downloads.used > before + file.size }
+                        delay(500.milliseconds)
+                        assertTrue(
+                            downloads.used > before + file.size,
+                            "$what, read nothing: only ${downloads.used} bytes are reserved",
                         )
+                    }
                 }
-            load().use { slow ->
-                wait("it loads") { downloads.used > 0 }
-                delay(1.seconds)
-                assertTrue(downloads.used > file.size, "${downloads.used} bytes")
-                val answer = withContext(Dispatchers.IO) { slow.getInputStream().readBytes() }
-                assertContentEquals(file, answer.takeLast(file.size).toByteArray())
+            suspend fun Socket.read(file: ByteArray) =
+                withContext(Dispatchers.IO) {
+                    var head = ""
+                    while (!head.endsWith("\r\n\r\n")) head += getInputStream().read().toChar()
+                    assertContentEquals(file, getInputStream().readNBytes(file.size))
+                }
+
+            for ((path, file) in paths) {
+                slow(path, file, close = true).use {
+                    it.read(file)
+                    free("${file.size} bytes, read to the end")
+                }
+                slow(path, file, close = false).use {
+                    it.read(file)
+                    free("${file.size} bytes, read to the end, still connected")
+                }
+                slow(path, file, close = true).close()
+                free("${file.size} bytes, went away")
+                slow(path, file, close = false, times = 2).close()
+                free("${file.size} bytes, went away with two requests")
             }
-            wait("it has the file") { downloads.used == 0L }
-            load().use {
-                wait("another loads") { downloads.used > 0 }
-                delay(1.seconds)
-            }
-            wait("it went away") { downloads.used == 0L }
+            val silent = paths.map { (path, file) -> slow(path, file, close = false) }
+            free("read nothing")
+            silent.forEach { it.close() }
         } finally {
             real.stop(0, 100)
         }
+    }
 
-        downloads.use("another", Long.MAX_VALUE / 2, { file }) {
+    @Test
+    fun `too many downloads are asked to come back later`() = test {
+        connect()
+        publish()
+        val path = "/shop/$BUILD/${checkIn(1)}"
+        rollouts.downloads.use("another", Long.MAX_VALUE / 2, { ByteArray(0) }) {
             val answer = get(path)
             assertEquals(HttpStatusCode.ServiceUnavailable, answer.status)
             assertEquals("60", answer.headers["Retry-After"])
         }
-        assertContentEquals(file, get(path).readRawBytes())
+        assertEquals(HttpStatusCode.OK, get(path).status)
     }
 
     @Test
