@@ -1,5 +1,5 @@
-# The deployment server in `server`, its consoles and its image. Every push to main becomes
-# ghcr.io/<owner>/overdub-server:main: the very image that has passed everything here.
+# The deployment server in `server`, its consoles and its images. Every push to main becomes
+# ghcr.io/<owner>/overdub-server:main: the very images that have passed everything here.
 name: Server
 on:
   pull_request:
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
-    name: Server, consoles and image
+    name: Server and consoles
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
@@ -34,19 +34,13 @@ jobs:
         run: ./gradlew :backend:test --rerun --console=plain
         env:
           OVERDUB_TEST_DATABASE: postgres://postgres:postgres@127.0.0.1:5432/postgres
-      # What has passed the tests is what is in the image.
-      - name: Build the image
-        run: docker build -f server/Dockerfile -t overdub-server --label "org.opencontainers.image.revision=$GITHUB_SHA" .
-      - name: Start the image and look at it from outside
-        run: server/try-image.sh overdub-server
-      - name: Keep the image
-        if: github.event_name != 'pull_request'
-        run: docker save overdub-server | zstd > image.tar.zst
+      # In an archive, because an artifact forgets which files can be run.
+      - name: Keep the server for the images
+        run: tar --create --file server.tar server/backend/build/install
       - uses: actions/upload-artifact@v7
-        if: github.event_name != 'pull_request'
         with:
-          name: image
-          path: image.tar.zst
+          name: server
+          path: server.tar
           retention-days: 1
       - name: Keep the reports
         if: failure()
@@ -55,10 +49,42 @@ jobs:
           name: reports of the server
           path: 'server/**/build/reports/'
 
+  # What has passed the tests is what is in the images. Each one is built and tried on its own kind
+  # of computer.
+  image:
+    name: Image for ${{ matrix.platform }}
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - { platform: amd64, runner: ubuntu-24.04 }
+          - { platform: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: server }
+      - name: Build the image
+        run: |
+          tar --extract --file server.tar
+          docker build -f server/Dockerfile -t overdub-server --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+      - name: Start the image and look at it from outside
+        run: server/try-image.sh overdub-server
+      - name: Keep the image
+        if: github.event_name != 'pull_request'
+        run: docker save overdub-server | zstd > ${{ matrix.platform }}.tar.zst
+      - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
+        with:
+          name: image-${{ matrix.platform }}
+          path: ${{ matrix.platform }}.tar.zst
+          retention-days: 1
+
   # A job of its own, so that nothing that Gradle runs may write packages.
   push:
     name: Push the image
-    needs: test
+    needs: image
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -66,14 +92,17 @@ jobs:
       packages: write
     steps:
       - uses: actions/download-artifact@v8
-        with: { name: image }
+        with: { pattern: image-*, merge-multiple: true }
+      # Last the tags that people use, with both images behind each.
       - run: |
-          zstd --decompress --stdout image.tar.zst | docker load
           echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/overdub-server
-          for tag in "sha-$GITHUB_SHA" "$GITHUB_REF_NAME"; do
-            docker tag overdub-server "$image:$tag"
-            docker push "$image:$tag"
+          for platform in amd64 arm64; do
+            zstd --decompress --stdout "$platform.tar.zst" | docker load
+            docker tag overdub-server "$image:sha-$GITHUB_SHA-$platform"
+            docker push "$image:sha-$GITHUB_SHA-$platform"
           done
+          docker buildx imagetools create --tag "$image:sha-$GITHUB_SHA" --tag "$image:$GITHUB_REF_NAME" \
+            "$image:sha-$GITHUB_SHA-amd64" "$image:sha-$GITHUB_SHA-arm64"
         env:
           TOKEN: ${{ github.token }}
