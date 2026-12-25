@@ -5,8 +5,10 @@ import io.ktor.client.engine.java.Java
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.server.application.Application
 import io.ktor.server.application.log
+import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import io.netty.channel.ChannelOption
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.currentCoroutineContext
@@ -14,6 +16,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
+private const val SEND_BUFFER = 128 * 1024
 private const val TIMEOUT = 20_000L
 
 fun main() {
@@ -24,7 +27,18 @@ fun main() {
     val rollouts = Rollouts(db)
     val messages = Messages(settings, db)
     val apps = Apps(db, Git(auth, http), rollouts, messages)
-    embeddedServer(Netty, port = settings.port, host = settings.host) {
+    embeddedServer(
+            Netty,
+            configure = {
+                connector {
+                    port = settings.port
+                    host = settings.host
+                }
+                // Linux would keep up to 4 MB for each device that loads slowly, and that counts as
+                // memory of the container.
+                configureBootstrap = { childOption(ChannelOption.SO_SNDBUF, SEND_BUFFER) }
+            },
+        ) {
             overdub(settings, auth, apps, rollouts, GitHubActions(settings.address))
             every(20.seconds, "look at the rollouts") { rollouts.tick() }
             every(5.seconds, "send the messages") { messages.send() }

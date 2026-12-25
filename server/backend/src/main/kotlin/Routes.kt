@@ -29,7 +29,7 @@ import io.ktor.server.request.receiveChannel
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
-import io.ktor.server.response.respondBytes
+import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondRedirect
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
@@ -45,6 +45,7 @@ import io.ktor.utils.io.exhausted
 import io.ktor.utils.io.readFully
 import io.ktor.utils.io.readInt
 import io.ktor.utils.io.readRemaining
+import io.ktor.utils.io.writeFully
 import java.io.EOFException
 import java.sql.SQLTransientConnectionException
 import kotlin.time.Duration.Companion.minutes
@@ -150,11 +151,26 @@ private fun Route.devices(rollouts: Rollouts) =
             )
         }
         get("{file}") {
-            val file = rollouts.file(part("app"), part("build"), part("file"))
-            if (file == null) return@get call.respond(HttpStatusCode.NotFound)
-            // its name is a hash of what is in it
-            call.response.header(HttpHeaders.CacheControl, "public, max-age=31536000, immutable")
-            call.respondBytes(file, ContentType.Application.OctetStream)
+            val isThere =
+                rollouts.send(part("app"), part("build"), part("file")) { file ->
+                    // its name is a hash of what is in it
+                    call.response.header(
+                        HttpHeaders.CacheControl,
+                        "public, max-age=31536000, immutable",
+                    )
+                    // respondBytes would copy all of it for every device
+                    call.respondBytesWriter(
+                        ContentType.Application.OctetStream,
+                        contentLength = file.size.toLong(),
+                    ) {
+                        for (start in file.indices step PIECE) writeFully(
+                            file,
+                            start,
+                            minOf(start + PIECE, file.size),
+                        )
+                    }
+                }
+            if (!isThere) call.respond(HttpStatusCode.NotFound)
         }
     }
 

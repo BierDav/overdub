@@ -9,6 +9,7 @@ import at.quickme.overdub.console.Seen
 import at.quickme.overdub.console.State
 import at.quickme.overdub.console.Step
 import java.security.MessageDigest
+import java.sql.ResultSet
 import java.util.UUID
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
@@ -32,6 +33,8 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     private class Before(val number: Long, val since: Long)
 
     private class File(val name: String, val rollout: Row)
+
+    private val downloads = Downloads()
 
     suspend fun isHealthy(): Boolean = db.answers()
 
@@ -247,17 +250,30 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         }
     }
 
-    suspend fun file(app: String, build: String, name: String): ByteArray? = db.use {
-        query(
-                """SELECT f.content FROM files f JOIN rollouts r ON r.id = f.rollout
+    /** @return false if there is no such file */
+    suspend fun send(
+        app: String,
+        build: String,
+        name: String,
+        action: suspend (ByteArray) -> Unit,
+    ): Boolean {
+        suspend fun <T> read(what: String, value: (ResultSet) -> T): T? = db.use {
+            query(
+                    """SELECT $what FROM files f JOIN rollouts r ON r.id = f.rollout
             WHERE r.app = ? AND f.build = ? AND f.name = ?""",
-                app,
-                build,
-                name,
-            ) {
-                it.getBytes(1)
-            }
-            .firstOrNull()
+                    app,
+                    build,
+                    name,
+                    row = value,
+                )
+                .firstOrNull()
+        }
+        val size = read("length(f.content)") { it.getLong(1) } ?: return false
+        val load = suspend {
+            read("f.content") { it.getBytes(1) } ?: throw Refused("It was deleted.", NOT_FOUND)
+        }
+        downloads.use(name, size, load, action)
+        return true
     }
 
     // ---- publishing
