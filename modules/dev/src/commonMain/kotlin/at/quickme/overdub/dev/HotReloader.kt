@@ -38,8 +38,11 @@ internal constructor(
         val keepsState =
             entry >= 0 && (new?.slots ?: any.installedSlots) == (old?.slots ?: any.installedSlots)
 
-        /** Calls whose arguments changed. Compose may take them for constant. */
-        val freshCalls = calls.keys.filter { it in oldCalls && calls[it] != oldCalls[it] }
+        /** Arguments of calls that changed. Compose may take them for constant. */
+        val freshCalls = calls.keys.filter { calls[it] != oldCalls[it] }
+
+        /** Only a function in the update can tell others that a constant changed. */
+        val needsUpdate = freshCalls.any { it in oldCalls }
     }
 
     /** On the UI thread, with a frame clock. The [update] has to come from the mode `dev`. */
@@ -59,8 +62,7 @@ internal constructor(
             (before.keys + after.keys)
                 .filter { before[it]?.code != after[it]?.code }
                 .map { Change(before[it], after[it]) }
-                // only a function in the update can tell others that a constant changed
-                .partition { it.keepsState && (it.freshCalls.isEmpty() || it.entry in inUpdate) }
+                .partition { it.keepsState && (!it.needsUpdate || it.entry in inUpdate) }
         // Compose builds these groups anew, and they lose their state
         full.forEach { invalidateGroupsWithKey(it.key) }
         if (light.isEmpty()) return

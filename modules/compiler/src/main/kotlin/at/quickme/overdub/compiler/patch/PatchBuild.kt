@@ -393,14 +393,9 @@ internal fun OverdubExtension.patch(
         }
         if (reload != null)
             for (i in changed) {
-                // the getter of a moved lambda, or a property that starts with one
-                val static = staticProp(i)?.takeIf { !it.isVar && !it.isDelegated }
-                val start = static?.backingField?.initializer?.expression as? IrCall
-                val getter = (i.fn ?: start?.symbol?.owner) as? IrSimpleFunction
-                if (getter?.movedLambda() == null) continue
-                (static ?: getter.correspondingPropertySymbol?.owner)?.let {
-                    again = movedLambdas.add(it) || again
-                }
+                val p =
+                    staticProp(i) ?: (i.fn as? IrSimpleFunction)?.correspondingPropertySymbol?.owner
+                if (p?.getter?.movedLambda() != null) again = movedLambdas.add(p) || again
             }
         // the type of a private member can be an anonymous object: if that object changes,
         // everything that uses the member has to use the new one
