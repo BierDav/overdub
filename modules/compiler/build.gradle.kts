@@ -35,6 +35,8 @@ dependencies {
     testImplementation(kotlin("test"))
     testImplementation(libs.kotlin.compiler)
     testImplementation(libs.r8)
+    // The compiler loads its plugins anew every time, unless the test process has them already.
+    testRuntimeOnly(libs.compose.compiler)
 
     // What the small apps in the tests are compiled against.
     fixtureClasspath(project(":overdub-dev"))

@@ -3,8 +3,10 @@ package at.quickme.overdub.compiler
 import at.quickme.overdub.compiler.SmallResources.accessor
 import at.quickme.overdub.compiler.SmallResources.file
 import at.quickme.overdub.compiler.SmallResources.text
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 
 /**
  * Every kind of change in a module, for every place that the module can have in an app. An update
@@ -67,7 +69,8 @@ class ChangesTest {
                 "// MODULE: twin\n// FILE: Kinds.kt\n${kinds(emptySet(), CODE)}\n" +
                 "// MODULE: other(twin, lib)\n${use("Other", CODE)}\n" +
                 "// MODULE: app(mid, other, lib)\n" +
-                "fun result() = show { PlainUse(); Other() } + middle() + $APP"
+                "fun result() = show { PlainUse(); Other() } + middle() + $APP",
+            refused = CODE.joinToString { it.name } + ", module in between",
         )
 
     @Test
@@ -75,7 +78,8 @@ class ChangesTest {
         check(
             "// MODULE: mid(ui, lib)\n$PLAIN_USE\n$MIDDLE\n" +
                 "// MODULE: app(mid, lib)\nfun result() = show { PlainUse() } + middle() + $APP\n" +
-                "// FILE: Kinds.kt\n${kinds(emptySet(), CODE)}"
+                "// FILE: Kinds.kt\n${kinds(emptySet(), CODE)}",
+            refused = CODE.joinToString { it.name } + ", module in between",
         )
 
     @Test
@@ -115,37 +119,40 @@ class ChangesTest {
         fun version(changed: Set<Kind>) =
             "// PLAIN: lib\n$LIBRARY\n// MODULE: ui(lib)\n${ui(changed)}\n$more\n" +
                 OTHERS.filter { it in changed }.fold(users) { text, it -> text.replace(it.old, it.new) }
+        val stuck = (refused.split(", ") + needless.split(", ")).toSet() - ""
+        assertEquals(emptySet(), stuck - all.map { it.name }.toSet())
         val app = Modules(version(emptySet()), isShared = true)
         app.compileHost()
         val before = app.run(app.host).lines()
+        fun native(changes: Set<Kind>) =
+            Modules(version(changes), isShared = true).run { run(compile("native")) }.lines()
         // Every kind has lines of its own, so one build shows what each of them does.
-        val after = Modules(version(all.toSet()), true).run { run(compile("native")) }.lines()
+        val after = native(all.filterTo(HashSet()) { it.name !in stuck })
         fun expected(kind: Kind) =
-            before.zip(after) { a, b ->
-                if (a.removePrefix("direct ").startsWith(kind.name + ":")) b else a
-            }
-        val found = all.associate { kind ->
-            val native = expected(kind)
-            check(native != before) { "${kind.name} changes nothing" }
+            if (kind.name in stuck) native(setOf(kind))
+            else
+                before.zip(after) { a, b ->
+                    if (a.removePrefix("direct ").startsWith(kind.name + ":")) b else a
+                }
+        fun result(kind: Kind): String {
             val reason =
                 app.tryUpdate(version(setOf(kind))).ifEmpty {
                     app.changedLibraries().joinToString { "$it has other code" }
                 }
-            val shown = if (reason == "") runCatching { app.run(app.host, app.update) } else null
-            kind.name to
-                when {
-                    shown == null -> "refused: " + reason.lines().last { it.isNotBlank() }
-                    shown.getOrNull()?.lines() == native -> "same"
-                    else ->
-                        "WRONG: " +
-                            shown.fold({ it.lines().filter { l -> l !in native }.toString() }) { x ->
-                                "$x"
-                            }
-                }
+            if (reason != "") return "refused: " + reason.lines().last { it.isNotBlank() }
+            val shown = runCatching { app.run(app.host, app.update).lines() }
+            val native = runCatching { expected(kind) }
+            if (native.isSuccess && shown == native) return "same"
+            fun other(a: Result<List<String>>, b: Result<List<String>>) =
+                a.map { it - b.getOrDefault(emptyList()).toSet() }.toString()
+            return "WRONG: ${other(shown, native)} instead of ${other(native, shown)}"
         }
+        // In another order everywhere, so that few places need the same module at the same time.
+        val results = all.shuffled(Random(users.hashCode())).associateWith(::result)
+        val found = all.associate { it.name to results.getValue(it) }
         println(found.entries.joinToString("\n") { (name, what) -> "$name\t$what" })
-        val stuck = (refused.split(", ") + needless.split(", ")).toSet() - ""
-        assertEquals(emptySet(), stuck - found.keys)
+        for (kind in all) if (kind.name !in stuck)
+            assertNotEquals(before, expected(kind), "${kind.name} changes nothing")
         val wrong = found.filter { (name, what) ->
             if (name in stuck) !what.startsWith("refused") else what != "same"
         }
@@ -414,8 +421,8 @@ class ChangesTest {
             listOf(
                 Kind(
                     "module in between",
-                    "fun middle() = \"\\nmodule in between: old \" + body()",
-                    "fun middle() = \"\\nmodule in between: new \" + body()",
+                    "fun middle() = \"\\nmodule in between: old\" + fixed()",
+                    "fun middle() = \"\\nmodule in between: new\" + fixed()",
                     "",
                 ),
                 Kind(
@@ -453,7 +460,7 @@ class ChangesTest {
         const val IMPORTS = "import org.jetbrains.compose.resources.*"
 
         fun kinds(changed: Set<Kind>, all: List<Kind>) =
-            all.joinToString("\n") { if (it in changed) it.new else it.old }
+            all.joinToString("\n", "fun fixed() = \"\"\n") { if (it in changed) it.new else it.old }
 
         fun ui(changed: Set<Kind>) =
             "// FILE: Kinds.kt\n${kinds(changed, CODE)}\n" +

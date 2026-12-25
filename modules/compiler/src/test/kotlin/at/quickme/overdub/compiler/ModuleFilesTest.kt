@@ -184,6 +184,76 @@ class ModuleFilesTest {
         )
     }
 
+    /** It offers `painterResource` to the modules above it, but not the way into an update. */
+    @Test
+    fun `a module that only has texts is below one that shows an image`() {
+        fun version(word: String, uses: String) =
+            app(
+                NODES +
+                    """
+                    @Composable fun Same() { $LOGO }
+                    @Composable fun Changed() { $LOGO; Text("$word") }
+                    """
+                        .replaceIndent("\n"),
+                """
+                @Composable fun App() { Same(); Changed(); $LOGO; Text("$word" + texts()) }
+                $SHOW
+                """,
+                listOf(accessor("drawable", "logo", word)),
+                uses = "texts, ui",
+                uiHead =
+                    "MODULE: texts(lib)\n$IMPORTS\n${Modules.NO_WRAPPERS}\n" +
+                        "fun texts() = 1\n@Composable fun textOf(text: StringResource) = stringResource(text)\n" +
+                        "// MODULE: ui($uses)",
+            )
+        // and two modules that do not know each other
+        for (uses in listOf("texts, lib", "lib")) {
+            assertUpdateMatchesNative(version("red", uses), version("blue", uses))
+        }
+    }
+
+    @Test
+    fun `a file behind a module without the plugin refuses the update`() {
+        fun version(word: String, plugin: String) =
+            app(
+                "fun data() = runBlocking { Res.readBytes(\"files/data.txt\") }.decodeToString()",
+                "fun result() = design()",
+                listOf(file("files/data.txt", word)),
+                between = "// $plugin: design(ui, lib)\nfun design() = data()",
+                uses = "design",
+            )
+        val app = Modules(version("one", "PLAIN"))
+        app.compileHost()
+        assertContains(
+            app.compileUpdate(version("two", "PLAIN"), expectSuccess = false),
+            "the module 'ui' changed, but the app only uses it through a module without the plugin",
+        )
+        // the report of the update names the file, also if nothing else is different
+        val report = assertUpdateMatchesNative(version("one", "MODULE"), version("two", "MODULE"))
+        assertContains(report, Regex("module ui: .*\n.*file files/data.txt, 3 bytes"))
+    }
+
+    /** The module with the class above it has already looked at what it gives to the library. */
+    @Test
+    fun `a class inherits an image from another module and gives it to a library`() {
+        fun version(logo: String, other: String) =
+            app(
+                """
+                open class Base : Tab { override val icon: DrawableResource get() = Res.drawable.logo }
+                """,
+                """
+                class Home : Base()
+                fun result() = runBlocking { getDrawableResourceBytes(ResourceEnvironment(), Res.drawable.other) }.decodeToString() + Home()::class.simpleName
+                """,
+                listOf(accessor("drawable", "logo", logo), accessor("drawable", "other", other)),
+            )
+        assertUpdateMatchesNative(version("logo", "one"), version("logo", "two"))
+        assertContains(
+            refusal(version("one", "other"), version("two", "other")),
+            "gives it to org.jetbrains.compose.resources.Tab.icon",
+        )
+    }
+
     @Test
     fun `two modules with the same place for their files`() {
         fun version(word: String) =
@@ -203,7 +273,7 @@ class ModuleFilesTest {
     }
 
     @Test
-    fun `the report names a module without the plugin that shows the old image`() {
+    fun `a module without the plugin can show the image`() {
         fun version(word: String) =
             app(
                 "",
@@ -219,12 +289,10 @@ class ModuleFilesTest {
                         .trimIndent(),
                 uses = "ui, design",
             )
-        val app = Modules(version("one"))
-        app.compileHost()
         assertContains(
-            app.compileUpdate(version("two")),
-            "note: Res of the module 'ui' is public, and code without the plugin in design still " +
-                "shows the old drawable/logo.png",
+            refusal(version("one"), version("two")),
+            "file drawable/logo.png of the module 'ui' changed or is new, but its Res is public, " +
+                "and 'design' can use it without the plugin",
         )
     }
 
