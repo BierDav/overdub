@@ -17,6 +17,7 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.application.install
 import io.ktor.server.http.content.staticResources
+import io.ktor.server.http.content.suppressCompression
 import io.ktor.server.plugins.PayloadTooLargeException
 import io.ktor.server.plugins.bodylimit.RequestBodyLimit
 import io.ktor.server.plugins.compression.Compression
@@ -81,6 +82,8 @@ fun Application.overdub(
     install(StatusPages) {
         suspend fun refuse(call: ApplicationCall, code: Int, text: String) {
             val status = HttpStatusCode.fromValue(code)
+            if (status == HttpStatusCode.ServiceUnavailable)
+                call.response.header(HttpHeaders.RetryAfter, "60")
             // the command line and the apps want a line of text
             if (call.request.local.uri.startsWith("/api/")) call.respond(status, Problem(text))
             else call.respondText(text, status = status)
@@ -158,6 +161,8 @@ private fun Route.devices(rollouts: Rollouts) =
                         HttpHeaders.CacheControl,
                         "public, max-age=31536000, immutable",
                     )
+                    // it would need as much memory again for every device
+                    call.suppressCompression()
                     // respondBytes would copy all of it for every device
                     call.respondBytesWriter(
                         ContentType.Application.OctetStream,

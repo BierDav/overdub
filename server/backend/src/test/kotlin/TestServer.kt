@@ -194,9 +194,9 @@ internal abstract class TestServer {
                 respond(answer)
             }
         )
-    private val auth = Auth(settings, db, outside) { time++ }
-    private val apps = Apps(db, Git(auth, outside) { time }, rollouts, messages) { time++ }
-    private val actions =
+    val auth = Auth(settings, db, outside) { time++ }
+    val apps = Apps(db, Git(auth, outside) { time }, rollouts, messages) { time++ }
+    val actions =
         GitHubActions(settings.address) {
             val key = github.public as RSAPublicKey
             fun text(n: java.math.BigInteger) =
@@ -326,16 +326,21 @@ internal abstract class TestServer {
                 ask("POST", "/rollouts/${it.id}/$action", seen)
             }
 
-        /** @return the number of the update that the device gets, null for none */
-        suspend fun device(id: Int, vararg says: String, build: String = BUILD): Long? {
+        /** @return the file that the device is told to load, empty for none */
+        suspend fun checkIn(id: Int, vararg says: String, build: String = BUILD): String {
             val body =
                 listOf("check-in 1", "id ${id.toString().padStart(32, '0')}", "platform android") +
                     says
             val answer =
                 test.client.post("/shop/$build/check-in") { setBody(body.joinToString("\n")) }
             assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
+            return answer.bodyAsText()
+        }
+
+        /** @return the number of the update that the device gets, null for none */
+        suspend fun device(id: Int, vararg says: String, build: String = BUILD): Long? {
             val name =
-                answer.bodyAsText().ifEmpty {
+                checkIn(id, *says, build = build).ifEmpty {
                     return null
                 }
             return SignedUpdate.of(test.client.get("/shop/$build/$name").bodyAsBytes()).number

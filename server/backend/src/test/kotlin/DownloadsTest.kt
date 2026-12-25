@@ -18,25 +18,26 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
 class DownloadsTest {
-    private val downloads = Downloads(most = 100)
+    private val downloads = Downloads(most = 100 * MIB)
     private val loads = AtomicInteger()
 
-    private suspend fun use(name: String, size: Int, send: suspend (ByteArray) -> Unit = {}) {
+    private suspend fun use(name: String, mib: Int, send: suspend (ByteArray) -> Unit = {}) {
         val load = suspend {
             loads.incrementAndGet()
-            ByteArray(size)
+            ByteArray(1)
         }
-        downloads.use(name, size.toLong(), load, send)
+        downloads.use(name, mib * MIB, load, send)
     }
 
     @Test
     fun `a file is in memory once for all who load it, and only as long`() = runBlocking {
         val seen = Collections.synchronizedList(ArrayList<ByteArray>())
         val end = CompletableDeferred<Unit>()
+        // 10 for the file, and 2.25 for each of them
         val devices =
-            List(50) {
+            List(40) {
                 launch {
-                    use("a", 90) {
+                    use("a", 10) {
                         seen += it
                         end.await()
                     }
@@ -45,14 +46,16 @@ class DownloadsTest {
         withTimeout(10.seconds) { while (seen.size < devices.size) delay(1.milliseconds) }
         for (file in seen) assertSame(seen.first(), file)
         assertEquals(1, loads.get())
-        // no other one next to it, or the memory would be full
-        assertEquals(503, assertFailsWith<Refused> { use("b", 20) }.status)
-        use("c", 10)
+        assertEquals(503, assertFailsWith<Refused> { use("a", 10) }.status)
+        assertEquals(503, assertFailsWith<Refused> { use("b", 1) }.status)
         end.complete(Unit)
         devices.joinAll()
+        assertEquals(0, downloads.used)
+        // nobody else is there, so it may be larger than what all together may take
         use("b", 200)
-        use("a", 90)
-        assertEquals(4, loads.get())
+        use("a", 10)
+        assertEquals(3, loads.get())
+        assertEquals(0, downloads.used)
     }
 
     @Test
@@ -70,5 +73,10 @@ class DownloadsTest {
         val file = ByteArray(1)
         loaded.complete(file)
         assertSame(file, second.await())
+        assertEquals(0, downloads.used)
+    }
+
+    private companion object {
+        const val MIB = 1024L * 1024
     }
 }
