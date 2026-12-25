@@ -288,7 +288,7 @@ internal abstract class TestServer {
             upload(
                 files
                     .map { ByteBuffer.allocate(4).putInt(it.size).array() + it }
-                    .reduce(ByteArray::plus),
+                    .fold(ByteBuffer.allocate(4).putInt(files.size).array(), ByteArray::plus),
                 token,
             )
 

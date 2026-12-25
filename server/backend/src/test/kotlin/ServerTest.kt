@@ -80,19 +80,24 @@ internal class ServerTest : TestServer() {
     @Test
     fun `an upload that is cut off, empty or too large changes nothing`() = test {
         connect()
-        fun size(n: Int) = ByteBuffer.allocate(4).putInt(n).array()
+        fun number(n: Int) = ByteBuffer.allocate(4).putInt(n).array()
         suspend fun refused(status: Int, text: String, body: ByteArray) {
             val answer = upload(body)
             assertEquals(status, answer.status.value)
             assertContains(answer.bodyAsText(), text)
         }
-        val file = signed(BUILD, 5)
-        refused(400, "damaged", size(file.size) + file.copyOf(file.size - 1))
-        refused(400, "damaged", size(file.size) + file + byteArrayOf(0, 0))
-        refused(400, "damaged", size(-1) + file)
-        refused(400, "no update", ByteArray(0))
-        refused(413, "too large", size(64 * 1024 * 1024 + 1) + file)
-        assertEquals(HttpStatusCode.OK, publish(listOf(file)).status)
+        val content = signed(BUILD, 5)
+        val file = number(content.size) + content
+        refused(400, "damaged", number(1) + file.copyOf(file.size - 1))
+        refused(400, "damaged", number(1) + file + byteArrayOf(0, 0))
+        refused(400, "damaged", number(1) + number(-1) + content)
+        // the end is just between two files
+        refused(400, "damaged", number(2) + file)
+        refused(400, "damaged", number(1) + file + file)
+        refused(400, "damaged", number(0))
+        refused(400, "damaged", ByteArray(0))
+        refused(413, "too large", number(1) + number(64 * 1024 * 1024 + 1) + content)
+        assertEquals(HttpStatusCode.OK, publish(listOf(content)).status)
     }
 
     @Test
