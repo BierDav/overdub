@@ -4,8 +4,12 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import java.sql.Connection
 import java.sql.ResultSet
+import java.sql.SQLException
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * SQLite in a file, or PostgreSQL. Both understand all of the SQL in here, so there is only one.
@@ -19,6 +23,9 @@ class Database(url: String) : AutoCloseable {
                 jdbcUrl = url
                 // SQLite has one writer at a time, so more connections would only wait for it
                 maximumPoolSize = if (isSqlite) 1 else 10
+                // most of the time only the loops ask, and others share the database
+                minimumIdle = 1
+                validationTimeout = 2.seconds.inWholeMilliseconds
                 isAutoCommit = false
                 if (isSqlite) {
                     // not as SQL: SQLite ignores it inside of a transaction
@@ -50,6 +57,18 @@ class Database(url: String) : AutoCloseable {
                 }
             }
         }
+
+    /** Whether it answers now. In [use], a connection may take half a minute to come. */
+    suspend fun answers(): Boolean =
+        withTimeoutOrNull(3.seconds) {
+            runInterruptible(Dispatchers.IO) {
+                try {
+                    pool.connection.use { it.isValid(2) }
+                } catch (_: SQLException) {
+                    false
+                }
+            }
+        } ?: false
 
     override fun close() = pool.close()
 

@@ -1,0 +1,103 @@
+package at.quickme.overdub.server
+
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.testing.testApplication
+import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTimedValue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
+
+/** What the server does when something is wrong around it, or too large. */
+internal class ServerTest : TestServer() {
+    @Test
+    fun `without a connection to the database it soon says that it is not healthy`() = test {
+        assertEquals("ok", get("/health").bodyAsText())
+        coroutineScope {
+            val end = CountDownLatch(1)
+            val busy = List(10) { async { db.use { end.await() } } }
+            delay(500.milliseconds)
+            try {
+                val (answer, time) = measureTimedValue { get("/health") }
+                assertEquals(HttpStatusCode.ServiceUnavailable, answer.status)
+                assertEquals("no database", answer.bodyAsText())
+                assertTrue(time < 10.seconds, "it took $time")
+            } finally {
+                end.countDown()
+            }
+            busy.awaitAll()
+        }
+        assertEquals(HttpStatusCode.OK, get("/health").status)
+        db.close()
+        assertEquals(HttpStatusCode.ServiceUnavailable, get("/health").status)
+    }
+
+    @Test
+    fun `the loops go on after any error`() = testApplication {
+        val again = CompletableDeferred<Unit>()
+        var runs = 0
+        application {
+            every(1.milliseconds, "fail") {
+                if (runs++ == 0) throw StackOverflowError()
+                again.complete(Unit)
+            }
+        }
+        startApplication()
+        withTimeout(5.seconds) { again.await() }
+    }
+
+    @Test
+    fun `nobody sends more than some lines to the console's side, signed in or not`() = test {
+        val large = """{"name": "${"a".repeat(100_000)}"}"""
+        val answer = send("POST", "/auth/token", large)
+        assertEquals(HttpStatusCode.PayloadTooLarge, answer.status)
+        assertContains(answer.bodyAsText(), "That is too large.")
+        connect()
+        assertEquals(
+            HttpStatusCode.PayloadTooLarge,
+            send("POST", "/apps/shop/tokens", large).status,
+        )
+        val id = publish().let { rollout().id }
+        assertEquals(
+            HttpStatusCode.PayloadTooLarge,
+            send("POST", "/rollouts/$id/resume", large).status,
+        )
+    }
+
+    @Test
+    fun `an upload that is cut off, empty or too large changes nothing`() = test {
+        connect()
+        fun size(n: Int) = ByteBuffer.allocate(4).putInt(n).array()
+        suspend fun refused(status: Int, text: String, body: ByteArray) {
+            val answer = upload(body)
+            assertEquals(status, answer.status.value)
+            assertContains(answer.bodyAsText(), text)
+        }
+        val file = signed(BUILD, 5)
+        refused(400, "damaged", size(file.size) + file.copyOf(file.size - 1))
+        refused(400, "damaged", size(file.size) + file + byteArrayOf(0, 0))
+        refused(400, "damaged", size(-1) + file)
+        refused(400, "no update", ByteArray(0))
+        refused(413, "too large", size(64 * 1024 * 1024 + 1) + file)
+        assertEquals(HttpStatusCode.OK, publish(listOf(file)).status)
+    }
+
+    @Test
+    fun `a monitor may ask for the head of a page`() = test {
+        assertEquals(HttpStatusCode.OK, get("/for-tests.txt").status)
+        val answer = head("/for-tests.txt")
+        assertEquals(HttpStatusCode.OK, answer.status)
+        assertEquals("", answer.bodyAsText())
+    }
+}

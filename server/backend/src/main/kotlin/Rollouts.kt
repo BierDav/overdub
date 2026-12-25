@@ -33,7 +33,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
 
     private class File(val name: String, val rollout: Row)
 
-    suspend fun isHealthy(): Boolean = runCatching { db.use { count("SELECT 1") } }.isSuccess
+    suspend fun isHealthy(): Boolean = db.answers()
 
     // ---- devices
 

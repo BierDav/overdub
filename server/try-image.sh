@@ -47,8 +47,11 @@ start
 ok "it is healthy"
 [ "$(docker exec "$name" id -u)" = 10001 ] || fail "it does not run as the user overdub"
 ok "it runs without root"
+docker exec "$name" cat /proc/1/cmdline | grep --quiet ExitOnOutOfMemoryError || fail "it goes on without memory"
+ok "it ends when its memory is full"
 
 ask / | grep --quiet console.js || fail "there is no page"
+ask / --head > /dev/null || fail "a monitor cannot ask for the head of the page"
 # the console is one script, and WebAssembly that it loads by its hash
 parts=$(ask /console.js | grep --only-matching --extended-regexp '[0-9a-f]{20}\.wasm' | sort --unique) || fail "there is no console"
 for part in $parts; do

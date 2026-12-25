@@ -13,8 +13,11 @@ import at.quickme.overdub.console.Stop
 import com.auth0.jwk.Jwk
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.HttpResponseData
 import io.ktor.client.request.get
+import io.ktor.client.request.head
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.request
@@ -24,7 +27,9 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Url
 import io.ktor.http.contentType
+import io.ktor.http.headersOf
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import java.net.InetAddress
@@ -35,6 +40,7 @@ import java.security.Signature
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.util.Base64
+import java.util.Collections
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.runBlocking
@@ -68,6 +74,7 @@ internal abstract class TestServer {
                 "OAUTH_CLIENT_ID" to "overdub",
                 "OAUTH_CLIENT_SECRET" to "secret",
                 "OVERDUB_INTERNAL_HOOKS" to hook.origin,
+                "GITEA_URL" to "https://git.test",
             )
         )
     val url =
@@ -102,6 +109,39 @@ internal abstract class TestServer {
     var pusher = "jane"
     var isDown = false
 
+    /** The accounts that everybody has linked. */
+    var linked = listOf("github")
+
+    /** Repositories by the address of the API, the oldest first. Without one, only the shop. */
+    val lists = mutableMapOf<String, List<String>>()
+    /** Those that contain a release, such as `jane/app-1`. */
+    var released = setOf<String>()
+    /** A page that does not come, and what was searched for releases. */
+    var missingPage = 0
+    val searched: MutableList<String> = Collections.synchronizedList(ArrayList())
+
+    /** GitHub and Gitea sort and count in their own ways, and Gitea sorts only a search. */
+    private fun MockRequestHandleScope.page(url: Url): HttpResponseData? {
+        val list = lists[url.host] ?: return null
+        val isSearch = url.encodedPath == "/api/v1/repos/search"
+        if (!isSearch && !url.encodedPath.endsWith("/user/repos")) return null
+        val asks = url.parameters
+        val isSorted =
+            if (isSearch) asks["uid"] == "7" && asks["sort"] == "updated" && asks["order"] == "desc"
+            else url.host == "api.github.com" && asks["sort"] == "pushed"
+        val size = if (isSearch) minOf(asks["limit"]!!.toInt(), 50) else 100
+        val pages = (if (isSorted) list.reversed() else list).chunked(size)
+        val number = asks["page"]?.toInt() ?: 1
+        if (number == missingPage) return respond("", HttpStatusCode.BadGateway)
+        val items = pages[number - 1].joinToString(",", "[", "]")
+        val link =
+            """<https://x.test/?per_page=$size&page=2>; rel="next", <https://x.test/?per_page=$size&page=${pages.size}>; rel="last""""
+        return respond(
+            if (isSearch) """{"ok": true, "data": $items}""" else items,
+            headers = if (pages.size > 1) headersOf("Link", link) else headersOf(),
+        )
+    }
+
     /**
      * The provider, GitHub and Gitea. The [pusher] can push to the shop, and others can only read
      * it.
@@ -109,6 +149,9 @@ internal abstract class TestServer {
     private val outside =
         HttpClient(
             MockEngine { request ->
+                page(request.url)?.let {
+                    return@MockEngine it
+                }
                 val path = request.url.encodedPath
                 val who =
                     request.headers["Authorization"]
@@ -129,8 +172,8 @@ internal abstract class TestServer {
                             """{"access_token": "id-$name", "refresh_token": "refresh-$name", "expires_in": 3600}"""
                         }
                         path == "/me" ->
-                            """{"sub": "$who", "name": "${who.replaceFirstChar(Char::uppercase)}", "identities": {"github": {"details": {"rawData": {"login": "$who"}}}}}"""
-                        path == "/api/my-account/identities/github/access-token" ->
+                            """{"sub": "$who", "name": "${who.replaceFirstChar(Char::uppercase)}", "identities": {${linked.joinToString { """"$it": {"details": {"rawData": {"login": "$who"}}}""" }}}}"""
+                        path.startsWith("/api/my-account/identities/") ->
                             """{"access_token": "git-$who"}"""
                         path == "/user/repos" -> "[$shop]"
                         isDown -> return@MockEngine respond("", HttpStatusCode.BadGateway)
@@ -139,6 +182,13 @@ internal abstract class TestServer {
                             """{"tree": [{"path": "README.md"}, {"path": "app/overdub/1.4/android.manifest"}]}"""
                         path == "/repos/jane/shop/contents/app/overdub/1.4/android.manifest" ->
                             "H\t$BUILD\nF\t0\tmain"
+                        path == "/api/v1/user" -> """{"id": 7}"""
+                        "/git/trees/" in path -> {
+                            val name = path.substringAfter("/repos/").substringBefore("/git/")
+                            searched += "${request.url.host} $name"
+                            val file = if (name in released) "overdub/2.0/ios.manifest" else "a"
+                            """{"tree": [{"path": "$file"}]}"""
+                        }
                         else -> return@MockEngine respond("no", HttpStatusCode.NotFound)
                     }
                 respond(answer)
@@ -235,16 +285,20 @@ internal abstract class TestServer {
         }
 
         suspend fun publish(files: List<ByteArray>, token: String? = null) =
+            upload(
+                files
+                    .map { ByteBuffer.allocate(4).putInt(it.size).array() + it }
+                    .reduce(ByteArray::plus),
+                token,
+            )
+
+        suspend fun upload(body: ByteArray, token: String? = null) =
             test.client.post("/shop/rollouts?title=Fix") {
                 header(
                     "Authorization",
                     "Bearer ${token ?: ask<Name>("POST", "/apps/shop/tokens", Json.encodeToString(Name("CI"))).name}",
                 )
-                setBody(
-                    files
-                        .map { ByteBuffer.allocate(4).putInt(it.size).array() + it }
-                        .reduce(ByteArray::plus)
-                )
+                setBody(body)
             }
 
         /** @return its number */
@@ -285,6 +339,8 @@ internal abstract class TestServer {
         }
 
         suspend fun get(path: String) = test.client.get(path)
+
+        suspend fun head(path: String) = test.client.head(path)
 
         suspend fun post(path: String, body: String) = test.client.post(path) { setBody(body) }
     }
