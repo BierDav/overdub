@@ -34,6 +34,8 @@ import at.quickme.overdub.compiler.parts.Look
 import at.quickme.overdub.compiler.parts.Manifest
 import at.quickme.overdub.compiler.parts.Part
 import at.quickme.overdub.compiler.parts.PartFile
+import at.quickme.overdub.compiler.parts.changedForJava
+import at.quickme.overdub.compiler.parts.changedOutside
 import at.quickme.overdub.compiler.parts.forJava
 import at.quickme.overdub.compiler.parts.isForOthers
 import at.quickme.overdub.compiler.parts.isJava
@@ -573,7 +575,7 @@ internal fun OverdubExtension.patch(
         )
     if (others.name != "") exporter.addAll(m, host)
     forJava(g, Hash(g, ::constKey), t, m, host, direct = { false })
-        ?.let { changedOutside(Exports.of(installed.forJava), it, emptyList()) }
+        ?.let { changedForJava(Exports.of(installed.forJava), it, emptyList()) }
         ?.let { errs.add("$it changed, and ${javaIn(others.name)}") }
     newMembers.filter { it.isForOthers() }.mapTo(exports.newMembers) { Keys.fn(it) }
     fresher.filter { it.isForOthers() }.mapTo(exports.fresher) { Keys.prop(it) }
@@ -704,11 +706,12 @@ private fun neighborsOf(
             )
         val java = withJava.filter { name in it.installed.uses }
         if (p.isBroken || p.users.isEmpty() && java.isEmpty()) continue
-        val changed = changedOutside(p.shipped, p.exports, modules - p) ?: continue
-        if (p.users.isNotEmpty())
+        val outside = changedOutside(p.shipped, p.exports, modules - p)
+        if (p.users.isNotEmpty() && outside != null)
             errs.add(
-                "the module '$name' changed $changed, and ${p.users.joinToString { if ("'" in it) it else "'$it'" }} uses this module without the plugin and would keep the old version. Apply the plugin at.quickme.overdub there, too, and make a new store build"
+                "the module '$name' changed $outside, and ${p.users.joinToString { if ("'" in it) it else "'$it'" }} uses this module without the plugin and would keep the old version. Apply the plugin at.quickme.overdub there, too, and make a new store build"
             )
+        val changed = changedForJava(p.shipped, p.exports, modules - p) ?: continue
         for (user in java) errs.add(
             "the module '$name' changed $changed, and ${javaIn(user.exports.name)}"
         )
@@ -717,25 +720,6 @@ private fun neighborsOf(
         "the module '$name' of the installed app is missing in this build. Keep it as a dependency until the next store build"
     )
     return modules.filter { it.exports.name in places }
-}
-
-/**
- * What the installed code of another module could contain or rely on without a way for an update to
- * change it. Null if only the inside of functions is different.
- *
- * @param others where a function that is gone could be now. The compiled code of its callers can
- *   look the same as before.
- */
-private fun changedOutside(old: Exports, now: Exports, others: List<Part>): String? {
-    for ((k, f) in old.functions) {
-        val new = now.functions[k]
-        if (new == null && others.any { k in it.exports.functions }) return k
-        if (new != null && (new.sig != f.sig || new.content != f.content)) return k
-    }
-    for ((k, f) in old.defaults) if (now.defaults[k]?.let { it.content == f.content } == false)
-        return "the default value $k"
-    for (k in old.classes.keys) if (k !in now.classes) return k
-    return null
 }
 
 private fun javaIn(module: String) =

@@ -51,6 +51,9 @@ internal class Exports(
     val defaults = LinkedHashMap<String, OtherFunction>()
     val classes = LinkedHashMap<String, OtherClass>()
 
+    /** What compiled code can call, and the function that it reaches with that. */
+    val calls = LinkedHashMap<Call, String>()
+
     /** Overridable members that the installed classes do not have. */
     val newMembers = HashSet<String>()
 
@@ -64,6 +67,7 @@ internal class Exports(
         for ((k, c) in classes) add(
             "L\t${if (c.replaced) 1 else 0}\t${c.fields}\t${c.flags}\t${c.supers.joinToString(";")}\t$k"
         )
+        for ((c, k) in calls) add("a\t${c.name}\t${c.parameters.joinToString(";")}\t${c.result}\t$k")
         for (k in newMembers) add("W\t$k")
         for (k in fresher) add("Q\t$k")
     }
@@ -93,6 +97,7 @@ internal class Exports(
                     "L" ->
                         e.classes[p[5]] =
                             OtherClass(p[1] == "1", p[2].toInt(), p[3].toInt(), set(p[4]))
+                    "a" -> e.calls[Call(p[1], p[2].split(';').filter { it != "" }, p[3])] = p[4]
                     "W" -> e.newMembers.add(p[1])
                     "Q" -> e.fresher.add(p[1])
                 }
