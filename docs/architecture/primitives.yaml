@@ -94,6 +94,7 @@ primitives:
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/UpdateResources.kt
     docs:
       - README.md
+      - docs/testing.md
     adrs:
       - docs/decisions/0012-files-through-composes-own-reader.md
 
@@ -120,6 +121,7 @@ primitives:
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/CrashTrace.kt
     docs:
       - README.md
+      - docs/testing.md
     adrs:
       - docs/decisions/0007-signed-static-files.md
       - docs/decisions/0009-updates-go-back-by-themselves.md

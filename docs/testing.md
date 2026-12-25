@@ -65,10 +65,39 @@ If a real app shows a mistake, make the smallest program that shows it, put it i
 
 ## What no test covers
 
-- **Phones.** Nothing here starts an app on Android or iOS. The tests of the runtime run in the iOS Simulator, but not an app. By hand, on 2026-12-24: going back after a crash and after a hang, and then a repair, on an iPhone 15 (iOS 27.2) and on a Pixel 11 Pro (Android 17, shrunk with R8), and hot reload on the iPhone. On the same day with the [deployment server](../server/README.md), on the Pixel 11 Pro only: check-ins, a rollout by groups, signals, reports of crashes with the names of interpreted functions in a shrunk app, a rollout that paused by itself, taking one back and a newer one after that, damaged files, a server that is gone or says something else, and starts without a UI. Test the store build of an app and an update on a real device before you ship it.
-- **Images and fonts on Android and iOS.** `ResourcesTest` builds an Android app and an update for it, and looks at the store build: it has to find what it needs in Compose for Android. `ResourceFilesTest` shows a font from a file, but with a small stand-in for Compose. Nothing draws an image there. After a change to `ResourceFiles.kt`, try this with a store build on both: change a PNG, a vector image and a font that native code shows, and a file that `Res.readBytes` reads. Install the update, switch to the dark theme and to another language, and go back to the installed app. Every step has to show the right image at once. On Android the font comes from a file next to the update (`<number>-0.font` in the folder of `Updates`), so also try a font with several weights. `FontFilesTest` checks that the file is there before the UI starts, and what happens on a full disk.
+- **Phones.** The runtime tests run in the iOS Simulator. No automated test starts the app on a phone. See [what we tried by hand](#phones) and test your store build and an update on a real device before you ship it.
+- **Images and fonts on Android and iOS.** `ResourcesTest` builds an Android app and an update and checks the store build. `ResourceFilesTest` uses a stand-in for Compose. `FontFilesTest` checks that Android has the font file before the UI starts and what happens on a full disk. For drawing on both platforms, see the [manual check below](#images-and-fonts).
 - **Shrunk apps.** A test lets R8 build an Android app and fails on its warnings about our classes. It does not run the result: R8's output for the JVM crashes in this setup, with and without Overdub.
 - **The download in `check/action.yml`.** CI runs the action on the sample, but with the command line tool from the source. Only a release has the file that it fetches.
 - **A real UI as machine code.** The test on macOS uses the Compose runtime without a window. Layout, drawing and touch are only used in the sample.
 - **Maven Central.** The tests look for the files and the metadata that it asks for, but only a release signs and uploads them.
 - **Speed.** [`benchmarks`](benchmarks.md) measures it, but only when somebody runs it. No test fails if something gets slower.
+
+### Phones
+
+On 2026-12-24 we tried going back after a crash and a hang, then a repair, on an iPhone 15 (iOS 27.2) and a Pixel 11 Pro (Android 17, release build with R8). We also tried hot reload on the iPhone.
+
+We also tried the [deployment server](../server/README.md) with release builds on both phones.
+
+| When | Phone and commit | What we saw |
+| --- | --- | --- |
+| 2026-12-24 | Pixel 11 Pro, Android 17 with R8, `8650f02` | Check-ins, rollout by group, automatic pause, undo and a newer rollout. We also tried damaged updates, a server that went away and invalid replies. |
+| 2026-12-25 | Pixel 11 Pro, with the runtime of `1c7da67` | The app died twice before `worked()`. The third start ran the shipped app and reported the failure. An Android job started the next update without a UI. It reported `worked` after the screen opened and survived four minutes in the background. |
+| 2026-12-25 | iPhone 15, iOS 27.2.1, `10b6934` | The staff rollout, automatic pause, undo and a newer rollout worked. The app returned to its last working update after one uncaught exception, two hangs or two process deaths. A download woke the app, then we started it three more times without opening the UI. None counted as a failure. |
+
+On both phones the server saw signals with and without an update. Crash reports named the interpreted functions and left out the exception messages. One real failure and two simulated failures paused a rollout. New devices got no update. When the server accepted a connection and sent nothing, both apps reached `worked()` after five seconds and reported the timeout after 60 seconds.
+
+### Images and fonts
+
+We tried `f4dc3a9` on a Pixel 9 emulator (Android API 37.2) on 2026-12-24 and on an iPhone 18 Pro Max simulator (iOS 27.0), a Pixel 11 Pro and an iPhone 15 on 2026-12-25. Both Android builds used R8.
+
+All four showed the changed files in light and dark themes on three starts, then the new image and font weight. The Pixel and both virtual devices showed the shipped files again after undo. The physical iPhone disconnected before it fetched the undo. We also missed the return to the foreground after several minutes on that phone.
+
+After a change to `ResourceFiles.kt`, repeat this on both platforms. Check each screen in light and dark themes.
+
+1. Start a store build that shows a PNG with a dark variant, a vector image, text in two font weights and a file read with `Res.readBytes`.
+2. Change only the files. Install the update and start the app three times. The unchanged code must show the new files each time. On Android, look for the two `<number>-<index>.font` files next to the update.
+3. Publish another update that adds an image and a third font weight. Check that both appear.
+4. Take the update back. On the next start after the download, check that the original screen is back, the extra font files are gone and the server sees the shipped build. Check the log and `Updates.problem`.
+
+We still need to try another language or screen density and several weights in one font file.
