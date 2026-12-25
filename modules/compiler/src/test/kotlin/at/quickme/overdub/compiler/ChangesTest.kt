@@ -34,7 +34,12 @@ class ChangesTest {
         val use: String,
         val java: String = "",
         val direct: String = "",
-    )
+    ) {
+        /** What the change is about. A refusal has to name one of these. */
+        val things =
+            DECLARED.findAll(old + "\n" + new).map { it.groupValues[1] }.toSet() +
+                FILE.findAll(old + "\n" + new).map { it.groupValues[1] }
+    }
 
     @Test
     fun `the module that starts the app uses it`() =
@@ -64,12 +69,17 @@ class ChangesTest {
                 some(
                     "private function, removed function, variable in a companion, removed file, new file"
                 ),
-            refused = "$COMPILED_IN, function that fits better, image, font",
+            refused =
+                "$COMPILED_IN, function that fits better, new member behind by, " +
+                    "result of an abstract member, any number of parameters, " +
+                    "order of start values, image, font",
             needless =
                 "body, private function, new function, removed function, computed start value, " +
                     "computed value in an object, value in a class, new field, " +
                     "constructor parameter, line of an inline function, composable, content, " +
-                    "content in a value, text, file, removed file, new file",
+                    "content in a value, text, file, removed file, new file, " +
+                    "internal default value, internal constant",
+            recompiled = "names of parameters",
         )
 
     @Test
@@ -77,9 +87,13 @@ class ChangesTest {
         check(
             "// PLAIN: mid(ui, lib)\n$PLAIN_USE\n" +
                 "// MODULE: app(mid, ui, lib)\n$USE\nfun result() = show { Use(); PlainUse() } + $APP",
-            FEW + some("$COMPILED_IN, function that fits better, line of an inline function"),
-            refused = "$COMPILED_IN, constructor parameter, function that fits better, image, font",
-            needless = "line of an inline function",
+            FEW +
+                some(
+                    "$COMPILED_IN, $RECOMPILED, order of start values, internal constant, " +
+                        "internal default value"
+                ),
+            refused = "$COMPILED_IN, order of start values, image, font",
+            recompiled = "$RECOMPILED, constructor parameter",
         )
 
     @Test
@@ -111,7 +125,7 @@ class ChangesTest {
         check(
             "// MODULE: mid(ui)\nfun mid() = Show.all()\n$MIDDLE\n$JAVA\n" +
                 "// MODULE: app(mid)\nfun result() = mid() + middle() + $APP",
-            FEW_FOR_JAVA,
+            FEW_FOR_JAVA + some("internal default value"),
             refused = "$COMPILED_IN, $ONLY_JAVA",
         )
 
@@ -129,8 +143,10 @@ class ChangesTest {
         check(
             "// PLAIN: mid(ui)\nfun mid() = Show.all()\n$JAVA\n" +
                 "// MODULE: app(mid, ui)\nfun result() = mid() + $APP",
-            FEW_FOR_JAVA,
-            refused = "$COMPILED_IN, $ONLY_JAVA",
+            FEW_FOR_JAVA + some("internal default value"),
+            refused = "$COMPILED_IN, other function with the name for Java, order of start values",
+            recompiled = "function that fits better, any number of parameters, internal constant",
+            limits = "internal default value",
         )
 
     /**
@@ -139,6 +155,9 @@ class ChangesTest {
      * @param kinds the changes to try
      * @param refused those that cannot be an update there. All others have to work.
      * @param needless the same for those that would be right, but Overdub cannot be sure
+     * @param recompiled those that change the compiled code of a module without the plugin. The
+     *   compiler plugin does not see that, but Gradle compares these modules and refuses.
+     * @param limits those that are wrong. ADR 0011 has them under "Known limits".
      */
     private fun check(
         users: String,
@@ -146,13 +165,26 @@ class ChangesTest {
         more: String = "",
         refused: String = "",
         needless: String = "",
+        recompiled: String = "",
+        limits: String = "",
     ) {
-        val all = kinds.distinct() + OTHERS.filter { it.old in users }
+        val wanted =
+            if (ASKED == null) kinds.distinct()
+            else {
+                val possible =
+                    if ("Show.all()" in users) JAVA_KINDS
+                    else if (kinds.any { it in FILES }) KINDS else TWINS
+                possible.filter { it.name in ASKED }
+            }
+        val all = wanted + OTHERS.filter { it.old in users }
         fun version(changed: Set<Kind>) =
             "// PLAIN: lib\n$LIBRARY\n// MODULE: ui(lib)\n${ui(changed)}\n$more\n" +
                 OTHERS.filter { it in changed }
                     .fold(users) { text, kind -> text.replace(kind.old, kind.new) }
-        val stuck = (refused.split(", ") + needless.split(", ")).toSet() - ""
+        val isRefused = (refused.split(", ") + needless.split(", ")).toSet() - ""
+        val isRecompiled = recompiled.split(", ").toSet() - ""
+        val isLimit = limits.split(", ").toSet() - ""
+        val stuck = isRefused + isRecompiled + isLimit
         assertEquals(emptySet(), stuck - (CODE + FILES + OTHERS).map { it.name }.toSet())
         val store = Modules(version(emptySet()), isShared = true)
         store.compileHost()
@@ -169,11 +201,15 @@ class ChangesTest {
                 }
         fun result(kind: Kind): String {
             val app = store.copy()
-            val reason =
-                app.tryUpdate(version(setOf(kind))).ifEmpty {
-                    app.changedLibraries().joinToString { "$it has other code" }
-                }
-            if (reason != "") return "refused: " + reason.lines().last { it.isNotBlank() }
+            val reason = app.tryUpdate(version(setOf(kind)))
+            if (reason != "") {
+                val last = reason.lines().last { it.isNotBlank() }
+                val isNamed = "'ui'" in reason && (kind.things + FILE_CLASS).any { it in reason }
+                return if ("[overdub] patch refused" !in reason) "DOES NOT COMPILE: $reason"
+                else if (isNamed) "refused: $last" else "REFUSED WITHOUT ITS NAME: $last"
+            }
+            val libraries = app.changedLibraries()
+            if (libraries.isNotEmpty()) return "recompiled: $libraries"
             val shown = runCatching { app.run(app.host, app.update).lines() }
             val native = runCatching { expected(kind) }
             if (native.isSuccess && shown == native) return "same"
@@ -189,12 +225,33 @@ class ChangesTest {
         for (kind in all) if (kind.name !in stuck)
             assertNotEquals(before, expected(kind), "${kind.name} changes nothing")
         val wrong = found.filter { (name, what) ->
-            if (name in stuck) !what.startsWith("refused") else what != "same"
+            val right =
+                when (name) {
+                    in isRefused -> "refused"
+                    in isRecompiled -> "recompiled"
+                    in isLimit -> "WRONG"
+                    else -> "same"
+                }
+            what.substringBefore(':') != right
         }
         assertEquals("", wrong.entries.joinToString("\n") { (name, what) -> "$name: $what" })
     }
 
     private companion object {
+        /**
+         * `OVERDUB_KINDS="constant, body"` tries only these, and at every place. The whole table
+         * takes many minutes on a busy computer.
+         */
+        val ASKED = System.getenv("OVERDUB_KINDS")?.split(", ")?.toSet()
+
+        /** The names that a piece of code declares, and the files of Compose in it. */
+        val DECLARED =
+            Regex("""\b(?:fun|val|var|class|object|interface|typealias) (?:\w+\.)?(\w+)""")
+        val FILE = Regex("""// FILE: \S*?/(\S+)""")
+
+        /** Where two modules have files with one name, this is what the message is about. */
+        const val FILE_CLASS = "class sample.KindsKt"
+
         /** Compiled code of others has a copy of it, or calls something else than before. */
         const val COMPILED_IN =
             "default value, constant, inline function, start value, start value of a variable, " +
@@ -202,10 +259,17 @@ class ChangesTest {
                 "constant in a companion, first constructor parameter, " +
                 "default value of a constructor, overridden member, override that is gone, " +
                 "member that moves up, super class, enum, parameter with an overload, " +
-                "function instead of an overload, parameter that can be null"
+                "function instead of an overload, parameter that can be null, field for Java, " +
+                "content of a value class, order of an enum"
+
+        /** The code of others looks the same, but Kotlin makes something else of it. */
+        const val RECOMPILED =
+            "function that fits better, line of an inline function, names of parameters, " +
+                "new member behind by, result of an abstract member, any number of parameters"
         const val ONLY_JAVA =
             "function that fits better, function instead of a getter, " +
-                "other function with the name for Java"
+                "other function with the name for Java, any number of parameters, " +
+                "order of start values, internal default value, internal constant"
 
         val CODE =
             listOf(
@@ -435,6 +499,71 @@ class ChangesTest {
                     "KindsKt.tag()",
                 ),
                 Kind(
+                    "field for Java",
+                    "@JvmField val FIELD = \"old\"",
+                    "@JvmField val FIELD = \"new\"",
+                    "FIELD",
+                    "KindsKt.FIELD",
+                ),
+                Kind(
+                    "content of a value class",
+                    "@JvmInline value class Size(val n: Int) { fun show() = \"old\" }",
+                    "@JvmInline value class Size(val n: Long) { fun show() = \"new\" }",
+                    "Size(1).show()",
+                ),
+                Kind(
+                    "names of parameters",
+                    "fun named(first: String, second: String) = second",
+                    "fun named(second: String, first: String) = first",
+                    "named(first = \"new\", second = \"old\")",
+                ),
+                Kind(
+                    "order of an enum",
+                    "enum class Signal { GO, STOP }\nfun signal() = Signal.entries[1]",
+                    "enum class Signal { STOP, GO }\nfun signal() = Signal.entries[1]",
+                    "when (signal()) { Signal.STOP -> \"old\"; else -> \"new\" }",
+                ),
+                Kind(
+                    "new member behind by",
+                    "interface Speaker { fun say() = \"old\" }\nclass Loud : Speaker\nfun speak(s: Speaker) = s.say()",
+                    "interface Speaker { fun say() = \"old\"; fun shout() = \"?\" }\nclass Loud : Speaker { override fun shout() = \"new\" }\nfun speak(s: Speaker) = s.shout()",
+                    "speak(object : Speaker by Loud() {})",
+                ),
+                Kind(
+                    "result of an abstract member",
+                    "class Word(val text: String)\nabstract class Maker { abstract fun make(): Any }\nfun use(m: Maker) = \"old\"",
+                    "class Word(val text: String)\nabstract class Maker { abstract fun make(): Word }\nfun use(m: Maker) = m.make().text",
+                    "use(object : Maker() { override fun make() = Word(\"new\") })",
+                ),
+                Kind(
+                    "any number of parameters",
+                    "fun sum(vararg a: String) = \"old\"",
+                    "fun sum(a: String, vararg b: String) = \"new\"",
+                    "sum(\"x\")",
+                    "KindsKt.sum(\"x\")",
+                ),
+                Kind(
+                    "order of start values",
+                    "object Order { init { set() }; var word = \"old\"; private fun set() { word = \"new\" } }",
+                    "object Order { var word = \"old\"; init { set() }; private fun set() { word = \"new\" } }",
+                    "Order.word",
+                    "Order.INSTANCE.getWord()",
+                ),
+                Kind(
+                    "internal default value",
+                    "@JvmOverloads @JvmName(\"hidden\") internal fun hidden(x: String = \"old\") = x\nfun unhidden() = hidden()",
+                    "@JvmOverloads @JvmName(\"hidden\") internal fun hidden(x: String = \"new\") = x\nfun unhidden() = hidden()",
+                    "unhidden()",
+                    "KindsKt.hidden()",
+                ),
+                Kind(
+                    "internal constant",
+                    "internal const val SECRET = \"old\"\nfun secretOf() = SECRET",
+                    "internal const val SECRET = \"new\"\nfun secretOf() = SECRET",
+                    "secretOf()",
+                    "KindsKt.SECRET",
+                ),
+                Kind(
                     "composable",
                     "@Composable fun composed() = remember { \"old\" }",
                     "@Composable fun composed() = remember { listOf(\"new\").first() }",
@@ -550,7 +679,8 @@ class ChangesTest {
             some(
                 "body, constant, computed start value, first constructor parameter, " +
                     "member that moves up, parameter with an overload, " +
-                    "function that fits better, other function with the name for Java"
+                    "function that fits better, other function with the name for Java, " +
+                    "internal constant"
             )
 
         val PLAIN_USE = use("PlainUse", KINDS)

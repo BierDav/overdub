@@ -717,7 +717,7 @@ private fun neighborsOf(
                 if (place != null)
                     "the release has no files of the module '$name'. Restore the files of this release"
                 else if (name in own.installed.cutOff)
-                    "the module '$name' changed, but the app only uses it through a module without the plugin. Apply the plugin at.quickme.overdub there, too, or let the app depend on '$name', and make a new store build"
+                    "the module '$name' changed${p.changes()}, but the app only uses it through a module without the plugin. Apply the plugin at.quickme.overdub there, too, or let the app depend on '$name', and make a new store build"
                 else
                     "the module '$name' is new in the app or did not have the plugin in the store build. Ship it with the next store build"
             )
