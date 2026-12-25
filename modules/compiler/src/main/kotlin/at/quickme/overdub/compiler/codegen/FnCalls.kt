@@ -694,11 +694,21 @@ private fun FnGen.suspendingCall(
     // stops here if that module does not know the function
     if (g.isOther(fn)) g.others.function(fn)
     args(fn, b) { i, dst, k ->
-        val e = peek(i)?.takeIf { g.inlinesLambda(fn, i) }
+        if (!g.inlinesLambda(fn, i)) return@args arg(i, dst, k)
+        val e = peek(i)
         val given = (e as? IrGetValue)?.let { vars[it.symbol] }
         if (given is SuspArg) emit(Op.MOVO, dst, given.reg)
         else if (given is LamArg) lambda(given.e, dst, true)
-        else if (e is IrFunctionExpression) lambda(e, dst, true) else return@args arg(i, dst, k)
+        else if (e is IrFunctionExpression) lambda(e, dst, true)
+        else {
+            // This version calls all of them as lambdas that can suspend. Others cannot be called
+            // like that, and what the other module has as a default value is one of those.
+            val name = fn.parameters[i].name
+            no(
+                "${fn.name} is in another module and gets a lambda that suspends. Then '$name' " +
+                    "has to be a lambda in the call as well, such as $name = { … }"
+            )
+        }
         true
     }
     op(Op.CALIS, 'I', g.suspending(fn), b)
