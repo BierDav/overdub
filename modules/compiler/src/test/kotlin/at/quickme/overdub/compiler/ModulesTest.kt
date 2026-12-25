@@ -294,6 +294,31 @@ class ModulesTest {
         )
     }
 
+    /** The version for lambdas that suspend cannot call an ordinary function value. */
+    @Test
+    fun `a function value next to a lambda that suspends`() {
+        val app = { call: String ->
+            """
+            // MODULE: core
+            inline fun join(a: () -> String, b: () -> String = { "B" }) = a() + b()
+            // MODULE: app(core)
+            suspend fun first(): String { yield(); return "A" }
+            fun second() = "S"
+            val stored = { "V" }
+            fun result() = runBlocking { $call }
+            """
+        }
+        val old = app("\"old\"")
+        for (other in listOf("join({ first() }, ::second)", "join({ first() }, stored)", "join({ first() })")) {
+            val message = refusal(old, app(other))
+            assertContains(message, "App.kt:")
+            assertContains(message, "join is in another module and gets a lambda that suspends. Then 'b'")
+        }
+        for (other in listOf("join({ first() }, { second() })", "join({ \"A\" }, ::second)", "join({ \"A\" })")) {
+            assertUpdateMatchesNative(old, app(other))
+        }
+    }
+
     @Test
     fun `a removed function and changes in all modules at once`() {
         assertUpdateMatchesNative(
