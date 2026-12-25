@@ -8,6 +8,7 @@ import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.GStatic
 import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.isOverridable
+import at.quickme.overdub.compiler.patch.ModuleFiles
 import at.quickme.overdub.compiler.patch.PatchFile
 import at.quickme.overdub.compiler.patch.PatchText
 import at.quickme.overdub.compiler.patch.ReloadItem
@@ -26,7 +27,7 @@ internal object PartFile {
     private const val MAGIC = "OVERDUB-PART"
 
     /** Lines of the manifest that other modules need. */
-    private val NEEDED = setOf("H", "V", "Q", "Z", "N", "n", "B", "@", "D", "A", "L", "E", "I")
+    private val NEEDED = setOf("H", "V", "m", "Z", "N", "n", "B", "@", "D", "A", "L", "E", "I")
 
     fun isOne(file: File) =
         file.length() > MAGIC.length &&
@@ -98,6 +99,7 @@ internal object PartFile {
                 o.writeBoolean(it.needsDisk)
             }
             o.many(part.stateless) { o.text(it) }
+            o.many(listOfNotNull(part.resources)) { it.write(o) }
             o.many(part.reload) { it.write(o) }
         }
         val all = w.finish()
@@ -183,6 +185,7 @@ internal object PartFile {
                 )
             }
             part.stateless = i.many { i.text() }.toSet()
+            part.resources = i.many { ModuleFiles.read(i) }.firstOrNull()
             part.reload = i.many { ReloadItem.read(i) }
             part
         }

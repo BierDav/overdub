@@ -44,7 +44,11 @@ internal object SmallResources {
             code.trimIndent() +
             "\n" +
             files.joinToString("\n") +
-            "\n// FILE: Res.kt\n$RES\n// FILE: Library.kt\n$library\n// FILE: Android.kt\n$ANDROID\n// FILE: Assets.kt\n$ASSETS\n// FILE: Vector.kt\n$VECTOR"
+            "\n// FILE: Res.kt\n$RES${filesOf(library)}"
+
+    /** The library as files of a module. */
+    fun filesOf(library: String = LIBRARY) =
+        "\n// FILE: Library.kt\n$library\n// FILE: Android.kt\n$ANDROID\n// FILE: Assets.kt\n$ASSETS\n// FILE: Vector.kt\n$VECTOR"
 
     val LIBRARY =
         """
@@ -146,7 +150,7 @@ internal object SmallResources {
             .trimIndent()
 
     /** Compose generates it into the app. */
-    private val RES =
+    val RES =
         """
         import org.jetbrains.compose.resources.*
         object Res {

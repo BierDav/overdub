@@ -47,6 +47,17 @@ Parts refer to each other by name, so a name must never fit two things. Kotlin a
 - **An internal member of a class has the module in its name.** Nobody in another module can see it, so a member with the same name in a subclass there does not override it.
 - Names that are only compared inside of one module, such as private functions with their file, stay as they are.
 
+### Images, fonts, texts and files
+
+Every module with the plugin can have a class `Res` with files of its own ([ADR 0012](0012-files-through-composes-own-reader.md)).
+
+- **Each module compares its own files** with those in its own manifest, and its part of the update has what is different. The app gets one list with the files of all modules, because it replaces the whole list when it installs an update.
+- **Only the module that starts the app decides what is refused.** The changed file can be in one module and the code that goes past the update, such as `Res.getUri`, in another one that has not changed. So every module writes down each such place, whether or not a file has changed. The last module compares these places with the files of all, and a message names the file, the place and both modules.
+- **A function of another module with the plugin is no library.** It may get an image, as its own calls of Compose ask the update, too. What it gives to a real library is in the list of its own module.
+- **A module finds the library of Compose in its resolved dependencies.** Often only a design module declares it, with `api`. A module that shows images, but was built without the functions that ask the update, counts as a library: then a changed image that it shows is refused.
+- **Two modules with the same place for their files are refused** if one of these files changes. The finished app has only one file with that path.
+- **A module without the plugin still shows the old image** if it uses a public `Res`. The report names the module and the image. The build cannot tell whether the module really shows it.
+
 ## Rejected
 
 - **Compile the sources of all modules together, once more.** One compilation sees everything, and nothing would have to be linked. But it would not be the same program: `internal` functions of other modules become visible and can win against the public one that the app really calls. Two modules can have an internal function with the same name. Modules have their own compiler arguments, plugins and libraries, and Compose decides differently about classes of its own module. Every one of these would make an update that is wrong without a word. It would also compile the whole app twice for every store build and every reload.

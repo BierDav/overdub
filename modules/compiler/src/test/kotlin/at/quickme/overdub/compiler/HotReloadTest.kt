@@ -326,6 +326,44 @@ class HotReloadTest {
     }
 
     @Test
+    fun `a changed image of another module keeps the state`() {
+        val app = { icon: String ->
+            listOf(
+                    "// PLAIN: lib",
+                    SmallResources.filesOf(),
+                    "// MODULE: ui(lib)\nimport org.jetbrains.compose.resources.*",
+                    NODES,
+                    "var tap: () -> Unit = {}",
+                    "// FILE: Res.kt\n${SmallResources.RES}",
+                    SmallResources.accessor("drawable", "icon", icon),
+                    "// MODULE: app(ui, lib)\nimport org.jetbrains.compose.resources.*",
+                    """
+                    @Composable fun App() {
+                        var taps by remember { mutableStateOf(0) }
+                        tap = { taps++ }
+                        Text((painterResource(Res.drawable.icon) as Picture).text)
+                        Text("taps ${'$'}taps")
+                    }
+                    """,
+                    SESSION,
+                )
+                .joinToString("\n")
+        }
+        val installed = Modules(app("sun"))
+        installed.compileHost()
+        val updates =
+            listOf("moon", "sun").map {
+                installed.compileUpdate(app(it), mode = "dev")
+                installed.update.readBytes()
+            }
+        assertEquals(
+            listOf("sun,taps 0", "sun,taps 1", "moon,taps 1", "moon,taps 2") +
+                listOf("sun,taps 2", "sun,taps 3"),
+            screens(installed.loader(installed.host), updates),
+        )
+    }
+
+    @Test
     fun `a changed image and text, without a change in the functions that show them`() {
         val app = { icon: String, title: String ->
             SmallResources.app(
