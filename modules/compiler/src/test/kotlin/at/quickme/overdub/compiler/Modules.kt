@@ -1,7 +1,10 @@
 package at.quickme.overdub.compiler
 
+import at.quickme.overdub.compiler.codegen.sha
 import java.io.File
 import java.net.URLClassLoader
+import java.util.concurrent.ConcurrentHashMap
+import javax.tools.ToolProvider
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 
@@ -34,14 +37,17 @@ internal fun refusal(a: String, b: String): String {
  *
  * `// MODULE: name(other, …)` starts a module that uses others, `// PLAIN: …` one without the
  * plugin. The last one starts the app and has a function `result()`. Everything is in the package
- * `sample`. `// FILE: folder/Name.kt` starts another file of a module.
+ * `sample`. `// FILE: folder/Name.kt` starts another file of a module, and `// FILE: Name.java` one
+ * with Java code.
  *
  * A module only sees what it uses itself, like with `implementation` in Gradle. Those who use a
  * module with `(api other)` see the other one as well.
  *
  * Files in `composeResources` are those of the module that has them, see [SmallResources].
+ *
+ * @param isShared whether other apps have the same modules, so that each has to be compiled only once
  */
-internal class Modules(source: String) {
+internal class Modules(source: String, private val isShared: Boolean = false) {
     private val dir =
         kotlin.io.path.createTempDirectory("overdub-modules").toFile().also {
             Runtime.getRuntime().addShutdownHook(Thread { it.deleteRecursively() })
@@ -120,23 +126,38 @@ internal class Modules(source: String) {
         expectSuccess: Boolean = true,
         mode: String = "patch",
     ): String {
-        var messages = ""
-        val out =
-            compile(
-                mode,
-                parse(changed),
-                { messages = it.takeUnless { expectSuccess } ?: fail(it) },
-            ) { m ->
-                listOf(
-                    "mode" to mode,
-                    "manifest" to manifest(m),
-                    "out" to if (m.isApp) update.path else part(mode, m),
-                    "report" to if (m.isApp) report.path else part(mode, m) + ".txt",
-                )
-            }
-        check(out.exists())
+        val messages = tryUpdate(changed, mode)
+        if (expectSuccess && messages != "") fail(messages)
         assertEquals(expectSuccess, messages.isEmpty(), "the update should have been refused")
         return messages.ifEmpty { report.readText() }
+    }
+
+    /** @return why the update to [changed] is refused, empty if it is not */
+    fun tryUpdate(changed: String, mode: String = "patch"): String {
+        var messages = ""
+        compile(mode, parse(changed), { messages = it }) { m ->
+            listOf(
+                "mode" to mode,
+                "manifest" to manifest(m),
+                "out" to if (m.isApp) update.path else part(mode, m),
+                "report" to if (m.isApp) report.path else part(mode, m) + ".txt",
+            )
+        }
+        return messages
+    }
+
+    /** Modules without the plugin that the last update has changed. Gradle refuses them. */
+    fun changedLibraries(): List<String> {
+        fun classes(mode: String, m: Source) =
+            File(dir, "$mode/${m.name}").let { all ->
+                all.walk()
+                    .filter { it.extension == "class" }
+                    .associate { it.relativeTo(all).path to it.readBytes().toList() }
+            }
+        return modules
+            .filter { !it.hasPlugin }
+            .filter { classes("host", it) != classes("patch", it) }
+            .map { it.name }
     }
 
     private fun fail(messages: String): Nothing = throw AssertionError(messages)
@@ -159,44 +180,103 @@ internal class Modules(source: String) {
         failed: (String) -> Unit = ::fail,
         options: ((Source) -> List<Pair<String, String>>)? = null,
     ): File {
-        val root = File(dir, mode)
+        val root = File(dir, mode).apply { deleteRecursively() }
+        val keys = HashMap<String, String>()
         for (m in modules) {
             val behind = behind(m, modules)
-            val sources = File(root, "${m.name}.src").apply { mkdirs() }
-            val files = m.code.split(Regex("(?m)^ *// FILE: "))
-            File(sources, "${m.file}.kt").writeText(Build.HEADER + files.first())
-            for (file in files.drop(1)) {
-                if (file.startsWith("composeResources/")) {
-                    writeResource(m, file, listOf(File(root, "${m.name}.resources")), root)
-                    continue
+            val own = if (m.hasPlugin && options != null) options(m) else null
+            val list = File(root, "${m.name}.modules")
+            if (own != null) writeModules(list, m, behind, modules, mode)
+            fun make() {
+                val sources = writeSources(m, root)
+                if (m.hasPlugin) generate(m, sources)
+                val arguments = own?.let { arguments(m, it, list, root) }.orEmpty()
+                val visible = visible(m, modules).map { File(root, it.name) }
+                // on the JVM the name is a part of the names of internal members
+                val all = arguments + listOf("-module-name", m.name)
+                val (success, messages) =
+                    Compiler.compile(sources, File(root, m.name), all, visible)
+                if (!success) throw Failure(messages)
+                compileJava(sources, File(root, m.name), visible)
+            }
+            try {
+                if (!isShared || m.isApp) make()
+                else {
+                    val key = listOf(m.name, m.code, behind.map { keys[it.name] }, own).toString() +
+                        (if (own == null) "" else list.readText()) +
+                        (if (own == null || mode == "host") "" else File(manifest(m)).readText())
+                    keys[m.name] = sha(key.replace(dir.path, ""))
+                    share(keys.getValue(m.name), files(m, mode, root), ::make)
                 }
-                val header = if ("\npackage " in file) emptyList() else listOf(Build.HEADER)
-                val (first, code) =
-                    file.lines().drop(1).partition { it.trimStart().startsWith("@file:") }
-                File(sources, file.substringBefore('\n'))
-                    .also { it.parentFile.mkdirs() }
-                    .writeText((first + header + code).joinToString("\n"))
-            }
-            var arguments = emptyList<String>()
-            if (m.hasPlugin) {
-                generate(m, sources)
-                if (options != null)
-                    arguments = arguments(m, behind, modules, mode, options(m), root)
-            }
-            val (success, messages) =
-                Compiler.compile(
-                    sources,
-                    File(root, m.name),
-                    // on the JVM it is a part of the names of internal members
-                    arguments + listOf("-module-name", m.name),
-                    visible(m, modules).map { File(root, it.name) },
-                )
-            if (!success) {
-                failed(messages)
+            } catch (e: Failure) {
+                failed(e.messages)
                 return root
             }
         }
         return root
+    }
+
+    private class Failure(val messages: String) : Exception()
+
+    /** What a compilation of [m] makes, by names that are the same in every app. */
+    private fun files(m: Source, mode: String, root: File) =
+        mapOf("classes" to File(root, m.name)) +
+            when {
+                !m.hasPlugin || mode == "native" -> emptyMap()
+                mode == "host" -> mapOf("manifest" to File(manifest(m)))
+                else -> listOf("", ".txt").associate { "part$it" to File(part(mode, m) + it) }
+            }
+
+    /** Does [make] only for the first app with this [key], the others get copies of the [files]. */
+    private fun share(key: String, files: Map<String, File>, make: () -> Unit) {
+        var isFirst = false
+        val made =
+            SHARED.computeIfAbsent(key) {
+                lazy {
+                    make()
+                    isFirst = true
+                    val folder = kotlin.io.path.createTempDirectory("overdub-shared").toFile()
+                    Runtime.getRuntime().addShutdownHook(Thread { folder.deleteRecursively() })
+                    for ((name, file) in files) file.copyRecursively(File(folder, name))
+                    folder
+                }
+            }
+        val folder = made.value
+        if (!isFirst)
+            for ((name, file) in files) File(folder, name).copyRecursively(file, overwrite = true)
+    }
+
+    private fun writeSources(m: Source, root: File): File {
+        val sources = File(root, "${m.name}.src").apply { mkdirs() }
+        val files = m.code.split(Regex("(?m)^ *// FILE: "))
+        File(sources, "${m.file}.kt").writeText(Build.HEADER + files.first())
+        for (file in files.drop(1)) {
+            val name = file.substringBefore('\n').trim()
+            if (name.startsWith("composeResources/")) {
+                writeResource(m, file, listOf(File(root, "${m.name}.resources")), root)
+                continue
+            }
+            val ownHeader = "\npackage " in file || name.endsWith(".java")
+            val header = if (ownHeader) emptyList() else listOf(Build.HEADER)
+            val (first, code) =
+                file.lines().drop(1).partition { it.trimStart().startsWith("@file:") }
+            File(sources, name)
+                .also { it.parentFile.mkdirs() }
+                .writeText((first + header + code).joinToString("\n"))
+        }
+        return sources
+    }
+
+    private fun javaIn(sources: File) =
+        sources.walk().filter { it.extension == "java" }.sortedBy { it.name }.toList()
+
+    private fun compileJava(sources: File, out: File, modules: List<File>) {
+        val files = javaIn(sources).map { it.path }.ifEmpty { null } ?: return
+        val classpath = (listOf(out) + modules + Compiler.LIBRARIES).joinToString(":") { it.path }
+        val code =
+            ToolProvider.getSystemJavaCompiler()
+                .run(null, null, null, "-cp", classpath, "-d", out.path, *files.toTypedArray())
+        check(code == 0) { "the Java code does not compile" }
     }
 
     /** Where Compose puts it for the compiler and in the app. */
@@ -208,15 +288,15 @@ internal class Modules(source: String) {
             .writeText(file.substringAfter('\n').trimEnd())
     }
 
-    private fun arguments(
+    /** Tells the plugin which modules are behind [m], and who uses them without the plugin. */
+    private fun writeModules(
+        list: File,
         m: Source,
         behind: List<Source>,
         all: List<Source>,
         mode: String,
-        options: List<Pair<String, String>>,
-        root: File,
-    ): List<String> {
-        val list = File(root, "${m.name}.modules")
+    ) {
+        list.parentFile.mkdirs()
         list.writeText(
             behind
                 .filter { it.hasPlugin }
@@ -226,10 +306,24 @@ internal class Modules(source: String) {
                     file + "\t" + users.joinToString(",") { it.name } + "\n"
                 } + if (m.isApp) more.joinToString("") { "$it\n" } else ""
         )
+    }
+
+    private fun arguments(
+        m: Source,
+        options: List<Pair<String, String>>,
+        list: File,
+        root: File,
+    ): List<String> {
         val host = listOf("host" to m.hostName, "modules" to list.path)
         val resources = "resources" to File(root, "${m.name}.resources").path
+        val contents = File(root, "${m.name}.contents")
+        contents.writeText(
+            javaIn(File(root, "${m.name}.src")).joinToString("") {
+                "file '${it.name}' ${it.readText().hashCode()}\n"
+            }
+        )
         return Compiler.overdubArguments(
-            options + resources + host + if (m.isApp) emptyList() else listOf("part" to m.name),
+            options + resources + ("contents" to contents.path) + host + if (m.isApp) emptyList() else listOf("part" to m.name),
             host + ("defaults" to "off") + if (m.isApp) API.map { "api" to it } else emptyList(),
         )
     }
@@ -277,6 +371,9 @@ internal class Modules(source: String) {
 
         /** In a module that does not ask updates for files, although it shows some. */
         const val NO_WRAPPERS = "// no wrappers"
+
+        /** Folders with compiled modules, see [share]. */
+        private val SHARED = ConcurrentHashMap<String, Lazy<File>>()
 
         private val PLACE = Regex("\"composeResources/([^/\"]+)/")
 

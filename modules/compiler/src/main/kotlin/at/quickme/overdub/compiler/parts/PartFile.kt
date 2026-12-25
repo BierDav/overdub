@@ -27,7 +27,7 @@ internal object PartFile {
     private const val MAGIC = "OVERDUB-PART"
 
     /** Lines of the manifest that other modules need. */
-    private val NEEDED = setOf("H", "V", "m", "Z", "N", "n", "B", "@", "D", "A", "L", "E", "I")
+    private val NEEDED = setOf("H", "V", "m", "Z", "N", "n", "B", "@", "D", "A", "L", "a", "d", "E", "I", "T")
 
     fun isOne(file: File) =
         file.length() > MAGIC.length &&
@@ -114,12 +114,12 @@ internal object PartFile {
                 o.text(name)
                 o.many(supers) { o.text(it) }
             }
-            o.many(part.ownClasses.entries) { (name, isDifferent) ->
+            o.many(part.content.entries) { (name, content) ->
                 o.text(name)
-                o.writeBoolean(isDifferent)
+                o.textOrNull(content.old)
+                o.textOrNull(content.now)
             }
             o.writeBoolean(part.replaces)
-            o.writeBoolean(part.isChanged)
             o.writeBoolean(part.isBroken)
             o.text(part.report)
             o.many(part.errors) { o.text(it) }
@@ -134,9 +134,9 @@ internal object PartFile {
             val installed = Manifest(i.many { i.text() })
             val part = Part(installed, Exports.of(i.many { i.text() }))
             part.classes = i.many { i.text() to i.many { i.text() }.toSet() }.toMap()
-            part.ownClasses = i.many { i.text() to i.readBoolean() }.toMap()
+            part.content =
+                i.many { i.text() to Content(i.textOrNull(), i.textOrNull()) }.toMap()
             part.replaces = i.readBoolean()
-            part.isChanged = i.readBoolean()
             part.isBroken = i.readBoolean()
             part.report = i.text()
             part.errors = i.many { i.text() }

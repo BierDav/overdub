@@ -8,6 +8,7 @@ package at.quickme.overdub.compiler.host
 
 import at.quickme.overdub.compiler.ComposeFiles
 import at.quickme.overdub.compiler.Item
+import at.quickme.overdub.compiler.ModuleState
 import at.quickme.overdub.compiler.Options
 import at.quickme.overdub.compiler.OverdubExtension
 import at.quickme.overdub.compiler.codegen.Gen
@@ -488,13 +489,6 @@ internal fun OverdubExtension.hostBuild(
     val h = Hash(g, ::constKey)
     hashes(h, its, txt!!)
     val resOf = resources(m, txt!!)
-    val order = LinkedHashMap<String, String>()
-    for (f in m.sources()) if (!skipFile(f))
-        order[Keys.touch(f)] = txt!!.line(txt!!.seq(f.declarations))
-    for (c in classes) if (
-        c.kind == ClassKind.OBJECT && !c.isInsideCode() && c !== host && !skipFile(c.file)
-    )
-        order[Keys.cls(c)] = txt!!.line(txt!!.seq(c.declarations))
     System.getenv("OVERDUB_SYM")?.let {
         File(it + "-a").writeText(h.text.entries.joinToString("\n") { e -> e.key + "\t" + e.value })
     }
@@ -521,33 +515,7 @@ internal fun OverdubExtension.hostBuild(
             host.takeIf { isPart },
             if (isPart) "_" + sha(others.name).take(8) else "",
         )
-    val shapes =
-        classes
-            .filter { !it.isInsideCode() && it !== host && !skipFile(it.file) }
-            .associate { Keys.cls(it) to shape(it) }
-    val props =
-        statProps(classes, m)
-            .filter { it.backingField != null }
-            .associate { Keys.prop(it) to staticSig(it) }
-    val extendable = classes.filter {
-        it !== host && it.isExtendable() && !skipFile(it.file)
-    }
-    val layout = extendable.flatMap { c ->
-        listOf("G\t${base(c)}\t${Keys.cls(c)}") +
-            c.instanceFields().map { "J\t${fieldSig(it)}\t${fieldKey(it)}" } +
-            c.constructors
-                .filter { it.delegation() != null }
-                .map { "K\t${delegationSig(it)}\t${Keys.fn(it)}" }
-    }
-    val overridable =
-        classes
-            .filter { !it.isInsideCode() && it !== host && !skipFile(it.file) }
-            .flatMap { c ->
-                members(c).map { (f, sig) ->
-                    val o = f.allOverridden().filter { !it.isFakeOverride }.map { Keys.fn(it) }
-                    (listOf("E", Keys.cls(c), sig, Keys.fn(f)) + o).joinToString("\t")
-                }
-            }
+    val state = ModuleState(this, m, host, classes, its, resOf, composeFiles, jvm)
     var n = 0
     for (i in its) if (
         i.fn?.isInline != true &&
@@ -565,11 +533,8 @@ internal fun OverdubExtension.hostBuild(
             // An update knows the content of the app, not only its functions, so two builds with
             // different code must not take each other's updates.
             val content =
-                listOf(th.ids, th.bmIds, shapes, props, order, resOf.mapValues { it.value.content })
-                    .joinToString("\n") { it.entries.joinToString() } +
-                    (layout + overridable + its.map { "${it.id} ${it.hash} ${it.key}" })
-                        .joinToString("\n") +
-                    composeFiles.hashes +
+                listOf(th.ids, th.bmIds).joinToString("\n") { it.entries.joinToString() } +
+                    (state.lines + its.map { "${it.id} ${it.hash} ${it.key}" }).joinToString("\n") +
                     toolchain +
                     (neighbors.uses + neighbors.cutOff).joinToString("") {
                         it.exports.name + it.installed.hostId
@@ -602,11 +567,9 @@ internal fun OverdubExtension.hostBuild(
         )
         for ((k, v) in th.bmIds) add("B\t$v\t$k")
         for (i in its) add("F\t${i.id}\t${i.hash}\t${i.key}")
-        for ((k, v) in shapes) add("C\t$v\t$k")
-        addAll(layout + overridable)
-        for ((k, v) in props) add("P\t$v\t$k")
-        for ((k, v) in order) add("O\t$k\t$v")
-        for ((k, v) in resOf) add("R\t${v.content}\t$k\t${v.code}")
+        addAll(state.lines)
+        for ((k, v) in state.hashes) add("k\t$v\t$k")
+        if (jvm) for ((n, f) in th.inFiles) add("d\t$n\t${state.nameOf(f)}")
         for (i in its) if (i.g?.sync == true) add("M\t${i.key}")
         for ((k, v) in slots) add(
             listOf(
@@ -618,7 +581,6 @@ internal fun OverdubExtension.hostBuild(
                 )
                 .joinToString("\t")
         )
-        for ((k, v) in composeFiles.hashes) add("U\t$v\t$k")
         if (takesTexts) add("T\ttexts")
         if (takesFiles) add("T\tfiles")
         if (resourceCalls.needsFontFiles) add("T\tfontFiles")

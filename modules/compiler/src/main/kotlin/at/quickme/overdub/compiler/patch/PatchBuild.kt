@@ -8,6 +8,7 @@ package at.quickme.overdub.compiler.patch
 
 import at.quickme.overdub.compiler.ComposeFiles
 import at.quickme.overdub.compiler.Item
+import at.quickme.overdub.compiler.ModuleState
 import at.quickme.overdub.compiler.OverdubExtension
 import at.quickme.overdub.compiler.codegen.Extended
 import at.quickme.overdub.compiler.codegen.GFn
@@ -24,6 +25,8 @@ import at.quickme.overdub.compiler.codegen.isInsideCode
 import at.quickme.overdub.compiler.codegen.loc
 import at.quickme.overdub.compiler.codegen.outerFile
 import at.quickme.overdub.compiler.codegen.real
+import at.quickme.overdub.compiler.parts.Clashes
+import at.quickme.overdub.compiler.parts.Content
 import at.quickme.overdub.compiler.parts.Entry
 import at.quickme.overdub.compiler.parts.Exporter
 import at.quickme.overdub.compiler.parts.Exports
@@ -31,7 +34,6 @@ import at.quickme.overdub.compiler.parts.Look
 import at.quickme.overdub.compiler.parts.Manifest
 import at.quickme.overdub.compiler.parts.Part
 import at.quickme.overdub.compiler.parts.PartFile
-import at.quickme.overdub.compiler.parts.clashes
 import at.quickme.overdub.compiler.parts.forJava
 import at.quickme.overdub.compiler.parts.isForOthers
 import at.quickme.overdub.compiler.parts.isJava
@@ -533,17 +535,11 @@ internal fun OverdubExtension.patch(
     part.isPatched = { _, f -> f in set }
     part.isDirect = { _, f -> f in direct }
     part.classes = named
-    // a constructor is only among the items if its class is extended
-    val gone = fns.filter { (k, v) -> v.first >= 0 && k !in keys && !k.startsWith("ctor:") }.keys
-    val different = its.filter { fns[it.key]?.second != it.hash }.map { it.key } + gone
-    part.ownClasses =
-        own.filter { it.isDeclared() && !it.isExpect }
-            .associate { c ->
-                val name = c.kotlinFqName.asString()
-                // the names of constructors and start values begin with what they are
-                val inside = Regex("(ctor:|init:|init#)?" + Regex.escape(name) + "\\.")
-                name to (c in interp || c in extended || different.any { inside.matchesAt(it, 0) })
-            }
+    val state = ModuleState(this, m, host, classes, its, resources, prepared, jvm).hashes
+    part.content =
+        (installed.content.keys + state.keys).associateWith {
+            Content(installed.content[it], state[it])
+        }
     part.looks = looks
     part.replaces = replaced.isNotEmpty() || extended.values.any { it.added.isNotEmpty() }
     part.texts = brought.patchTexts
@@ -613,12 +609,6 @@ internal fun OverdubExtension.patch(
         if (x.isRemoved) "  - file ${x.label}\n" else "  file ${x.label}, ${x.content.size} bytes\n"
     )
     for (x in notes) rep.append("  note: $x\n")
-    val inline = its.filter { it.fn?.isInline == true && fns[it.key]?.second != it.hash }
-    val isGone = fns.any { (k, v) -> v.first >= 0 && k !in keys }
-    part.isChanged =
-        listOf(changed, fresh, inline, interp, extended.values, np, carried).any {
-            it.isNotEmpty()
-        } || isGone
     if (others.name != "") {
         for (e in errs) rep.append("  REFUSED $e\n")
         o["report"]?.let { File(it).writeText(rep.toString()) }
@@ -637,16 +627,12 @@ internal fun OverdubExtension.patch(
     }
     others.parts.flatMapTo(errs) { it.errors }
     val parts = neighborsOf(part, others.parts, errs, contents().any(::isJava))
-    errs +=
-        clashes(
-            part,
-            parts,
-            its.filter { it.isVisible() }.associate { it.key to (fns[it.key]?.second != it.hash) },
-            jvm,
-        )
+    val clashes = Clashes(listOf(part) + others.parts.filter { !it.isCompileOnly })
+    errs += clashes.changes()
     val l = Link(g, part, parts)
     l.debugNames = o["names"] != "false"
     l.throughApp = reload != null
+    l.doubled = clashes.installed
     val bytes = l.write(o["label"] ?: "patch")
     errs.addAll(l.errors)
     rep.insert(head, ", functions in patch ${l.fns.size}, bytes ${bytes.size}")
@@ -667,7 +653,6 @@ private fun OverdubExtension.refuse(installed: Manifest, reasons: Collection<Str
     val out = File(o["out"]!!)
     if (others.name != "") {
         val part = Part(installed, Exports(others.name, o["host"]!!))
-        part.isChanged = true
         part.isBroken = true
         part.errors = reasons.map { "${others.name} $it" }
         return PartFile.write(out, part, emptyMap(), emptySet(), emptySet()) { error("no code") }
@@ -776,13 +761,6 @@ private fun OverdubExtension.changedFiles(installed: Manifest): List<String> {
         "files changed since the store build: $it $what"
     }
 }
-
-/** A function that Kotlin/Native does not keep apart from one of another module. */
-private fun Item.isVisible() =
-    fn is IrSimpleFunction &&
-        fn.parent is IrFile &&
-        fn.visibility != DescriptorVisibilities.PRIVATE &&
-        fn.name.asString() != "main"
 
 private fun IrClass.isDeclared() = kind != ClassKind.ANNOTATION_CLASS
 

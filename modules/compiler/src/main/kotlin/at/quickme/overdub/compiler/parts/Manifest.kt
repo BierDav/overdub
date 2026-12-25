@@ -1,6 +1,8 @@
 package at.quickme.overdub.compiler.parts
 
 import at.quickme.overdub.compiler.Member
+import at.quickme.overdub.compiler.ModuleState
+import at.quickme.overdub.compiler.host.SLOTS
 import at.quickme.overdub.compiler.patch.InstalledResources
 import at.quickme.overdub.compiler.patch.InstalledSlots
 
@@ -18,6 +20,9 @@ internal class Manifest(val lines: List<String>) {
 
     /** Numbers of the entry points, also of those that only this module may use. */
     val natives = HashMap<String, Int>()
+
+    /** The class with a group of entry points, if it is the one that holds a file. */
+    private val places = HashMap<Int, String>()
 
     /** Entry points for functions of this module that others cannot see. */
     val hidden = HashSet<String>()
@@ -37,6 +42,9 @@ internal class Manifest(val lines: List<String>) {
     val delegations = HashMap<String, String>()
     val order = HashMap<String, List<String>>()
     val slots = HashMap<String, InstalledSlots>()
+
+    /** Hashes of the classes, source files and resources, see [ModuleState]. */
+    val content = HashMap<String, String>()
 
     /** Files of the module besides its Kotlin code, only if it does not start the app. */
     val contents = ArrayList<String>()
@@ -70,11 +78,16 @@ internal class Manifest(val lines: List<String>) {
             "C" -> shapes[p[2]] = p[1]
             "P" -> properties[p[2]] = p[1]
             "M" -> synchronized.add(p[1])
+            "k" -> content[p[2]] = p[1]
+            "d" -> places[p[1].toInt()] = p[2]
             "I" -> contents.add(p.drop(1).joinToString("\t"))
             "j" -> forJava.add(p.drop(1).joinToString("\t"))
             else -> readClass(p)
         }
     }
+
+    /** Which class of a file has the entry point [id], see [ModuleState.hashes]. */
+    fun placeOf(id: Int): String? = places[id / SLOTS]
 
     private fun readClass(p: List<String>) {
         when (p[0]) {

@@ -136,8 +136,10 @@ internal class ResourceUses(
             if (isLibrary(code) || code.body == null && !isElsewhere) return
             // The module with that class has looked after what is above it.
             if (isElsewhere && !f.isFakeOverride) return
+            // The same is true for what the inherited code overrides itself.
+            val known = if (f.isFakeOverride) code.allOverridden().toSet() else emptySet()
             f.allOverridden()
-                .firstOrNull { !it.isFakeOverride && isLibrary(it) }
+                .firstOrNull { !it.isFakeOverride && isLibrary(it) && it !in known }
                 ?.let { offer(code, it, if (f.isFakeOverride) f.parentClassOrNull ?: f else f) }
         }
 
