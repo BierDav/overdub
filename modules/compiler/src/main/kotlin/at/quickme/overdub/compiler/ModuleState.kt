@@ -9,6 +9,7 @@ import at.quickme.overdub.compiler.codegen.isExtendable
 import at.quickme.overdub.compiler.codegen.isInsideCode
 import at.quickme.overdub.compiler.codegen.outerFile
 import at.quickme.overdub.compiler.codegen.sha
+import at.quickme.overdub.compiler.parts.callsOf
 import org.jetbrains.kotlin.descriptors.ClassKind
 import org.jetbrains.kotlin.descriptors.DescriptorVisibilities
 import org.jetbrains.kotlin.ir.IrElement
@@ -105,14 +106,15 @@ internal class ModuleState(
                 .getOrPut(home(i.owner)) { ArrayList() }
                 .add("${i.hash} ${i.g?.sync == true} ${i.key}")
         }
-        defaults(m, host)
+        forCompiledCode(m, host)
     }
 
     /**
-     * Compiled code can leave out an argument. Then the default value is a part of what the
-     * function does, but not of its code: that has only what its callers in this module do with it.
+     * What the code of a function does not say, but compiled code of others relies on. It can leave
+     * out an argument, so the default value belongs to it. And it calls the function by a name that
+     * `@JvmName` can give to another one.
      */
-    private fun defaults(m: IrModuleFragment, host: IrClass) {
+    private fun forCompiledCode(m: IrModuleFragment, host: IrClass) {
         val all =
             object : IrVisitorVoid() {
                 override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
@@ -129,6 +131,12 @@ internal class ModuleState(
                             .getOrPut(home(declaration)) { ArrayList() }
                             .add("${Keys.fn(declaration)}#$i ${sha(ext.txt!!.text(it.expression))}")
                     }
+                    if (!jvm || declaration.isFakeOverride) return
+                    val calls = callsOf(declaration, jvm)
+                    if (calls.size > 1 || declaration.textIn(JVM_NAME) != null)
+                        about
+                            .getOrPut(home(declaration)) { ArrayList() }
+                            .add("${Keys.fn(declaration)} is ${calls.joinToString()}")
                 }
             }
         for (f in m.sources()) if (!ext.skipFile(f)) f.acceptChildrenVoid(all)

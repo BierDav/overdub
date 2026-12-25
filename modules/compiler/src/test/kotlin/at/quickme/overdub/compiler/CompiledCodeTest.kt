@@ -44,12 +44,14 @@ class CompiledCodeTest {
             open class Base { @JvmOverloads fun label(x: String = "$label") = x }
             // MODULE: branch(api core)
             class Derived : Base()
+            // MODULE: twin
+            class Derived { fun label() = "twin" }
             // PLAIN: plain(only branch)
             fun fromJava() = Call.get()
             // FILE: sample/Call.java
             package sample;
             public class Call { public static String get() { return new Derived().label(); } }
-            // MODULE: app(core, branch, plain)
+            // MODULE: app(core, branch, twin, plain)
             fun result() = fromJava() + "$end"
             """
         val old = app("red", "")
@@ -82,6 +84,55 @@ class CompiledCodeTest {
             val message = refusal(old, app("", "$now const val COUNT = 2", "!"))
             assertContains(message, "the module 'a' changed sample/<get-COUNT>()")
         }
+    }
+
+    /** The module that starts the app is one of those where something can move to. */
+    @Test
+    fun `an internal constant moves between a module and the one that starts the app`() {
+        fun app(a: String, own: String, end: String) =
+            """
+            // MODULE: a
+            fun a() = 0
+            // FILE: Values.kt
+            $a
+            // MODULE: app(a)
+            fun result() = Show.value() + "$end"
+            // FILE: Values.kt
+            $own
+            // FILE: sample/Show.java
+            package sample;
+            public class Show { public static String value() { return "" + ValuesKt.COUNT; } }
+            """
+        fun count(n: Int) = "internal const val COUNT = $n"
+        val changes =
+            listOf(
+                app(count(1), "", "") to app("", count(2), "!"),
+                app("", count(1), "") to app(count(2), "", "!"),
+            )
+        changes.parallelStream().forEach { (old, new) ->
+            assertContains(refusal(old, new), "sample/<get-COUNT>()")
+        }
+    }
+
+    /** The code of both functions is the same as before, and so is every compiled call. */
+    @Test
+    fun `two functions swap their names for Java`() {
+        fun app(red: String, blue: String, end: String) =
+            """
+            // MODULE: core
+            @JvmName("$red") fun red() = "red"
+            @JvmName("$blue") fun blue() = "blue"
+            // PLAIN: plain(only core)
+            fun plain() = Call.get()
+            // FILE: sample/Call.java
+            package sample;
+            public class Call { public static String get() { return CoreKt.first(); } }
+            // MODULE: app(core, plain)
+            fun result() = plain() + "$end"
+            """
+        val message = refusal(app("first", "second", ""), app("second", "first", "!"))
+        assertContains(message, "the module 'core' changed the meaning of the call")
+        assertContains(message, "and 'plain' uses this module without the plugin")
     }
 
     /** Kotlin hides these from other modules, but Java does not know that. */
