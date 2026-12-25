@@ -650,6 +650,7 @@ internal fun OverdubExtension.patch(
     l.debugNames = o["names"] != "false"
     l.throughApp = reload != null
     l.doubled = clashes.installed
+    l.mixed = clashes.mixed
     val bytes = l.write(o["label"] ?: "patch")
     errs.addAll(l.errors)
     rep.insert(head, ", functions in patch ${l.fns.size}, bytes ${bytes.size}")

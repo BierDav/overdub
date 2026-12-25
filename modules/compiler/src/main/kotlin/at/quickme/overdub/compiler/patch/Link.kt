@@ -2,6 +2,7 @@
 
 package at.quickme.overdub.compiler.patch
 
+import at.quickme.overdub.compiler.ModuleState
 import at.quickme.overdub.compiler.codegen.Callee
 import at.quickme.overdub.compiler.codegen.Ext
 import at.quickme.overdub.compiler.codegen.Fix
@@ -148,9 +149,19 @@ internal class Link(
      */
     var doubled: Map<String, String> = emptyMap()
 
+    /** See [at.quickme.overdub.compiler.parts.Clashes.mixed]. */
+    var mixed: Map<String, String> = emptyMap()
+
+    private val mixedNames by lazy {
+        mixed.map { (name, why) -> Regex("(?<![\\w.])${Regex.escape(name)}(?!\\w)") to why }
+    }
+
     private fun reach(p: Part, key: String): Int? {
         val id = p.installed.natives[key] ?: return null
-        doubled[p.installed.placeOf(id)]?.let {
+        val clash =
+            p.installed.placeOf(id)?.let { doubled[ModuleState.inApp(it)] }
+                ?: mixedNames.firstOrNull { (name, _) -> name.containsMatchIn(key) }?.second
+        clash?.let {
             errors.add(
                 "$cur$it, and the installed app has only one of them. The update cannot tell which one, and it needs $key. Rename the other one, and make a new store build"
             )
