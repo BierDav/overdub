@@ -42,7 +42,12 @@ internal class DeploymentServer(
         val request =
             HttpRequest.newBuilder(URI("$address/rollouts?$query"))
                 .header("Authorization", "Bearer ${token()}")
-                .POST(BodyPublishers.ofByteArrays(signed.flatMap { listOf(sizeOf(it), it) }))
+                .POST(
+                    BodyPublishers.ofByteArrays(
+                        listOf(bytesOf(signed.size)) +
+                            signed.flatMap { listOf(bytesOf(it.size), it) }
+                    )
+                )
         return send(request)
     }
 
@@ -86,8 +91,8 @@ internal class DeploymentServer(
         return answer.substringAfter("\"value\"").substringAfter('"').substringBefore('"')
     }
 
-    private fun sizeOf(file: ByteArray): ByteArray =
-        ByteArray(Int.SIZE_BYTES) { (file.size shr (8 * (3 - it))).toByte() }
+    private fun bytesOf(number: Int): ByteArray =
+        ByteArray(Int.SIZE_BYTES) { (number shr (8 * (3 - it))).toByte() }
 
     private companion object {
         val SUCCESS = 200..299

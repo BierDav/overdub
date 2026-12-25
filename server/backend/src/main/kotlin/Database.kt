@@ -4,8 +4,12 @@ import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import java.sql.Connection
 import java.sql.ResultSet
+import java.sql.SQLException
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * SQLite in a file, or PostgreSQL. Both understand all of the SQL in here, so there is only one.
@@ -13,17 +17,28 @@ import kotlinx.coroutines.withContext
  */
 class Database(url: String) : AutoCloseable {
     private val isSqlite = url.startsWith("jdbc:sqlite:")
+    // SQLite has one writer at a time, so more connections would only wait for it
+    private val connections = if (isSqlite) 1 else 10
     private val pool =
         HikariDataSource(
             HikariConfig().apply {
                 jdbcUrl = url
-                // SQLite has one writer at a time, so more connections would only wait for it
-                maximumPoolSize = if (isSqlite) 1 else 10
+                maximumPoolSize = connections
+                // most of the time only the loops ask, and others share the database
+                minimumIdle = 1
+                validationTimeout = 2.seconds.inWholeMilliseconds
+                // Then the database is away: nobody waits here for a connection that others have,
+                // see [working]. A device asks again at its next start.
+                connectionTimeout = 5.seconds.inWholeMilliseconds
                 isAutoCommit = false
                 if (isSqlite) {
                     // not as SQL: SQLite ignores it inside of a transaction
                     addDataSourceProperty("foreign_keys", "true")
                     addDataSourceProperty("journal_mode", "WAL")
+                } else {
+                    // Files come as they are from the first time on. As text, which is what the
+                    // driver begins with, one takes three times its size.
+                    addDataSourceProperty("prepareThreshold", "-1")
                 }
             }
         )
@@ -39,8 +54,15 @@ class Database(url: String) : AutoCloseable {
         }
     }
 
+    /**
+     * Threads of their own, one for each connection. Whoever has to wait needs none, and without
+     * the database all others go on: they send pages and files, and [answers] says how it is.
+     */
+    private val working = Dispatchers.IO.limitedParallelism(connections)
+    private val asking = Dispatchers.IO.limitedParallelism(2)
+
     suspend fun <T> use(action: Transaction.() -> T): T =
-        withContext(Dispatchers.IO) {
+        withContext(working) {
             pool.connection.use { connection ->
                 try {
                     Transaction(connection).action().also { connection.commit() }
@@ -50,6 +72,18 @@ class Database(url: String) : AutoCloseable {
                 }
             }
         }
+
+    /** Whether it answers now. In [use], a connection may take some seconds to come. */
+    suspend fun answers(): Boolean =
+        withTimeoutOrNull(3.seconds) {
+            runInterruptible(asking) {
+                try {
+                    pool.connection.use { it.isValid(2) }
+                } catch (_: SQLException) {
+                    false
+                }
+            }
+        } ?: false
 
     override fun close() = pool.close()
 

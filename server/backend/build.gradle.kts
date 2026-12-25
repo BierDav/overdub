@@ -4,7 +4,11 @@ plugins {
     application
 }
 
-application { mainClass = "at.quickme.overdub.server.MainKt" }
+application {
+    mainClass = "at.quickme.overdub.server.MainKt"
+    // Whatever starts the server again helps more than one that goes on without some of its parts.
+    applicationDefaultJvmArgs = listOf("-XX:+ExitOnOutOfMemoryError")
+}
 
 dependencies {
     implementation(project(":shared"))
@@ -12,6 +16,7 @@ dependencies {
     implementation("io.ktor:ktor-server-netty:3.6.3")
     implementation("io.ktor:ktor-server-content-negotiation:3.6.3")
     implementation("io.ktor:ktor-server-status-pages:3.6.3")
+    implementation("io.ktor:ktor-server-body-limit:3.6.3")
     implementation("io.ktor:ktor-server-compression:3.6.3")
     implementation("io.ktor:ktor-serialization-kotlinx-json:3.6.3")
     implementation("io.ktor:ktor-client-java:3.6.3")

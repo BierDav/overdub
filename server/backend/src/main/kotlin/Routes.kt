@@ -17,7 +17,11 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.application.install
 import io.ktor.server.http.content.staticResources
+import io.ktor.server.http.content.suppressCompression
+import io.ktor.server.plugins.PayloadTooLargeException
+import io.ktor.server.plugins.bodylimit.RequestBodyLimit
 import io.ktor.server.plugins.compression.Compression
+import io.ktor.server.plugins.compression.CompressionConfig
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.header
@@ -26,7 +30,7 @@ import io.ktor.server.request.receiveChannel
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
-import io.ktor.server.response.respondBytes
+import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondRedirect
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
@@ -37,15 +41,32 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.exhausted
+import io.ktor.utils.io.readFully
+import io.ktor.utils.io.readInt
 import io.ktor.utils.io.readRemaining
-import java.nio.ByteBuffer
+import io.ktor.utils.io.writeFully
+import java.io.EOFException
+import java.sql.SQLTransientConnectionException
+import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
 import kotlinx.serialization.json.Json
 
 private const val SESSION = "overdub_session"
 private const val SIGN_IN = "overdub_sign_in"
 private const val ATTEMPT_SECONDS = 600
-private const val MAX_UPLOAD = 64L * 1024 * 1024
+private const val MAX_UPLOAD = 64 * 1024 * 1024
+/** The console sends only some lines, also to sign in, when nobody knows yet who it is. */
+private const val MAX_JSON = 64L * 1024
+private const val PIECE = 64 * 1024
+private const val MAX_FILES = 1_000
+private const val UPLOADS = 2
+private val UPLOAD_TIME = 10.minutes
 
 fun Application.overdub(
     settings: Settings,
@@ -54,21 +75,35 @@ fun Application.overdub(
     rollouts: Rollouts,
     actions: GitHubActions,
 ) {
+    val uploads = Semaphore(UPLOADS)
     install(ContentNegotiation) { json() }
-    install(Compression)
+    // It would unpack requests as well, and some kilobytes can become gigabytes.
+    install(Compression) { mode = CompressionConfig.Mode.CompressResponse }
     install(Headers)
     install(StatusPages) {
-        exception<Refused> { call, e ->
-            val status = HttpStatusCode.fromValue(e.status)
+        suspend fun refuse(call: ApplicationCall, code: Int, text: String) {
+            val status = HttpStatusCode.fromValue(code)
+            if (status == HttpStatusCode.ServiceUnavailable)
+                call.response.header(HttpHeaders.RetryAfter, "60")
             // the command line and the apps want a line of text
-            if (call.request.local.uri.startsWith("/api/"))
-                call.respond(status, Problem(e.message.orEmpty()))
-            else call.respondText(e.message.orEmpty(), status = status)
+            if (call.request.local.uri.startsWith("/api/")) call.respond(status, Problem(text))
+            else call.respondText(text, status = status)
+        }
+        exception<Refused> { call, e -> refuse(call, e.status, e.message.orEmpty()) }
+        exception<SQLTransientConnectionException> { call, _ ->
+            refuse(call, 503, "The database does not answer. Try it again.")
+        }
+        exception<PayloadTooLargeException> { call, _ ->
+            call.respond(HttpStatusCode.PayloadTooLarge, Problem("That is too large."))
         }
     }
     routing {
-        get("/health") { call.respondText(if (rollouts.isHealthy()) "ok" else "no database") }
+        get("/health") {
+            if (rollouts.isHealthy()) call.respondText("ok")
+            else call.respondText("no database", status = HttpStatusCode.ServiceUnavailable)
+        }
         route("/api") {
+            install(RequestBodyLimit) { bodyLimit { MAX_JSON } }
             session(settings, auth)
             console(auth, apps, rollouts)
         }
@@ -82,13 +117,14 @@ fun Application.overdub(
                     token ?: throw Refused("A token is missing.", 401),
                     actions,
                 )
-            val rollout =
-                rollouts.publish(
-                    part("app"),
-                    call.request.queryParameters["title"].orEmpty(),
-                    files(call),
-                    who,
-                )
+            val title = call.request.queryParameters["title"].orEmpty()
+            // each of them may take a lot of memory, so the others wait
+            val rollout = uploads.withPermit {
+                val files =
+                    withTimeoutOrNull(UPLOAD_TIME) { files(call.receiveChannel()) }
+                        ?: throw Refused("The upload took too long.", 408)
+                rollouts.publish(part("app"), title, files, who)
+            }
             val before = rollouts.all(rollout.app).drop(1).find { it.state != State.UNDONE }
             // easy to forget, and later it is too late
             val note =
@@ -99,7 +135,7 @@ fun Application.overdub(
                 "“${rollout.title}” goes out: ${settings.address}/#/rollouts/${rollout.id}$note"
             )
         }
-        staticResources("/", "console")
+        staticResources("/", "console") { enableAutoHeadResponse() }
     }
 }
 
@@ -119,11 +155,31 @@ private fun Route.devices(rollouts: Rollouts) =
             )
         }
         get("{file}") {
-            val file = rollouts.file(part("app"), part("build"), part("file"))
-            if (file == null) return@get call.respond(HttpStatusCode.NotFound)
-            // its name is a hash of what is in it
-            call.response.header(HttpHeaders.CacheControl, "public, max-age=31536000, immutable")
-            call.respondBytes(file, ContentType.Application.OctetStream)
+            val isThere =
+                rollouts.send(part("app"), part("build"), part("file")) { file ->
+                    // its name is a hash of what is in it
+                    call.response.header(
+                        HttpHeaders.CacheControl,
+                        "public, max-age=31536000, immutable",
+                    )
+                    // it would need as much memory again for every device
+                    call.suppressCompression()
+                    var sent: Deferred<Unit>? = null
+                    // respondBytes would copy all of it for every device
+                    call.respondBytesWriter(
+                        ContentType.Application.OctetStream,
+                        contentLength = file.size.toLong(),
+                    ) {
+                        sent = Answers.sent(call.pipelineCall.engineCall)
+                        for (start in file.indices step PIECE) writeFully(
+                            file,
+                            start,
+                            minOf(start + PIECE, file.size),
+                        )
+                    }
+                    sent?.await()
+                }
+            if (!isThere) call.respond(HttpStatusCode.NotFound)
         }
     }
 
@@ -263,19 +319,39 @@ private suspend fun RoutingContext.user(auth: Auth): User =
 
 private fun RoutingContext.part(name: String): String = call.parameters[name].orEmpty()
 
-/** Each file with its size before it, see `DeploymentServer` in the command line tool. */
-private suspend fun files(call: ApplicationCall): List<ByteArray> {
-    val body = call.receiveChannel().readRemaining(MAX_UPLOAD + 1).readByteArray()
-    if (body.size > MAX_UPLOAD) throw Refused("These updates are too large.", 413)
-    val rest = ByteBuffer.wrap(body)
-    return buildList {
-        while (rest.remaining() >= Int.SIZE_BYTES) {
-            val size = rest.getInt()
-            if (size !in 1..rest.remaining()) throw Refused("The upload is damaged.")
-            add(ByteArray(size).also(rest::get))
+/**
+ * The number of files, then each with its size before it, see `DeploymentServer` in the command
+ * line tool. Without the number, an upload that ends between two files would look complete.
+ */
+private suspend fun files(body: ByteReadChannel): List<ByteArray> =
+    try {
+        val number = body.readInt()
+        if (number !in 1..MAX_FILES) throw Refused("The upload is damaged.")
+        var left = MAX_UPLOAD
+        val files = ArrayList<ByteArray>()
+        repeat(number) {
+            val size = body.readInt()
+            if (size < 1) throw Refused("The upload is damaged.")
+            if (size > left) throw Refused("These updates are too large.", 413)
+            left -= size
+            files += arriving(body, size)
         }
+        if (!body.exhausted()) throw Refused("The upload is damaged.")
+        files
+    } catch (e: EOFException) {
+        throw Refused("The upload is damaged.", cause = e)
     }
-        .ifEmpty { throw Refused("There is no update in it.") }
+
+/** Grows with what arrives, so a large [size] alone takes no memory. */
+internal suspend fun arriving(body: ByteReadChannel, size: Int): ByteArray {
+    var file = ByteArray(minOf(size, PIECE))
+    body.readFully(file)
+    while (file.size < size) {
+        val start = file.size
+        file = file.copyOf(minOf(size, start * 2))
+        body.readFully(file, start, file.size)
+    }
+    return file
 }
 
 private val Headers =
