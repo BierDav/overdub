@@ -9,6 +9,7 @@ import at.quickme.overdub.console.Seen
 import at.quickme.overdub.console.State
 import at.quickme.overdub.console.Step
 import java.security.MessageDigest
+import java.sql.ResultSet
 import java.util.UUID
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
@@ -33,7 +34,9 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
 
     private class File(val name: String, val rollout: Row)
 
-    suspend fun isHealthy(): Boolean = runCatching { db.use { count("SELECT 1") } }.isSuccess
+    internal val downloads = Downloads()
+
+    suspend fun isHealthy(): Boolean = db.answers()
 
     // ---- devices
 
@@ -247,17 +250,30 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         }
     }
 
-    suspend fun file(app: String, build: String, name: String): ByteArray? = db.use {
-        query(
-                """SELECT f.content FROM files f JOIN rollouts r ON r.id = f.rollout
+    /** @return false if there is no such file */
+    suspend fun send(
+        app: String,
+        build: String,
+        name: String,
+        action: suspend (ByteArray) -> Unit,
+    ): Boolean {
+        suspend fun <T> read(what: String, value: (ResultSet) -> T): T? = db.use {
+            query(
+                    """SELECT $what FROM files f JOIN rollouts r ON r.id = f.rollout
             WHERE r.app = ? AND f.build = ? AND f.name = ?""",
-                app,
-                build,
-                name,
-            ) {
-                it.getBytes(1)
-            }
-            .firstOrNull()
+                    app,
+                    build,
+                    name,
+                    row = value,
+                )
+                .firstOrNull()
+        }
+        val size = read("length(f.content)") { it.getLong(1) } ?: return false
+        val load = suspend {
+            read("f.content") { it.getBytes(1) } ?: throw Refused("It was deleted.", NOT_FOUND)
+        }
+        downloads.use(name, size, load, action)
+        return true
     }
 
     // ---- publishing
@@ -274,16 +290,19 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
                         it.getString(1) to it.getString(2)
                     }
                     .firstOrNull() ?: throw Refused("There is no app $app.", NOT_FOUND)
-            val signed = files.map { it to checked(it, key) }
-            val updates = signed.filterNot { it.second.isBack }
+            val signed = files.map { checked(it, key) }
+            val (backs, updates) = signed.partition { it.isBack }
             val number =
-                updates.map { it.second.number }.distinct().singleOrNull()
+                updates.map { it.number }.distinct().singleOrNull()
                     ?: throw Refused("A rollout needs updates that were signed together.")
-            val builds = updates.map { build(it.second) }
+            val builds = updates.map { it.build }
             if (builds.size != builds.toSet().size)
                 throw Refused("Two updates are for the same build.")
-            if (signed.any { (_, u) -> u.isBack && (build(u) !in builds || u.order <= number) })
+            if (backs.any { it.build !in builds || it.order <= number })
                 throw Refused("A file to go back does not belong to these updates.")
+            // none at all is --no-undo
+            if (backs.isNotEmpty() && backs.map { it.build }.sorted() != builds.sorted())
+                throw Refused("Every update needs one file to go back, or none of them has one.")
             val newest =
                 count(
                     "SELECT count(*) FROM rollouts WHERE app = ? AND number + 1 >= ?",
@@ -323,14 +342,14 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
                 who,
                 time,
             )
-            for ((content, update) in signed) run(
+            for (file in signed) run(
                 "INSERT INTO files (name, rollout, build, label, is_back, content) VALUES (?, ?, ?, ?, ?, ?)",
-                nameOf(content),
+                nameOf(file.content),
                 id,
-                build(update),
-                labelOf(update),
-                if (update.isBack) 1 else 0,
-                content,
+                file.build,
+                file.label,
+                if (file.isBack) 1 else 0,
+                file.content,
             )
             log(id, who, "published")
             // nobody gets it before that, so it is not the same as waiting for the next step
@@ -344,26 +363,33 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         return checkNotNull(rollout(id))
     }
 
-    private fun checked(file: ByteArray, key: String): SignedUpdate =
+    /**
+     * What is needed of a [SignedUpdate], which has a copy of nearly all of [content].
+     *
+     * @property label empty for the app as it was shipped
+     */
+    private class Checked(
+        val content: ByteArray,
+        val number: Long,
+        val order: Long,
+        val isBack: Boolean,
+        val build: String,
+        val label: String,
+    )
+
+    private fun checked(file: ByteArray, key: String): Checked =
         try {
             if (key.isBlank())
                 throw Refused("Enter the public key of the app first, in its settings.")
-            SignedUpdate.of(file).also {
-                if (!it.isFrom(key))
-                    throw Refused("The update is not signed with the key of this app.")
-                Overdub.describe(file)
-            }
+            val update = SignedUpdate.of(file)
+            if (!update.isFrom(key))
+                throw Refused("The update is not signed with the key of this app.")
+            val (build, name) = Overdub.describe(update.payload)
+            val label = if (update.payload.contentEquals(Overdub.nothing(build))) "" else name
+            Checked(file, update.number, update.order, update.isBack, build, label)
         } catch (e: PatchError) {
             throw Refused(e.message.orEmpty(), cause = e)
         }
-
-    private fun build(update: SignedUpdate) = Overdub.describe(update.payload).first
-
-    /** Empty for the app as it was shipped. */
-    private fun labelOf(update: SignedUpdate): String {
-        val (build, label) = Overdub.describe(update.payload)
-        return if (update.payload.contentEquals(Overdub.nothing(build))) "" else label
-    }
 
     private fun nameOf(content: ByteArray) =
         MessageDigest.getInstance("SHA-256").digest(content).toHexString().take(NAME) + ".ovd"
