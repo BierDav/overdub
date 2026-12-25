@@ -67,10 +67,10 @@ class ChangesTest {
         check(
             "// MODULE: mid(ui, lib)\n$PLAIN_USE\n$MIDDLE\n" +
                 "// MODULE: twin\n// FILE: Kinds.kt\n${kinds(emptySet(), CODE)}\n" +
-                "// MODULE: other(twin, lib)\n${use("Other", CODE)}\n" +
+                "// MODULE: other(twin, lib)\n${use("Other", CODE.filter { it.use != "" })}\n" +
                 "// MODULE: app(mid, other, lib)\n" +
                 "fun result() = show { PlainUse(); Other() } + middle() + $APP",
-            refused = CODE.joinToString { it.name } + ", module in between",
+            refused = CODE.filter { it.use != "" }.joinToString { it.name } + ", module in between",
         )
 
     @Test
@@ -79,7 +79,7 @@ class ChangesTest {
             "// MODULE: mid(ui, lib)\n$PLAIN_USE\n$MIDDLE\n" +
                 "// MODULE: app(mid, lib)\nfun result() = show { PlainUse() } + middle() + $APP\n" +
                 "// FILE: Kinds.kt\n${kinds(emptySet(), CODE)}",
-            refused = CODE.joinToString { it.name } + ", module in between",
+            refused = CODE.filter { it.use != "" }.joinToString { it.name } + ", module in between",
         )
 
     @Test
@@ -358,10 +358,44 @@ class ChangesTest {
                     "KindsKt.pick(\"\")",
                 ),
                 Kind(
+                    "parameter that can be null",
+                    "fun wide(a: String) = \"old\"",
+                    "fun wide(a: String?) = \"new\"",
+                    "wide(\"\")",
+                    "KindsKt.wide(\"\")",
+                ),
+                Kind(
+                    "function instead of a getter",
+                    "val label get() = \"old\"",
+                    "fun getLabel() = \"new\"",
+                    "",
+                    "KindsKt.getLabel()",
+                ),
+                Kind(
+                    "other function with the name for Java",
+                    "@JvmName(\"tag\") fun one() = \"old\"",
+                    "@JvmName(\"tag\") fun two() = \"new\"",
+                    "",
+                    "KindsKt.tag()",
+                ),
+                Kind(
                     "composable",
                     "@Composable fun composed() = remember { \"old\" }",
                     "@Composable fun composed() = remember { listOf(\"new\").first() }",
                     "composed()",
+                ),
+                // Compose moves a lambda that captures nothing into an object of the file.
+                Kind(
+                    "content",
+                    "@Composable fun card() = Box { it.append(\"old\") }",
+                    "@Composable fun card() = Box { it.append(\"new\") }",
+                    "card()",
+                ),
+                Kind(
+                    "content in a value",
+                    "val content = @Composable { s: StringBuilder -> s.append(\"old\"); Unit }",
+                    "val content = @Composable { s: StringBuilder -> s.append(\"new\"); Unit }",
+                    "Box(content)",
                 ),
             )
 
@@ -432,10 +466,14 @@ class ChangesTest {
                     "",
                 ),
             )
+        /** What never changes in the module with all the others. */
+        const val FIXED =
+            "fun fixed() = \"\"\n" +
+                "@Composable fun Box(content: @Composable (StringBuilder) -> Unit): String { val s = StringBuilder(); content(s); return s.toString() }"
         val MIDDLE = OTHERS[0].old
         val APP = OTHERS[1].old
 
-        val KINDS = CODE + FILES
+        val KINDS = (CODE + FILES).filter { it.use != "" }
         val JAVA_KINDS = CODE.filter { it.java != "" }
 
         val PLAIN_USE = use("PlainUse", KINDS)
@@ -460,7 +498,7 @@ class ChangesTest {
         const val IMPORTS = "import org.jetbrains.compose.resources.*"
 
         fun kinds(changed: Set<Kind>, all: List<Kind>) =
-            all.joinToString("\n", "fun fixed() = \"\"\n") { if (it in changed) it.new else it.old }
+            all.joinToString("\n", "$FIXED\n") { if (it in changed) it.new else it.old }
 
         fun ui(changed: Set<Kind>) =
             "// FILE: Kinds.kt\n${kinds(changed, CODE)}\n" +
