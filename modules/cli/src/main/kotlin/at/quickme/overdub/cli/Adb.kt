@@ -14,13 +14,17 @@ import kotlin.concurrent.thread
 internal class Adb(
     private val program: File,
     private val port: Int,
+    /** The only device to use, from the same variable as for `adb` itself. */
+    private val only: String? = System.getenv("ANDROID_SERIAL")?.ifEmpty { null },
     private val log: (String) -> Unit,
 ) {
-    /** The same variable as for `adb` itself: the only device to use. */
-    private val only: String? = System.getenv("ANDROID_SERIAL")?.ifEmpty { null }
-    private var ready = emptySet<String>()
+    private var process: Process? = null
+
+    /** Those that [log] has told about already, and whether they are connected. */
+    private var told = emptyMap<String, Boolean>()
 
     fun start() {
+        Runtime.getRuntime().addShutdownHook(thread(start = false) { process?.destroy() })
         thread(isDaemon = true, name = "adb") {
             while (true) {
                 try {
@@ -28,16 +32,19 @@ internal class Adb(
                 } catch (_: IOException) {
                     // somebody has stopped the server of adb
                 }
-                ready = emptySet()
+                process?.destroy()
                 Thread.sleep(RETRY)
             }
         }
     }
 
-    /** `adb` prints the whole list after every change, behind its length. */
+    /**
+     * `adb` prints the whole list after every change, behind its length. This ends when a device
+     * does not take the port, to try it again with all of them.
+     */
     private fun follow() {
-        val process = ProcessBuilder(program.path, "track-devices").start()
-        Runtime.getRuntime().addShutdownHook(thread(start = false) { process.destroy() })
+        val process = ProcessBuilder(program.path, "track-devices").start().also { process = it }
+        var ready = emptySet<String>()
         DataInputStream(process.inputStream.buffered()).use { input ->
             while (true) {
                 val size = ByteArray(LENGTH).also(input::readFully).decodeToString().toInt(HEX)
@@ -47,12 +54,21 @@ internal class Adb(
                         .toSet()
                 // A device forgets it with the cable. For the others it is there already.
                 ready = ready intersect devices
-                for (device in devices - ready) if (reverse(device)) {
-                    ready = ready + device
-                    log("$device is connected with adb")
-                }
+                told = told.filterKeys { it in devices }
+                for (device in devices - ready) if (reverse(device)) ready = ready + device
+                for (device in devices) tell(device, device in ready)
+                if (ready != devices) return
             }
         }
+    }
+
+    private fun tell(device: String, connected: Boolean) {
+        if (told[device] == connected) return
+        told = told + (device to connected)
+        log(
+            if (connected) "$device is connected with adb"
+            else "$device does not take the port $port from adb, so it needs a network for now"
+        )
     }
 
     private fun reverse(device: String): Boolean {

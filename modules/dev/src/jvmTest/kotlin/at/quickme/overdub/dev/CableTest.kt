@@ -9,8 +9,10 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class CableTest {
     private val local = InetAddress.getByName("127.0.0.1")
@@ -46,8 +48,27 @@ class CableTest {
     }
 
     @Test
+    fun `it lets go of a computer that never answers`() {
+        ServerSocket(0, 0, local).use { computer ->
+            computer.soTimeout = 5000
+            val cable = Cable(computer.localPort) {}
+            computer.accept().use { device ->
+                device.soTimeout = 5000
+                cable.close()
+                assertEquals(-1, device.getInputStream().read())
+            }
+        }
+    }
+
+    @Test
     fun `the port only depends on the key`() {
         // The same as in the test of `DevKey` in the command line tool.
         assertEquals(20_000 + (0xb12b6f2dL % 10_000).toInt(), portOf("b12b6f2dd0c8751c"))
+    }
+
+    @Test
+    fun `an address is not a key`() {
+        assertTrue(isKey("b12b6f2dd0c8751c".repeat(4)))
+        assertFalse(isKey("http://127.0.0.1:4280"))
     }
 }

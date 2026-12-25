@@ -2,8 +2,8 @@ package at.quickme.overdub.gradle
 
 import java.io.File
 import java.nio.file.FileAlreadyExistsException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
-import java.nio.file.attribute.PosixFilePermissions
 import java.security.KeyPairGenerator
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ValueSource
@@ -20,33 +20,37 @@ abstract class DevKeySource : ValueSource<String, DevKeySource.Parameters> {
         val file: RegularFileProperty
     }
 
-    override fun obtain(): String {
-        val file = parameters.file.get().asFile
-        if (!file.exists()) create(file)
-        return file.readLines()[1]
-    }
+    override fun obtain(): String = publicKeyIn(parameters.file.get().asFile)
+}
 
-    private fun create(file: File) {
-        val pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
-        // Both encodings end with the key itself.
-        val halves =
-            listOf(pair.private.encoded, pair.public.encoded).map { bytes ->
-                bytes.takeLast(SIZE).joinToString("") { "%02x".format(it) }
-            }
-        val dir = file.parentFile.apply { mkdirs() }.toPath()
-        val new = Files.createTempFile(dir, "dev", ".key")
-        if ("posix" in new.fileSystem.supportedFileAttributeViews())
-            Files.setPosixFilePermissions(new, PosixFilePermissions.fromString("rw-------"))
-        Files.write(new, halves)
-        try {
-            // whole or not at all
-            Files.move(new, file.toPath())
-        } catch (_: FileAlreadyExistsException) {
-            Files.delete(new) // another build was faster, so its key counts
+internal fun publicKeyIn(file: File): String {
+    if (!file.exists()) createKey(file)
+    return file.readLines()[1]
+}
+
+private fun createKey(file: File) {
+    val pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+    // Both encodings end with the key itself.
+    val halves =
+        listOf(pair.private.encoded, pair.public.encoded).map { bytes ->
+            bytes.takeLast(KEY_SIZE).joinToString("") { "%02x".format(it) }
         }
-    }
-
-    private companion object {
-        const val SIZE = 32
+    val dir = file.parentFile.apply { mkdirs() }.toPath()
+    // Only its owner can read a temporary file.
+    val new = Files.createTempFile(dir, "dev", ".key")
+    Files.write(new, halves)
+    try {
+        // Moving it could replace the key of another build, which an app may already have.
+        Files.createLink(file.toPath(), new)
+    } catch (_: FileAlreadyExistsException) {
+        // another build was faster, so its key counts
+    } catch (_: UnsupportedOperationException) {
+        Files.move(new, file.toPath())
+    } catch (_: FileSystemException) {
+        Files.move(new, file.toPath()) // not every disk has links
+    } finally {
+        Files.deleteIfExists(new)
     }
 }
+
+private const val KEY_SIZE = 32

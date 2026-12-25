@@ -21,6 +21,9 @@ internal class Cable(port: Int, private val onChange: () -> Unit) {
 
     /** Where iroh in this app sends from. */
     @Volatile private var iroh: SocketAddress? = null
+
+    /** The one that may become the [cable], as soon as the computer answers. */
+    @Volatile private var socket: Socket? = null
     @Volatile private var cable: Socket? = null
     @Volatile private var closed = false
 
@@ -60,6 +63,8 @@ internal class Cable(port: Int, private val onChange: () -> Unit) {
     private fun receive() {
         try {
             Socket().use { socket ->
+                this.socket = socket
+                if (closed) return
                 socket.tcpNoDelay = true
                 socket.connect(computer, CONNECT)
                 val input = DataInputStream(socket.getInputStream().buffered())
@@ -86,7 +91,7 @@ internal class Cable(port: Int, private val onChange: () -> Unit) {
     fun close() {
         closed = true
         datagrams.close()
-        cable?.close()
+        socket?.close()
     }
 
     private companion object {

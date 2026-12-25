@@ -34,8 +34,14 @@ fun OverdubDev(
     var start by remember { mutableIntStateOf(0) }
     val reloader = rememberHotReloader(host) { start++ }
     LaunchedEffect(reloader, server) {
-        if (server == null) {
-            println("[overdub] no hot reload: the app was built without the key of a computer")
+        val problem =
+            when {
+                server == null -> "the app was built without the key of a computer"
+                !isKey(server) -> "\"$server\" is not the public key of a computer"
+                else -> whyNoIroh()
+            }
+        if (server == null || problem != null) {
+            println("[overdub] no hot reload: $problem")
             return@LaunchedEffect
         }
         val computer = Computer(server)

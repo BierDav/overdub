@@ -28,6 +28,9 @@ abstract class CompileIrohShim : DefaultTask() {
     /** Such as `arm64-apple-ios17.5`. */
     @get:Input abstract val target: Property<String>
 
+    /** The version of the one for Swift, so that another Xcode compiles it again. */
+    @get:Input abstract val compiler: Property<String>
+
     @get:OutputDirectory abstract val output: DirectoryProperty
 
     @get:Inject abstract val exec: ExecOperations
