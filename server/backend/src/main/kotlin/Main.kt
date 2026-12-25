@@ -9,8 +9,9 @@ import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 private const val TIMEOUT = 20_000L
@@ -36,9 +37,9 @@ internal fun Application.every(time: Duration, what: String, action: suspend () 
     while (true) {
         try {
             action()
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Throwable) {
+            // only if the server ends: a timeout in the action is a CancellationException as well
+            currentCoroutineContext().ensureActive()
             // the database may be gone for a moment; without memory, Java ends by itself
             log.warn("could not $what", e)
         }
