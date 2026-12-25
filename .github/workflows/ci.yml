@@ -61,6 +61,18 @@ jobs:
         uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v6
+      # A release signs its files, which can fail by itself. This key is only for this run.
+      - name: Make a key to sign with
+        if: contains(matrix.tasks, ':overdub-gradle-plugin:test')
+        run: |
+          gpg() { command gpg --batch --pinentry-mode loopback --passphrase test "$@"; }
+          gpg --quick-generate-key 'Test <test@example.invalid>' rsa3072 sign never
+          {
+            echo SIGNING_PASSWORD=test
+            echo 'SIGNING_KEY<<END'
+            gpg --armor --export-secret-keys
+            echo END
+          } >> "$GITHUB_ENV"
       - name: Test
         working-directory: ${{ matrix.directory || '.' }}
         run: ./gradlew ${{ matrix.tasks }} --continue --console=plain
