@@ -1028,7 +1028,6 @@ class Thunks(
     fun generate(
         ns: Collection<Native>,
         host: IrClass,
-        hostId: () -> String,
         nFns: Int,
         uses: List<IrClass> = emptyList(),
     ) {
@@ -1141,24 +1140,27 @@ class Thunks(
                 )
             }
         }
-        fun getter(n: String, v: IrBuilderWithScope.() -> IrExpression) {
-            val f =
-                host.declarations
-                    .filterIsInstance<IrProperty>()
-                    .singleOrNull { it.name.asString() == n && !it.isFakeOverride }
-                    ?.getter ?: error("the host object has no '$n'")
-            f.body = DeclarationIrBuilder(ctx, f.symbol).irBlockBody { +irReturn(v()) }
-        }
-        getter("hostId") { irString(hostId()) }
-        getter("nFns") { irInt(nFns) }
-        if (part != null) getter("part") { irString(g.others.name) }
+        getter(host, "nFns") { irInt(nFns) }
+        if (part != null) getter(host, "part") { irString(g.others.name) }
         if (uses.isNotEmpty())
-            getter("uses") {
+            getter(host, "uses") {
                 irCall(rt("overdubHosts")).also { c ->
                     val type = rt("overdubHosts").owner.parameters[0].varargElementType!!
                     c.arguments[0] = irVararg(type, uses.map { irGetObject(it.symbol) })
                 }
             }
+    }
+
+    /** Tells the app the ID of its build. This comes last, see `Manifest.idOf`. */
+    fun writeId(host: IrClass, id: String) = getter(host, "hostId") { irString(id) }
+
+    private fun getter(host: IrClass, n: String, v: IrBuilderWithScope.() -> IrExpression) {
+        val f =
+            host.declarations
+                .filterIsInstance<IrProperty>()
+                .singleOrNull { it.name.asString() == n && !it.isFakeOverride }
+                ?.getter ?: error("the host object has no '$n'")
+        f.body = DeclarationIrBuilder(ctx, f.symbol).irBlockBody { +irReturn(v()) }
     }
 
     private fun dispatcher(

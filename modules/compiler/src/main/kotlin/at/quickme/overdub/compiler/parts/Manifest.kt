@@ -2,6 +2,7 @@ package at.quickme.overdub.compiler.parts
 
 import at.quickme.overdub.compiler.Member
 import at.quickme.overdub.compiler.ModuleState
+import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.host.SLOTS
 import at.quickme.overdub.compiler.patch.InstalledResources
 import at.quickme.overdub.compiler.patch.InstalledSlots
@@ -113,4 +114,15 @@ internal class Manifest(val lines: List<String>) {
                 .filter { it.isNotEmpty() }
                 .associate { it.substringBefore('=').toInt() to it.substringAfter('=').toInt() },
         )
+
+    companion object {
+        /**
+         * The ID of a build, from all other [lines] of its manifest: two apps that an update could
+         * tell apart must not have the same one. No line is left out, so nobody can forget one.
+         *
+         * @param more what the manifest does not have, but the app does
+         */
+        fun idOf(lines: List<String>, more: List<String> = emptyList()): String =
+            sha((lines + more).joinToString("\n"))
+    }
 }

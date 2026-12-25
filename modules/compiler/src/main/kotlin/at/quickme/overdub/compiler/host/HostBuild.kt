@@ -524,38 +524,14 @@ internal fun OverdubExtension.hostBuild(
     )
         i.id = n++
     val nativeN = g.natives.size
-    var hostId = ""
-    th.generate(
-        g.natives.values.toList(),
-        host,
-        {
-            // An update knows the content of the app, not only its functions, so two builds with
-            // different code must not take each other's updates.
-            val content =
-                listOf(th.ids, th.bmIds).joinToString("\n") { it.entries.joinToString() } +
-                    (state.lines + its.map { "${it.id} ${it.hash} ${it.key}" }).joinToString("\n") +
-                    toolchain +
-                    (neighbors.uses + neighbors.cutOff).joinToString("") {
-                        it.exports.name + it.installed.hostId
-                    } +
-                    contents.joinToString("") { it + "\n" }
-            hostId = sha(content)
-            hostId
-        },
-        n,
-        neighbors.hosts,
-    )
+    th.generate(g.natives.values.toList(), host, n, neighbors.hosts)
     val slots = its.mapNotNull { i ->
         i.fn?.let { slots(it) { e -> txt!!.text(e) } }?.let { i.key to it }
     }
     for (i in its) if (i.id >= 0) instrument(pluginContext, th, g, i, host.takeIf { isPart })
     if (takesFiles) resourceCalls.redirect()
     val bad = its.filter { it.why != null }
-    info(
-        "release: ${its.size} functions, $n with entry check, ${bad.size} not translatable, ${th.ids.size}/$nativeN thunks, ${th.failed.size} failed, ${th.bridges.size} bridges, host $hostId"
-    )
-    val lines = buildList {
-        add("H\t$hostId")
+    val content = buildList {
         add("V\t" + toolchain)
         // First its name, so that `overdub` sees at once that this is not an app.
         if (isPart) addAll(exports.lines())
@@ -588,6 +564,14 @@ internal fun OverdubExtension.hostBuild(
         for (i in bad) add("X\t${i.key}\t${i.loc} ${i.bad ?: i.g?.bad ?: i.why}")
         for ((k, v) in th.failed) add("Y\t$k\t$v")
     }
+    // Two builds with different code must not take each other's updates.
+    val hostId = Manifest.idOf(content, if (isPart) emptyList() else contents)
+    th.writeId(host, hostId)
+    // First of all, because that is where the update build looks for it.
+    val lines = listOf("H\t$hostId") + content
+    info(
+        "release: ${its.size} functions, $n with entry check, ${bad.size} not translatable, ${th.ids.size}/$nativeN thunks, ${th.failed.size} failed, ${th.bridges.size} bridges, host $hostId"
+    )
     o["manifest"]?.let { File(it).writeText(lines.joinToString("\n", postfix = "\n")) }
     if (mode == "force") { // patch that contains every function, for differential tests
         val x = full
