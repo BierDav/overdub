@@ -69,7 +69,12 @@ class Options {
         val changed = all.filter { it.isChanged }
         if (changed.isNotEmpty() && libraries.isNotEmpty()) {
             val above = HashMap<String, Set<String>>()
-            for (part in all) above += part.above
+            // two modules can have a class with the same name
+            for (part in all) for ((name, supers) in part.above) above.merge(
+                name,
+                supers,
+                Set<String>::plus,
+            )
             for (part in changed) part.users =
                 (part.users + libraries.filter { it.uses(part, above) }.map { it.name }).distinct()
         }

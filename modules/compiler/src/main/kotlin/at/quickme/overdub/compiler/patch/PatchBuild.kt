@@ -590,7 +590,7 @@ internal fun OverdubExtension.patch(
     if (others.name != "") exporter.addAll(m, host)
     forJava(g, Hash(g, ::constKey), t, m, host, direct = { false })?.let { part.moreForJava = it }
     if (contents().any(::isJava))
-        part.changedForJava(emptyList())?.let {
+        part.changedForJava(others.parts)?.let {
             errs.add("$it changed, and ${javaIn(others.name)}")
         }
     newMembers.filter { it.isForOthers() }.mapTo(exports.newMembers) { Keys.fn(it) }
@@ -728,7 +728,7 @@ private fun neighborsOf(
             errs.add(
                 "the module '$name' changed $outside, and ${p.users.joinToString { if ("'" in it) it else "'$it'" }} uses this module without the plugin and would keep the old version. Apply the plugin at.quickme.overdub there, too, and make a new store build"
             )
-        val changed = p.changedForJava(modules - p) ?: continue
+        val changed = p.changedForJava(modules - p + own) ?: continue
         for (user in java) errs.add(
             "the module '$name' changed $changed, and ${javaIn(user.exports.name)}"
         )
