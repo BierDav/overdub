@@ -86,6 +86,13 @@ val iroh = configurations.dependencyScope("androidIroh")
 
 dependencies { iroh(libs.iroh.android) }
 
+// A file of its own, because each publication signs its files next to them.
+val androidJar =
+    tasks.register<Jar>("androidJar") {
+        from(kotlin.jvm().compilations["main"].output.allOutputs)
+        archiveClassifier = "android"
+    }
+
 for (kind in listOf("Api", "Runtime")) {
     val forJvm = configurations.named("jvm${kind}Elements").get()
     val forAndroid =
@@ -100,7 +107,7 @@ for (kind in listOf("Api", "Runtime")) {
                     objects.named(TargetJvmEnvironment.ANDROID),
                 )
             }
-            outgoing.artifact(tasks.named("jvmJar")) { classifier = "android" }
+            outgoing.artifact(androidJar)
         }
     @OptIn(org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi::class)
     kotlin.publishing.adhocSoftwareComponent {

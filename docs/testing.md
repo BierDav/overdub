@@ -74,7 +74,7 @@ If a real app shows a mistake, make the smallest program that shows it, put it i
 - **Shrunk apps.** A test lets R8 build an Android app and fails on its warnings about our classes. It does not run the result: R8's output for the JVM crashes in this setup, with and without Overdub.
 - **The download in `check/action.yml`.** CI runs the action on the sample, but with the command line tool from the source. Only a release has the file that it fetches.
 - **A real UI as machine code.** The test on macOS uses the Compose runtime without a window. Layout, drawing and touch are only used in the sample.
-- **Maven Central.** The tests look for the files and the metadata that it asks for, but only a release signs and uploads them.
+- **Maven Central.** The tests look for the files and the metadata that it asks for. CI signs them with a key that it throws away, but only a release uploads them.
 - **Speed.** [`benchmarks`](benchmarks.md) measures it, but only when somebody runs it. No test fails if something gets slower.
 
 ### Phones
