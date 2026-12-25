@@ -143,6 +143,13 @@ internal class Part(
                     it.isNotEmpty()
                 }
 
+    /** For a message: the first few things that are different, by the names in [content]. */
+    fun changes(): String {
+        val all = content.filterValues { it.isDifferent }.keys
+        if (all.isEmpty()) return ""
+        return all.take(FEW).joinToString(prefix = " (") + if (all.size > FEW) ", …)" else ")"
+    }
+
     var report = ""
 
     /** Nobody could compare it with the installed app, so nothing else in here means anything. */
@@ -161,4 +168,8 @@ internal class Part(
     var find: (String) -> Any? = { null }
 
     fun at(id: Int) = id or (number shl Op.PART)
+
+    private companion object {
+        const val FEW = 3
+    }
 }

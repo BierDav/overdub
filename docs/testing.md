@@ -26,7 +26,18 @@ The times are from an Apple laptop with a warm Gradle daemon.
 
 ## Add a kind of change
 
-If an update was wrong without a word, or refused without a reason, add the change to the list in [`ChangesTest`](../modules/compiler/src/test/kotlin/at/quickme/overdub/compiler/ChangesTest.kt): the old code, the new code, and what shows it in Kotlin and in Java. The test then tries it at every place. A refusal that has to be there goes into `refused` of the place, and one that would not be necessary, but that we accept, into `needless`.
+If an update was wrong without a word, or refused without a reason, add the change to the list in [`ChangesTest`](../modules/compiler/src/test/kotlin/at/quickme/overdub/compiler/ChangesTest.kt): the old code, the new code, and what shows it in Kotlin and in Java. The test then tries it at every place. If it cannot be an update there, add it to one of these lists of the place:
+
+- `refused`: Overdub has to refuse it. The message has to name what changed, so a mistake in the code of the test does not count.
+- `needless`: the same, but it would not be necessary. We accept that.
+- `recompiled`: it changes the compiled code of a module without the plugin. Gradle notices that, not the compiler plugin.
+- `limits`: the update is wrong. Only for what [ADR 0011](decisions/0011-modules-are-compiled-apart-and-linked-in-the-build.md) has under "Known limits".
+
+The whole table takes many minutes on a busy computer. This tries only some changes, at every place:
+
+```sh
+OVERDUB_KINDS="constant, default value" ./gradlew :overdub-compiler:test --tests '*ChangesTest*'
+```
 
 ## Work with the conformance suite
 

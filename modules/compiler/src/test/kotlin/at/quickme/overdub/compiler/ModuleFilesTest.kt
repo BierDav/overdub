@@ -226,7 +226,7 @@ class ModuleFilesTest {
         app.compileHost()
         assertContains(
             app.compileUpdate(version("two", "PLAIN"), expectSuccess = false),
-            "the module 'ui' changed, but the app only uses it through a module without the plugin",
+            "the module 'ui' changed (resource composeResources/sample/files/data.txt), but the app only uses it through a module without the plugin",
         )
         // the report of the update names the file, also if nothing else is different
         val report = assertUpdateMatchesNative(version("one", "MODULE"), version("two", "MODULE"))
