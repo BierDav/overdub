@@ -193,6 +193,30 @@ class SeveralModulesTest {
         app.delete()
     }
 
+    /** A module for data has no composables, so nothing brings the two parts of Overdub in order. */
+    @Test
+    fun `an update calls a library in a module without the compiler plugin of Compose`() {
+        project("jvm(\"desktop\")")
+        write(old = true)
+        app.write(
+            "core/build.gradle.kts",
+            module(target, uses = "implementation(\"com.squareup.okio:okio:3.17.0\")"),
+        )
+        fun code(sum: String) =
+            """
+            package core
+
+            import okio.ByteString.Companion.encodeUtf8
+
+            public fun sum(text: String): String = text.encodeUtf8()$sum.hex()
+            """
+        app.write("core/src/commonMain/kotlin/Sum.kt", code(""))
+        app.run("overdubRelease")
+        app.write("core/src/commonMain/kotlin/Sum.kt", code(".md5()"))
+        app.run("overdubUpdateDesktop", "-Poverdub.mode=patch")
+        app.delete()
+    }
+
     @Test
     fun `only one module of an app can have a release`() {
         project("jvm(\"desktop\")")
