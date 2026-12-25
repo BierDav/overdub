@@ -24,7 +24,8 @@ internal actual class Iroh {
             Endpoint.bind(EndpointOptions())
         } catch (e: LinkageError) {
             // for example on a Mac with an Intel processor
-            println("[overdub] no hot reload: iroh has no library for this computer ($e)")
+            if (!toldAboutLibrary) println("[overdub] no hot reload: no library of iroh here ($e)")
+            toldAboutLibrary = true
             awaitCancellation()
         }
 
@@ -32,6 +33,9 @@ internal actual class Iroh {
         endpoint?.close()
     }
 }
+
+/** [Computer] tries again and again. */
+@Volatile private var toldAboutLibrary = false
 
 internal actual class Connected(private val connection: Connection) {
     actual suspend fun ask(question: ByteArray): Reply = orGone {
@@ -63,5 +67,5 @@ private inline fun <T> orGone(action: () -> T): T =
     try {
         action()
     } catch (e: IrohException) {
-        throw Gone(e.message, e)
+        throw Gone(e.message(), e)
     }

@@ -62,7 +62,7 @@ internal class DevServer(
             try {
                 runBlocking { Endpoint.bind(options) }
             } catch (e: IrohException) {
-                throw IOException(e.message, e)
+                throw IOException(e.message(), e)
             }
         this.endpoint = endpoint
         scope.launch {
