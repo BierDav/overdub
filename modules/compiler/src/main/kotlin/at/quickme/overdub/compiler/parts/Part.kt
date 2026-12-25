@@ -67,6 +67,20 @@ internal class Part(
     /** What the installed app has of it. */
     val shipped: Exports by lazy { Exports.of(installed.lines) }
 
+    /** What Java code can use besides [exports], see [forJava]. */
+    var moreForJava = Exports(exports.name, exports.host)
+
+    /**
+     * What the Java code of this module and of others has copied from it or calls in it, if that is
+     * not the same any more.
+     */
+    fun changedForJava(others: List<Part>): String? =
+        changedForJava(
+            shipped.with(Exports.of(installed.forJava)),
+            exports.with(moreForJava),
+            others,
+        )
+
     /** The entry points that the code of other modules can use, with the names they have there. */
     val offered: Set<String> by lazy {
         installed.natives.keys.filter(::offers).mapTo(HashSet()) { Keys.of(exports.name, it) }

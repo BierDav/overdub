@@ -60,6 +60,17 @@ internal class Exports(
     /** Static properties with another value than in the installed app. */
     val fresher = HashSet<String>()
 
+    /** This and [more] together. */
+    fun with(more: Exports) =
+        Exports(name, host).also {
+            for (some in listOf(this, more)) {
+                it.functions += some.functions
+                it.defaults += some.defaults
+                it.classes += some.classes
+                it.calls += some.calls
+            }
+        }
+
     fun lines(): List<String> = buildList {
         add("@\t$name\t$host")
         for ((k, f) in functions) add("D\t" + columns(f) + "\t$k")

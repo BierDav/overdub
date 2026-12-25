@@ -48,10 +48,12 @@ private fun IrDeclaration.isForJava(): Boolean {
 }
 
 /**
- * What the Java code of this module can use. An update cannot change Java code, and that contains
- * the values of constants, for example.
+ * What Java code can use and other Kotlin code cannot: Java does not know `internal`. An update
+ * cannot change Java code, and that contains the values of constants, for example.
  *
- * @return null if there is no Java code
+ * For the module that starts the app this is everything, but only if it has Java code: nobody else
+ * asks for it. In every other module it is what [Exporter] leaves out. That module cannot know who
+ * uses it, so it always writes this down.
  */
 internal fun OverdubExtension.forJava(
     g: Gen,
@@ -61,7 +63,7 @@ internal fun OverdubExtension.forJava(
     host: IrClass,
     direct: ((IrFunction) -> Boolean)? = null,
 ): Exports? {
-    if (contents().none(::isJava)) return null
+    if (!g.jvm || others.name == "" && contents().none(::isJava)) return null
     val exports = Exports(others.name, host.kotlinFqName.asString())
     Exporter(this, g, hash, safety, exports, direct, forJava = true).addAll(m, host)
     return exports
@@ -91,7 +93,7 @@ internal fun superNames(c: IrClass): Set<String> {
  *
  * @param direct null for a store build. For an update, the functions that others may have to call
  *   without the installed app in between.
- * @param forJava for the Java code of this module instead, which also sees what is internal
+ * @param forJava what only Java code can use instead, see [OverdubExtension.forJava]
  */
 internal class Exporter(
     private val ext: OverdubExtension,
@@ -107,6 +109,15 @@ internal class Exporter(
 
     fun add(d: IrDeclaration) {
         if (!(if (forJava) d.isForJava() else d.isForOthers())) return
+        if (forJava && ext.others.name != "" && d.isForOthers()) {
+            // The others know it already, but perhaps not everything in it.
+            when (d) {
+                is IrClass -> d.declarations.forEach(::add)
+                is IrProperty -> listOfNotNull(d.getter, d.setter).forEach(::add)
+                else -> {}
+            }
+            return
+        }
         when (d) {
             is IrFunction -> function(d)
             is IrProperty -> listOfNotNull(d.getter, d.setter).forEach(::add)

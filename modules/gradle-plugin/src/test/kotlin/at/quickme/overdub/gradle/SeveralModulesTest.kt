@@ -151,7 +151,8 @@ class SeveralModulesTest {
         assertContains(limit, "Java code in the module ':core'")
         val inside = refused(text.replace("INSIDE: Int = 1", "INSIDE: Int = 2"))
         assertContains(inside, "Java code in the module ':core'")
-        assertFalse("':feature:home'" in inside, "it cannot see that one")
+        // Kotlin hides what is internal, but Java can use it in every module.
+        assertContains(inside, "Java code in the module ':feature:home'")
         core.writeText(text.replace("\"\$cents ct\"", "\"\$cents\""))
         app.run("overdubUpdateDesktop", "-Poverdub.mode=patch")
         app.delete()
@@ -190,6 +191,46 @@ class SeveralModulesTest {
             app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output,
             "the release has no files of the module ':tools', which this one only uses to compile",
         )
+        app.delete()
+    }
+
+    /** Neither of them brings it into the app, so Gradle does not list them as its users. */
+    @Test
+    fun `code that was only compiled against a module`() {
+        project("jvm(\"desktop\")")
+        write(old = true)
+        for (module in listOf("design", "feature/home")) {
+            val file = File(app.dir, "$module/build.gradle.kts")
+            file.writeText(file.readText().replace("implementation(project", "compileOnly(project"))
+        }
+        app.append(
+            "app/build.gradle.kts",
+            "kotlin { sourceSets.commonMain.dependencies { implementation(project(\":core\")) } }",
+        )
+        val core = File(app.dir, "core/src/commonMain/kotlin/Core.kt")
+        core.appendText("public fun rate(x: String = \"red\"): String = x\npublic const val LIMIT: Int = 1\n")
+        app.write(
+            "design/src/commonMain/kotlin/Design.kt",
+            "import core.*\nfun frame(s: String) = s + rate()",
+        )
+        app.write(
+            "feature/home/src/desktopMain/java/home/Limits.java",
+            "package home;\npublic class Limits { public static int limit() { return core.CoreKt.LIMIT; } }",
+        )
+        app.run("overdubRelease")
+        val text = core.readText()
+        fun refused(from: String, to: String): String {
+            core.writeText(text.replace(from, to))
+            return app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output
+        }
+        val rate = refused("\"red\"", "\"green\"")
+        assertContains(rate, "the module ':core' changed the default value core/rate(")
+        assertContains(rate, "project ':design' uses this module without the plugin")
+        val limit = refused("LIMIT: Int = 1", "LIMIT: Int = 2")
+        assertContains(limit, "the module ':core' changed core/<get-LIMIT>()")
+        assertContains(limit, "Java code in the module ':feature:home'")
+        core.writeText(text.replace("\"\$cents ct\"", "\"\$cents\""))
+        app.run("overdubUpdateDesktop", "-Poverdub.mode=patch")
         app.delete()
     }
 
