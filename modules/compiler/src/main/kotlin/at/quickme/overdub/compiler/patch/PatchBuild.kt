@@ -34,7 +34,6 @@ import at.quickme.overdub.compiler.parts.Look
 import at.quickme.overdub.compiler.parts.Manifest
 import at.quickme.overdub.compiler.parts.Part
 import at.quickme.overdub.compiler.parts.PartFile
-import at.quickme.overdub.compiler.parts.changedForJava
 import at.quickme.overdub.compiler.parts.changedOutside
 import at.quickme.overdub.compiler.parts.forJava
 import at.quickme.overdub.compiler.parts.isForOthers
@@ -589,9 +588,11 @@ internal fun OverdubExtension.patch(
             direct = { it in set || "call:" + Keys.fn(it) !in ids },
         )
     if (others.name != "") exporter.addAll(m, host)
-    forJava(g, Hash(g, ::constKey), t, m, host, direct = { false })
-        ?.let { changedForJava(Exports.of(installed.forJava), it, emptyList()) }
-        ?.let { errs.add("$it changed, and ${javaIn(others.name)}") }
+    forJava(g, Hash(g, ::constKey), t, m, host, direct = { false })?.let { part.moreForJava = it }
+    if (contents().any(::isJava))
+        part.changedForJava(emptyList())?.let {
+            errs.add("$it changed, and ${javaIn(others.name)}")
+        }
     newMembers.filter { it.isForOthers() }.mapTo(exports.newMembers) { Keys.fn(it) }
     fresher.filter { it.isForOthers() }.mapTo(exports.fresher) { Keys.prop(it) }
     part.versions = g.versions()
@@ -727,7 +728,7 @@ private fun neighborsOf(
             errs.add(
                 "the module '$name' changed $outside, and ${p.users.joinToString { if ("'" in it) it else "'$it'" }} uses this module without the plugin and would keep the old version. Apply the plugin at.quickme.overdub there, too, and make a new store build"
             )
-        val changed = changedForJava(p.shipped, p.exports, modules - p) ?: continue
+        val changed = p.changedForJava(modules - p) ?: continue
         for (user in java) errs.add(
             "the module '$name' changed $changed, and ${javaIn(user.exports.name)}"
         )

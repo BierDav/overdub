@@ -128,13 +128,21 @@ private fun type(t: IrType, isNullable: Boolean = false): String {
  * @param others where a function that is gone could be now. The compiled code of its callers can
  *   look the same as before.
  */
-internal fun changedOutside(old: Exports, now: Exports, others: List<Part>): String? {
+internal fun changedOutside(
+    old: Exports,
+    now: Exports,
+    others: List<Part>,
+    canLeaveOut: (String) -> Boolean = { true },
+): String? {
     for ((k, f) in old.functions) {
         val new = now.functions[k]
         if (new == null && others.any { k in it.exports.functions }) return k
         if (new != null && (new.sig != f.sig || new.content != f.content)) return k
     }
-    for ((k, f) in old.defaults) if (now.defaults[k]?.let { it.content == f.content } == false)
+    for ((k, f) in old.defaults) if (
+        now.defaults[k]?.let { it.content == f.content } == false &&
+            canLeaveOut(k.substringBeforeLast('#'))
+    )
         return "the default value $k"
     for (k in old.classes.keys) if (k !in now.classes) return k
     for ((call, f) in old.calls) {
@@ -156,5 +164,10 @@ internal fun changedForJava(old: Exports, now: Exports, others: List<Part>): Str
             .firstOrNull { x -> names[x.name].orEmpty().any(x::fitsLike) }
             ?.let { "which function a call of ${it.name} means" }
     }
-    return changedOutside(old, now, others) ?: find(old, now) ?: find(now, old)
+    // Java can only leave out an argument with a function that Kotlin has made for it.
+    val shorter =
+        old.calls.entries
+            .groupBy({ it.value }, { it.key.parameters.size })
+            .filterValues { it.distinct().size > 1 }
+    return changedOutside(old, now, others) { it in shorter } ?: find(old, now) ?: find(now, old)
 }

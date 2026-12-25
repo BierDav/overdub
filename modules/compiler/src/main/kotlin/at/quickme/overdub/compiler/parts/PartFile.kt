@@ -111,6 +111,7 @@ internal object PartFile {
                 o.text(it)
             }
             o.many(part.exports.lines()) { o.text(it) }
+            o.many(part.moreForJava.lines()) { o.text(it) }
             o.many(part.classes.entries) { (name, supers) ->
                 o.text(name)
                 o.many(supers) { o.text(it) }
@@ -134,6 +135,7 @@ internal object PartFile {
             i.skipNBytes(MAGIC.length.toLong())
             val installed = Manifest(i.many { i.text() })
             val part = Part(installed, Exports.of(i.many { i.text() }))
+            part.moreForJava = Exports.of(i.many { i.text() })
             part.classes = i.many { i.text() to i.many { i.text() }.toSet() }.toMap()
             part.content = i.many { i.text() to Content(i.textOrNull(), i.textOrNull()) }.toMap()
             part.replaces = i.readBoolean()
