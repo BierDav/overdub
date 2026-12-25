@@ -26,6 +26,7 @@ import kotlin.time.measureTimedValue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -85,8 +86,11 @@ internal class ServerTest : TestServer() {
         var runs = 0
         application {
             every(1.milliseconds, "fail") {
-                if (runs++ == 0) throw StackOverflowError()
-                again.complete(Unit)
+                when (runs++) {
+                    0 -> throw StackOverflowError()
+                    1 -> withTimeout(1.milliseconds) { awaitCancellation() }
+                    else -> again.complete(Unit)
+                }
             }
         }
         startApplication()
