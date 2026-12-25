@@ -360,6 +360,8 @@ class UpdateCommandTest {
         val classpath = classes + File.pathSeparator + libraries
         return app.output(
             java,
+            // Compose asks for the screen, and a Mac with a locked one lets it wait for minutes.
+            "-Djava.awt.headless=true",
             "-cp",
             classpath,
             "MainKt",
