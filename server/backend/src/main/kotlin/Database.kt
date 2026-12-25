@@ -17,15 +17,19 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 class Database(url: String) : AutoCloseable {
     private val isSqlite = url.startsWith("jdbc:sqlite:")
+    // SQLite has one writer at a time, so more connections would only wait for it
+    private val connections = if (isSqlite) 1 else 10
     private val pool =
         HikariDataSource(
             HikariConfig().apply {
                 jdbcUrl = url
-                // SQLite has one writer at a time, so more connections would only wait for it
-                maximumPoolSize = if (isSqlite) 1 else 10
+                maximumPoolSize = connections
                 // most of the time only the loops ask, and others share the database
                 minimumIdle = 1
                 validationTimeout = 2.seconds.inWholeMilliseconds
+                // Then the database is away: nobody waits here for a connection that others have,
+                // see [working]. A device asks again at its next start.
+                connectionTimeout = 5.seconds.inWholeMilliseconds
                 isAutoCommit = false
                 if (isSqlite) {
                     // not as SQL: SQLite ignores it inside of a transaction
@@ -46,8 +50,15 @@ class Database(url: String) : AutoCloseable {
         }
     }
 
+    /**
+     * Threads of their own, one for each connection. Whoever has to wait needs none, and without
+     * the database all others go on: they send pages and files, and [answers] says how it is.
+     */
+    private val working = Dispatchers.IO.limitedParallelism(connections)
+    private val asking = Dispatchers.IO.limitedParallelism(2)
+
     suspend fun <T> use(action: Transaction.() -> T): T =
-        withContext(Dispatchers.IO) {
+        withContext(working) {
             pool.connection.use { connection ->
                 try {
                     Transaction(connection).action().also { connection.commit() }
@@ -58,10 +69,10 @@ class Database(url: String) : AutoCloseable {
             }
         }
 
-    /** Whether it answers now. In [use], a connection may take half a minute to come. */
+    /** Whether it answers now. In [use], a connection may take some seconds to come. */
     suspend fun answers(): Boolean =
         withTimeoutOrNull(3.seconds) {
-            runInterruptible(Dispatchers.IO) {
+            runInterruptible(asking) {
                 try {
                     pool.connection.use { it.isValid(2) }
                 } catch (_: SQLException) {

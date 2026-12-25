@@ -46,6 +46,7 @@ import io.ktor.utils.io.readFully
 import io.ktor.utils.io.readInt
 import io.ktor.utils.io.readRemaining
 import java.io.EOFException
+import java.sql.SQLTransientConnectionException
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -77,12 +78,15 @@ fun Application.overdub(
     install(Compression) { mode = CompressionConfig.Mode.CompressResponse }
     install(Headers)
     install(StatusPages) {
-        exception<Refused> { call, e ->
-            val status = HttpStatusCode.fromValue(e.status)
+        suspend fun refuse(call: ApplicationCall, code: Int, text: String) {
+            val status = HttpStatusCode.fromValue(code)
             // the command line and the apps want a line of text
-            if (call.request.local.uri.startsWith("/api/"))
-                call.respond(status, Problem(e.message.orEmpty()))
-            else call.respondText(e.message.orEmpty(), status = status)
+            if (call.request.local.uri.startsWith("/api/")) call.respond(status, Problem(text))
+            else call.respondText(text, status = status)
+        }
+        exception<Refused> { call, e -> refuse(call, e.status, e.message.orEmpty()) }
+        exception<SQLTransientConnectionException> { call, _ ->
+            refuse(call, 503, "The database does not answer. Try it again.")
         }
         exception<PayloadTooLargeException> { call, _ ->
             call.respond(HttpStatusCode.PayloadTooLarge, Problem("That is too large."))

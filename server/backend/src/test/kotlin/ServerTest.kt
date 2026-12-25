@@ -21,6 +21,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTime
 import kotlin.time.measureTimedValue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -52,6 +53,30 @@ internal class ServerTest : TestServer() {
         assertEquals(HttpStatusCode.OK, get("/health").status)
         db.close()
         assertEquals(HttpStatusCode.ServiceUnavailable, get("/health").status)
+    }
+
+    @Test
+    fun `whoever waits for the database does not stop the others`() = test {
+        connect()
+        coroutineScope {
+            val end = CountDownLatch(1)
+            val busy = List(10) { async { db.use { end.await() } } }
+            delay(500.milliseconds)
+            val report = "check-in 1\nid ${"0".repeat(32)}\nplatform android"
+            val devices = List(200) { async { post("/shop/$BUILD/check-in", report).status } }
+            delay(500.milliseconds)
+            try {
+                val time = measureTime {
+                    assertEquals(HttpStatusCode.OK, get("/for-tests.txt").status)
+                    assertEquals(HttpStatusCode.ServiceUnavailable, get("/health").status)
+                }
+                assertTrue(time < 5.seconds, "it took $time")
+            } finally {
+                end.countDown()
+            }
+            busy.awaitAll()
+            assertEquals(setOf(HttpStatusCode.OK), devices.awaitAll().toSet())
+        }
     }
 
     @Test
