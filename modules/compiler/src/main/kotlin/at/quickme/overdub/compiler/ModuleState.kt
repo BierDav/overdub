@@ -200,6 +200,12 @@ internal class ModuleState(
         private const val CLASS = "class "
         private const val FILE_CLASS = "file class "
 
+        /**
+         * What a [name] of [hashes] is in the app. For the JVM a file with functions is a class like
+         * every other, so `Utils.kt` and `object UtilsKt` are two things with one name.
+         */
+        fun inApp(name: String) = name.replace(FILE_CLASS, CLASS)
+
         /** Whether an app can only have one with this name of [hashes], also of two modules. */
         fun isForWholeApp(name: String) =
             listOf(CLASS, FILE_CLASS, "function ", "property ").any(name::startsWith)
