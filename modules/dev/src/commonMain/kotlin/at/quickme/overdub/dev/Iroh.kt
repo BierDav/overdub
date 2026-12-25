@@ -8,6 +8,9 @@ internal expect class Iroh() {
     fun close()
 }
 
+/** Why iroh cannot run here, or null. Only this may be called then, and nothing of [Iroh]. */
+internal expect fun whyNoIroh(): String?
+
 internal expect class Connected {
     suspend fun ask(question: ByteArray): Reply
 

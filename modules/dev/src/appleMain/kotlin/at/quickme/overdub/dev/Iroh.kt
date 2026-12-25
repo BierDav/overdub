@@ -97,3 +97,5 @@ private val done: overdub_iroh_done = staticCFunction { context, thing, bytes, s
         waiting.resume(answer) { _, _, _ -> }
     }
 }
+
+internal actual fun whyNoIroh(): String? = null

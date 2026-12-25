@@ -10,12 +10,16 @@ plugins {
 
 description = "Hot reload of Overdub: shows changes to the source in the running app"
 
+// Kotlin skips the targets of Apple elsewhere, but not what they depend on.
+val onMac = System.getProperty("os.name").startsWith("Mac")
+
 val fetchIroh =
     tasks.register<FetchIroh>("fetchIroh") {
         version = libs.versions.iroh
         libraryHash = "7efda4522c6a8b527a3a9f98520b0dedadde132f601947aa9c7d2bf16acf17ad"
         sourceHash = "05af0d13067edd5cc12ccc6cc6c72d81720b841388e84a88402c544460cf90c3"
         directory = layout.buildDirectory.dir("iroh/${libs.versions.iroh.get()}")
+        enabled = onMac
     }
 
 kotlin {
@@ -43,6 +47,12 @@ kotlin {
                 sdk = slice.sdk
                 this.target = slice.target
                 output = layout.buildDirectory.dir("iroh/${target.name}")
+                compiler =
+                    providers
+                        .exec { commandLine("xcrun", "swiftc", "--version") }
+                        .standardOutput
+                        .asText
+                enabled = onMac
             }
         target.compilations["main"].cinterops.create("iroh") {
             defFile(project.file("src/nativeInterop/iroh.def"))

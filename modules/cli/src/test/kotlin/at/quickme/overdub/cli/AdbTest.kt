@@ -1,8 +1,11 @@
 package at.quickme.overdub.cli
 
 import java.io.File
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 
 class AdbTest {
@@ -19,6 +22,28 @@ class AdbTest {
             "66121FDK\tdevice\nemulator-5554\toffline\nR3CY\tunauthorized\n10.0.0.2:5555\tdevice\n"
         assertEquals(listOf("66121FDK", "10.0.0.2:5555"), Adb.devicesIn(list))
         assertEquals(emptyList(), Adb.devicesIn(""))
+    }
+
+    @Test
+    fun `it tries again when a device does not take the port at once`() {
+        val list = "one\tdevice\n"
+        val adb = File(dir, "adb")
+        adb.writeText(
+            """
+            #!/bin/sh
+            if [ "${'$'}1" = track-devices ]; then
+                printf '%04x%s\n' ${list.length} "one	device"
+                exec sleep 60
+            fi
+            [ -e "$dir/tried" ] || { touch "$dir/tried"; exit 1; }
+            """
+                .trimIndent()
+        )
+        adb.setExecutable(true)
+        val said = LinkedBlockingQueue<String>()
+        Adb(adb, 20_000, only = null) { said += it }.start()
+        assertContains(said.poll(10, TimeUnit.SECONDS).orEmpty(), "one does not take")
+        assertEquals("one is connected with adb", said.poll(10, TimeUnit.SECONDS))
     }
 
     @Test
