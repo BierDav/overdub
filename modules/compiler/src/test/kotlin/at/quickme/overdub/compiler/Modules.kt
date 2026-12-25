@@ -45,9 +45,10 @@ internal fun refusal(a: String, b: String): String {
  *
  * Files in `composeResources` are those of the module that has them, see [SmallResources].
  *
- * @param isShared whether other apps have the same modules, so that each has to be compiled only once
+ * @param isShared whether other apps have the same modules, so that each has to be compiled only
+ *   once. That is for tests with many small apps, so what they do not need is left out, too.
  */
-internal class Modules(source: String, private val isShared: Boolean = false) {
+internal class Modules(private val source: String, private val isShared: Boolean = false) {
     private val dir =
         kotlin.io.path.createTempDirectory("overdub-modules").toFile().also {
             Runtime.getRuntime().addShutdownHook(Thread { it.deleteRecursively() })
@@ -76,6 +77,9 @@ internal class Modules(source: String, private val isShared: Boolean = false) {
         val showsFiles = "import org.jetbrains.compose.resources" in code && NO_WRAPPERS !in code
         val hostName = "sample." + if (isApp) "Host" else "${file}Host"
     }
+
+    /** The same app with its store build, for one more update at the same time. */
+    fun copy() = Modules(source, isShared).also { dir.copyRecursively(it.dir, overwrite = true) }
 
     private fun parse(source: String): List<Source> =
         source.split(Regex("(?m)^ *// (?=MODULE: |PLAIN: )")).drop(1).map { text ->
@@ -338,8 +342,9 @@ internal class Modules(source: String, private val isShared: Boolean = false) {
                         else "\n}\n",
                     )
             )
-        val more = if (m.showsFiles) listOf("Resources.kt", "ResourceFiles.kt") else emptyList()
-        for (name in listOf("Stdlib.kt", "Coroutines.kt", "Compose.kt") + more) File(sources, name)
+        val inline = if (isShared) emptyList() else listOf("Stdlib.kt", "Coroutines.kt")
+        val files = if (m.showsFiles) listOf("Resources.kt", "ResourceFiles.kt") else emptyList()
+        for (name in inline + "Compose.kt" + files) File(sources, name)
             .writeText(
                 File(Compiler.TEMPLATES, name)
                     .readText()

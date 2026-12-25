@@ -52,6 +52,8 @@ Until 1.0 every version can break the format of updates and manifests: build the
 - **If Java code in your module used a constant, a changed value was lost there without a word.** Java copies it, and an update cannot change Java code. Such an update is refused now. The same goes for `@JvmOverloads` with another default value.
 - **An update could change the wrong private function or property** if two files in the same package have the same name, such as `Platform.kt` in `commonMain` and in `iosMain`, and both have one with this name.
 - On the desktop, an app with the same class in two of its modules could crash with an update that uses the class. If the class itself changes, the update is refused, because the app can only use one of the two.
+- **Java code kept calling the old code without a word** if a function with `@JvmOverloads` got another parameter, or if another change made its call mean another function. Such an update is refused now.
+- A module without the Compose plugin of Kotlin offered no functions of libraries to updates.
 - An update could take a function of your own for one of Kotlin if it was in another module and had the same name, such as `forEach`, `arrayOf` or `typeOf`.
 - A module with the plugin but without kotlinx-coroutines could not be compiled.
 - **A changed or removed file in `files/` was lost without a word:** the update build succeeded, and the app went on to read its old file.

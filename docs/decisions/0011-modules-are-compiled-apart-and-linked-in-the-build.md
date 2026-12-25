@@ -26,6 +26,14 @@ Three things make several modules harder than one:
 
 What a module without the plugin contains cannot change, also if it uses one that has it. So an update is refused if such a module would keep an old constant, default value or inline function, or if a function that it calls has moved to another module. **Java code is the same:** no update can change it, and it contains the values of Kotlin's constants. That goes for Java code in another module and in the module itself.
 
+**A compiled call has to mean the same function as before.** If `price(a)` gets a second parameter and `@JvmOverloads`, Kotlin calls the new function, and Java still finds a `price(a)`, but only the old one in the installed app. So on the JVM the manifest says for every call that compiled code can make (class, name, types of the parameters) which function it leads to. If one of them leads to another function in the new version, the update is refused. Java sources are also compiled anew for a store build, and could then take a function that fits better. So there a new or removed function with the same name and number of parameters counts as well.
+
+### What counts as a change
+
+**One place in the code says what a module contains: `ModuleState`.** The store build writes it into the manifest as a hash for every class, every file with functions, and every resource. The update build makes the same from the new source and compares. Everything that asks whether a module has changed gets its answer from there: the linker, the check for two things with one name, and the report. At first each of them had a list of its own, and what one list did not have was lost without a word.
+
+**The linker drops no part with something in it.** The installed app can reach a module only if every module on the way has the plugin. The linker leaves out the part of one that it cannot reach, and refuses the update if there is anything in this part: code, a text, a file, or a class that is not the same any more.
+
 ### How a name gets its module
 
 Parts refer to each other by name, so a name must never fit two things. Kotlin allows two modules to have the same function in the same package, and a library can have one with that name, too. The package and the signature are not enough.
@@ -42,7 +50,8 @@ Parts refer to each other by name, so a name must never fit two things. Kotlin a
 - **The place comes from the compiler, never from the name.** For every declaration it knows the JAR, the folder or the KLIB in which it found it. A module with the plugin is the place that has its generated host object. If the compiler does not say it and a module with the plugin has a function with that name, code that uses it cannot be in an update.
 - **Each module writes its own things without its name.** Whoever reads them adds it, in one place in the code: `Keys.of`. The linker looks for `shop/':core'/price()` only in `:core`.
 - **The hash of a function contains the names of what it calls.** So its callers change if a function moves to another module, and also if another module gets into the place of one with the same function.
-- **Classes and their members have no module in their name.** An app can have only one class with a name, on every platform. If two modules have the same class and anything in it changes in one of them, also something private, the update is refused. That includes the module that starts the app. If the class did not change, code that uses it can: every module keeps its own entry points for its own class, because only one of the two classes is in the running app.
+- **Classes and their members have no module in their name.** An app can have only one class with a name, on every platform. If two modules have the same class and anything in it changes in one of them, also something private or the start value of an `object`, the update is refused. That includes the module that starts the app. If the class did not change, code that uses it can: every module keeps its own entry points for its own class, because only one of the two classes is in the running app.
+- **On the JVM a file is a class, too.** Two modules that both have a `Utils.kt` in one package have the class `UtilsKt` twice. It is treated like every other class: if anything in it changes, the update is refused. The same goes for an update that needs an entry point in such a file, because the app may have loaded the file of the other module. `@file:JvmName` gives a file another name.
 - **On iOS and macOS the same goes for public functions.** There Kotlin takes only one of two that have the same name and signature, for all callers, and the order of the libraries decides which one. An update that knows better would not be the same as a new version.
 - **An internal member of a class has the module in its name.** Nobody in another module can see it, so a member with the same name in a subclass there does not override it.
 - Names that are only compared inside of one module, such as private functions with their file, stay as they are.
@@ -56,7 +65,8 @@ Every module with the plugin can have a class `Res` with files of its own ([ADR 
 - **A function of another module with the plugin is no library.** It may get an image, as its own calls of Compose ask the update, too. What it gives to a real library is in the list of its own module.
 - **A module finds the library of Compose in its resolved dependencies.** Often only a design module declares it, with `api`. All targets have to see it: for iOS and macOS, Kotlin also shows what the other module has with `implementation`, and code for the JVM could not use that. A module that shows images, but was built without the functions that ask the update, counts as a library: then a changed image that it shows is refused.
 - **Two modules with the same place for their files are refused** if one of these files changes. The finished app has only one file with that path.
-- **A module without the plugin still shows the old image** if it uses a public `Res`. The report names the module and the image. The build cannot tell whether the module really shows it.
+- **A module without the plugin would still show the old file** if it uses a public `Res` of a module with the plugin. The build cannot tell whether it really does, so the update is refused, and the message names both modules and the file. Only for the module that starts the app there is a note in the report instead: Gradle does not tell it who uses it.
+- **A module that shows images without the library of Compose UI** has no functions that ask the update for one. It says so in its manifest, and the modules that use it do not count on it.
 
 ## Rejected
 
