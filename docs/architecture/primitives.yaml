@@ -16,6 +16,17 @@ groups:
     name: How we know that it works
 
 primitives:
+  - id: dotkt
+    group: build
+    name: DotKt on the CLR
+    summary: Packages the compiler and runtime for MSBuild and supplies CLR services and optional JIT compilation.
+    code:
+      - modules/dotkt/
+    docs:
+      - modules/dotkt/README.md
+    adrs:
+      - docs/decisions/0014-dotkt.md
+
   - id: gradle-plugin
     group: build
     name: Gradle plugin

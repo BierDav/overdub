@@ -137,6 +137,7 @@ object Interp {
         if (stackLow()) throw stackOverflow()
         if (debug) calls++
         f.cur = f
+        if (runCompiled(f)) return 0
         return if (f.fn.sync) monitor(f.o[0]!!) { loop(f) } else loop(f)
     }
 
@@ -1139,3 +1140,6 @@ expect fun lockOff(l: Any)
 expect fun mkClass(c: ICls): Any
 
 expect fun mkProp(name: String, arity: Int, get: Any?, set: Any?): Any
+
+/** Runs a compiled primitive function when the platform supports it. */
+internal expect fun runCompiled(frame: Frame): Boolean

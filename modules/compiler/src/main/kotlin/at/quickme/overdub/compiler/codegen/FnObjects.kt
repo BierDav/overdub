@@ -347,9 +347,12 @@ internal fun IrType.isPrimArray() =
     } == true
 
 internal fun FnGen.newArr(d: Int, n: Int, k: Int, et: IrType) {
+    // CLR varargs of reference types such as Pair need a typed array. Boxed
+    // primitives in erased generic calls still travel in an object array.
+    fun needsTypedArray() = g.jvm || (g.clr && kindOf(et.makeNotNull()) == 0)
     if (
         k == 0 &&
-            g.jvm &&
+            needsTypedArray() &&
             !(et.classifierOrNull is IrTypeParameterSymbol) &&
             !(et.classOrNull?.owner?.let { g.isInterp(it) || it.isAny() } ?: true)
     ) {

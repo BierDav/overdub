@@ -15,6 +15,10 @@ An update has to behave exactly like a new native version. These are the tests t
 
 The times are from an Apple laptop with a warm Gradle daemon.
 
+## DotKt on .NET 10
+
+Follow the [DotKt build and test instructions](../modules/dotkt/README.md). The platform tests exercise arithmetic, overflow, cache isolation and fallback. The integration test compares a signed update with an independent build across process restarts. On CoreCLR, set `OVERDUB_CHECK_JIT=1` to check the generated machine code with runtime diagnostics.
+
 ## Which one do I need?
 
 - **Code generator, bridges, interpreter or opcodes:** `:overdub-compiler:test` **and** `conformanceTest`.
