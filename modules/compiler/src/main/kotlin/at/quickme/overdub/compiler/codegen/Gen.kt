@@ -893,12 +893,13 @@ internal constructor(
             s.init = g
             gen(g) {
                 val x = FnGen(this, g, g, null, null)
+                // What it calls while it starts can already use it by its name.
                 val r =
-                    x.newObj(
+                    x.newObjA(
                         c,
                         c.primaryConstructor ?: c.constructors.first(),
-                        emptyMap(),
-                        { null },
+                        made = { x.fix1(Op.SST, 'V', s, it) },
+                        arg = { _, _, _ -> false },
                     )
                 x.emit(Op.RTO, r)
                 x.finish()
