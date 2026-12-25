@@ -47,7 +47,8 @@ start
 ok "it is healthy"
 [ "$(docker exec "$name" id -u)" = 10001 ] || fail "it does not run as the user overdub"
 ok "it runs without root"
-docker exec "$name" cat /proc/1/cmdline | grep --quiet ExitOnOutOfMemoryError || fail "it goes on without memory"
+command=$(docker exec "$name" cat /proc/1/cmdline | tr '\0' ' ')
+[[ $command = *ExitOnOutOfMemoryError* ]] || fail "it goes on without memory"
 ok "it ends when its memory is full"
 
 ask / | grep --quiet console.js || fail "there is no page"
