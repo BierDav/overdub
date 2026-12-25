@@ -20,7 +20,7 @@ docker run -p 3000:3000 -v overdub:/data \
   ghcr.io/bierdav/overdub-server:main
 ```
 
-Put a proxy with HTTPS in front of it, and let it limit how often one address may send a `check-in`: these come from the apps, so nobody has to sign in for them. Without Docker, `./gradlew :backend:installDist` in this folder builds it into `backend/build/install/backend`. It needs Java 21.
+Put a proxy with HTTPS in front of it, and let it limit how often one address may send a `check-in`: these come from the apps, so nobody has to sign in for them. The image is for amd64 and arm64. Without Docker, `./gradlew :backend:installDist` in this folder builds it into `backend/build/install/backend`. It needs Java 21.
 
 | Variable | |
 | --- | --- |
