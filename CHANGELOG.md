@@ -54,6 +54,10 @@ Until 1.0 every version can break the format of updates and manifests: build the
 - On the desktop, an app with the same class in two of its modules could crash with an update that uses the class. If the class itself changes, the update is refused, because the app can only use one of the two.
 - **Java code kept calling the old code without a word** if a function with `@JvmOverloads` got another parameter, or if another change made its call mean another function. Such an update is refused now.
 - A module without the Compose plugin of Kotlin offered no functions of libraries to updates.
+- **Two builds that differ only in a default value could have the same ID,** so an app could take the update of the other one. The ID covers everything now that the build writes down about the app.
+- **If a line like `var count = 12` moved behind an `init` block that uses it, or the other way round, the update kept the old order without a word.** Now it replaces the whole object. For code outside of classes it is refused. If nothing uses the value in between, such lines can still move, and new ones can come.
+- An object that an update replaces was `null` for other code that uses it while it starts.
+- If `abstract fun make(): Any` became `: Word`, an update crashed with a class that already had `override fun make(): Word`.
 - An update could take a function of your own for one of Kotlin if it was in another module and had the same name, such as `forEach`, `arrayOf` or `typeOf`.
 - A module with the plugin but without kotlinx-coroutines could not be compiled.
 - **A changed or removed file in `files/` was lost without a word:** the update build succeeded, and the app went on to read its old file.
