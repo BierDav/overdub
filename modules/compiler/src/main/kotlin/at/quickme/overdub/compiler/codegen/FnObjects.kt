@@ -856,7 +856,18 @@ fun FnGen.newObj(
         } else false
     }
 
-internal fun FnGen.newObjA(c: IrClass, ctor: IrConstructor, arg: (Int, Int, Int) -> Boolean): Int {
+internal fun FnGen.newObjA(c: IrClass, ctor: IrConstructor, arg: (Int, Int, Int) -> Boolean): Int =
+    newObjA(c, ctor, {}, arg)
+
+/**
+ * @param made gets the register with the object before its constructor runs, if that is possible
+ */
+internal fun FnGen.newObjA(
+    c: IrClass,
+    ctor: IrConstructor,
+    made: (Int) -> Unit,
+    arg: (Int, Int, Int) -> Boolean,
+): Int {
     val gc = g.cls(c, if (c.isInsideCode()) curT else emptyMap(), curInst)
     val o = tmp()
     emit2(Op.NEW, o, 'C', gc)
@@ -874,6 +885,8 @@ internal fun FnGen.newObjA(c: IrClass, ctor: IrConstructor, arg: (Int, Int, Int)
         bridgeNew(gc, null, b)
         emit(Op.MOVO, o, b)
     }
+    // Otherwise only the call of the library's constructor makes what native code gets to see.
+    if (gc.nativeBridge == null || !gc.nativeRootArgs) made(o)
     callCtorA(o, ctor, arg)
     return o
 }
