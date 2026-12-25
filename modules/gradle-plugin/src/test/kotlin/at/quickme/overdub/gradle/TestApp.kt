@@ -32,6 +32,13 @@ internal class TestApp {
 
     fun run(vararg arguments: String) = runner(*arguments).build()
 
+    /** For commands that start Gradle on their own. */
+    fun useGradleOfThisBuild() {
+        val wrapper = File("../../gradlew").canonicalPath
+        write("gradlew", "#!/bin/sh\nexec '$wrapper' -p '$dir' \"$@\"\n")
+        File(dir, "gradlew").setExecutable(true)
+    }
+
     /** What a program prints. */
     fun output(program: String, vararg arguments: String): String =
         ProcessBuilder(File(dir, program).takeIf { it.exists() }?.path ?: program, *arguments)

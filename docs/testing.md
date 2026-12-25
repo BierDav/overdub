@@ -7,10 +7,10 @@ An update has to behave exactly like a new native version. These are the tests t
 | `./gradlew :overdub-compiler:test` | Builds small apps, updates them, and compares the result with a native build of the new version. Also apps of several modules, refused updates, images, fonts and files, hot reload with a real Compose runtime, and R8. `ChangesTest` is the largest part: it tries about 40 kinds of change in a module at every place that this module can have in an app, also next to Java code and modules without the plugin. The only right results are "the same as a new version" and "refused". | 2 to 3 min |
 | `./gradlew :overdub-compiler:conformanceTest` | Runs the tests of the Kotlin compiler three times: without Overdub, as a store build, and completely interpreted ([ADR 0004](decisions/0004-kotlins-own-tests.md)). Programs of two modules are compiled as two, among them those for inline functions. | 3 min on a fast laptop |
 | `./gradlew :overdub-runtime:allTests` | Loading, signatures, damaged files and going back to an older update, on the JVM and as machine code. The latter needs a Mac and includes the iOS Simulator. | under 1 min |
-| `./gradlew :overdub-gradle-plugin:test` | A project of its own uses the published plugin: store build, `overdubRelease`, update, start with the update. The same with an app of four modules. Then updates that crash, hang and repair, published with `overdub` and downloaded from a web server, with a process for every start. An app with images, fonts and files draws them without a window, and the test compares the colours: with an update, with another one, and after going back. On a Mac all of it also as an executable, together with hot reload. The repository it uses is the one of a release, and has to have what Maven Central asks for. | 2 to 4 min |
+| `./gradlew :overdub-gradle-plugin:test` | A project of its own uses the published plugin: store build, `overdubRelease`, update, start with the update. The same with an app of four modules. Then updates that crash, hang and repair, published with `overdub` and downloaded from a web server, with a process for every start. An app with images, fonts and files draws them without a window, and the test compares the colours: with an update, with another one, and after going back. On a Mac all of it also as an executable, together with hot reload through the real `overdub dev`. The repository it uses is the one of a release, and has to have what Maven Central asks for. | 2 to 4 min |
 | `cd server && ./gradlew :backend:test -Pconsole=off` | The [deployment server](../server/README.md) over HTTP: steps, limits, groups, signals, taking back, messages, rights and sign-in, and one rollout with the real command line and runtime. With `OVERDUB_TEST_DATABASE` also against PostgreSQL. | under 1 min |
 | `server/try-image.sh <image>` | Starts the image of the server and looks at it from outside: health, console, sign-in, data after a new container, and its end. Needs Docker. CI does it on amd64 and on arm64. | seconds |
-| `./gradlew :overdub-cli:test` | Every command, and the server of `overdub dev`. | seconds |
+| `./gradlew :overdub-cli:test :overdub-dev:jvmTest` | Every command, and both ends of hot reload over iroh: who gets which update, the key, and the cable to Android devices, also after it was pulled out. Without any other computer. | seconds |
 | `./gradlew :overdub-gradle-plugin:test --tests '*UpdateCommandTest*'` | A part of the tests of the plugin: `overdub update` for two releases and for an app of two modules, with good and refused updates and code that does not compile. | 1 to 2 min |
 
 The times are from an Apple laptop with a warm Gradle daemon.
@@ -22,7 +22,7 @@ The times are from an Apple laptop with a warm Gradle daemon.
 - **Anything in `modules/runtime`:** its own tests, and on a Mac the ones of the Gradle plugin. After a change to the interpreter also the [benchmarks](benchmarks.md), before and after.
 - **`Reports.kt`, `CrashTrace.kt` or anything else that the app sends:** also the tests of the server.
 - **`ResourceFiles.kt`, or a new version of Compose:** `:overdub-gradle-plugin:test --tests '*ResourcesTest*'`, and the check by hand below.
-- **`modules/dev` or `HotReload.kt`:** `:overdub-compiler:test --tests '*HotReload*'`. Then try it in [`samples/counter`](../samples/counter) and look at the window: keep a counter above zero and check that it survives.
+- **`modules/dev`, `HotReload.kt` or `DevServer.kt`:** `:overdub-compiler:test --tests '*HotReload*'`, `:overdub-cli:test :overdub-dev:jvmTest`, and on a Mac `:overdub-gradle-plugin:test --tests '*NativeAppTest*'`. Then try it in [`samples/counter`](../samples/counter) and look at the window: keep a counter above zero and check that it survives.
 
 ## Add a kind of change
 
@@ -84,6 +84,17 @@ We also tried the [deployment server](../server/README.md) with release builds o
 | 2026-12-24 | Pixel 11 Pro, Android 17 with R8, `8650f02` | Check-ins, rollout by group, automatic pause, undo and a newer rollout. We also tried damaged updates, a server that went away and invalid replies. |
 | 2026-12-25 | Pixel 11 Pro, with the runtime of `1c7da67` | The app died twice before `worked()`. The third start ran the shipped app and reported the failure. An Android job started the next update without a UI. It reported `worked` after the screen opened and survived four minutes in the background. |
 | 2026-12-25 | iPhone 15, iOS 27.2.1, `10b6934` | The staff rollout, automatic pause, undo and a newer rollout worked. The app returned to its last working update after one uncaught exception, two hangs or two process deaths. A download woke the app, then we started it three more times without opening the UI. None counted as a failure. After 50 minutes in the background, the same process came back with its update. |
+
+We tried hot reload over iroh on 2026-12-25 with `samples/counter` and debug builds:
+
+| Where | What we saw |
+| --- | --- |
+| iPhone 15, iOS 27.2.1 | Seven changes in the same network, and one after `overdub dev` was away for three seconds: on the screen 35 to 130 ms after the update was ready. Three more with every direct way blocked, only through a relay: 110 to 200 ms, but ten seconds until the first connection. |
+| Pixel 11 Pro, Android 17 | Eleven changes with adb over Wi-Fi. We disconnected adb for twelve seconds in the middle, and no change took longer because of that. |
+| Android emulator without any network, only adb | 15 changes. We interrupted adb three times and stopped `overdub dev` once. The changes right after that took up to 1.5 seconds longer. The app kept its state. |
+| iOS Simulator | Four changes, also after `overdub dev` was away. The app kept its state. |
+
+If a phone is locked, Android takes the network away from the app. Hot reload goes on when the app is visible again.
 
 On both phones the server saw signals with and without an update. Crash reports named the interpreted functions and left out the exception messages. One real failure and two simulated failures paused a rollout. New devices got no update. When the server accepted a connection and sent nothing, both apps reached `worked()` after five seconds and reported the timeout after 60 seconds.
 

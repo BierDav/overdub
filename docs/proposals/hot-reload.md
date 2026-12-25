@@ -10,7 +10,7 @@ In one sentence: save a file and see the change in the running app, with its sta
 | --- | --- | --- | --- | --- |
 | Desktop | yes | yes | no | yes |
 | Android | experiment | yes | no | yes, tried once |
-| iOS Simulator | no | yes | experiment | not tried |
+| iOS Simulator | no | yes | experiment | yes, tried once |
 | A real iPhone | no | no | no | yes |
 | How | exchanges classes | exchanges classes; on iOS loads a small library | links new machine code into the app | installs an update |
 | `remember` | stays on the desktop, is lost on Android | stays; limited on iOS | stays if only the body of a function changed | stays if the `remember` calls of a function stay the same |
@@ -29,14 +29,14 @@ React Fast Refresh and Vite set the bar for how it should feel: a component keep
  save  ──────────▶ gradle --continuous -Poverdub.mode=dev
                    │ compiles, compares with the installed build
                    ▼
-                   update.ovd ──▶ http://127.0.0.1:4280/<build> ◀── OverdubDev { App() } waits here
+                   update.ovd ──▶ iroh, at the key of this checkout ◀── OverdubDev { App() } waits here
                                                                     │ installs the update
                                                                     ▼
                                                       Compose runs the changed functions again
 ```
 
 1. A normal build of the app leaves its manifest in `build/overdub/installed`. The mode `dev` compares with that, not with a release.
-2. `overdub dev` offers the newest update of every build. An app asks for its own build and waits for up to half a minute until there is something new.
+2. `overdub dev` offers the newest update of every build. An app asks for its own build, again and again, and gets the next one as soon as it is there. It finds the computer by its public key, over [any way there is](../decisions/0013-hot-reload-over-iroh.md).
 3. The update says for every composable which `remember` calls it has, in which order. If they are the same as before, Compose runs the function again with the values that it already keeps. If not, Compose throws away the group of this function only, and it starts anew.
 4. If the update replaces a class, objects of the old one may be anywhere. Then the whole UI starts again.
 5. An error in the code appears in the terminal. The app keeps running with the last version that worked.
@@ -58,20 +58,19 @@ On an Android phone:
 
 ```sh
 ./gradlew :androidApp:installDebug
-adb reverse tcp:4280 tcp:4280            # the phone finds this computer
 ../../modules/cli/build/install/overdub/bin/overdub dev --target android
 ```
 
-On an iPhone in the same Wi-Fi, with the address of your computer:
+On an iPhone:
 
 ```sh
-./gradlew iosApp -Pserver=http://192.168.1.20:4280                    # packs build/iphone/Counter.app
-../../modules/cli/build/install/overdub/bin/overdub dev --target iosArm64 --lan
+./gradlew iosApp                                                      # packs build/iphone/Counter.app
+../../modules/cli/build/install/overdub/bin/overdub dev --target iosArm64
 ```
 
 The sample has no Xcode project, so you sign and install the app with `codesign` and `xcrun devicectl`. In an app with an Xcode project, Xcode does that. The first time, iOS asks whether the app may use the local network.
 
-In the iOS Simulator (this builds, but nobody has started it yet):
+In the iOS Simulator:
 
 ```sh
 ./gradlew iosSimulatorApp
@@ -130,19 +129,22 @@ Two things about glass that have nothing to do with hot reload:
 
 ## Android and iOS
 
-- **Android:** `adb reverse tcp:4280 tcp:4280` leads the phone to your computer. The debug build has to allow plain HTTP, see `androidApp/src/debug` in the sample.
-- **iOS Simulator, not tried:** it shares the network of the Mac.
-- **A phone over Wi-Fi:** `overdub dev --lan`, and pass the address of your computer as `server`. Everyone in the network can then read your updates.
-- **iPhone:** the debug build needs `NSLocalNetworkUsageDescription` and `NSAllowsLocalNetworking` in its `Info.plist`, see `src/iosMain/app` in the sample.
+There is nothing to set up for a cable, a Wi-Fi or another network. The first build makes a key in `.gradle/overdub/dev.key` and puts the public half into the app. After `git clean` or in another checkout there is another key, so build and install the app again.
+
+- **Android:** the debug build needs the permission `INTERNET`. Since Android 17 an app also has to ask for `ACCESS_LOCAL_NETWORK`. Without it hot reload works over the cable, a VPN or the internet, but not directly through your Wi-Fi. See `androidApp/src/debug` in the sample. This allows it without asking: `adb shell pm grant <your app> android.permission.ACCESS_LOCAL_NETWORK`.
+- **Several devices:** `overdub dev` uses all that adb shows. With `ANDROID_SERIAL` it is only one, as for adb itself.
+- **iPhone:** the debug build needs `NSLocalNetworkUsageDescription` in its `Info.plist`, see `src/iosMain/app` in the sample. Without internet it does not find the computer.
+- **iOS Simulator:** it goes directly to the Mac.
 
 ## Security
 
-`OverdubDev` runs any code that the server sends, without a signature. That is why it is in a module of its own, `overdub-dev`: add it to debug builds only. The server listens on `127.0.0.1` only, unless you pass `--lan`.
+`OverdubDev` runs any code that the server sends, without a signature. That is why it is in a module of its own, `overdub-dev`: add it to debug builds only.
+
+The app only takes updates from the computer that built it, because nobody else has the private key in `.gradle/overdub/dev.key`. Do not share that file. All connections are encrypted. If there is no direct way, they go through the relays of iroh, which cannot read them. [ADR 0013](../decisions/0013-hot-reload-over-iroh.md) says what they see.
 
 ## Next steps
 
-1. Try it in the iOS Simulator.
-2. Make it faster for large apps: compare only the files that changed.
-3. Show errors in the app as well, like Vite does, and a small sign that a change has arrived.
-4. Keep the state of lazy lists.
-5. A button in the Gradle plugin (`./gradlew overdubDev`) that starts the app and `overdub dev` together.
+1. Make it faster for large apps: compare only the files that changed.
+2. Show errors in the app as well, like Vite does, and a small sign that a change has arrived.
+3. Keep the state of lazy lists.
+4. A button in the Gradle plugin (`./gradlew overdubDev`) that starts the app and `overdub dev` together.

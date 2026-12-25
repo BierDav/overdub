@@ -7,6 +7,7 @@ import org.gradle.api.file.FileSystemOperations
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.TaskAction
 
@@ -22,6 +23,9 @@ abstract class GenerateOverdubSources : DefaultTask() {
     /** The last part of the package, see [AppModules.packageOf]. Empty if this starts the app. */
     @get:Input abstract val module: org.gradle.api.provider.Property<String>
 
+    /** The public key of `overdub dev`. Not there if nothing in the build has hot reload. */
+    @get:Input @get:Optional abstract val devServer: org.gradle.api.provider.Property<String>
+
     @get:OutputDirectory abstract val output: DirectoryProperty
 
     @get:Inject abstract val files: FileSystemOperations
@@ -33,7 +37,7 @@ abstract class GenerateOverdubSources : DefaultTask() {
         val texts = "Resources.kt" in templates.get()
         val module = module.get()
         val host =
-            if (module.isEmpty()) HOST
+            if (module.isEmpty()) appHost()
             else
                 HOST.replace("package $APP", "package $APP.$module")
                     .replace("object OverdubApp", "object OverdubModule")
@@ -45,6 +49,14 @@ abstract class GenerateOverdubSources : DefaultTask() {
                 else host
             )
         for (name in templates.get()) dir.resolve(name).writeText(template(name, module))
+    }
+
+    private fun appHost(): String {
+        val key = devServer.orNull ?: return HOST
+        return HOST.replace(
+            "OverdubHost() {\n",
+            "OverdubHost() {\n    override val devServer: String get() = \"$key\"\n",
+        )
     }
 
     internal companion object {

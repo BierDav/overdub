@@ -1,0 +1,4 @@
+package = at.quickme.overdub.dev.iroh
+headers = overdub_iroh.h
+linkerOpts = -framework Foundation -framework Network -framework Security -framework SystemConfiguration -lresolv -L/usr/lib/swift
+linkerOpts.osx = -framework CoreWLAN

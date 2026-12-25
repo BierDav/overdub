@@ -8,7 +8,6 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
-import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
 import java.io.File
 import java.io.IOException
@@ -29,23 +28,20 @@ internal class Dev : CliktCommand(name = "dev") {
                 help = "such as desktop or iosSimulatorArm64; without it, all that you built",
             )
             .multiple()
-    private val port by option(help = "port for the apps").int().default(PORT)
-    private val lan by
-        option(help = "also for phones in the network, not only this computer").flag()
     private val verbose by option(help = "show everything that Gradle prints").flag()
 
     override fun run() {
         val root = project.toFile().canonicalFile
         val apps = installedApps(root).filter { targets.isEmpty() || it.target in targets }
-        if (apps.isEmpty())
-            throw PrintMessage(
-                "found no app. Build and start it first, then run this command.",
-                1,
-                true,
-            )
-        val server = DevServer(port, lan) { echo(it) }
-        server.start()
-        echo("waiting for changes of ${apps.joinToString { it.name }}, apps ask port $port")
+        if (apps.isEmpty()) fail("found no app. Build and start it first, then run this command.")
+        val key =
+            DevKey.of(root)
+                ?: fail(
+                    "the app has no hot reload. Add overdub-dev to its debug build, then build and " +
+                        "start it again."
+                )
+        val server = serverFor(root, key, apps)
+        echo("waiting for changes of ${apps.joinToString { it.name }}")
         val gradle = continuousBuild(root, apps)
         val log = GradleLog(verbose) { echo(it) }
         thread(isDaemon = true) { gradle.inputStream.bufferedReader().forEachLine(log::line) }
@@ -56,6 +52,27 @@ internal class Dev : CliktCommand(name = "dev") {
         throw PrintMessage("Gradle has stopped", gradle.exitValue(), true)
     }
 
+    private fun serverFor(root: File, key: DevKey, apps: List<InstalledApp>): DevServer {
+        if (Runtime.version().feature() < JAVA)
+            fail("hot reload needs Java $JAVA or newer, this is ${Runtime.version()}")
+        val isCurrent = { build: String -> apps.any { it.build == build } }
+        val server = DevServer(key, isCurrent) { echo(it) }
+        try {
+            server.start()
+            Cables(key.port).start()
+        } catch (e: IOException) {
+            fail(
+                "cannot use port ${key.port}. Does `overdub dev` already run for this project? " +
+                    "It can show all targets at once. (${e.message})"
+            )
+        }
+        Runtime.getRuntime().addShutdownHook(thread(start = false) { server.stop() })
+        Adb.find(root)?.let { adb -> Adb(adb, key.port) { echo(it) }.start() }
+        return server
+    }
+
+    private fun fail(message: String): Nothing = throw PrintMessage(message, 1, true)
+
     private fun show(app: InstalledApp, bytes: ByteArray, server: DevServer) {
         val update =
             try {
@@ -64,6 +81,8 @@ internal class Dev : CliktCommand(name = "dev") {
                 return // Gradle is still writing, the next look finds the whole file
             }
         app.shown()
+        // left over from before the last normal build
+        if (update.build != app.build) return
         server.offer(update.build, bytes)
         val names =
             update.module.let { m ->
@@ -88,7 +107,8 @@ internal class Dev : CliktCommand(name = "dev") {
         )
 
     private companion object {
-        const val PORT = 4280
+        /** What the library of iroh is compiled for. */
+        const val JAVA = 21
         const val POLL = 10L
 
         /**
@@ -101,6 +121,17 @@ internal class Dev : CliktCommand(name = "dev") {
 
 /** A target of a module that was built, so an app of it may be running. */
 internal class InstalledApp(root: File, private val module: File, val target: String) {
+    private val manifest = File(module, "build/overdub/installed/$target.manifest")
+
+    /** The ID of the last normal build, null while Gradle writes another one. */
+    val build: String?
+        get() =
+            try {
+                manifest.useLines { it.firstOrNull()?.substringAfter("H\t", "")?.ifEmpty { null } }
+            } catch (_: IOException) {
+                null
+            }
+
     private val path = pathOf(module, root)
     val name = listOf(path, target).filter { it.isNotEmpty() }.joinToString(" ")
     val task = taskOf(path, "overdubUpdate" + target.replaceFirstChar(Char::uppercase))

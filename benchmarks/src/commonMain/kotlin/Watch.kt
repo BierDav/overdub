@@ -9,10 +9,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 
 /** An app without a window that says when its picture changes, for `overdub dev`. */
-fun watch(server: String) = runBlocking {
+fun watch() = runBlocking {
     val scene =
         ImageComposeScene(390, 844, Density(1f), coroutineContext) {
-            OverdubDev(OverdubApp, server) { MaterialTheme { App() } }
+            OverdubDev(OverdubApp) { MaterialTheme { App() } }
         }
     var last = 0
     var time = 0L
