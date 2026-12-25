@@ -386,6 +386,7 @@ internal object PartFile {
 
         private fun cls(): GCls {
             val c = GCls(i.text(), null)
+            c.part = part
             c.ext = ext()
             if (c.ext != null) return c
             val sup = i.readInt()

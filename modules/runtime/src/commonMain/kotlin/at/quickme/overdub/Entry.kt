@@ -36,8 +36,9 @@ class Seen(host: OverdubHost) {
 }
 
 /**
- * Hot reload: calls of composable functions whose arguments are others than in the last version,
- * while their callers run again. Null at any other time.
+ * Hot reload: the arguments of calls of composable functions that are others than in the last
+ * version, while their callers run again: the name of the call plus the first bit of the argument
+ * in its `$changed` flags. Null at any other time.
  */
 var overdubFresh: Set<Int>? = null
 
@@ -48,9 +49,11 @@ var overdubFresh: Set<Int>? = null
 internal fun overdubFlags(call: Long): Int {
     val flags = call.toInt()
     val fresh = overdubFresh
-    if (fresh == null || (call ushr 32).toInt() !in fresh) return flags
+    if (fresh.isNullOrEmpty()) return flags
+    val name = (call ushr 32).toInt()
     var r = flags
-    for (bit in 1..28 step 3) if (flags ushr bit and 7 == 3) r = r and (1 shl bit).inv()
+    for (bit in 1..28 step 3) if (flags ushr bit and 7 == 3 && name + bit in fresh)
+        r = r and (1 shl bit).inv()
     return r
 }
 

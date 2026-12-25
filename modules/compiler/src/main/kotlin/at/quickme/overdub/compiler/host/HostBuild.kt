@@ -576,7 +576,7 @@ internal fun OverdubExtension.hostBuild(
                     "S",
                     v.shape,
                     v.keys.joinToString(",") { it.value.toString() },
-                    v.calls.joinToString(",") { "${it.name}=${it.arguments}" },
+                    v.arguments.entries.joinToString(",") { "${it.key}=${it.value}" },
                     k,
                 )
                 .joinToString("\t")

@@ -195,7 +195,7 @@ class Text(val path: String, val offset: Long, val size: Long, val record: ByteA
  * @property slots hash of the values it remembers and of its groups. As long as this stays the
  *   same, the function can continue with its state.
  * @property installedSlots the same for the installed app, 0 if the function is new
- * @property calls the calls of other composable functions in it, with a hash of their arguments
+ * @property calls the arguments in calls of other composable functions, each with a hash
  * @property installedCalls the same for the installed app
  */
 class Group(

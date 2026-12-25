@@ -96,7 +96,7 @@ internal class Part(
     /** What its code does with files, and what others have to know about its own. */
     var resources: ModuleFiles? = null
 
-    /** Static values that a running app can lose, because they always come out the same. */
+    /** Static values and objects that a running app can lose, because they always come out the same. */
     var stateless: Set<String> = emptySet()
     var reload: List<ReloadItem> = emptyList()
 

@@ -128,6 +128,9 @@ class GCls(val name: String, val ir: IrClass?) {
     /** Not an anonymous object or a class inside of a function. */
     var isDeclared = ir?.isInsideCode() == false
 
+    /** The module that supplied this class, or null for the module that starts the app. */
+    internal var part: Part? = null
+
     /** Set for a class of another module; the linker puts that one here. */
     var ext: Ext? = null
 }
