@@ -8,6 +8,7 @@ import io.ktor.server.application.log
 import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import io.ktor.server.netty.NettyApplicationEngine
 import io.netty.channel.ChannelOption
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -29,21 +30,23 @@ fun main() {
     val apps = Apps(db, Git(auth, http), rollouts, messages)
     embeddedServer(
             Netty,
-            configure = {
-                connector {
-                    port = settings.port
-                    host = settings.host
-                }
-                // Linux would keep up to 4 MB for each device that loads slowly, and that counts as
-                // memory of the container.
-                configureBootstrap = { childOption(ChannelOption.SO_SNDBUF, SEND_BUFFER) }
-            },
+            configure = { listen(settings.host, settings.port) },
         ) {
             overdub(settings, auth, apps, rollouts, GitHubActions(settings.address))
             every(20.seconds, "look at the rollouts") { rollouts.tick() }
             every(5.seconds, "send the messages") { messages.send() }
         }
         .start(wait = true)
+}
+
+internal fun NettyApplicationEngine.Configuration.listen(host: String, port: Int) {
+    connector {
+        this.host = host
+        this.port = port
+    }
+    // Linux would keep up to 4 MB for each device that loads slowly, and that counts as memory of
+    // the container.
+    configureBootstrap = { childOption(ChannelOption.SO_SNDBUF, SEND_BUFFER) }
 }
 
 /** Goes on after every error, or nobody would watch the rollouts any more. */

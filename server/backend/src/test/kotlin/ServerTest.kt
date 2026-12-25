@@ -1,13 +1,19 @@
 package at.quickme.overdub.server
 
+import at.quickme.overdub.Overdub
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.statement.readRawBytes
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.netty.Netty
 import io.ktor.server.testing.testApplication
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.writeInt
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.zip.GZIPOutputStream
@@ -18,19 +24,23 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 import kotlin.time.measureTimedValue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** What the server does when something is wrong around it, or too large. */
 internal class ServerTest : TestServer() {
@@ -165,6 +175,66 @@ internal class ServerTest : TestServer() {
             assertEquals(List(2) { HttpStatusCode.BadRequest }, others.awaitAll())
         }
     }
+
+    @Test
+    fun `a slow device has its place until it has the file or goes away`() =
+        test {
+            connect()
+            // more than what Ktor takes at once
+            val file = signed(BUILD, 5, Overdub.nothing(BUILD) + Random.nextBytes(5_000_000))
+            assertEquals(HttpStatusCode.OK, publish(listOf(file)).status)
+            val path = "/shop/$BUILD/${checkIn(1)}"
+            val downloads = rollouts.downloads
+            suspend fun wait(what: String, isSo: () -> Boolean) =
+                assertNotNull(
+                    withTimeoutOrNull(20.seconds) {
+                        while (!isSo()) delay(20.milliseconds)
+                        true
+                    },
+                    "$what: ${downloads.used} bytes",
+                )
+
+            val real =
+                embeddedServer(Netty, configure = { listen("127.0.0.1", 0) }) {
+                        overdub(settings, auth, apps, rollouts, actions)
+                    }
+                    .start()
+            try {
+                val port = real.engine.resolvedConnectors().single().port
+                fun load() =
+                    Socket().apply {
+                        receiveBufferSize = 4096
+                        connect(InetSocketAddress("127.0.0.1", port))
+                        getOutputStream()
+                            .write(
+                                "GET $path HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n"
+                                    .toByteArray()
+                            )
+                    }
+                load().use { slow ->
+                    wait("it loads") { downloads.used > 0 }
+                    delay(1.seconds)
+                    assertTrue(downloads.used > file.size, "${downloads.used} bytes")
+                    val answer = withContext(Dispatchers.IO) { slow.getInputStream().readBytes() }
+                    assertContentEquals(file, answer.takeLast(file.size).toByteArray())
+                }
+                wait("it has the file") { downloads.used == 0L }
+                load().use {
+                    wait("another loads") { downloads.used > 0 }
+                    delay(1.seconds)
+                }
+                wait("it went away") { downloads.used == 0L }
+            } finally {
+                real.stop(0, 100)
+            }
+
+            downloads.use("another", Long.MAX_VALUE / 2, { file }) {
+                val answer = get(path)
+                assertEquals(HttpStatusCode.ServiceUnavailable, answer.status)
+                assertEquals("60", answer.headers["Retry-After"])
+            }
+            assertContentEquals(file, get(path).readRawBytes())
+        }
 
     @Test
     fun `nothing that arrives is unpacked, because it can become very large`() = test {
