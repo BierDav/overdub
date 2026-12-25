@@ -18,7 +18,8 @@ internal object Compiler {
     val LIBRARIES: List<File> = CLASSPATH.split(File.pathSeparator).map(::File)
 
     init {
-        // Like a Kotlin daemon: keep what the compiler knows about the JARs for the next compilation.
+        // Like a Kotlin daemon: keep what the compiler knows about the JARs for the next
+        // compilation.
         System.setProperty("kotlin.environment.keepalive", "true")
     }
 

@@ -67,7 +67,9 @@ internal class Exports(
         for ((k, c) in classes) add(
             "L\t${if (c.replaced) 1 else 0}\t${c.fields}\t${c.flags}\t${c.supers.joinToString(";")}\t$k"
         )
-        for ((c, k) in calls) add("a\t${c.name}\t${c.parameters.joinToString(";")}\t${c.result}\t$k")
+        for ((c, k) in calls) add(
+            "a\t${c.name}\t${c.parameters.joinToString(";")}\t${c.result}\t$k"
+        )
         for (k in newMembers) add("W\t$k")
         for (k in fresher) add("Q\t$k")
     }

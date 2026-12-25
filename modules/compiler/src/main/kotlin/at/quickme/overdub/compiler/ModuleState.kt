@@ -63,9 +63,9 @@ internal class ModuleState(
     }
 
     /**
-     * By `class <name>`, `file class <name>` and `resource <name>`. Native code has no file classes,
-     * and there the names are `function <name>`, `property <name>` and `file <name>` for what is
-     * private.
+     * By `class <name>`, `file class <name>` and `resource <name>`. Native code has no file
+     * classes, and there the names are `function <name>`, `property <name>` and `file <name>` for
+     * what is private.
      */
     val hashes: Map<String, String>
         get() = about.mapValues { (_, all) -> sha(all.sorted().joinToString("\n")) }

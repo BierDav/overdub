@@ -88,17 +88,22 @@ internal class FileProblems(parts: List<Part>) {
      * What code outside of the module that starts the app still shows as before, such as in one for
      * Android. Nobody tells that module who uses it.
      */
-    fun notes(): List<String> = modules.filter { (p, _) -> p.exports.name == "" }.flatMap { (_, it) ->
-        fun note(what: String, files: List<String>) =
-            files
-                .takeIf { it.isNotEmpty() }
-                ?.let { "Res is public, and code outside of this module $what ${it.joinToString()}" }
-        listOfNotNull(
-            note("still shows the old", it.stale),
-            // The accessor leads there, and the installed app has no such file.
-            note("fails when it needs the new", it.missing),
-        )
-    }
+    fun notes(): List<String> =
+        modules
+            .filter { (p, _) -> p.exports.name == "" }
+            .flatMap { (_, it) ->
+                fun note(what: String, files: List<String>) =
+                    files
+                        .takeIf { it.isNotEmpty() }
+                        ?.let {
+                            "Res is public, and code outside of this module $what ${it.joinToString()}"
+                        }
+                listOfNotNull(
+                    note("still shows the old", it.stale),
+                    // The accessor leads there, and the installed app has no such file.
+                    note("fails when it needs the new", it.missing),
+                )
+            }
 
     private fun nameOf(p: Part) =
         if (p.exports.name == "") "the module that starts the app"

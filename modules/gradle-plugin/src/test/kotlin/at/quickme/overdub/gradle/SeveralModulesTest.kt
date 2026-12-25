@@ -193,7 +193,9 @@ class SeveralModulesTest {
         app.delete()
     }
 
-    /** A module for data has no composables, so nothing brings the two parts of Overdub in order. */
+    /**
+     * A module for data has no composables, so nothing brings the two parts of Overdub in order.
+     */
     @Test
     fun `an update calls a library in a module without the compiler plugin of Compose`() {
         project("jvm(\"desktop\")")

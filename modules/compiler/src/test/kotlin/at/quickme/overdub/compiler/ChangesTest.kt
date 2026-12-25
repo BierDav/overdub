@@ -13,11 +13,11 @@ import kotlin.test.assertNotEquals
  * may only do the same as a new store build, or it is refused. It must never do something else, and
  * never contain nothing.
  *
- * Every kind is tried where the module that starts the app uses it, where a module with the plugin is
- * in between, where another module has the same names (without files, which have other names), and
- * where Java code of the same module uses it. At the other places it takes the same way as at one of
- * these, so there are only a few kinds, see [FEW] and [FEW_FOR_JAVA]. With all of them the test would
- * take twice as long.
+ * Every kind is tried where the module that starts the app uses it, where a module with the plugin
+ * is in between, where another module has the same names (without files, which have other names),
+ * and where Java code of the same module uses it. At the other places it takes the same way as at
+ * one of these, so there are only a few kinds, see [FEW] and [FEW_FOR_JAVA]. With all of them the
+ * test would take twice as long.
  */
 class ChangesTest {
     /**
@@ -60,7 +60,10 @@ class ChangesTest {
         check(
             "// PLAIN: mid(ui, lib)\n$PLAIN_USE\n" +
                 "// MODULE: app(mid, lib)\nfun result() = show { PlainUse() } + $APP",
-            FEW + some("private function, removed function, variable in a companion, removed file, new file"),
+            FEW +
+                some(
+                    "private function, removed function, variable in a companion, removed file, new file"
+                ),
             refused = "$COMPILED_IN, function that fits better, image, font",
             needless =
                 "body, private function, new function, removed function, computed start value, " +
@@ -147,7 +150,8 @@ class ChangesTest {
         val all = kinds.distinct() + OTHERS.filter { it.old in users }
         fun version(changed: Set<Kind>) =
             "// PLAIN: lib\n$LIBRARY\n// MODULE: ui(lib)\n${ui(changed)}\n$more\n" +
-                OTHERS.filter { it in changed }.fold(users) { text, it -> text.replace(it.old, it.new) }
+                OTHERS.filter { it in changed }
+                    .fold(users) { text, kind -> text.replace(kind.old, kind.new) }
         val stuck = (refused.split(", ") + needless.split(", ")).toSet() - ""
         assertEquals(emptySet(), stuck - (CODE + FILES + OTHERS).map { it.name }.toSet())
         val store = Modules(version(emptySet()), isShared = true)
@@ -502,7 +506,9 @@ class ChangesTest {
         const val FONT =
             "(Font(Res.font.block) as androidx.compose.ui.text.font.TextFont).text.substringAfterLast(' ')"
 
-        /** Changes in the modules that use the one with all the others, to see that it still works. */
+        /**
+         * Changes in the modules that use the one with all the others, to see that it still works.
+         */
         val OTHERS =
             listOf(
                 Kind(

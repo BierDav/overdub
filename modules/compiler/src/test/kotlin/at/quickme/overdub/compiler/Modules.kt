@@ -206,9 +206,11 @@ internal class Modules(private val source: String, private val isShared: Boolean
             try {
                 if (!isShared || m.isApp) make()
                 else {
-                    val key = listOf(m.name, m.code, behind.map { keys[it.name] }, own).toString() +
-                        (if (own == null) "" else list.readText()) +
-                        (if (own == null || mode == "host") "" else File(manifest(m)).readText())
+                    val key =
+                        listOf(m.name, m.code, behind.map { keys[it.name] }, own).toString() +
+                            (if (own == null) "" else list.readText()) +
+                            (if (own == null || mode == "host") ""
+                            else File(manifest(m)).readText())
                     keys[m.name] = sha(key.replace(dir.path, ""))
                     share(keys.getValue(m.name), files(m, mode, root), ::make)
                 }
@@ -327,7 +329,11 @@ internal class Modules(private val source: String, private val isShared: Boolean
             }
         )
         return Compiler.overdubArguments(
-            options + resources + ("contents" to contents.path) + host + if (m.isApp) emptyList() else listOf("part" to m.name),
+            options +
+                resources +
+                ("contents" to contents.path) +
+                host +
+                if (m.isApp) emptyList() else listOf("part" to m.name),
             host + ("defaults" to "off") + if (m.isApp) API.map { "api" to it } else emptyList(),
         )
     }
