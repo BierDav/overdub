@@ -179,16 +179,19 @@ internal class ServerTest : TestServer() {
     fun `a device has its place until it has the whole file or is gone`() = test {
         connect()
         val downloads = rollouts.downloads
-        val isMac = System.getProperty("os.name").startsWith("Mac")
-        suspend fun wait(what: String, isSo: () -> Boolean) =
+        suspend fun wait(bytes: Long, what: String) =
             assertNotNull(
                 withTimeoutOrNull(20.seconds) {
-                    while (!isSo()) delay(5.milliseconds)
+                    while (downloads.used != bytes) delay(5.milliseconds)
                     true
                 },
-                "$what: ${downloads.used} bytes are reserved",
+                "$what: ${downloads.used} bytes are reserved, not $bytes",
             )
-        suspend fun free(what: String) = wait(what) { downloads.used == 0L }
+        suspend fun hold(bytes: Long, what: String) {
+            wait(bytes, what)
+            delay(300.milliseconds)
+            assertEquals(bytes, downloads.used, what)
+        }
 
         val real =
             embeddedServer(
@@ -203,61 +206,61 @@ internal class ServerTest : TestServer() {
                 .start()
         try {
             val port = real.engine.resolvedConnectors().single().port
-            // Ktor and Netty take up to 1.8 MB before they wait for the device
-            val paths =
-                listOf(900_000, 1_850_000, 5_000_000).withIndex().map { (i, size) ->
-                    val content = Overdub.nothing(BUILD) + Random.nextBytes(size)
-                    val file = signed(BUILD, 10L * (i + 1), content)
-                    assertEquals(HttpStatusCode.OK, publish(listOf(file)).status)
-                    "/shop/$BUILD/${checkIn(i)}" to file
-                }
-
-            /** It has sent its requests, and has read nothing. */
-            suspend fun slow(path: String, file: ByteArray, close: Boolean, times: Int = 1) =
-                Socket().apply {
-                    receiveBufferSize = 4096
-                    connect(InetSocketAddress("127.0.0.1", port))
-                    val end = if (close) "Connection: close\r\n" else ""
-                    val request =
-                        "GET $path HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip\r\n$end\r\n"
-                    val before = downloads.used
-                    getOutputStream().write(request.repeat(times).toByteArray())
-                    // macOS itself takes up to 2 MB for a device, and then the server has none of
-                    // it
-                    if (!isMac || file.size > 4_000_000) {
-                        val what = "${file.size} bytes, close=$close"
-                        wait("$what, it loads") { downloads.used > before + file.size }
-                        delay(500.milliseconds)
-                        assertTrue(
-                            downloads.used > before + file.size,
-                            "$what, read nothing: only ${downloads.used} bytes are reserved",
-                        )
-                    }
-                }
-            suspend fun Socket.read(file: ByteArray) =
-                withContext(Dispatchers.IO) {
-                    var head = ""
-                    while (!head.endsWith("\r\n\r\n")) head += getInputStream().read().toChar()
-                    assertContentEquals(file, getInputStream().readNBytes(file.size))
-                }
-
-            for ((path, file) in paths) {
-                slow(path, file, close = true).use {
-                    it.read(file)
-                    free("${file.size} bytes, read to the end")
-                }
-                slow(path, file, close = false).use {
-                    it.read(file)
-                    free("${file.size} bytes, read to the end, still connected")
-                }
-                slow(path, file, close = true).close()
-                free("${file.size} bytes, went away")
-                slow(path, file, close = false, times = 2).close()
-                free("${file.size} bytes, went away with two requests")
+            fun Socket.ask(path: String, times: Int = 1) = apply {
+                receiveBufferSize = 4096
+                connect(InetSocketAddress("127.0.0.1", port))
+                val request = "GET $path HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip\r\n\r\n"
+                getOutputStream().write(request.repeat(times).toByteArray())
             }
-            val silent = paths.map { (path, file) -> slow(path, file, close = false) }
-            free("read nothing")
-            silent.forEach { it.close() }
+            suspend fun Socket.read(file: ByteArray, from: Int = 0, to: Int = file.size) =
+                withContext(Dispatchers.IO) {
+                    var head = if (from == 0) "" else "\r\n\r\n"
+                    while (!head.endsWith("\r\n\r\n")) head += getInputStream().read().toChar()
+                    assertContentEquals(
+                        file.copyOfRange(from, to),
+                        getInputStream().readNBytes(to - from),
+                    )
+                }
+
+            val silent = ArrayList<Triple<String, ByteArray, Long>>()
+            // Ktor and Netty take up to 1.8 MB before they wait for the device
+            for ((i, size) in listOf(900_000, 1_850_000, 5_000_000).withIndex()) {
+                val file =
+                    signed(BUILD, 10L + i * 10, Overdub.nothing(BUILD) + Random.nextBytes(size))
+                assertEquals(HttpStatusCode.OK, publish(listOf(file)).status)
+                val path = "/shop/$BUILD/${checkIn(i)}"
+                val place = minOf(file.size.toLong(), Downloads.CHANNEL) + Downloads.CONNECTION
+                val one = file.size + place
+
+                Socket().ask(path).use {
+                    hold(one, "$size bytes, nothing read")
+                    it.read(file, to = PART)
+                    hold(one, "$size bytes, a part read")
+                    it.read(file, from = PART)
+                    wait(0, "$size bytes, all read")
+                }
+                Socket().ask(path, times = 2).use {
+                    hold(one + place, "$size bytes for two requests of one device")
+                    it.read(file)
+                    hold(one, "$size bytes, the first of two read")
+                    it.read(file)
+                    wait(0, "$size bytes, both read")
+                }
+                Socket().ask(path).use {
+                    it.read(file, to = PART)
+                    hold(one, "$size bytes, a part read before it goes away")
+                }
+                wait(0, "$size bytes, went away")
+                Socket().ask(path, times = 2).use { hold(one + place, "$size bytes, two again") }
+                wait(0, "$size bytes, went away with two requests")
+                silent += Triple(path, file, one)
+            }
+            val sockets = silent.map { (path, file) ->
+                Socket().ask(path).also { it.read(file, to = PART) }
+            }
+            hold(silent.sumOf { it.third }, "a part read before they are silent")
+            wait(0, "silent for too long")
+            sockets.forEach { it.close() }
         } finally {
             real.stop(0, 100)
         }
@@ -308,5 +311,9 @@ internal class ServerTest : TestServer() {
         val answer = head("/for-tests.txt")
         assertEquals(HttpStatusCode.OK, answer.status)
         assertEquals("", answer.bodyAsText())
+    }
+
+    private companion object {
+        const val PART = 128 * 1024
     }
 }
