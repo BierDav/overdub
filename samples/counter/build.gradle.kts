@@ -37,9 +37,6 @@ compose.desktop.application { mainClass = "MainKt" }
 
 compose.resources { packageOfResClass = "counter.resources" }
 
-/** Where a phone finds `overdub dev --lan`, such as `http://192.168.1.20:4280`. */
-val server = providers.gradleProperty("server").orElse("http://127.0.0.1:4280")
-
 /** An app without an Xcode project. For a phone it still has to be signed. */
 fun packIosApp(task: String, target: String, description: String) =
     tasks.register<Copy>(task) {
@@ -49,9 +46,7 @@ fun packIosApp(task: String, target: String, description: String) =
                 .getByName<org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget>(target)
                 .binaries
                 .getExecutable("DEBUG")
-        val address = server.get()
-        inputs.property("server", address)
-        from("src/iosMain/app") { filter { it.replace("http://127.0.0.1:4280", address) } }
+        from("src/iosMain/app")
         from(executable.linkTaskProvider.map { it.outputFile.get() }) { rename { "Counter" } }
         // in a project with Xcode the plugin of Compose does this
         val resources = "assemble${target.replaceFirstChar(Char::uppercase)}MainResources"

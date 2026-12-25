@@ -258,7 +258,7 @@ def reload(target: Target, screens: int) -> None:
 
     app = target.keep("store")
     processes = []
-    for command in ([*app, "watch", "http://127.0.0.1:4281"], [str(CLI), "dev", "--port", "4281", "--verbose", "--target", target.name]):
+    for command in ([*app, "watch"], [str(CLI), "dev", "--verbose", "--target", target.name]):
         processes.append(subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
         threading.Thread(target=listen, args=(processes[-1],), daemon=True).start()
     try:

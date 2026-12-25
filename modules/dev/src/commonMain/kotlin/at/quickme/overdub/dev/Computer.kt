@@ -1,0 +1,75 @@
+package at.quickme.overdub.dev
+
+import kotlin.concurrent.Volatile
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
+
+/** The computer that runs `overdub dev`. Only it has the private half of [key]. */
+internal class Computer(private val key: String) {
+    @Volatile private var connected: Connected? = null
+    private var iroh: Iroh? = null
+    private var failures = 0
+
+    // A connection only looks for new ways when the network changes, and it does not see a cable.
+    private val way = Way(key) { connected?.close() }
+
+    /**
+     * The next update for [build] after the one with the hash [after]. Empty if there is none for a
+     * while, null without the computer.
+     */
+    suspend fun updateAfter(build: String, after: Int): ByteArray? =
+        try {
+            val computer = connected ?: connect()
+            val reply = withTimeout(SILENCE) { computer.ask("$build\n$after".encodeToByteArray()) }
+            val pieces = ArrayList<ByteArray>()
+            // A large update may take long on a slow way. Only silence means that nobody is there.
+            while (true) pieces +=
+                withTimeout(SILENCE) { reply.read() }.takeIf { it.isNotEmpty() } ?: break
+            joined(pieces)
+        } catch (_: Gone) {
+            forget()
+        } catch (_: TimeoutCancellationException) {
+            forget()
+        }
+
+    private suspend fun connect(): Connected {
+        val iroh = iroh ?: Iroh().also { iroh = it }
+        val computer = withTimeout(SILENCE) { iroh.connect(key, way.address) }
+        connected = computer
+        failures = 0
+        return computer
+    }
+
+    private fun forget(): ByteArray? {
+        connected?.close()
+        connected = null
+        // A phone can take the sockets away from an app that sleeps.
+        if (++failures % NEW_SOCKETS == 0) {
+            iroh?.close()
+            iroh = null
+        }
+        return null
+    }
+
+    fun close() {
+        way.close()
+        connected?.close()
+        iroh?.close()
+    }
+
+    private fun joined(pieces: List<ByteArray>): ByteArray {
+        val all = ByteArray(pieces.sumOf { it.size })
+        var at = 0
+        for (piece in pieces) {
+            piece.copyInto(all, at)
+            at += piece.size
+        }
+        return all
+    }
+
+    private companion object {
+        /** Milliseconds. `overdub dev` answers after two seconds, even if nothing is new. */
+        const val SILENCE = 6_000L
+        const val NEW_SOCKETS = 3
+    }
+}

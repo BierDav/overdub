@@ -144,6 +144,13 @@ abstract class OverdubHost {
     open val uses: List<OverdubHost>
         get() = emptyList()
 
+    /**
+     * The public key of `overdub dev` on the computer that built this app. Null in an app without
+     * hot reload.
+     */
+    open val devServer: String?
+        get() = null
+
     /** The place of this module in [parts]. Only an update needs it. */
     internal var number = 0
         private set

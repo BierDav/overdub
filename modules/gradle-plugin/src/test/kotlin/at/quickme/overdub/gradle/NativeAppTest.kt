@@ -1,10 +1,10 @@
 package at.quickme.overdub.gradle
 
-import com.sun.net.httpserver.HttpServer
 import java.io.File
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -64,9 +64,12 @@ class NativeAppTest {
         )
         app.write("src/macosMain/kotlin/Button.kt", button(BUTTON))
 
-        app.run("overdubUpdateMacosArm64", "-Poverdub.mode=dev")
-        val update = File(app.dir, "build/overdub/dev/macosArm64/update.ovd").readBytes()
-        assertEquals("taps 0, taps 1, clicks 1, clicks 2", serve(update) { start(it) })
+        app.write("src/commonMain/kotlin/App.kt", app(""))
+        app.useGradleOfThisBuild()
+        assertEquals(
+            "taps 0, taps 1, clicks 1, clicks 2",
+            reload { app.write("src/commonMain/kotlin/App.kt", app(CHANGES)) },
+        )
 
         val executable = File(app.dir, "build/bin/macosArm64/debugExecutable/app.kexe").path
         Rollback(app, "macosArm64", listOf(executable)) {
@@ -79,22 +82,30 @@ class NativeAppTest {
     private fun start(vararg arguments: String) =
         app.output("build/bin/macosArm64/debugExecutable/app.kexe", *arguments)
 
-    /** Like `overdub dev`: the app has some time before the first change arrives. */
-    private fun serve(update: ByteArray, use: (String) -> String): String {
-        val requests = AtomicInteger()
-        val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
-        server.createContext("/") {
-            val isSecond = requests.incrementAndGet() == 2
-            if (!isSecond) Thread.sleep(QUIET)
-            it.sendResponseHeaders(200, if (isSecond) update.size.toLong() else -1)
-            if (isSecond) it.responseBody.write(update)
-            it.close()
+    /** The app is running with the old code when [change] happens. */
+    private fun reload(change: () -> Unit): String {
+        val command = System.getProperty("overdub.cli")
+        val said = LinkedBlockingQueue<String>()
+        val builder = ProcessBuilder(command, "dev").directory(app.dir).redirectErrorStream(true)
+        // Phones that happen to be connected have nothing to do with this.
+        builder.environment()["ANDROID_SERIAL"] = "none"
+        val dev = builder.start()
+        thread(isDaemon = true) { dev.inputStream.bufferedReader().forEachLine(said::add) }
+        fun waitFor(text: String) {
+            val before = ArrayList<String>()
+            while (before.lastOrNull()?.contains(text) != true) before +=
+                checkNotNull(said.poll(2, TimeUnit.MINUTES)) { "no '$text' in $before" }
         }
-        server.start()
         try {
-            return use("http://127.0.0.1:${server.address.port}")
+            waitFor("like the installed app")
+            val screen = CompletableFuture.supplyAsync { start("watch") }
+            waitFor("an app is connected")
+            Thread.sleep(QUIET)
+            change()
+            return screen.get(2, TimeUnit.MINUTES)
         } finally {
-            server.stop(0)
+            dev.destroy()
+            dev.waitFor()
         }
     }
 
@@ -195,7 +206,7 @@ class NativeAppTest {
                 check(Dot().subviews.isEmpty())
                 if (arguments.size == 2) return withUpdates(arguments[0], arguments[1], ::changing)
                 val argument = arguments.firstOrNull()
-                if (argument?.startsWith("http") == true) return println(watch(argument))
+                if (argument == "watch") return println(watch())
                 argument?.let { Overdub.install(Overdub.parse(read(it), OverdubApp)) }
                 println(text() + ", " + button())
             }
@@ -225,14 +236,14 @@ class NativeAppTest {
                 override fun onClear() {}
             }
 
-            fun watch(server: String): String = runBlocking {
+            fun watch(): String = runBlocking {
                 val clock = BroadcastFrameClock()
                 val recomposer = Recomposer(coroutineContext + clock)
                 launch(clock, start = CoroutineStart.UNDISPATCHED) { recomposer.runRecomposeAndApplyChanges() }
                 val texts = ArrayList<String>()
                 var tap = {}
                 Composition(Nothing, recomposer).setContent {
-                    OverdubDev(OverdubApp, server) {
+                    OverdubDev(OverdubApp) {
                         App { text, onTap ->
                             SideEffect { if (texts.lastOrNull() != text) texts += text }
                             tap = onTap
@@ -240,7 +251,7 @@ class NativeAppTest {
                     }
                 }
                 var tapped = 0
-                for (frame in 1L..1000L) {
+                for (frame in 1L..12_000L) {
                     if (texts.size % 2 == 1 && texts.size > tapped) {
                         tapped = texts.size
                         tap()

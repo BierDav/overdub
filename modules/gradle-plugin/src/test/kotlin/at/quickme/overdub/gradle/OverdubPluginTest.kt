@@ -18,6 +18,27 @@ class OverdubPluginTest {
     private val dir = app.dir
 
     @Test
+    fun `only an app with hot reload knows the computer, and always the same one`() {
+        app.write("gradle.properties", "org.gradle.configuration-cache=true\n")
+        fun hostWith(dependency: String): String {
+            app.write("build.gradle.kts", build("1.10.2", dependency))
+            app.run("clean", "generateOverdubSources")
+            return File(dir, "build/generated/overdub/commonMain/kotlin/OverdubApp.kt").readText()
+        }
+        val key = File(dir, ".gradle/overdub/dev.key")
+        assertFalse("devServer" in hostWith(""))
+        assertFalse(key.exists())
+
+        val dev = """implementation("at.quickme.overdub:overdub-dev:${app.version}")"""
+        val host = hostWith(dev)
+        val (secret, public) = key.readLines()
+        assertContains(host, "override val devServer: String get() = \"$public\"")
+        assertFalse(secret in host)
+        assertEquals(host, hostWith(dev))
+        assertFalse("devServer" in hostWith(""), "the key alone does not count")
+    }
+
+    @Test
     fun `store build, update and update with another library`() {
         app.write(
             "gradle.properties",

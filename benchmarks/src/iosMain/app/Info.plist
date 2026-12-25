@@ -27,11 +27,5 @@
     <dict/>
     <key>CADisableMinimumFrameDurationOnPhone</key>
     <true/>
-    <!-- Hot reload asks this computer over plain HTTP. -->
-    <key>NSAppTransportSecurity</key>
-    <dict>
-        <key>NSAllowsLocalNetworking</key>
-        <true/>
-    </dict>
 </dict>
 </plist>
