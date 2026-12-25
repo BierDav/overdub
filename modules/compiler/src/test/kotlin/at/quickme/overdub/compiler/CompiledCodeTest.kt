@@ -35,6 +35,55 @@ class CompiledCodeTest {
         assertUpdateMatchesNative(old, app("red", 10, "!"))
     }
 
+    /** The compiled call only names the class below. */
+    @Test
+    fun `Java code calls something that a class of another module inherits`() {
+        fun app(label: String, end: String) =
+            """
+            // MODULE: core
+            open class Base { @JvmOverloads fun label(x: String = "$label") = x }
+            // MODULE: branch(api core)
+            class Derived : Base()
+            // PLAIN: plain(only branch)
+            fun fromJava() = Call.get()
+            // FILE: sample/Call.java
+            package sample;
+            public class Call { public static String get() { return new Derived().label(); } }
+            // MODULE: app(core, branch, plain)
+            fun result() = fromJava() + "$end"
+            """
+        val old = app("red", "")
+        val message = refusal(old, app("green", "!"))
+        assertContains(message, "the module 'core' changed the default value sample.Base.label(")
+        assertContains(message, "and 'plain' uses this module without the plugin")
+        assertUpdateMatchesNative(old, app("red", "!"))
+    }
+
+    @Test
+    fun `an internal constant that Java code has copied moves to another module`() {
+        fun app(a: String, b: String, end: String) =
+            """
+            // MODULE: a
+            fun a() = 0
+            // FILE: Values.kt
+            $a
+            // MODULE: b
+            fun b() = 0
+            // FILE: Values.kt
+            $b
+            // MODULE: app(a, b)
+            fun result() = Show.value() + "$end"
+            // FILE: sample/Show.java
+            package sample;
+            public class Show { public static String value() { return "" + ValuesKt.COUNT; } }
+            """
+        val old = app("internal const val COUNT = 1", "", "")
+        for (now in listOf("internal", "public")) {
+            val message = refusal(old, app("", "$now const val COUNT = 2", "!"))
+            assertContains(message, "the module 'a' changed sample/<get-COUNT>()")
+        }
+    }
+
     /** Kotlin hides these from other modules, but Java does not know that. */
     @Test
     fun `Java code reads something internal of another module`() {

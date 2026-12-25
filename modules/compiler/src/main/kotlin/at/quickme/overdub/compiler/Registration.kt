@@ -56,21 +56,24 @@ class Options {
                 .map { it.split('\t') }
                 .partition { it.getOrNull(2) == "classes" }
         val libraries = compiled.map { Compiled(it[1], File(it[0])) }
-        parts
-            .map { columns ->
-                val file = File(columns[0])
-                val part =
-                    if (PartFile.isOne(file)) PartFile.read(file)
-                    else Manifest(file.readLines()).let { Part(it, Exports.of(it.lines)) }
-                part.users = columns.getOrElse(1) { "" }.split(',').filter { it.isNotEmpty() }
-                part.isCompileOnly = columns.getOrNull(2) == "compileOnly"
-                // Only an update has to know, and only if there is something new for them.
-                if (PartFile.isOne(file) && part.isChanged)
-                    part.users =
-                        (part.users + libraries.filter { it.uses(part) }.map { it.name }).distinct()
-                part
-            }
-            .sortedBy { it.exports.name }
+        val all = parts.map { columns ->
+            val file = File(columns[0])
+            val part =
+                if (PartFile.isOne(file)) PartFile.read(file)
+                else Manifest(file.readLines()).let { Part(it, Exports.of(it.lines)) }
+            part.users = columns.getOrElse(1) { "" }.split(',').filter { it.isNotEmpty() }
+            part.isCompileOnly = columns.getOrNull(2) == "compileOnly"
+            part
+        }
+        // Only an update has to know, and only if there is something new for them.
+        val changed = all.filter { it.isChanged }
+        if (changed.isNotEmpty() && libraries.isNotEmpty()) {
+            val above = HashMap<String, Set<String>>()
+            for (part in all) above += part.above
+            for (part in changed) part.users =
+                (part.users + libraries.filter { it.uses(part, above) }.map { it.name }).distinct()
+        }
+        all.sortedBy { it.exports.name }
     }
 
     val absentPackages: Set<String>

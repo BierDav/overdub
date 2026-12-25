@@ -30,7 +30,7 @@ What a module without the plugin contains cannot change, also if it uses one tha
 
 **Java does not know `internal`.** It can use such a class, constant or function in every module. No module knows who will use it, so each of them writes down what only Java can see, also if it has no Java code itself.
 
-**A module can use another one without bringing it into the app** (`compileOnly`). If it has the plugin, its manifest says so. Gradle does not say it about one without the plugin. But its classes do: they contain the name of every class that they use, so the update build looks there if a module has changed.
+**A module can use another one without bringing it into the app** (`compileOnly`). If it has the plugin, its manifest says so. Gradle does not say it about one without the plugin. But its classes do: they contain the name of every class that they use, so the update build looks there if a module has changed. A call of something inherited only names the class below, so a class counts for all above it as well.
 
 ### What counts as a change
 

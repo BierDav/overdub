@@ -723,7 +723,7 @@ private fun neighborsOf(
             )
         val java = withJava.filter { it.installed.knows(name) }
         if (p.isBroken || p.users.isEmpty() && java.isEmpty()) continue
-        val outside = changedOutside(p.shipped, p.exports, modules - p)
+        val outside = changedOutside(p.shipped, p.exports, (modules - p).map { it.exports })
         if (p.users.isNotEmpty() && outside != null)
             errs.add(
                 "the module '$name' changed $outside, and ${p.users.joinToString { if ("'" in it) it else "'$it'" }} uses this module without the plugin and would keep the old version. Apply the plugin at.quickme.overdub there, too, and make a new store build"

@@ -70,6 +70,13 @@ internal class Part(
     /** What Java code can use besides [exports], see [forJava]. */
     var moreForJava = Exports(exports.name, exports.host)
 
+    /** The full names of its classes, each with the names of itself and of all above it. */
+    val above: Map<String, Set<String>>
+        get() =
+            (exports.classes + moreForJava.classes).entries.associate { (name, c) ->
+                name.removeSuffix("'") to c.supers
+            }
+
     /**
      * What the Java code of this module and of others has copied from it or calls in it, if that is
      * not the same any more.
@@ -78,7 +85,7 @@ internal class Part(
         changedForJava(
             shipped.with(Exports.of(installed.forJava)),
             exports.with(moreForJava),
-            others,
+            others.flatMap { listOf(it.exports, it.moreForJava) },
         )
 
     /** The entry points that the code of other modules can use, with the names they have there. */
