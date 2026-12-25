@@ -34,6 +34,31 @@ class StartOrderTest {
         )
     }
 
+    /** None of these calls names the function that reads it. */
+    @Test
+    fun `a start value that something reads in a roundabout way`() {
+        val count = "var count = 12"
+        val more =
+            """
+            fun read(i: Int) = count + i
+            open class Reader { open fun read() = -1 }
+            class Mine : Reader() { override fun read() = count }
+            """
+        val looks =
+            listOf(
+                "Mine().let { r: Reader -> r.read() }",
+                "listOf(0).map(::read)",
+                "listOf(0).joinToString { read(it).toString() }",
+            )
+        looks.parallelStream().forEach { look ->
+            val seen = "val seen = \"\" + $look"
+            assertPatchMatchesNative(
+                app(count, seen, more = more, show = "seen"),
+                app(seen, count, more = more, show = "seen"),
+            )
+        }
+    }
+
     @Test
     fun `a new start value behind an init block that writes it`() {
         assertPatchMatchesNative(
@@ -52,6 +77,28 @@ class StartOrderTest {
         app.compileHost()
         val message = app.compilePatch(file(other, count), expectSuccess = false)
         assertContains(message, "the order of count and other changed")
+    }
+
+    /** On the JVM it is there for others as soon as the constructor above it has run. */
+    @Test
+    fun `an object that others use while it starts`() {
+        val old = "fun result() = \"\""
+        fun new(above: String, stats: String) =
+            """
+            $above
+            fun look(): String = if (current() == null) "absent" else "there"
+            fun current(): Any? = Stats
+            object Stats $stats
+            fun result() = Stats.seen
+            """
+        val starts =
+            listOf(
+                new("", "{ val seen = look() }"),
+                new("open class Base", ": Base() { val seen = look() }"),
+                new("open class Base { val seen = look() }", ": Base()"),
+                new("open class Base(val seen: String)", ": Base(look())"),
+            )
+        starts.parallelStream().forEach { assertPatchMatchesNative(old, it) }
     }
 
     /** Nothing can see any of these. */
