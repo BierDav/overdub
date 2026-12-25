@@ -47,6 +47,8 @@ internal fun NettyApplicationEngine.Configuration.listen(host: String, port: Int
     // Linux would keep up to 4 MB for each device that loads slowly, and that counts as memory of
     // the container.
     configureBootstrap = { childOption(ChannelOption.SO_SNDBUF, SEND_BUFFER) }
+    // between Ktor, which writes the answers, and Netty, which sends them
+    channelPipelineConfig = { addBefore("http1", null, Answers()) }
 }
 
 /** Goes on after every error, or nobody would watch the rollouts any more. */

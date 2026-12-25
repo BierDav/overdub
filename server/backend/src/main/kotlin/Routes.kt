@@ -18,8 +18,6 @@ import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.application.install
 import io.ktor.server.http.content.staticResources
 import io.ktor.server.http.content.suppressCompression
-import io.ktor.server.netty.NettyApplicationCall
-import io.ktor.server.netty.suspendWriteAwait
 import io.ktor.server.plugins.PayloadTooLargeException
 import io.ktor.server.plugins.bodylimit.RequestBodyLimit
 import io.ktor.server.plugins.compression.Compression
@@ -36,7 +34,6 @@ import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.response.respondRedirect
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
-import io.ktor.server.routing.RoutingCall
 import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
@@ -50,10 +47,10 @@ import io.ktor.utils.io.readFully
 import io.ktor.utils.io.readInt
 import io.ktor.utils.io.readRemaining
 import io.ktor.utils.io.writeFully
-import io.netty.buffer.Unpooled
 import java.io.EOFException
 import java.sql.SQLTransientConnectionException
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
@@ -167,30 +164,24 @@ private fun Route.devices(rollouts: Rollouts) =
                     )
                     // it would need as much memory again for every device
                     call.suppressCompression()
+                    var sent: Deferred<Unit>? = null
                     // respondBytes would copy all of it for every device
                     call.respondBytesWriter(
                         ContentType.Application.OctetStream,
                         contentLength = file.size.toLong(),
                     ) {
+                        sent = Answers.sent(call.pipelineCall.engineCall)
                         for (start in file.indices step PIECE) writeFully(
                             file,
                             start,
                             minOf(start + PIECE, file.size),
                         )
                     }
-                    call.arrived()
+                    sent?.await()
                 }
             if (!isThere) call.respond(HttpStatusCode.NotFound)
         }
     }
-
-/** Ktor has taken the whole answer. This waits until it has sent it, or the device is gone. */
-private suspend fun RoutingCall.arrived() {
-    // some tests have no Netty
-    val netty = pipelineCall.engineCall as? NettyApplicationCall ?: return
-    netty.responseWriteJob.join()
-    netty.context.writeAndFlush(Unpooled.EMPTY_BUFFER).suspendWriteAwait()
-}
 
 private fun Route.session(settings: Settings, auth: Auth) {
     fun cookie(name: String, value: String, seconds: Int) =
