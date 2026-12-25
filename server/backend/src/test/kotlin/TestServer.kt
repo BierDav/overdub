@@ -292,14 +292,17 @@ internal abstract class TestServer {
                 token,
             )
 
-        suspend fun upload(body: ByteArray, token: String? = null) =
-            test.client.post("/shop/rollouts?title=Fix") {
-                header(
-                    "Authorization",
-                    "Bearer ${token ?: ask<Name>("POST", "/apps/shop/tokens", Json.encodeToString(Name("CI"))).name}",
-                )
-                setBody(body)
-            }
+        suspend fun token(): String =
+            ask<Name>("POST", "/apps/shop/tokens", Json.encodeToString(Name("CI"))).name
+
+        /** @param body bytes, or a channel for one that takes its time */
+        suspend fun upload(body: Any, token: String? = null, encoding: String? = null) =
+            post(
+                "/shop/rollouts?title=Fix",
+                body,
+                "Authorization" to "Bearer ${token ?: token()}",
+                "Content-Encoding" to encoding,
+            )
 
         /** @return its number */
         suspend fun publish(vararg builds: String = arrayOf(BUILD)): Long {
@@ -342,7 +345,11 @@ internal abstract class TestServer {
 
         suspend fun head(path: String) = test.client.head(path)
 
-        suspend fun post(path: String, body: String) = test.client.post(path) { setBody(body) }
+        suspend fun post(path: String, body: Any, vararg headers: Pair<String, String?>) =
+            test.client.post(path) {
+                for ((name, value) in headers) if (value != null) header(name, value)
+                setBody(body)
+            }
     }
 
     val everybody = Plan(listOf(Step(100, hours = 1)), Stop(devices = 0))

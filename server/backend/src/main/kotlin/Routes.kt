@@ -20,6 +20,7 @@ import io.ktor.server.http.content.staticResources
 import io.ktor.server.plugins.PayloadTooLargeException
 import io.ktor.server.plugins.bodylimit.RequestBodyLimit
 import io.ktor.server.plugins.compression.Compression
+import io.ktor.server.plugins.compression.CompressionConfig
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.header
@@ -62,7 +63,8 @@ fun Application.overdub(
     actions: GitHubActions,
 ) {
     install(ContentNegotiation) { json() }
-    install(Compression)
+    // It would unpack requests as well, and some kilobytes can become gigabytes.
+    install(Compression) { mode = CompressionConfig.Mode.CompressResponse }
     install(Headers)
     install(StatusPages) {
         exception<Refused> { call, e ->
