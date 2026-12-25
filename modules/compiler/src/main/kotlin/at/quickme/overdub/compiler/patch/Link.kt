@@ -312,7 +312,7 @@ internal class Link(
     /** What the update says about itself, see [Op]. */
     private fun flags(): Int {
         val hasOwn =
-            classes.any { it.isDeclared } ||
+            classes.any { it.isDeclared && "obj:" + it.name !in (it.part ?: own).stateless } ||
                 statics.any {
                     !it.key.startsWith("touch:") && it.key !in (it.init!!.part ?: own).stateless
                 }
