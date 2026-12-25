@@ -75,7 +75,7 @@ class ChangesTest {
             "// PLAIN: mid(ui, lib)\n$PLAIN_USE\n" +
                 "// MODULE: app(mid, ui, lib)\n$USE\nfun result() = show { Use(); PlainUse() } + $APP",
             FEW + some("$COMPILED_IN, function that fits better, line of an inline function"),
-            refused = "$COMPILED_IN, function that fits better, image, font",
+            refused = "$COMPILED_IN, constructor parameter, function that fits better, image, font",
             needless = "line of an inline function",
         )
 
