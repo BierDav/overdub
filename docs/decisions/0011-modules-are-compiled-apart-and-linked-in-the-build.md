@@ -21,12 +21,16 @@ Three things make several modules harder than one:
 - The manifest also says what others have to know about the module: for every public function and class whether callers depend on its inside, with a hash of that, and whether an initializer may call it.
 - An update build writes a **part file**: bytecode in which everything of another module is a name, not a number. The next module reads what changed from it. If a function depends on something that changed, it changes as well.
 - The last step knows all of them. It replaces names by numbers, finds the versions of new overridable members in all modules, and refuses if anything is missing. **The device gets one update with numbers only**, as before. The upper bits of a number say which module it belongs to.
-- The ID of the app's build contains the IDs of all its modules. The module that starts the app has the list of libraries ([ADR 0006](0006-releases-are-kept-on-purpose.md)) for all of them, and a module with the plugin is not in it. That module has its own Java sources and resources in its manifest and compares them itself.
+- The ID of a build is the hash of its whole manifest, and that has the IDs of the modules it uses. So nobody can add something to the manifest and forget it in the ID. The module that starts the app has the list of libraries ([ADR 0006](0006-releases-are-kept-on-purpose.md)) for all of them, and a module with the plugin is not in it. That module has its own Java sources and resources in its manifest and compares them itself.
 - If a module cannot be updated, its part file contains the reasons instead of code. The last step collects them, so `refused.txt` has those of all modules, each with the name of its module.
 
 What a module without the plugin contains cannot change, also if it uses one that has it. So an update is refused if such a module would keep an old constant, default value or inline function, or if a function that it calls has moved to another module. **Java code is the same:** no update can change it, and it contains the values of Kotlin's constants. That goes for Java code in another module and in the module itself.
 
 **A compiled call has to mean the same function as before.** If `price(a)` gets a second parameter and `@JvmOverloads`, Kotlin calls the new function, and Java still finds a `price(a)`, but only the old one in the installed app. So on the JVM the manifest says for every call that compiled code can make (class, name, types of the parameters) which function it leads to. If one of them leads to another function in the new version, the update is refused. Java sources are also compiled anew for a store build, and could then take a function that fits better. So there a new or removed function with the same name and number of parameters counts as well.
+
+**Java does not know `internal`.** It can use such a class, constant or function in every module. No module knows who will use it, so each of them writes down what only Java can see, also if it has no Java code itself.
+
+**A module can use another one without bringing it into the app** (`compileOnly`). If it has the plugin, its manifest says so. Gradle does not say it about one without the plugin. But its classes do: they contain the name of every class that they use, so the update build looks there if a module has changed.
 
 ### What counts as a change
 
@@ -51,7 +55,7 @@ Parts refer to each other by name, so a name must never fit two things. Kotlin a
 - **Each module writes its own things without its name.** Whoever reads them adds it, in one place in the code: `Keys.of`. The linker looks for `shop/':core'/price()` only in `:core`.
 - **The hash of a function contains the names of what it calls.** So its callers change if a function moves to another module, and also if another module gets into the place of one with the same function.
 - **Classes and their members have no module in their name.** An app can have only one class with a name, on every platform. If two modules have the same class and anything in it changes in one of them, also something private or the start value of an `object`, the update is refused. That includes the module that starts the app. If the class did not change, code that uses it can: every module keeps its own entry points for its own class, because only one of the two classes is in the running app.
-- **On the JVM a file is a class, too.** Two modules that both have a `Utils.kt` in one package have the class `UtilsKt` twice. It is treated like every other class: if anything in it changes, the update is refused. The same goes for an update that needs an entry point in such a file, because the app may have loaded the file of the other module. `@file:JvmName` gives a file another name.
+- **On the JVM a file is a class, too.** Two modules that both have a `Utils.kt` in one package have the class `UtilsKt` twice, and so do two of which one has an `object UtilsKt`. It is treated like every other class: if anything in it changes, the update is refused. The same goes for an update that needs an entry point in such a file, because the app may have loaded the file of the other module. `@file:JvmName` gives a file another name.
 - **On iOS and macOS the same goes for public functions.** There Kotlin takes only one of two that have the same name and signature, for all callers, and the order of the libraries decides which one. An update that knows better would not be the same as a new version.
 - **An internal member of a class has the module in its name.** Nobody in another module can see it, so a member with the same name in a subclass there does not override it.
 - Names that are only compared inside of one module, such as private functions with their file, stay as they are.
@@ -81,4 +85,15 @@ Every module with the plugin can have a class `Res` with files of its own ([ADR 
 - `-Poverdub.app=:shop` says for which app an update is, if two apps of a build share a module. `overdub update` starts Gradle once for each of them.
 - An app can have up to 127 modules with the plugin besides the one that starts it. That is what fits into a number next to 16 million entry points. More are refused in the store build.
 - An update calls the inline functions of other modules, it does not copy them. For lambdas that suspend, the module of the function adds a second version of it. With a `reified` type there is nothing to call. So if such a function has changed and another module calls it, the update is refused.
+- Inline functions of other modules exist twice: for ordinary lambdas, and for those that suspend. The second one cannot call an ordinary function value. So an update is refused if a call has a lambda that suspends next to `::show`, a stored lambda or a default value.
 - Updates of releases that were made before a module got the plugin stay refused. That module has no entry points in the installed app.
+
+## Known limits
+
+What compiled code has copied from another module, or calls in it, is in the manifest: constants, default values, inline functions, and which function a call leads to. These rare cases are not, and an update gets them wrong without a word:
+
+- Java code uses a class or an object that is `private` in a Kotlin file of the same package. Java allows that, although Kotlin and the IDE do not.
+- Java code in a module without the plugin calls an `internal` function of another module, and leaves out an argument or would get another function now. For a constant this is no problem, because then the compiled class changes.
+- A module without the plugin has a class with the same full name as one with the plugin.
+- A Java class extends a Kotlin class and already has a member with the name of one that the update adds.
+- A Kotlin class extends a class of a library, and Java code calls an inherited function for which the update adds one that fits better.
