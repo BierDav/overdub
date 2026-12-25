@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -216,6 +217,7 @@ private fun Bar(client: Client, session: Session) {
 private fun SignIn(client: Client, session: Session) {
     val doing = rememberDoing()
     var token by remember { mutableStateOf("") }
+    var isAdmin by remember { mutableStateOf(session.provider == null) }
     val problem =
         client.platform.path.takeIf { it.startsWith("/problem/") }?.removePrefix("/problem/")
     Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
@@ -232,7 +234,16 @@ private fun SignIn(client: Client, session: Session) {
                     client.platform.open("/api/auth/login")
                 }
                 Soft("Your repositories on GitHub and Gitea come along.", small = true)
-            } else {
+            }
+            if (!isAdmin)
+                TextButton({ isAdmin = true }, contentPadding = PaddingValues(0.dp)) {
+                    Text(
+                        "Sign in with the admin token",
+                        color = colors.soft,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            else {
                 val go = { doing { client.signIn(token.trim()) } }
                 OutlinedTextField(
                     token,
@@ -245,7 +256,7 @@ private fun SignIn(client: Client, session: Session) {
                 )
                 Action(
                     "Sign in",
-                    isMain = true,
+                    isMain = session.provider == null,
                     enabled = token.isNotBlank() && !doing.isBusy,
                     onClick = go,
                 )

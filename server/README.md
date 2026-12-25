@@ -15,24 +15,31 @@ Optional. Overdub works with a [folder of plain files](../README.md#bring-it-to-
 
 ```sh
 openssl rand -hex 24   # the admin token; keep it, you sign in with it
-docker run -p 3000:3000 -v overdub:/data \
+docker run --restart unless-stopped -p 3000:3000 -v overdub:/data \
   -e OVERDUB_URL=https://overdub.example.com -e OVERDUB_ADMIN_TOKEN=… \
   ghcr.io/bierdav/overdub-server:main
 ```
 
-Put a proxy with HTTPS in front of it, and let it limit how often one address may send a `check-in`: these come from the apps, so nobody has to sign in for them. The image is for amd64 and arm64. Without Docker, `./gradlew :backend:installDist` in this folder builds it into `backend/build/install/backend`. It needs Java 21.
+Put a proxy with HTTPS in front of it, and let it limit how often one address may send a `check-in`: these come from the apps, so nobody has to sign in for them. Let it also limit `/api/auth/token`, or somebody could try out admin tokens quickly.
+
+- **Memory:** 768 MB, with `-e JAVA_OPTS=-XX:MaxRAMPercentage=60`; without it, Java uses only a quarter for data. That was measured with two uploads of 60 MB at once, while 300 devices asked for a file of 20 MB and read it slowly. With 512 MB the slow downloads alone do no harm, but the two uploads ended the server in some of the runs. If it runs out of memory, it ends, so let something start it again.
+- **Many devices at once:** a file is in memory once for all of them, and each slow download was measured to take up to 1.8 MB more. With gzip it would be twice as much, so updates go out without it. If a third of Java's memory is in use for downloads, the next device gets 503 with `Retry-After`, and asks again at its next `Updates.download`. A device has its place until it has the whole file, goes away, or takes nothing for 10 seconds. With 768 MB, 57 devices can load a file of 20 MB at the same time. An update usually has only some KB: 1,000 devices got one within 5 seconds.
+- **Files:** with PostgreSQL it writes none, and also runs with `--read-only`.
+- **Health:** `/health` says `ok`, or answers with 503 if the database is away. Do not restart the server for that, it goes on when the database is back. For the question whether the server itself runs, ask for `/`.
+
+The image is for amd64 and arm64. Without Docker, `./gradlew :backend:installDist` in this folder builds it into `backend/build/install/backend`. It needs Java 21.
 
 | Variable | |
 | --- | --- |
 | `OVERDUB_URL` | where browsers and apps find the server |
-| `OVERDUB_ADMIN_TOKEN` | signs in without a provider, and may do everything |
+| `OVERDUB_ADMIN_TOKEN` | signs in without a provider, also when that is down, and may do everything |
 | `DATABASE_URL` | `postgres://user:password@host/name`, or `jdbc:sqlite:/data/overdub.db` |
 | `HOST`, `PORT` | `127.0.0.1` and `3000`; the image listens on `0.0.0.0` |
 | `OVERDUB_INTERNAL_HOOKS` | where [messages](#messages) may go in your own network, such as `http://hookshot:9000`. Several with commas |
 
 ## Sign in, with your repositories
 
-The server uses OpenID Connect. With [Logto](https://logto.io) as the provider, the GitHub and Gitea accounts that a user has linked there come along, so all repositories are there after the sign-in. Those that contain a release of Overdub are at the top. The variables are the same as those of Schmäh:
+The server uses OpenID Connect. With [Logto](https://logto.io) as the provider, the GitHub and Gitea accounts that a user has linked there come along, so all repositories are there after the sign-in, up to 1,000 on GitHub and 500 on Gitea. Those that contain a release of Overdub are at the top. For that, the server looks into the 40 of each account with the newest changes. The variables are the same as those of Schmäh:
 
 | Variable | |
 | --- | --- |

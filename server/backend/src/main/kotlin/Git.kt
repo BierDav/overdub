@@ -20,6 +20,9 @@ import io.ktor.utils.io.readUTF8Line
 import java.io.IOException
 import java.net.URI
 import java.security.interfaces.RSAPublicKey
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.format.DateTimeParseException
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.async
@@ -28,7 +31,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -50,28 +52,36 @@ class Git(
     private val access = ConcurrentHashMap<String, Known<Boolean>>()
     private val manifests = ConcurrentHashMap<String, Known<List<Manifest>>>()
 
-    /** All that the user can push to, those that use Overdub first. */
+    private class Found(val repository: Repository, val changed: Instant)
+
+    /** All that the user can push to: those that use Overdub first, then the newest changes. */
     suspend fun repositories(user: User, cookie: String?): Repositories = coroutineScope {
-        val problems = ArrayList<String>()
-        val found =
-            user.accounts.flatMap { account ->
-                val host = URI(account.host).host
-                val token = auth.gitToken(cookie, account)
-                val list =
-                    token?.let {
-                        read("${api(host)}/user/repos?per_page=100&limit=50&sort=pushed", it)
-                    } as? JsonArray
-                if (list == null) problems += "$host did not list your repositories. Sign in again."
-                list
-                    .orEmpty()
-                    .map { it.jsonObject }
-                    .filter(::canPush)
-                    .map { Triple(host, checkNotNull(token), it) }
-            }
-        val permits = Semaphore(PARALLEL)
-        val list =
-            found
-                .mapIndexed { i, (host, token, item) ->
+        val accounts = user.accounts.map { async { found(it, cookie) } }.awaitAll()
+        Repositories(
+            accounts
+                .flatMap { it.first }
+                .sortedWith(
+                    compareBy<Found> { it.repository.releases.isEmpty() }
+                        .thenByDescending { it.changed }
+                )
+                .map { it.repository },
+            accounts.mapNotNull { it.second },
+        )
+    }
+
+    /** @return the repositories of one account, and what went wrong */
+    private suspend fun found(account: GitAccount, cookie: String?): Pair<List<Found>, String?> =
+        coroutineScope {
+            val host = URI(account.host).host
+            val token =
+                auth.gitToken(cookie, account)
+                    ?: return@coroutineScope emptyList<Found>() to refusedBy(host)
+            val (items, problem) = listed(host, token)
+            // for each account, or one with many repositories leaves nothing for the others
+            val permits = Semaphore(PARALLEL)
+            items
+                .filter(::canPush)
+                .mapIndexed { i, item ->
                     async {
                         val name = item.text("full_name").orEmpty()
                         val releases =
@@ -80,12 +90,70 @@ class Git(
                                 permits.withPermit {
                                     manifests("$host/$name", token, item.text("default_branch"))
                                 }
-                        Repository("$host/$name", name, releases.map { it.release }.distinct())
+                        Found(
+                            Repository("$host/$name", name, releases.map { it.release }.distinct()),
+                            changed(item),
+                        )
                     }
                 }
-                .awaitAll()
-        Repositories(list.sortedBy { it.releases.isEmpty() }, problems)
-    }
+                .awaitAll() to problem
+        }
+
+    /** All pages, the newest changes first, and what is missing. */
+    private suspend fun listed(host: String, token: String): Pair<List<JsonObject>, String?> =
+        coroutineScope {
+            val nothing = emptyList<JsonObject>() to refusedBy(host)
+            val address =
+                if (host == GITHUB) "${api(host)}/user/repos?sort=pushed&per_page=100"
+                else {
+                    // Gitea has the same address, but cannot sort there
+                    val user = read("${api(host)}/user", token) as? JsonObject
+                    val id = user?.text("id") ?: return@coroutineScope nothing
+                    "${api(host)}/repos/search?uid=$id&sort=updated&order=desc&limit=50"
+                }
+            val first = page("$address&page=1", token) ?: return@coroutineScope nothing
+            val others =
+                (2..minOf(first.last, MAX_PAGES))
+                    .map { async { page("$address&page=$it", token) } }
+                    .awaitAll()
+            val items = first.items + others.flatMap { it?.items.orEmpty() }
+            // something may have been pushed in between, and then a page repeats one
+            items.distinctBy { it.text("full_name") } to
+                when {
+                    null in others -> "$host did not list all of your repositories. Try it again."
+                    first.last > MAX_PAGES ->
+                        "You have more than ${items.size} repositories on $host. Only those with the newest changes are here."
+                    else -> null
+                }
+        }
+
+    private fun refusedBy(host: String) = "$host did not list your repositories. Sign in again."
+
+    private class ListPage(val items: List<JsonObject>, val last: Int)
+
+    private suspend fun page(address: String, token: String): ListPage? =
+        try {
+            val answer = get(address, token)
+            if (!answer.status.isSuccess()) null
+            else {
+                val body = Json.parseToJsonElement(answer.bodyAsText())
+                // a search of Gitea has the list in an object
+                val items = (body as? JsonObject)?.get("data") ?: body
+                val last = LAST_PAGE.find(answer.headers["Link"].orEmpty())?.groupValues?.get(1)
+                ListPage(items.jsonArray.map { it.jsonObject }, last?.toIntOrNull() ?: 1)
+            }
+        } catch (_: IOException) {
+            null
+        }
+
+    private fun changed(repository: JsonObject): Instant =
+        try {
+            // GitHub changes updated_at also for a star
+            val time = repository.text("pushed_at") ?: repository.text("updated_at").orEmpty()
+            OffsetDateTime.parse(time).toInstant()
+        } catch (_: DateTimeParseException) {
+            Instant.EPOCH
+        }
 
     /** Whoever can push to the repository decides about the app. */
     suspend fun canPush(user: User, cookie: String?, repository: String): Boolean {
@@ -227,7 +295,11 @@ class Git(
         val BUILD = Regex("[0-9a-f]{16}")
         private val MANIFEST = Regex("(?:^|/)overdub/([^/]+)/([^/]+)\\.manifest$")
         private const val PARALLEL = 8
+        /** For each account. Every one of them costs a request, and GitHub allows 5,000 an hour. */
         private const val LOOK_INTO = 40
+        /** 1,000 repositories on GitHub, and 500 on Gitea. */
+        private const val MAX_PAGES = 10
+        private val LAST_PAGE = Regex("[?&]page=(\\d+)[^>]*>;\\s*rel=\"last\"")
         private const val MAX_MANIFESTS = 60
         private const val LINE = 100
     }
