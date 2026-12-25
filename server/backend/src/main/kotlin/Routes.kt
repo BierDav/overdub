@@ -17,6 +17,8 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.createApplicationPlugin
 import io.ktor.server.application.install
 import io.ktor.server.http.content.staticResources
+import io.ktor.server.plugins.PayloadTooLargeException
+import io.ktor.server.plugins.bodylimit.RequestBodyLimit
 import io.ktor.server.plugins.compression.Compression
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.statuspages.StatusPages
@@ -37,15 +39,20 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.exhausted
+import io.ktor.utils.io.readFully
+import io.ktor.utils.io.readInt
 import io.ktor.utils.io.readRemaining
-import java.nio.ByteBuffer
+import java.io.EOFException
 import kotlinx.io.readByteArray
 import kotlinx.serialization.json.Json
 
 private const val SESSION = "overdub_session"
 private const val SIGN_IN = "overdub_sign_in"
 private const val ATTEMPT_SECONDS = 600
-private const val MAX_UPLOAD = 64L * 1024 * 1024
+private const val MAX_UPLOAD = 64 * 1024 * 1024
+/** The console sends only some lines, also to sign in, when nobody knows yet who it is. */
+private const val MAX_JSON = 64L * 1024
 
 fun Application.overdub(
     settings: Settings,
@@ -65,10 +72,17 @@ fun Application.overdub(
                 call.respond(status, Problem(e.message.orEmpty()))
             else call.respondText(e.message.orEmpty(), status = status)
         }
+        exception<PayloadTooLargeException> { call, _ ->
+            call.respond(HttpStatusCode.PayloadTooLarge, Problem("That is too large."))
+        }
     }
     routing {
-        get("/health") { call.respondText(if (rollouts.isHealthy()) "ok" else "no database") }
+        get("/health") {
+            if (rollouts.isHealthy()) call.respondText("ok")
+            else call.respondText("no database", status = HttpStatusCode.ServiceUnavailable)
+        }
         route("/api") {
+            install(RequestBodyLimit) { bodyLimit { MAX_JSON } }
             session(settings, auth)
             console(auth, apps, rollouts)
         }
@@ -99,7 +113,7 @@ fun Application.overdub(
                 "“${rollout.title}” goes out: ${settings.address}/#/rollouts/${rollout.id}$note"
             )
         }
-        staticResources("/", "console")
+        staticResources("/", "console") { enableAutoHeadResponse() }
     }
 }
 
@@ -263,19 +277,26 @@ private suspend fun RoutingContext.user(auth: Auth): User =
 
 private fun RoutingContext.part(name: String): String = call.parameters[name].orEmpty()
 
-/** Each file with its size before it, see `DeploymentServer` in the command line tool. */
+/**
+ * Each file with its size before it, see `DeploymentServer` in the command line tool. Read one by
+ * one, so that they are in memory only once.
+ */
 private suspend fun files(call: ApplicationCall): List<ByteArray> {
-    val body = call.receiveChannel().readRemaining(MAX_UPLOAD + 1).readByteArray()
-    if (body.size > MAX_UPLOAD) throw Refused("These updates are too large.", 413)
-    val rest = ByteBuffer.wrap(body)
-    return buildList {
-        while (rest.remaining() >= Int.SIZE_BYTES) {
-            val size = rest.getInt()
-            if (size !in 1..rest.remaining()) throw Refused("The upload is damaged.")
-            add(ByteArray(size).also(rest::get))
+    val body = call.receiveChannel()
+    val files = ArrayList<ByteArray>()
+    var left = MAX_UPLOAD
+    try {
+        while (!body.exhausted()) {
+            val size = body.readInt()
+            if (size < 1) throw Refused("The upload is damaged.")
+            if (size > left) throw Refused("These updates are too large.", 413)
+            left -= size
+            files += ByteArray(size).also { body.readFully(it) }
         }
+    } catch (e: EOFException) {
+        throw Refused("The upload is damaged.", cause = e)
     }
-        .ifEmpty { throw Refused("There is no update in it.") }
+    return files.ifEmpty { throw Refused("There is no update in it.") }
 }
 
 private val Headers =

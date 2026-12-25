@@ -31,14 +31,15 @@ fun main() {
         .start(wait = true)
 }
 
-private fun Application.every(time: Duration, what: String, action: suspend () -> Unit) = launch {
+/** Goes on after every error, or nobody would watch the rollouts any more. */
+internal fun Application.every(time: Duration, what: String, action: suspend () -> Unit) = launch {
     while (true) {
         try {
             action()
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            // the database may be gone for a moment, and it goes on when it is back
+        } catch (e: Throwable) {
+            // the database may be gone for a moment; without memory, Java ends by itself
             log.warn("could not $what", e)
         }
         delay(time)
