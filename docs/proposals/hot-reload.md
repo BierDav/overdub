@@ -41,6 +41,8 @@ React Fast Refresh and Vite set the bar for how it should feel: a component keep
 4. If the update replaces a class, objects of the old one may be anywhere. Then the whole UI starts again.
 5. An error in the code appears in the terminal. The app keeps running with the last version that worked.
 
+Compose sometimes stores an argument to compare it on the next call. It skips this for a constant. Changing `Counter("a")` to `Counter(word())` or the other way around can move the values that `Counter` remembers. Hot reload then starts the calling function anew so that Compose reads each value from the right place.
+
 ## Try it
 
 ```sh
@@ -118,6 +120,7 @@ Two things about glass that have nothing to do with hot reload:
 - **A function starts anew** if you add, remove or reorder a `remember` in it, or go back from such a change.
 - **It also starts anew** if you change what Compose remembers: the calculation of a `remember`, or a lambda such as a click handler or a `SideEffect`. A local value, function or class that is used there counts, too.
 - **It can also start anew** if you go back to exactly what the installed app has.
+- **Changing how an argument is passed** can start the calling function anew. This includes switching between a constant and a computed value, passing on a parameter and using a default argument.
 - **Put what you edit into a function of its own**, such as `OverdubDev(…) { App() }`. A change to content that stands directly in `setContent { … }` shows after a restart of the app.
 - **Rows of lazy lists** and everything else with a composition of its own start anew, too.
 - **The whole UI starts anew** if a class gets another supertype or an existing field gets another type.

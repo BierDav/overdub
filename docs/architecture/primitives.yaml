@@ -130,7 +130,7 @@ primitives:
   - id: hot-reload
     group: device
     name: Hot reload
-    summary: Fetches updates in a debug build and shows them in the running UI without losing its state.
+    summary: Fetches updates in a debug build and keeps the state of the running UI when Compose can reuse its groups and the slots for arguments and remembered values.
     code:
       - modules/dev/
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/HotReload.kt

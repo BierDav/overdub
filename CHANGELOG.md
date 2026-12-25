@@ -49,6 +49,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ### Fixed
 
+- Hot reload could crash when you changed `Counter("a")` to `Counter(word())` or the other way around. The calling function now starts anew when the change affects how Compose compares arguments.
 - **If Java code in your module used a constant, a changed value was lost there without a word.** Java copies it, and an update cannot change Java code. Such an update is refused now. The same goes for `@JvmOverloads` with another default value.
 - **An update could change the wrong private function or property** if two files in the same package have the same name, such as `Platform.kt` in `commonMain` and in `iosMain`, and both have one with this name.
 - On the desktop, an app with the same class in two of its modules could crash with an update that uses the class. If the class itself changes, the update is refused, because the app can only use one of the two.
