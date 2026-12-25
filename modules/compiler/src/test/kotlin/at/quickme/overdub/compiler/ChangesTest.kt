@@ -12,6 +12,12 @@ import kotlin.test.assertNotEquals
  * Every kind of change in a module, for every place that the module can have in an app. An update
  * may only do the same as a new store build, or it is refused. It must never do something else, and
  * never contain nothing.
+ *
+ * Every kind is tried where the module that starts the app uses it, where a module with the plugin is
+ * in between, where another module has the same names (without files, which have other names), and
+ * where Java code of the same module uses it. At the other places it takes the same way as at one of
+ * these, so there are only a few kinds, see [FEW] and [FEW_FOR_JAVA]. With all of them the test would
+ * take twice as long.
  */
 class ChangesTest {
     /**
@@ -45,41 +51,56 @@ class ChangesTest {
     fun `the module in between passes it on with api`() =
         check(
             "// MODULE: mid(api ui)\n$MIDDLE\n" +
-                "// MODULE: app(mid, lib)\n$USE\nfun result() = show { Use() } + middle() + $APP"
+                "// MODULE: app(mid, lib)\n$USE\nfun result() = show { Use() } + middle() + $APP",
+            FEW,
         )
 
     @Test
     fun `only a module without the plugin leads to it`() =
         check(
             "// PLAIN: mid(ui, lib)\n$PLAIN_USE\n" +
-                "// MODULE: app(mid, lib)\nfun result() = show { PlainUse() } + $APP"
+                "// MODULE: app(mid, lib)\nfun result() = show { PlainUse() } + $APP",
+            FEW + some("private function, removed function, variable in a companion, removed file, new file"),
+            refused = "$COMPILED_IN, function that fits better, image, font",
+            needless =
+                "body, private function, new function, removed function, computed start value, " +
+                    "computed value in an object, value in a class, new field, " +
+                    "constructor parameter, line of an inline function, composable, content, " +
+                    "content in a value, text, file, removed file, new file",
         )
 
     @Test
     fun `a module without the plugin uses it as well`() =
         check(
             "// PLAIN: mid(ui, lib)\n$PLAIN_USE\n" +
-                "// MODULE: app(mid, ui, lib)\n$USE\nfun result() = show { Use(); PlainUse() } + $APP"
+                "// MODULE: app(mid, ui, lib)\n$USE\nfun result() = show { Use(); PlainUse() } + $APP",
+            FEW + some("$COMPILED_IN, function that fits better, line of an inline function"),
+            refused = "$COMPILED_IN, function that fits better, image, font",
+            needless = "line of an inline function",
         )
 
     @Test
     fun `another module has the same names`() =
         check(
-            "// MODULE: mid(ui, lib)\n$PLAIN_USE\n$MIDDLE\n" +
+            "// MODULE: mid(ui, lib)\n$USE\n$MIDDLE\n" +
                 "// MODULE: twin\n// FILE: Kinds.kt\n${kinds(emptySet(), CODE)}\n" +
-                "// MODULE: other(twin, lib)\n${use("Other", CODE.filter { it.use != "" })}\n" +
+                "// MODULE: other(twin, lib)\n${use("Other", TWINS)}\n" +
                 "// MODULE: app(mid, other, lib)\n" +
-                "fun result() = show { PlainUse(); Other() } + middle() + $APP",
-            refused = CODE.filter { it.use != "" }.joinToString { it.name } + ", module in between",
+                "fun result() = show { Use(); Other() } + middle() + $APP",
+            TWINS,
+            refused = CODE.joinToString { it.name },
+            needless = "module in between",
         )
 
     @Test
     fun `the module that starts the app has the same names`() =
         check(
-            "// MODULE: mid(ui, lib)\n$PLAIN_USE\n$MIDDLE\n" +
-                "// MODULE: app(mid, lib)\nfun result() = show { PlainUse() } + middle() + $APP\n" +
+            "// MODULE: mid(ui, lib)\n$USE\n$MIDDLE\n" +
+                "// MODULE: app(mid, lib)\nfun result() = show { Use() } + middle() + $APP\n" +
                 "// FILE: Kinds.kt\n${kinds(emptySet(), CODE)}",
-            refused = CODE.filter { it.use != "" }.joinToString { it.name } + ", module in between",
+            FEW - FILES.toSet(),
+            refused = CODE.joinToString { it.name },
+            needless = "module in between",
         )
 
     @Test
@@ -87,25 +108,33 @@ class ChangesTest {
         check(
             "// MODULE: mid(ui)\nfun mid() = Show.all()\n$MIDDLE\n$JAVA\n" +
                 "// MODULE: app(mid)\nfun result() = mid() + middle() + $APP",
-            JAVA_KINDS,
+            FEW_FOR_JAVA,
+            refused = "$COMPILED_IN, $ONLY_JAVA",
         )
 
     @Test
     fun `Java code of the same module uses it`() =
-        check("// MODULE: app(ui)\nfun result() = Show.all() + $APP", JAVA_KINDS, more = JAVA)
+        check(
+            "// MODULE: app(ui)\nfun result() = Show.all() + $APP",
+            JAVA_KINDS,
+            more = JAVA,
+            refused = "$COMPILED_IN, $ONLY_JAVA",
+        )
 
     @Test
     fun `Java code of a module without the plugin uses it`() =
         check(
             "// PLAIN: mid(ui)\nfun mid() = Show.all()\n$JAVA\n" +
                 "// MODULE: app(mid, ui)\nfun result() = mid() + $APP",
-            JAVA_KINDS,
+            FEW_FOR_JAVA,
+            refused = "$COMPILED_IN, $ONLY_JAVA",
         )
 
     /**
      * @param users the other modules of the app
      * @param more code for the module with the changes
-     * @param refused the kinds that cannot be an update there. All others have to work.
+     * @param kinds the changes to try
+     * @param refused those that cannot be an update there. All others have to work.
      * @param needless the same for those that would be right, but Overdub cannot be sure
      */
     private fun check(
@@ -115,12 +144,12 @@ class ChangesTest {
         refused: String = "",
         needless: String = "",
     ) {
-        val all = kinds + OTHERS.filter { it.old in users }
+        val all = kinds.distinct() + OTHERS.filter { it.old in users }
         fun version(changed: Set<Kind>) =
             "// PLAIN: lib\n$LIBRARY\n// MODULE: ui(lib)\n${ui(changed)}\n$more\n" +
                 OTHERS.filter { it in changed }.fold(users) { text, it -> text.replace(it.old, it.new) }
         val stuck = (refused.split(", ") + needless.split(", ")).toSet() - ""
-        assertEquals(emptySet(), stuck - all.map { it.name }.toSet())
+        assertEquals(emptySet(), stuck - (CODE + FILES + OTHERS).map { it.name }.toSet())
         val store = Modules(version(emptySet()), isShared = true)
         store.compileHost()
         val before = store.run(store.host).lines()
@@ -162,8 +191,36 @@ class ChangesTest {
     }
 
     private companion object {
+        /** Compiled code of others has a copy of it, or calls something else than before. */
+        const val COMPILED_IN =
+            "default value, constant, inline function, start value, start value of a variable, " +
+                "getter instead of a value, value in an object, variable in a companion, " +
+                "constant in a companion, first constructor parameter, " +
+                "default value of a constructor, overridden member, override that is gone, " +
+                "member that moves up, super class, enum, parameter with an overload, " +
+                "function instead of an overload, parameter that can be null"
+        const val ONLY_JAVA =
+            "function that fits better, function instead of a getter, " +
+                "other function with the name for Java"
+
         val CODE =
             listOf(
+                // These two come first, because the line of an inline function is in the code of
+                // those who call it.
+                Kind(
+                    "inline function",
+                    "inline fun inlined(f: () -> Unit): String { f(); return \"old\" }",
+                    "inline fun inlined(f: () -> Unit): String { f(); return \"new\" }",
+                    "inlined {}",
+                    "KindsKt.inlined(() -> kotlin.Unit.INSTANCE)",
+                ),
+                Kind(
+                    "line of an inline function",
+                    "fun above() = \"old\"\ninline fun below(f: () -> Unit): String { f(); return \"\" }",
+                    "fun above() =\n\"new\"\ninline fun below(f: () -> Unit): String { f(); return \"\" }",
+                    "above() + below {}",
+                    "KindsKt.above()",
+                ),
                 Kind(
                     "body",
                     "fun body() = \"old\"",
@@ -205,13 +262,6 @@ class ChangesTest {
                     "const val CONSTANT = \"new\"",
                     "CONSTANT",
                     "KindsKt.CONSTANT",
-                ),
-                Kind(
-                    "inline function",
-                    "inline fun inlined(f: () -> Unit): String { f(); return \"old\" }",
-                    "inline fun inlined(f: () -> Unit): String { f(); return \"new\" }",
-                    "inlined {}",
-                    "KindsKt.inlined(() -> kotlin.Unit.INSTANCE)",
                 ),
                 Kind(
                     "start value",
@@ -477,6 +527,25 @@ class ChangesTest {
 
         val KINDS = (CODE + FILES).filter { it.use != "" }
         val JAVA_KINDS = CODE.filter { it.java != "" }
+        val TWINS = CODE.filter { it.use != "" }
+
+        fun some(names: String) =
+            names.split(", ").map { name -> (CODE + FILES).single { it.name == name } }
+
+        /** At least one for every way in which a change gets to those who use the module. */
+        val FEW =
+            some(
+                "inline function, body, default value, constant, computed start value, " +
+                    "value in an object, new field, constructor parameter, " +
+                    "parameter with an overload, composable, content, content in a value, " +
+                    "text, image, font, file"
+            )
+        val FEW_FOR_JAVA =
+            some(
+                "body, constant, computed start value, first constructor parameter, " +
+                    "member that moves up, parameter with an overload, " +
+                    "function that fits better, other function with the name for Java"
+            )
 
         val PLAIN_USE = use("PlainUse", KINDS)
         val USE = use("Use", KINDS)

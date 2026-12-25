@@ -4,7 +4,7 @@ An update has to behave exactly like a new native version. These are the tests t
 
 | Command | What it does | Time |
 | --- | --- | --- |
-| `./gradlew :overdub-compiler:test` | Builds small apps, updates them, and compares the result with a native build of the new version. Also apps of several modules, refused updates, images, fonts and files, hot reload with a real Compose runtime, and R8. | about 1 min |
+| `./gradlew :overdub-compiler:test` | Builds small apps, updates them, and compares the result with a native build of the new version. Also apps of several modules, refused updates, images, fonts and files, hot reload with a real Compose runtime, and R8. `ChangesTest` is the largest part: it tries about 40 kinds of change in a module at every place that this module can have in an app, also next to Java code and modules without the plugin. The only right results are "the same as a new version" and "refused". | 2 to 3 min |
 | `./gradlew :overdub-compiler:conformanceTest` | Runs the tests of the Kotlin compiler three times: without Overdub, as a store build, and completely interpreted ([ADR 0004](decisions/0004-kotlins-own-tests.md)). Programs of two modules are compiled as two, among them those for inline functions. | 3 min on a fast laptop |
 | `./gradlew :overdub-runtime:allTests` | Loading, signatures, damaged files and going back to an older update, on the JVM and as machine code. The latter needs a Mac and includes the iOS Simulator. | under 1 min |
 | `./gradlew :overdub-gradle-plugin:test` | A project of its own uses the published plugin: store build, `overdubRelease`, update, start with the update. The same with an app of four modules. Then updates that crash, hang and repair, published with `overdub` and downloaded from a web server, with a process for every start. An app with images, fonts and files draws them without a window, and the test compares the colours: with an update, with another one, and after going back. On a Mac all of it also as an executable, together with hot reload. The repository it uses is the one of a release, and has to have what Maven Central asks for. | 2 to 4 min |
@@ -23,6 +23,10 @@ The times are from an Apple laptop with a warm Gradle daemon.
 - **`Reports.kt`, `CrashTrace.kt` or anything else that the app sends:** also the tests of the server.
 - **`ResourceFiles.kt`, or a new version of Compose:** `:overdub-gradle-plugin:test --tests '*ResourcesTest*'`, and the check by hand below.
 - **`modules/dev` or `HotReload.kt`:** `:overdub-compiler:test --tests '*HotReloadTest*'`. Then try it in [`samples/counter`](../samples/counter) and look at the window: keep a counter above zero and check that it survives.
+
+## Add a kind of change
+
+If an update was wrong without a word, or refused without a reason, add the change to the list in [`ChangesTest`](../modules/compiler/src/test/kotlin/at/quickme/overdub/compiler/ChangesTest.kt): the old code, the new code, and what shows it in Kotlin and in Java. The test then tries it at every place. A refusal that has to be there goes into `refused` of the place, and one that would not be necessary, but that we accept, into `needless`.
 
 ## Work with the conformance suite
 
