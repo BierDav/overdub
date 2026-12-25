@@ -121,9 +121,9 @@ class ChangesTest {
                 OTHERS.filter { it in changed }.fold(users) { text, it -> text.replace(it.old, it.new) }
         val stuck = (refused.split(", ") + needless.split(", ")).toSet() - ""
         assertEquals(emptySet(), stuck - all.map { it.name }.toSet())
-        val app = Modules(version(emptySet()), isShared = true)
-        app.compileHost()
-        val before = app.run(app.host).lines()
+        val store = Modules(version(emptySet()), isShared = true)
+        store.compileHost()
+        val before = store.run(store.host).lines()
         fun native(changes: Set<Kind>) =
             Modules(version(changes), isShared = true).run { run(compile("native")) }.lines()
         // Every kind has lines of its own, so one build shows what each of them does.
@@ -135,6 +135,7 @@ class ChangesTest {
                     if (a.removePrefix("direct ").startsWith(kind.name + ":")) b else a
                 }
         fun result(kind: Kind): String {
+            val app = store.copy()
             val reason =
                 app.tryUpdate(version(setOf(kind))).ifEmpty {
                     app.changedLibraries().joinToString { "$it has other code" }
@@ -148,7 +149,8 @@ class ChangesTest {
             return "WRONG: ${other(shown, native)} instead of ${other(native, shown)}"
         }
         // In another order everywhere, so that few places need the same module at the same time.
-        val results = all.shuffled(Random(users.hashCode())).associateWith(::result)
+        val order = all.shuffled(Random(users.hashCode()))
+        val results = order.parallelStream().map { it to result(it) }.toList().toMap()
         val found = all.associate { it.name to results.getValue(it) }
         println(found.entries.joinToString("\n") { (name, what) -> "$name\t$what" })
         for (kind in all) if (kind.name !in stuck)

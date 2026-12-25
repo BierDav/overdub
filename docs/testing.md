@@ -18,7 +18,7 @@ The times are from an Apple laptop with a warm Gradle daemon.
 ## Which one do I need?
 
 - **Code generator, bridges, interpreter or opcodes:** `:overdub-compiler:test` **and** `conformanceTest`.
-- **The package `parts`, `Neighbors.kt` or `Link.kt`:** `:overdub-compiler:test --tests '*ModulesTest*' --tests '*NamesTest*' --tests '*ModuleFilesTest*'`, and the programs of two modules: `conformanceTest -Poverdub.conformance=boxInline,sameFileInSource`.
+- **The package `parts`, `ModuleState.kt`, `Neighbors.kt` or `Link.kt`:** `:overdub-compiler:test --tests '*ModulesTest*' --tests '*NamesTest*' --tests '*ModuleFilesTest*' --tests '*ChangesTest*'`, and the programs of two modules: `conformanceTest -Poverdub.conformance=boxInline,sameFileInSource`.
 - **Anything in `modules/runtime`:** its own tests, and on a Mac the ones of the Gradle plugin. After a change to the interpreter also the [benchmarks](benchmarks.md), before and after.
 - **`Reports.kt`, `CrashTrace.kt` or anything else that the app sends:** also the tests of the server.
 - **`ResourceFiles.kt`, or a new version of Compose:** `:overdub-gradle-plugin:test --tests '*ResourcesTest*'`, and the check by hand below.
