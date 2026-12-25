@@ -28,8 +28,8 @@ internal class Downloads(private val most: Long = Runtime.getRuntime().maxMemory
         private set
 
     /**
-     * @param send ends when Ktor has taken all of it. Up to 1 MB may still wait for the device then,
-     *   and Ktor does not say when that is gone, so [most] leaves room for it.
+     * @param send ends when Ktor has taken all of it. Up to 1 MB may still wait for the device
+     *   then, and Ktor does not say when that is gone, so [most] leaves room for it.
      */
     suspend fun use(
         name: String,
