@@ -2,6 +2,7 @@
 
 package at.quickme.overdub.compiler.host
 
+import at.quickme.overdub.compiler.FILE_ORDER
 import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.Native
@@ -37,7 +38,7 @@ import org.jetbrains.kotlin.name.*
 private const val SLOT_BITS = 6
 
 /** How many calls one dispatcher has room for. */
-private const val SLOTS = 1 shl SLOT_BITS
+internal const val SLOTS = 1 shl SLOT_BITS
 
 /** Estimated size at which a dispatcher is full. HotSpot never compiles more than 8,000 bytes. */
 private const val DISPATCHER_SIZE = 3800
@@ -47,8 +48,20 @@ private const val INLINED = 250
 private val C_VALUE = FqName("kotlinx.cinterop.CValue")
 private val C_STRUCT = FqName("kotlinx.cinterop.internal.CStruct")
 
-/** Generates the direct native calls (thunks) and the bridge classes into the app module. */
-class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm: Boolean) {
+/**
+ * Generates the direct native calls (thunks) and the bridge classes into a module of the app.
+ *
+ * @param part the host object if this is not the module that starts the app
+ * @param tag at the end of every generated name, so that no other module has the same one
+ */
+class Thunks(
+    val ctx: IrPluginContext,
+    val g: Gen,
+    val hostFile: IrFile,
+    val jvm: Boolean,
+    private val part: IrClass? = null,
+    private val tag: String = "",
+) {
     val b = ctx.irBuiltIns
 
     fun rt(n: String) =
@@ -92,6 +105,10 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
     private val arrT = b.arrayClass.typeWith(b.anyNType)
     private val lngT = b.longArray.owner.defaultType
     val failed = LinkedHashMap<String, String>()
+
+    /** How many functions have an entry check. */
+    var nFns = 0
+        private set
 
     fun erase(t: IrType): IrType {
         if (t !is IrSimpleType) return b.anyNType
@@ -608,7 +625,7 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
             val o = c.parentAsClass
             val f =
                 c.addFunction(
-                    "overdub\$outer${outers.size}",
+                    "overdub\$outer${outers.size}$tag",
                     o.defaultType,
                     Modality.FINAL,
                     DescriptorVisibilities.PUBLIC,
@@ -631,7 +648,7 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
         supers.getOrPut(Triple(c, fn, sup)) {
             val f =
                 c.addFunction(
-                    "overdub\$super${sn++}",
+                    "overdub\$super${sn++}$tag",
                     erase(fn.returnType),
                     Modality.FINAL,
                     DescriptorVisibilities.PUBLIC,
@@ -674,7 +691,7 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
             val t = erase(fl.type)
             val f =
                 c.addFunction(
-                    "overdub\$super${sn++}",
+                    "overdub\$super${sn++}$tag",
                     if (set) b.unitType else t,
                     Modality.FINAL,
                     DescriptorVisibilities.PUBLIC,
@@ -708,7 +725,7 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
             // verify-realapp)
             val c =
                 ctx.irFactory.buildClass {
-                    name = Name.identifier("OverdubBridge${bridges.size}")
+                    name = Name.identifier("OverdubBridge${bridges.size}$tag")
                     kind = ClassKind.CLASS
                     modality = Modality.FINAL
                     visibility = DescriptorVisibilities.PUBLIC
@@ -826,7 +843,13 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
                 // Kotlin 2.5 compiles `super.size` to an endless recursion when a Kotlin class sits
                 // between this class and a Java collection, so these members stay as they are; a
                 // patch class that overrides one is refused
-                if (jvm && root != null && g.isApp(root) && rep.isJavaCollectionMember()) continue
+                if (
+                    jvm &&
+                        root != null &&
+                        (g.isApp(root) || g.isOther(root)) &&
+                        rep.isJavaCollectionMember()
+                )
+                    continue
                 val over =
                     (fs + inherited.filter { x -> x.allOverridden().any { it in fs } }).distinct()
                 val vis = rep.visibility
@@ -931,7 +954,7 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
                             irCall(rt(if (f.isSuspend) "overdubBridgeS" else "overdubBridge"))
                                 .also {
                                     it.arguments[0] = hh()
-                                    it.arguments[1] = irInt(id)
+                                    it.arguments[1] = irMember(id)
                                     it.arguments[2] =
                                         irVararg(b.anyNType, f.parameters.map { p -> irGet(p) })
                                 }
@@ -945,7 +968,7 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
                                 b.unitType,
                                 irCall(rt("overdubHas")).also {
                                     it.arguments[0] = hh()
-                                    it.arguments[1] = irInt(id)
+                                    it.arguments[1] = irMember(id)
                                 },
                                 if (f.returnType.isUnit())
                                     irBlock {
@@ -977,6 +1000,17 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
             c
         }
 
+    /**
+     * The number of a member of bridge classes. An update has to tell those of two modules apart.
+     */
+    private fun IrBuilderWithScope.irMember(id: Int): IrExpression =
+        if (part == null) irInt(id)
+        else
+            irCall(rt("overdubId")).also {
+                it.arguments[0] = irGetObject(part.symbol)
+                it.arguments[1] = irInt(id)
+            }
+
     private fun memKey(f: IrSimpleFunction) =
         f.name.asString() +
             f.parameters.drop(1).joinToString(",", "(", ")") {
@@ -987,13 +1021,22 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
             }
 
     // ---- dispatch
-    fun generate(ns: Collection<Native>, host: IrClass, hostId: () -> String, nFns: Int) {
+    /** The groups of [SLOTS] entry points that are next to the functions of a file. */
+    val inFiles = HashMap<Int, IrFile>()
+
+    /** @param uses the host objects of the other modules that this one is compiled against */
+    fun generate(
+        ns: Collection<Native>,
+        host: IrClass,
+        nFns: Int,
+        uses: List<IrClass> = emptyList(),
+    ) {
+        this.nFns = nFns
         // A dispatcher is a top-level function, and calling one runs the initializers of its file.
         // For classes in a file with initializers that would be too early, so those go into a
         // helper object. So do those of JVM files without top-level functions and properties: such
-        // a
-        // file has no class of its own, and the new one could clash with a file of the same name in
-        // another source set.
+        // files have no class of their own, and the new one could clash with a file of the same
+        // name in another source set.
         val noFacade = HashMap<IrFile, Boolean>()
         fun inHolder(n: Native) =
             n.file != null &&
@@ -1010,20 +1053,25 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
         var hostParts = 0
         val hostHolders = HashMap<Int, IrClass>()
         for ((k, l) in
-            groups.entries.sortedBy {
-                it.key.first.fileEntry.name + it.key.second + it.key.third
-            }) {
+            groups.entries.sortedWith(
+                compareBy<Map.Entry<Triple<IrFile, Boolean, Boolean>, *>, IrFile>(FILE_ORDER) {
+                        it.key.first
+                    }
+                    .thenBy { it.key.second }
+                    .thenBy { it.key.third }
+            )) {
             val (file, susp, inObj) = k
             val rest = ArrayDeque(l.sortedBy { it.key })
             while (rest.isNotEmpty()) {
                 val gn = parts.size
                 // one JVM class has room for about 30,000 of these calls
                 val holder =
-                    if (inObj) holder(file, "OverdubH$gn")
+                    if (inObj) holder(file, "OverdubH$gn$tag")
                     else if (jvm && file === hostFile)
-                        hostHolders.getOrPut(hostParts++ / 128) { holder(file, "OverdubH$gn") }
+                        hostHolders.getOrPut(hostParts++ / 128) { holder(file, "OverdubH$gn$tag") }
                     else null
-                val f = dispatcher("overdub\$t$gn", susp, holder ?: file)
+                if (holder == null) inFiles[gn] = file
+                val f = dispatcher("overdub\$t$gn$tag", susp, holder ?: file)
                 val (id, o, p, bs) = f.parameters.takeLast(4)
                 val env = Env(o, p, bs)
                 val bl = DeclarationIrBuilder(ctx, f.symbol)
@@ -1069,13 +1117,14 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
                 parts.add(gn to f)
             }
         }
+        val others = host.takeIf { uses.isNotEmpty() && part == null }
         for (susp in listOf(false, true)) {
             val f = host.functions.single { it.name.asString() == if (susp) "callS" else "call" }
             val mine = parts.filter { it.second.isSuspend == susp }
             // Two levels, so that this also stays a small jump table in a large app.
-            if (mine.size <= SLOTS) dispatch(f, SLOT_BITS, mine)
+            if (mine.size <= SLOTS) dispatch(f, SLOT_BITS, mine, others)
             else {
-                val holder = holder(hostFile, if (susp) "OverdubCallS" else "OverdubCall")
+                val holder = holder(hostFile, (if (susp) "OverdubCallS" else "OverdubCall") + tag)
                 dispatch(
                     f,
                     2 * SLOT_BITS,
@@ -1087,19 +1136,31 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
                                     dispatch(it, SLOT_BITS, group)
                                 }
                         },
+                    others,
                 )
             }
         }
-        fun getter(n: String, v: IrBuilderWithScope.() -> IrExpression) {
-            val f =
-                host.declarations
-                    .filterIsInstance<IrProperty>()
-                    .single { it.name.asString() == n }
-                    .getter!!
-            f.body = DeclarationIrBuilder(ctx, f.symbol).irBlockBody { +irReturn(v()) }
-        }
-        getter("hostId") { irString(hostId()) }
-        getter("nFns") { irInt(nFns) }
+        getter(host, "nFns") { irInt(nFns) }
+        if (part != null) getter(host, "part") { irString(g.others.name) }
+        if (uses.isNotEmpty())
+            getter(host, "uses") {
+                irCall(rt("overdubHosts")).also { c ->
+                    val type = rt("overdubHosts").owner.parameters[0].varargElementType!!
+                    c.arguments[0] = irVararg(type, uses.map { irGetObject(it.symbol) })
+                }
+            }
+    }
+
+    /** Tells the app the ID of its build. This comes last, see `Manifest.idOf`. */
+    fun writeId(host: IrClass, id: String) = getter(host, "hostId") { irString(id) }
+
+    private fun getter(host: IrClass, n: String, v: IrBuilderWithScope.() -> IrExpression) {
+        val f =
+            host.declarations
+                .filterIsInstance<IrProperty>()
+                .singleOrNull { it.name.asString() == n && !it.isFakeOverride }
+                ?.getter ?: error("the host object has no '$n'")
+        f.body = DeclarationIrBuilder(ctx, f.symbol).irBlockBody { +irReturn(v()) }
     }
 
     private fun dispatcher(
@@ -1125,8 +1186,17 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
         return f
     }
 
-    /** Lets [f] call the function in [to] whose number is `id shr shift`. */
-    private fun dispatch(f: IrSimpleFunction, shift: Int, to: List<Pair<Int, IrSimpleFunction>>) {
+    /**
+     * Lets [f] call the function in [to] whose number is `id shr shift`.
+     *
+     * @param others the host object if other numbers belong to other modules of the app
+     */
+    private fun dispatch(
+        f: IrSimpleFunction,
+        shift: Int,
+        to: List<Pair<Int, IrSimpleFunction>>,
+        others: IrClass? = null,
+    ) {
         val ps = f.parameters.takeLast(4)
         fun IrBuilderWithScope.op(n: String, x: IrExpression, y: Int) =
             irCallOp(
@@ -1150,7 +1220,14 @@ class Thunks(val ctx: IrPluginContext, val g: Gen, val hostFile: IrFile, val jvm
                     (listOfNotNull(self) + args).forEachIndexed { i, a -> c.arguments[i] = a }
                     irBranch(irEquals(irGet(group), irInt(n)), if (f.isSuspend) irReturn(c) else c)
                 }
-                if (brs.isNotEmpty()) +IrWhenImpl(-1, -1, b.unitType, IrStatementOrigin.WHEN, brs)
+                val rest = others?.let {
+                    val c = irCall(rt(if (f.isSuspend) "overdubPartS" else "overdubPart"))
+                    c.arguments[0] = irGetObject(it.symbol)
+                    ps.forEachIndexed { i, p -> c.arguments[i + 1] = irGet(p) }
+                    irElseBranch(if (f.isSuspend) irReturn(c) else c)
+                }
+                val all = brs + listOfNotNull(rest)
+                if (all.isNotEmpty()) +IrWhenImpl(-1, -1, b.unitType, IrStatementOrigin.WHEN, all)
                 if (f.isSuspend) +irReturn(irNull())
             }
     }

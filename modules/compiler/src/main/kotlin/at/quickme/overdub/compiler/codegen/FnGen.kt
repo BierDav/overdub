@@ -128,16 +128,18 @@ class FnGen(
     }
 
     // ---- entry points
+    /** Parameters with lambdas that suspend, see [Gen.suspending]. */
+    internal var suspending: Set<Any> = emptySet()
+
     fun bindParam(s: Any, k: Int): Int {
         val r = tmp()
-        vars[s] = Loc(r, k, false)
+        vars[s] = if (s in suspending) SuspArg(r) else Loc(r, k, false)
         return r
     }
 
     fun start() {
         for ((s, l) in vars.entries.toList()) {
-            l as Loc
-            if (s in g.an.refs && !l.ref) {
+            if (l is Loc && s in g.an.refs && !l.ref) {
                 val r = tmp()
                 emit(Op.NREF, r)
                 emit(if (l.k == 0) Op.RSO else Op.RSP, r, l.reg)
@@ -209,8 +211,8 @@ class FnGen(
             ctorOf = c
         } // ctor params: see ctorFn
         for (c in f.capsList) {
-            bindParam(c, capKind(c))
-            vars[c] = Loc((vars[c] as Loc).reg, capKind(c), c in g.an.refs)
+            val r = bindParam(c, capKind(c))
+            if (c !in suspending) vars[c] = Loc(r, capKind(c), c in g.an.refs)
         }
         fn.dispatchReceiverParameter?.let { thisReg = (vars[it.symbol] as Loc).reg }
         if (g.jvm && fn.hasAnnotation(SYNCHRONIZED)) {
@@ -281,7 +283,9 @@ class FnGen(
         }
         return lookupThis(s)
             ?: no(
-                "unresolved captured value ${(s as? IrValueSymbol)?.owner?.name ?: s} in ${f.name}"
+                if (s is Token) "a return or jump out of a lambda in ${f.name}"
+                else
+                    "unresolved captured value ${(s as? IrValueSymbol)?.owner?.name ?: s} in ${f.name}"
             )
     }
 
@@ -576,6 +580,8 @@ class FnGen(
             is IrGetValue -> {
                 val l = lookup(e.symbol)
                 if (l is LamArg) lambda(l.e, d(w))
+                else if (l is SuspArg)
+                    no("a lambda that suspends goes through several inline functions")
                 else {
                     l as Loc
                     val r = load(l, if (kindOf(e.type) == l.k) w else -1)

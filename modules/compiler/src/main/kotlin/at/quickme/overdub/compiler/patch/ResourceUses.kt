@@ -4,13 +4,15 @@ package at.quickme.overdub.compiler.patch
 
 import at.quickme.overdub.compiler.ComposeFiles
 import at.quickme.overdub.compiler.KnownText
-import at.quickme.overdub.compiler.Res
+import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.outerFile
 import at.quickme.overdub.compiler.codegen.real
 import at.quickme.overdub.compiler.host.ResourceCalls
 import at.quickme.overdub.compiler.host.ResourceCalls.Companion.isReader
 import at.quickme.overdub.compiler.isOfCompose
+import at.quickme.overdub.compiler.isTemplate
 import at.quickme.overdub.compiler.known
+import at.quickme.overdub.compiler.parts.Others
 import org.jetbrains.kotlin.descriptors.Modality
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.declarations.IrClass
@@ -52,104 +54,41 @@ import org.jetbrains.kotlin.ir.visitors.acceptChildrenVoid
 import org.jetbrains.kotlin.ir.visitors.acceptVoid
 
 /**
- * Finds the code of the app that would go past an update and still use a file of the installed app.
+ * Finds the code of a module that hands files of Compose to somebody who does not ask the update
+ * for them. Whether one of these files has changed is for [FileProblems].
  *
  * @param accessors the generated ones, such as `Res.drawable.icon`
+ * @param takesFiles whether the installed module looks into updates when it shows a file
  */
 internal class ResourceUses(
     private val m: IrModuleFragment,
     private val prepared: ComposeFiles,
     private val accessors: Set<IrProperty>,
+    private val others: Others,
+    private val takesFiles: Boolean,
 ) {
-    /** `Res.getUri` for a [path]. */
-    private inner class Address(val path: KnownText, val place: String) {
-        fun leadsTo(file: String): Boolean {
-            if (path.canBe(file)) return true
-            // a page can have its pictures and styles anywhere, `../css/style.css`
-            if (path.end.substringAfterLast('.', "").lowercase() in ALONE) return false
-            return file.startsWith("${prepared.root}files/") ||
-                file.startsWith(path.start.substring(0, path.start.lastIndexOf('/') + 1))
-        }
-    }
-
-    /**
-     * An image or a font in the hands of a function that reads it without asking the update.
-     *
-     * @property accessors which ones it can be, null if nobody can tell
-     */
-    private class Gift(
-        val type: String,
-        val accessors: Set<IrProperty>?,
-        val to: String,
-        val place: String,
-    )
-
-    private val addresses = ArrayList<Address>()
-    private val gifts = ArrayList<Gift>()
-    private var ownReader: String? = null
+    val found = FileUses()
 
     /** Functions of the app that only pass a path on, like `Res.getUri`, and what they add. */
-    private val passing = HashMap<IrFunction, KnownText>()
+    private val passing = HashSet<IrFunction>()
 
     init {
         for (f in m.files) if (!isGlue(f)) f.acceptVoid(Passing())
         for (f in m.files) if (!isGlue(f)) f.acceptVoid(Uses(f))
     }
 
-    fun problems(changed: Map<String, PatchFile>, carried: List<Res>): List<String> {
-        val result = LinkedHashSet<String>()
-        fun refuse(all: Collection<PatchFile>, place: String, reason: String) {
-            for ((isRemoved, files) in all.groupBy { it.isRemoved }) {
-                val names =
-                    files.take(NAMES).joinToString { it.label } +
-                        if (files.size > NAMES) " and ${files.size - NAMES} more" else ""
-                val what = if (isRemoved) "was removed" else "changed or is new"
-                result += "file $names $what, but $place $reason. ${Resources.WAY_OUT}"
-            }
-        }
-        ownReader?.let {
-            refuse(changed.values, it, "uses a ResourceReader itself, which does not know updates")
-        }
-        for (a in addresses) {
-            val files = changed.values.filter { a.leadsTo(it.path) }
-            if (files.isNotEmpty())
-                refuse(
-                    files,
-                    a.place,
-                    "asks for an address with getUri, and whoever opens that, such as a player or " +
-                        "a web view, only finds the file of the installed app. Read it with " +
-                        "Res.readBytes",
-                )
-        }
-        val byName = changed.values.associateBy { it.name }
-        for (g in gifts) {
-            val files =
-                carried
-                    .filter { g.accessors?.contains(it.p) ?: it.isA(g.type) }
-                    .flatMap { r -> r.paths().mapNotNull { changed[it] ?: byName[it] } }
-                    .distinct()
-            if (files.isNotEmpty())
-                refuse(
-                    files,
-                    g.place,
-                    "gives it to ${g.to}, which is not in this module and reads only the files " +
-                        "of the installed app",
-                )
-        }
-        return result.toList()
-    }
-
-    private fun Res.isA(type: String) =
-        type == RESOURCE || p.getter?.returnType?.classFqName?.asString() == type
+    /** The names of the functions that only pass a path on. */
+    val addressing: Set<String>
+        get() = passing.mapTo(HashSet(), Keys::fn)
 
     /** The generated class `Res` is the app's own code, too, but the library of Compose is not. */
     private fun isGlue(f: IrFile) =
-        f.packageFqName.asString().let {
-            it == "at.quickme.overdub.templates" || it == ResourceCalls.COMPOSE_RESOURCES
-        }
+        f.isTemplate() || f.packageFqName.asString() == ResourceCalls.COMPOSE_RESOURCES
 
     private fun isLibrary(f: IrFunction) =
-        f.outerFile().let { it == null || it.module !== m || isGlue(it) }
+        f.outerFile().let {
+            if (it == null || it.module !== m) !others.has(f) else isGlue(it)
+        }
 
     private open class Everything : IrVisitorVoid() {
         override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
@@ -169,7 +108,7 @@ internal class ResourceUses(
                                 path != null &&
                                 declaration.name.asString() == "getUri"
                         )
-                            passing[declaration] = KnownText(text.start, text.start, isWhole = true)
+                            passing += declaration
                         super.visitCall(expression)
                     }
                 }
@@ -193,16 +132,21 @@ internal class ResourceUses(
         private fun offer(f: IrSimpleFunction) {
             // A class can also inherit it, from another class of the app or from the library.
             val code = f.real()
-            if (isLibrary(code) || code.body == null) return
+            val isElsewhere = others.has(code)
+            if (isLibrary(code) || code.body == null && !isElsewhere) return
+            // The module with that class has looked after what is above it.
+            if (isElsewhere && !f.isFakeOverride) return
+            // The same is true for what the inherited code overrides itself.
+            val known = if (f.isFakeOverride) code.allOverridden().toSet() else emptySet()
             f.allOverridden()
-                .firstOrNull { !it.isFakeOverride && isLibrary(it) }
+                .firstOrNull { !it.isFakeOverride && isLibrary(it) && it !in known }
                 ?.let { offer(code, it, if (f.isFakeOverride) f.parentClassOrNull ?: f else f) }
         }
 
         private fun offer(f: IrSimpleFunction, asked: IrSimpleFunction, place: IrElement) {
             val type = f.returnType.resource() ?: return
             if (isLibrary(asked) && !cannotRead(asked))
-                gifts += Gift(type, f.returned(), nameOf(asked), at(place))
+                found.gifts += FileUses.Gift(type, f.returned(), nameOf(asked), at(place))
         }
 
         /** `Source { Res.drawable.icon }`, where `Source` is an interface of a library. */
@@ -218,44 +162,54 @@ internal class ResourceUses(
         }
 
         override fun visitClass(declaration: IrClass) {
-            if (declaration.isReaderClass()) ownReader = at(declaration)
+            if (declaration.isReaderClass()) found.ownReader = at(declaration)
             super.visitClass(declaration)
         }
 
         override fun visitFunctionReference(expression: IrFunctionReference) {
             val f = expression.symbol.owner
-            if (f in passing || f.isOfCompose("getResourceUri"))
-                addresses += Address(KnownText.NOTHING, at(expression))
+            if (rootOf(f) != null || f.isOfCompose("getResourceUri"))
+                found.addresses += address(KnownText.NOTHING, rootOf(f), expression)
             super.visitFunctionReference(expression)
         }
 
         override fun visitFunctionAccess(expression: IrFunctionAccessExpression) {
             val f = expression.symbol.owner
-            val before = passing[f]
+            val before = rootOf(f)
             val path = expression.arguments.lastOrNull()
             when {
                 before != null ->
-                    addresses +=
-                        Address(before + (path?.known() ?: KnownText.NOTHING), at(expression))
+                    found.addresses +=
+                        address(
+                            KnownText(before, before, isWhole = true) +
+                                (path?.known() ?: KnownText.NOTHING),
+                            before,
+                            expression,
+                        )
                 f.isOfCompose("getResourceUri") ->
-                    addresses += Address(path?.known() ?: KnownText.NOTHING, at(expression))
+                    found.addresses += address(path?.known() ?: KnownText.NOTHING, null, expression)
                 f.isOfCompose("<get-LocalResourceReader>") ||
-                    f.parentClassOrNull?.isReaderClass() == true -> ownReader = at(expression)
-                isLibrary(f) && !f.isReader() && !isOwnMember(f) -> gift(f, expression)
+                    f.parentClassOrNull?.isReaderClass() == true -> found.ownReader = at(expression)
+                isLibrary(f) && !(f.isReader() && takesFiles) && !isOwnMember(f) ->
+                    gift(f, expression)
             }
             super.visitFunctionAccess(expression)
         }
+
+        private fun address(path: KnownText, root: String?, e: IrElement) =
+            FileUses.Address(path, root ?: prepared.root, at(e))
 
         private fun gift(f: IrFunction, e: IrFunctionAccessExpression) {
             for ((p, a) in f.parameters.zip(e.arguments)) {
                 // the library has a value of its own, and that is no image of this app
                 if (a == null) continue
                 val type = p.type.resource()
-                if (type != null) gifts += Gift(type, a.accessors(), nameOf(f), at(e))
+                if (type != null)
+                    found.gifts += FileUses.Gift(type, a.accessors(), nameOf(f), at(e))
                 // some libraries take an image as `Any`
                 else if (p.type.makeNotNull().isAny() && !cannotRead(f))
                     for (one in a.results()) one?.type?.resource()?.let {
-                        gifts += Gift(it, one.accessors(), nameOf(f), at(e))
+                        found.gifts += FileUses.Gift(it, one.accessors(), nameOf(f), at(e))
                     }
             }
         }
@@ -278,8 +232,8 @@ internal class ResourceUses(
     }
 
     /** What a function returns, see [Gift.accessors]. */
-    private fun IrSimpleFunction.returned(): Set<IrProperty>? {
-        val all = ArrayList<Set<IrProperty>?>()
+    private fun IrSimpleFunction.returned(): Set<String>? {
+        val all = ArrayList<Set<String>?>()
         body?.acceptVoid(
             object : Everything() {
                 override fun visitReturn(expression: IrReturn) {
@@ -292,7 +246,7 @@ internal class ResourceUses(
     }
 
     /** Null if one of them is, or if there is none. */
-    private fun List<Set<IrProperty>?>.union(): Set<IrProperty>? =
+    private fun List<Set<String>?>.union(): Set<String>? =
         if (isEmpty() || any { it == null }) null else filterNotNull().flatten().toSet()
 
     /**
@@ -324,7 +278,25 @@ internal class ResourceUses(
     private fun IrExpression?.isNothing() =
         this is IrConst && value == null || this != null && type.isNothing()
 
-    private fun IrExpression.accessors(): Set<IrProperty>? =
+    /** Where the files are if [f] is a `Res.getUri`, of this module or of another one. */
+    private fun rootOf(f: IrFunction): String? {
+        if (f in passing) return prepared.root
+        if (f.name.asString() != "getUri" || !others.has(f)) return null
+        val key = Keys.fn(f)
+        return others.parts.firstNotNullOfOrNull { p ->
+            p.resources?.takeIf { key in it.addressing }?.root
+        }
+    }
+
+    /** The name of a generated accessor, of this module or of another one. */
+    private fun nameOf(p: IrProperty): String? {
+        if (p in accessors) return Keys.forAll(Keys.prop(p))
+        if (!others.has(p)) return null
+        val key = Keys.prop(p)
+        return key.takeIf { others.parts.any { key in it.resources?.accessors.orEmpty() } }
+    }
+
+    private fun IrExpression.accessors(): Set<String>? =
         results()
             .map { one ->
                 when {
@@ -332,7 +304,7 @@ internal class ResourceUses(
                     one is IrCall ->
                         one.symbol.owner.correspondingPropertySymbol
                             ?.owner
-                            ?.takeIf { it in accessors }
+                            ?.let(::nameOf)
                             ?.let(::setOf)
                     one is IrGetField ->
                         one.symbol.owner.takeIf { it.isFinal }?.initializer?.expression?.accessors()
@@ -353,8 +325,6 @@ internal class ResourceUses(
             superTypes.any { it.classOrNull?.owner?.isReaderClass() == true }
 
     private companion object {
-        /** How many files a message names. */
-        const val NAMES = 3
         const val RESOURCE = "${ResourceCalls.COMPOSE_RESOURCES}.Resource"
         val TYPES =
             setOf(
@@ -375,16 +345,5 @@ internal class ResourceUses(
                 IrTypeOperator.IMPLICIT_NOTNULL,
                 IrTypeOperator.SAFE_CAST,
             )
-
-        /**
-         * Types of files that never point to other files. An SVG could, but whoever shows it as an
-         * image does not load them: neither image libraries do, nor a browser for `<img>`.
-         */
-        val ALONE =
-            ("aac aiff avif bin bmp caf csv db flac gif heic ico jpeg jpg json lottie m4a m4v mkv " +
-                    "mov mp3 mp4 oga ogg ogv opus otf pdf png riv srt svg ttf txt vtt wav webm " +
-                    "webp woff woff2 zip")
-                .split(' ')
-                .toSet()
     }
 }

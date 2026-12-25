@@ -21,7 +21,7 @@ import kotlinx.serialization.encoding.*
  * classes share a few native classes. So the right serializer is chosen here, and the library gets
  * a table with only the native class of this object.
  */
-class OverdubSealed<T : Any>(
+internal class OverdubSealed<T : Any>(
     val name: String,
     val base: KClass<T>,
     val cs: Array<KClass<out T>>,
@@ -54,7 +54,7 @@ class OverdubSealed<T : Any>(
     override fun deserialize(decoder: Decoder): T = decoder.decodeSerializableValue(all)
 }
 
-inline fun <T : Any> overdubSealed(
+internal inline fun <T : Any> overdubSealed(
     serialName: String,
     baseClass: KClass<T>,
     subclasses: Array<KClass<out T>>,
@@ -62,7 +62,7 @@ inline fun <T : Any> overdubSealed(
 ): KSerializer<T> =
     OverdubSealed(serialName, baseClass, subclasses, subclassSerializers, emptyArray())
 
-inline fun <T : Any> overdubSealed(
+internal inline fun <T : Any> overdubSealed(
     serialName: String,
     baseClass: KClass<T>,
     subclasses: Array<KClass<out T>>,

@@ -2,6 +2,8 @@
 
 package at.quickme.overdub.compiler.codegen
 
+import at.quickme.overdub.compiler.parts.Others
+import at.quickme.overdub.compiler.parts.Part
 import java.security.MessageDigest
 import org.jetbrains.kotlin.descriptors.*
 import org.jetbrains.kotlin.ir.declarations.*
@@ -40,8 +42,36 @@ fun IrFunction.usesComposables() = parameters.any {
 private val COMPOSABLE = FqName("androidx.compose.runtime.Composable")
 
 /**
+ * A function of the app that code calls by its name: the linker decides whether the call goes
+ * through the installed app.
+ *
+ * @param key its name, see [Keys.fn]. For another module it contains the module.
+ * @param other whether it belongs to another module than the code
+ * @param inline native callers contain a copy of its code, so there is nothing to call in the app
+ * @param overridable only the app finds the right version for an object
+ */
+class Callee(
+    val key: String,
+    val other: Boolean,
+    val inline: Boolean,
+    val overridable: Boolean,
+) {
+    /** What an update has for it if it is not for [other] modules, which only know [key]. */
+    var code: GFn? = null
+}
+
+/**
+ * Something that another module of the app contributes to the update.
+ *
+ * @param name what it is and its key, such as `fn:sample/'core'/price():kotlin.Int`
+ * @param member for the call of a new overridable member: its name inside of a class
+ */
+class Ext(val name: String, val member: String = "")
+
+/**
  * A reference inside code that the linker resolves. N=native thunk, F=app function (patched or
- * native), I=own function, S=string, L=long, C=class, V=static, K=method key.
+ * native, an [IrFunction] of this module or a [Callee]), I=own function, S=string, L=long, C=class,
+ * V=static, K=method key.
  */
 class Fix(val pos: Int, val kind: Char, val v: Any, val opPos: Int = -1)
 
@@ -52,9 +82,20 @@ class GFn(val name: String, val pk: List<Int>, val ret: Int, val suspend: Boolea
     val handlers = ArrayList<IntArray>()
     var nregs = 0
     var id = -1
-    val deps = LinkedHashSet<String>()
     var capsList: List<Any> = emptyList()
     var bad: String? = null
+
+    /** Set for a function of another module; the linker puts that one here. */
+    var ext: Ext? = null
+
+    /** The module whose code this is. Null for the module that is being compiled. */
+    internal var part: Part? = null
+
+    /**
+     * Inline functions of other modules that the installed app has compiled into the native code
+     * behind this function: name and content.
+     */
+    val copied = LinkedHashMap<String, String>()
 
     /** JVM: runs while holding the monitor of its first argument (`@Synchronized`). */
     var sync = false
@@ -81,14 +122,25 @@ class GCls(val name: String, val ir: IrClass?) {
     val methods = LinkedHashMap<String, GFn>()
     val bridge = LinkedHashMap<String, GFn>()
     var id = -1
-    var done = false
     var nativeBridge: String? = null
     var nativeRootArgs = false
+
+    /** Not an anonymous object or a class inside of a function. */
+    var isDeclared = ir?.isInsideCode() == false
+
+    /** The module that supplied this class, or null for the module that starts the app. */
+    internal var part: Part? = null
+
+    /** Set for a class of another module; the linker puts that one here. */
+    var ext: Ext? = null
 }
 
 class GStatic(val key: String) {
     var init: GFn? = null
     var id = -1
+
+    /** Set for a value of another module; the linker puts that one here. */
+    var ext: Ext? = null
 }
 
 /**
@@ -218,8 +270,50 @@ object Keys {
         get() = checkNotNull(interpreted.get()) { "no generator has been created" }
         set(value) = interpreted.set(value)
 
+    private val modules = ThreadLocal<Others>()
+
+    /** Two modules can have something with the same name, so names have to say which one it is. */
+    internal var others: Others
+        get() = checkNotNull(modules.get()) { "nobody has looked for the modules" }
+        set(value) = modules.set(value)
+
     /** After a compilation: the thread lives on in the Kotlin daemon, and would keep all of it. */
-    fun forget() = interpreted.remove()
+    fun forget() {
+        interpreted.remove()
+        modules.remove()
+        files.remove()
+    }
+
+    /** The name of a module inside of a name, to tell it from a library or a file. */
+    fun quoted(module: String) = "'$module'"
+
+    /**
+     * What the other modules call something that [module] calls [name] itself: `sample/price()` in
+     * the module `core` is `sample/'core'/price()` for them. Classes, their members and libraries
+     * have the same name everywhere.
+     */
+    fun of(module: String, name: String): String {
+        val at = if (isOwn(name) && module.isNotEmpty()) name.indexOf('/') + 1 else return name
+        return name.substring(0, at) + quoted(module) + "/" + name.substring(at)
+    }
+
+    /** The same for a [name] in the module that is being compiled, for use in all modules. */
+    fun forAll(name: String): String = of(others.name, name)
+
+    /** Whether [name] means something outside of classes in the module that uses it. */
+    fun isOwn(name: String): Boolean {
+        val inside = name.substringBefore('(').substringAfter('/', "")
+        // private functions have their file in front of them
+        return inside != "" && ('/' !in inside || inside.substringBefore('/').endsWith(".kt"))
+    }
+
+    /** The module in [name], null if it has none in it. */
+    fun moduleOf(name: String): String? =
+        name.substringBefore('(').substringAfter("/'", "").substringBefore("'/").ifEmpty { null }
+
+    /** The opposite of [of]: what the module itself calls it. */
+    fun inside(name: String): String =
+        moduleOf(name)?.let { name.replaceFirst("/" + quoted(it) + "/", "/") } ?: name
 
     fun cls(c: IrClass): String {
         val b =
@@ -237,9 +331,10 @@ object Keys {
                     when (c) {
                         is IrClassSymbol -> cls(c.owner)
                         is IrTypeParameterSymbol ->
+                            // functions can differ in one of several bounds only
                             "T:" +
-                                ty(c.owner.superTypes.firstOrNull() ?: t.makeNotNull())
-                                    .take(80)
+                                c.owner.superTypes
+                                    .joinToString("&") { ty(it).take(80) }
                                     .let { if (it.contains("T:T:T:")) "T" else it }
                         else -> "?"
                     }
@@ -287,9 +382,9 @@ object Keys {
                             d.visibility == DescriptorVisibilities.PRIVATE ||
                             (d as? IrSimpleFunction)?.name?.asString() == "main"
                     )
-                        p.name + "/"
+                        file(p) + "/"
                     else "")
-            is IrPackageFragment -> p.packageFqName.asString() + "/"
+            is IrPackageFragment -> p.packageFqName.asString() + "/" + others.home(d) + "/"
             is IrFunction -> fn(p) + "/"
             else -> "?/"
         }
@@ -306,8 +401,14 @@ object Keys {
             ty(f.returnType) +
             if (f is IrSimpleFunction && f.isSuspend) "!s" else ""
 
+    /**
+     * What an override has in common with the member that it overrides. Nobody can override an
+     * internal member of another module, so a member with the same name there is another one.
+     */
     fun member(f: IrSimpleFunction): String =
         f.name.asString() +
+            (if (f.visibility == DescriptorVisibilities.INTERNAL) "$" + others.moduleOf(f)
+            else "") +
             f.parameters
                 .filter { it.kind != IrParameterKind.DispatchReceiver }
                 .joinToString(",", "(", ")") { ty(it.type) } +
@@ -336,11 +437,33 @@ object Keys {
 
     fun prop(p: IrProperty): String = parent(p) + p.name.asString() + recv(p)
 
-    fun touch(f: IrFile): String =
-        "touch:" + f.packageFqName.asString() + "/" + f.fileEntry.name.substringAfterLast('/')
+    fun touch(f: IrFile): String = "touch:" + f.packageFqName.asString() + "/" + file(f)
+
+    private val files = ThreadLocal.withInitial { HashMap<IrFile, String>() }
+
+    /**
+     * The name of [f], such as `Platform.kt`. A package can have several files with this name in
+     * different source sets, and all but the first get a number: `Platform#2.kt`.
+     */
+    fun file(f: IrFile): String =
+        files.get().getOrPut(f) {
+            val same =
+                f.module.files.filter { it.name == f.name && it.packageFqName == f.packageFqName }
+            val n = same.sortedBy { it.fileEntry.name }.indexOf(f)
+            if (n < 1) f.name
+            else f.name.substringBeforeLast('.') + "#${n + 1}." + f.name.substringAfterLast('.')
+        }
 
     fun fld(f: IrField): String = parent(f) + f.name + recv(f.correspondingPropertySymbol?.owner)
 }
+
+/** Only the object says which version of the function to call. */
+fun IrFunction.isOverridable() =
+    this is IrSimpleFunction &&
+        parentClassOrNull != null &&
+        visibility != DescriptorVisibilities.PRIVATE &&
+        !(modality == Modality.FINAL && overriddenSymbols.isEmpty()) &&
+        parentAsClass.kind != ClassKind.OBJECT
 
 val IrFunction.isSusp
     get() = this is IrSimpleFunction && isSuspend

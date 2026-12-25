@@ -334,6 +334,33 @@ class ExtendedClassTest {
         )
     }
 
+    /** `override fun make() = Word(…)` stays as it is, but overrides another member now. */
+    @Test
+    fun `other result type of an abstract member`() {
+        fun app(type: String, use: String) =
+            """
+            class Word(val text: String)
+            abstract class Maker { abstract fun make(): $type }
+            interface Holder { val word: $type }
+            fun use(m: Maker) = $use
+            fun use(h: Holder) = ${use.replace("m.make()", "h.word")}
+
+            open class Mine : Maker() { override fun make() = Word("mine") }
+            class Sub : Mine() { override fun make() = Word("sub") }
+            object Single : Maker() { override fun make() = Word("object") }
+            enum class Entry : Holder { ONE { override val word = Word("entry") } }
+            class Given(override val word: Word) : Holder
+            class Passed(h: Given) : Holder by h
+            val kept: Maker = object : Maker() { override fun make() = Word("kept") }
+            fun local(): Maker { class Local : Maker() { override fun make() = Word("local") }; return Local() }
+            fun result() = use(Mine()) + use(Sub()) + use(Single) + use(Entry.ONE) + use(Given(Word("given"))) +
+                use(Passed(Given(Word("by")))) + use(kept) + use(local()) +
+                use(object : Holder { override val word = Word("anonymous") }) +
+                listOf(1).map { object : Maker() { override fun make() = Word("lambda" + it) } }.map { use(it) }
+            """
+        assertExtends(app("Any", "\"old \""), app("Word", "m.make().text + \" \""))
+    }
+
     @Test
     fun `changed class inside of a replaced object`() {
         fun app(init: String, text: String) =

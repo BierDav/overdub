@@ -2,6 +2,7 @@
 
 package at.quickme.overdub.compiler.host
 
+import at.quickme.overdub.compiler.isTemplate
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.backend.common.lower.DeclarationIrBuilder
 import org.jetbrains.kotlin.ir.IrElement
@@ -37,7 +38,7 @@ import org.jetbrains.kotlin.name.Name
 internal class ResourceCalls(private val m: IrModuleFragment, private val ctx: IrPluginContext) {
     private val templates =
         m.files
-            .filter { it.packageFqName.asString() == TEMPLATES }
+            .filter { it.isTemplate() }
             .flatMap { it.declarations }
             .filterIsInstance<IrSimpleFunction>()
 
@@ -149,13 +150,12 @@ internal class ResourceCalls(private val m: IrModuleFragment, private val ctx: I
                     super.visitFunctionReference(expression)
                 }
             }
-        for (f in m.files) if (f.packageFqName.asString() !in WITHOUT_CHANGE) f.acceptVoid(lead)
+        for (f in m.files) if (!f.isTemplate() && f.packageFqName.asString() != COMPOSE_RESOURCES)
+            f.acceptVoid(lead)
     }
 
     internal companion object {
         const val COMPOSE_RESOURCES = "org.jetbrains.compose.resources"
-        private const val TEMPLATES = "at.quickme.overdub.templates"
-        private val WITHOUT_CHANGE = setOf(TEMPLATES, COMPOSE_RESOURCES)
 
         /** Everything in Compose that reads a file. `getResourceUri` only says where one is. */
         private val READERS =
@@ -168,6 +168,11 @@ internal class ResourceCalls(private val m: IrModuleFragment, private val ctx: I
                 "getFontResourceBytes",
                 "readResourceBytes",
             )
+
+        /** The same for the name of an entry point. */
+        fun isReader(key: String) =
+            key.startsWith("call:$COMPOSE_RESOURCES/") &&
+                key.substringBefore('(').substringAfterLast('/') in READERS
 
         /** Whether the store build leads calls of this function into the update. */
         fun IrFunction.isReader() =

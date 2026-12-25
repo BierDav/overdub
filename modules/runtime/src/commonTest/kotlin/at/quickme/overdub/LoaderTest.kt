@@ -17,6 +17,25 @@ class LoaderTest {
 
     private object OtherBuild : TestHost("other")
 
+    private object Core : TestHost("core 1") {
+        override val part
+            get() = ":core"
+    }
+
+    /** Knows `:core` only through this one. */
+    private object Feature : TestHost("feature 1") {
+        override val part
+            get() = ":feature"
+
+        override val uses
+            get() = listOf(Core)
+    }
+
+    private object App : TestHost() {
+        override val uses
+            get() = listOf(Feature)
+    }
+
     private val payload = Signed.payload(1)
     private val signed = Signed.update(1)
 
@@ -86,14 +105,54 @@ class LoaderTest {
         }
     }
 
-    /** An update with nothing but classes that have these super classes and interfaces. */
-    private fun classes(
-        vararg supers: Int,
-        keys: Int = 1,
-        files: List<Triple<String, String, ByteArray>> = emptyList(),
-    ): ByteArray {
+    @Test
+    fun anUpdateReachesOtherModules() {
+        assertFalse(overdubCheckIn(Core, 0))
+        Overdub.install(Overdub.parse(modules(":core" to "core 1", ":feature" to "feature 1"), App))
+        assertEquals("Name", overdubCallIn(Core, 0))
+        assertTrue(overdubCheckIn(Core, 0))
+        assertFalse(overdubCheckIn(Feature, 0))
+        assertFalse(overdubCheck(0))
+        Overdub.uninstall()
+        assertFalse(overdubCheckIn(Core, 0))
+    }
+
+    @Test
+    fun anUpdateForAnotherBuildOfAModuleIsRefused() {
+        val others =
+            listOf(
+                modules(":core" to "core 2", ":feature" to "feature 1"),
+                modules(":core" to "core 1"),
+                modules(":core" to "core 1", ":feature" to "feature 1", ":new" to "new 1"),
+            )
+        val names = listOf(":core", ":feature", ":new")
+        for ((update, name) in others.zip(names)) {
+            val e = assertFailsWith<PatchError> { Overdub.parse(update, App) }
+            assertContains(e.message.orEmpty(), "another build of the module $name")
+        }
+    }
+
+    @Test
+    fun damagedModulesNeverEndInAnotherException() =
+        damage(modules(":core" to "core 1", ":feature" to "feature 1"), App)
+
+    /** Replaces the first function of the first of these modules, which returns `Name`. */
+    private fun modules(vararg builds: Pair<String, String>) = update {
+        v(0, 0, 1) // long numbers, classes, functions
+        v(0, 0, 0, 1, 0, 5, Op.LDS, 0, 0, Op.RTO, 0, 0)
+        v(0, 0, 1, 1 shl Op.PART, 0, -1, -1, -1, -1)
+        v(0, Op.HAS_PARTS, 0, 0, 0) // values to set again, live, texts, groups, files
+        v(builds.size)
+        for ((name, id) in builds) {
+            str(name)
+            str(id)
+        }
+    }
+
+    private class Update {
         val out = ArrayList<Byte>()
-        fun u(n: Int) {
+
+        private fun u(n: Int) {
             var x = n
             while (x ushr 7 != 0) {
                 out += (x and 127 or 128).toByte()
@@ -101,17 +160,36 @@ class LoaderTest {
             }
             out += x.toByte()
         }
+
         fun v(vararg n: Int) = n.forEach { u((it shl 1) xor (it shr 31)) }
+
         fun str(s: String) {
             u(s.length)
             s.forEach { u(it.code) }
         }
-        out += "OVD1".encodeToByteArray().toList()
-        v(Op.FORMAT)
-        str("host")
-        str("1.4.0")
-        v(1)
-        str("Name")
+    }
+
+    /** An update for the build `host` with one string, `Name`. */
+    private fun update(rest: Update.() -> Unit) =
+        Update()
+            .apply {
+                out += "OVD1".encodeToByteArray().toList()
+                v(Op.FORMAT)
+                str("host")
+                str("1.4.0")
+                v(1)
+                str("Name")
+                rest()
+            }
+            .out
+            .toByteArray()
+
+    /** An update with nothing but classes that have these super classes and interfaces. */
+    private fun classes(
+        vararg supers: Int,
+        keys: Int = 1,
+        files: List<Triple<String, String, ByteArray>> = emptyList(),
+    ) = update {
         v(0, supers.size) // long numbers, classes
         for (s in supers) if (s < 0) v(0, s, 0, 0, 0, 0, 0) else v(0, s, 1, s, 0, 0, 0, 0)
         v(0, keys, 0, 0, -1, -1, -1, -1) // functions, keys, static values, entries, known keys
@@ -123,7 +201,6 @@ class LoaderTest {
             v(0, content.size) // not needed on the disk
             out += content.toList()
         }
-        return out.toByteArray()
     }
 
     private fun file(path: String, name: String, content: String) =
@@ -172,7 +249,7 @@ class LoaderTest {
 
     @Test fun damagedClassesNeverEndInAnotherException() = damage(classes(-1, 0, 1, -1, 3))
 
-    private fun damage(payload: ByteArray) {
+    private fun damage(payload: ByteArray, host: OverdubHost = Host) {
         val random = Random(1)
         repeat(20_000) {
             val damaged = payload.copyOf()
@@ -180,7 +257,7 @@ class LoaderTest {
                 damaged[random.nextInt(damaged.size)] = random.nextInt().toByte()
             }
             try {
-                Overdub.parse(damaged, Host)
+                Overdub.parse(damaged, host)
             } catch (_: PatchError) {
                 // what the app expects
             }

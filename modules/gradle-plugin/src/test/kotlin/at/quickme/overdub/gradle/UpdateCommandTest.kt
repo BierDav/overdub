@@ -111,6 +111,112 @@ class UpdateCommandTest {
         app.delete()
     }
 
+    /** Its images and files cannot be in an update yet, its texts can. */
+    @Test
+    fun `a change in another module with the plugin is a part of the update`() {
+        app.append("settings.gradle.kts", "include(\":core\")\n")
+        app.write("core/build.gradle.kts", CORE)
+        fun core(price: String, title: String, content: String = "1") {
+            app.write("core/src/desktopMain/kotlin/Core.kt", "fun currency(): String = $price")
+            app.write("core/src/desktopMain/resources/prices.txt", content)
+            val resources = "core/src/commonMain/composeResources"
+            app.write("$resources/files/prices.json", content)
+            app.write(
+                "$resources/drawable/dot.xml",
+                "<vector android:width=\"${content}dp\" xmlns:android=\"http://schemas.android.com/apk/res/android\"/>",
+            )
+            app.write(
+                "$resources/values/strings.xml",
+                "<resources><string name=\"title\">$title</string></resources>",
+            )
+        }
+        app.write("core/src/desktopMain/kotlin/Title.kt", TITLE)
+        build(coroutines = "1.10.2", "implementation(project(\":core\"))")
+        source(text = "first", price = "currency() + title()")
+        core("\"EUR\"", title = " Shop")
+        app.run("overdubRelease", "classpath")
+        install("1.0")
+
+        source(text = "now", price = "currency() + title() + \"!\"")
+        core("\"USD\"", title = " Store")
+        val both = update()
+        assertEquals(0, both.exit, both.output)
+        assertContains(both.output, "1.0      desktop  update, ")
+        assertEquals("first EUR Shop", start("1.0"))
+        assertEquals("now USD Store!", start("1.0", File(updates, "1.0/desktop.ovd")))
+
+        core(CURRENCY, title = " Store")
+        val refused = update("--check")
+        assertEquals(0, refused.exit, refused.output)
+        assertContains(refused.output, "1.0      desktop  needs a store release")
+        assertContains(refused.output, Regex("    :core \\S*Core.kt:1: "))
+
+        core("\"USD\"", title = " Store", content = "2")
+        val files = update()
+        assertEquals(1, files.exit, files.output)
+        val changed = ":core files changed since the store build: file '"
+        assertContains(
+            files.output,
+            "${changed}src/desktopMain/resources/prices.txt' has other content",
+        )
+        assertContains(
+            files.output,
+            ":core file files/prices.json changed or is new",
+            message = "without Compose UI nothing leads the module to the files of an update",
+        )
+        assertContains(files.output, ":core resource file drawable/dot.xml changed or is new")
+        assertContains(files.output, "or its module does not use org.jetbrains.compose.ui:ui")
+        app.delete()
+    }
+
+    /** The data of `:core` is different in the two: each release has its own file of it. */
+    @Test
+    fun `two apps that share a module`() {
+        app.append("settings.gradle.kts", "include(\":core\", \":one\", \":two\")\n")
+        app.write(
+            "build.gradle.kts",
+            """
+            plugins {
+                kotlin("multiplatform") version "2.5.0" apply false
+                kotlin("plugin.compose") version "2.5.0" apply false
+                id("at.quickme.overdub") version "${app.version}" apply false
+            }
+            """,
+        )
+        fun core(name: String) =
+            app.write("core/src/commonMain/kotlin/Core.kt", "fun currency(): String = \"$name\"")
+        val plugins = "kotlin(\"multiplatform\"); id(\"at.quickme.overdub\")"
+        app.write("core/build.gradle.kts", "plugins { $plugins }\nkotlin { jvm(\"desktop\") }")
+        for (name in listOf("one", "two")) {
+            app.write(
+                "$name/build.gradle.kts",
+                """
+                plugins { $plugins; kotlin("plugin.compose") }
+                overdub { release = "1.0" }
+                kotlin {
+                    jvm("desktop")
+                    sourceSets.commonMain.dependencies {
+                        implementation(project(":core"))
+                        implementation("org.jetbrains.compose.runtime:runtime:1.13.0")
+                        implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+                    }
+                }
+                """,
+            )
+            app.write("$name/src/commonMain/kotlin/App.kt", "fun text() = \"$name \" + currency()")
+        }
+        for ((name, currency) in listOf("one" to "EUR", "two" to "USD")) {
+            core(currency)
+            app.run(":$name:overdubRelease")
+        }
+        core("CHF")
+        val result = update()
+        assertEquals(0, result.exit, result.output)
+        assertContains(result.output, "1.0      one desktop  update, ")
+        assertContains(result.output, "1.0      two desktop  update, ")
+        app.delete()
+    }
+
     @Test
     fun `what is not Kotlin counts as well`() {
         build(coroutines = "1.11.0")
@@ -121,10 +227,17 @@ class UpdateCommandTest {
             )
             app.write("src/desktopMain/resources/prices.txt", content)
         }
+        fun limit(n: Int) = app.write("src/desktopMain/kotlin/Limit.kt", "const val LIMIT = $n")
         files("")
+        limit(1)
         source(text = "first", price = "\"EUR\"")
         app.run("overdubRelease")
         assertContains(update().output, "nothing changed")
+
+        // Java copies the value of a constant
+        limit(2)
+        assertContains(update().output, "Java code in the module that starts the app would keep")
+        limit(1)
 
         val java = File(dir, "src/desktopMain/java/shop/Names.java")
         java.writeText(java.readText().replace("\n", "\r\n"))
@@ -307,6 +420,39 @@ class UpdateCommandTest {
             }
             """
         const val CURRENCY = "java.util.Currency.getInstance(\"EUR\").currencyCode"
+        const val CORE =
+            """
+            plugins {
+                kotlin("multiplatform")
+                kotlin("plugin.compose")
+                id("org.jetbrains.compose") version "1.13.0"
+                id("at.quickme.overdub")
+            }
+            kotlin {
+                jvm("desktop")
+                sourceSets.commonMain.dependencies {
+                    implementation("org.jetbrains.compose.runtime:runtime:1.13.0")
+                    implementation("org.jetbrains.compose.components:components-resources:1.13.0")
+                    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+                }
+            }
+            """
+        // Compose would ask the screen what it is like, and a server has none.
+        const val TITLE =
+            """
+            import app.core.generated.resources.*
+            import kotlinx.coroutines.runBlocking
+            import org.jetbrains.compose.resources.*
+
+            @OptIn(InternalResourceApi::class)
+            private val screen =
+                ResourceEnvironment::class.java.constructors.single().newInstance(
+                    LanguageQualifier("en"), ScriptQualifier(""), RegionQualifier("US"),
+                    ThemeQualifier.LIGHT, DensityQualifier.MDPI,
+                ) as ResourceEnvironment
+
+            fun title(): String = runBlocking { getString(screen, Res.string.title) }
+            """
         const val MAIN =
             """
             import at.quickme.overdub.Overdub

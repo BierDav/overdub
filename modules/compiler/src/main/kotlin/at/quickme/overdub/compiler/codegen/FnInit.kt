@@ -3,6 +3,7 @@
 
 package at.quickme.overdub.compiler.codegen
 
+import at.quickme.overdub.compiler.parts.Version
 import at.quickme.overdub.op.Op
 import org.jetbrains.kotlin.descriptors.*
 import org.jetbrains.kotlin.ir.*
@@ -15,6 +16,7 @@ import org.jetbrains.kotlin.ir.visitors.*
 
 // ---- constructors of patch classes: fn(this, params...) returns this
 fun Gen.ctorFn(c: IrConstructor, ts: Map<IrTypeParameterSymbol, IrType>, inst: Any): GFn {
+    if (isOther(c)) return otherCtor(c)
     val local = c.parentAsClass.isInsideCode() && ts.isNotEmpty()
     return methodFns.getOrPut(if (local) inst to c else c) {
         val g = GFn(Keys.fn(c), listOf(0) + c.parameters.map { kindOf(it.type) }, 0, false)
@@ -67,7 +69,26 @@ fun FnGen.pass(fn: IrSimpleFunction) {
     emit(if (f.ret == 0) Op.RTO else Op.RTP, r)
 }
 
-fun FnGen.virtual(fn: IrSimpleFunction, versions: List<Pair<IrClass, IrSimpleFunction>>) {
+/** Calls [v], which an installed class has as its version of the new member [fn]. */
+fun FnGen.version(fn: IrSimpleFunction, v: IrSimpleFunction) {
+    val pk = f.pk
+    for (i in pk) tmp()
+    if (!g.isNewMember(v)) pass(v)
+    else {
+        val b = alloc(pk.size)
+        for (i in pk.indices) conv(i, pk[i], b + i, kindOf(v.parameters[i].type))
+        op(if (fn.isSuspend) Op.CALIS else Op.CALI, 'I', g.function(v), b)
+        conv(b, if (v.isSuspend) 0 else kindOf(v.returnType), b, f.ret)
+        emit(if (f.ret == 0) Op.RTO else Op.RTP, b)
+    }
+    finish()
+}
+
+/**
+ * Finds the version of a new member for an object: objects of the update have a table, for those of
+ * the app one version after the other is asked.
+ */
+internal fun FnGen.virtual(call: GFn, versions: List<Version>) {
     val pk = f.pk
     for (i in pk) tmp()
     val b = alloc(pk.size)
@@ -79,29 +100,25 @@ fun FnGen.virtual(fn: IrSimpleFunction, versions: List<Pair<IrClass, IrSimpleFun
     jmp(native, Op.JZ, t)
     for (i in pk.indices) conv(i, pk[i], b + i, pk[i])
     val p = f.n
-    f.add(if (fn.isSuspend) Op.CALVS else Op.CALV)
-    fix('K', Keys.member(fn), p)
+    f.add(if (f.suspend) Op.CALVS else Op.CALV)
+    fix('K', call.ext!!.member, p)
     f.add(b)
     f.add(pk.size)
     ret()
     mark(native)
-    for ((c, v) in versions) {
+    for (v in versions) {
         val next = Label()
-        if (c !== fn.parent) {
+        if (v.cls != null) {
             emit(Op.MOVO, t, 0)
-            native(Native("is:" + Keys.cls(c), c.outerFile(), "is", c), t)
+            native(Native("is:" + v.cls, null, "is", null), t)
             jmp(next, Op.JZ, t)
         }
-        if (v !in g.newMembers) pass(v)
-        else {
-            for (i in pk.indices) conv(i, pk[i], b + i, kindOf(v.parameters[i].type))
-            op(if (v.isSuspend) Op.CALIS else Op.CALI, 'I', g.function(v), b)
-            conv(b, if (v.isSuspend) 0 else kindOf(v.returnType), b, f.ret)
-            ret()
-        }
+        for (i in pk.indices) conv(i, pk[i], b + i, pk[i])
+        op(if (f.suspend) Op.CALIS else Op.CALI, 'I', v.code, b)
+        ret()
         mark(next)
     }
-    emitErr(4, "an object of native code has no ${fn.name}")
+    emitErr(4, "an object of native code has no ${call.ext!!.member.substringBefore('(')}")
     finish()
 }
 
@@ -178,6 +195,19 @@ private fun FnGen.nativeFieldInit(fl: IrField) {
     else native(Native("sf:" + Keys.fld(fl), fl.outerFile(), "sf", fl), b)
 }
 
+/** Creates an object of a class that exists only in the update, for code of other modules. */
+fun FnGen.make(c: IrConstructor) {
+    val ps = c.parameters.map { bindParam(it.symbol, kindOf(it.type)) }
+    start()
+    val o =
+        newObjA(c.parentAsClass, c) { i, dst, k ->
+            conv(ps[i], kindOf(c.parameters[i].type), dst, k)
+            true
+        }
+    emit(Op.RTO, o)
+    finish()
+}
+
 fun FnGen.create(c: IrConstructor) {
     val k = c.parentAsClass
     initClass = k
@@ -230,8 +260,9 @@ private fun FnGen.delegating(s: IrFunctionAccessExpression, k: IrClass) {
     val t = s.symbol.owner as IrConstructor
     val tc = t.parentAsClass
     val gc = g.cls(k, curT, curInst)
-    if (tc.isAny() || tc.kotlinFqName.asString() == "kotlin.Enum") return
-    if (g.isInterp(tc)) callCtorOn(thisReg, t) { s.arguments.getOrNull(it) }
+    if (tc.isAny() || tc.kotlinFqName.asString() == "kotlin.Enum") {
+        // nothing to call
+    } else if (g.isInterp(tc)) callCtorOn(thisReg, t) { s.arguments.getOrNull(it) }
     else {
         val ps = t.parameters
         val b = alloc(ps.size + 1)

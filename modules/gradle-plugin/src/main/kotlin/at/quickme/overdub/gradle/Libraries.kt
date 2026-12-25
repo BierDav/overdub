@@ -41,7 +41,10 @@ internal class WriteContents(
         val others =
             files
                 .filter { it.isFile }
-                .map { Library("$FILE${it.relativeTo(folder).invariantSeparatorsPath}'", it) }
+                .map {
+                    val path = it.relativeTo(folder).invariantSeparatorsPath
+                    Library("$FILE$path'", it)
+                }
         val file = out.get().asFile
         file.parentFile.mkdirs()
         val lines = linesOf(libraries.get() + others, SourceFolders(sources))

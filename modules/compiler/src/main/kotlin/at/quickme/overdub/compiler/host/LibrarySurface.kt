@@ -7,6 +7,7 @@
 package at.quickme.overdub.compiler.host
 
 import at.quickme.overdub.compiler.Options
+import at.quickme.overdub.compiler.parts.Others
 import org.jetbrains.kotlin.backend.common.extensions.*
 import org.jetbrains.kotlin.backend.common.lower.DeclarationIrBuilder
 import org.jetbrains.kotlin.cli.common.messages.*
@@ -150,10 +151,14 @@ class SurfaceExtension(private val options: Options) : IrGenerationExtension {
                     )
                 )
                 ?.owner
+        // they offer their own functions, also in a package that a library has, too
+        val others = Others("", options.modules).also { it.locate(pluginContext) }
         fun callables(p: FqName, n: Name) {
             val id = CallableId(p, n)
-            for (x in pluginContext.referenceFunctions(id)) add(x.owner)
-            for (x in pluginContext.referenceProperties(id)) if (!x.owner.isConst) {
+            for (x in pluginContext.referenceFunctions(id)) if (!others.has(x.owner)) add(x.owner)
+            for (x in pluginContext.referenceProperties(id)) if (
+                !x.owner.isConst && !others.has(x.owner)
+            ) {
                 x.owner.getter?.let { add(it) }
                 x.owner.setter?.let { add(it) }
             }
@@ -165,8 +170,10 @@ class SurfaceExtension(private val options: Options) : IrGenerationExtension {
         val packages = whole.toSortedSet()
         val classes = single.mapNotNullTo(LinkedHashSet()) { named(it) }
         if (o["libraries"] != "off") {
-            val used = LibraryUse(moduleFragment, options.absentPackages)
+            val used = LibraryUse(moduleFragment, options.absentPackages, others::has)
             packages += used.packages
+            // The module that starts the app offers these for all others.
+            if ("part" in options.main) packages -= LibraryApi.DEFAULT.toSet() - options.api.toSet()
             // An Objective-C class lists everything that it inherits as well.
             used.classes.filterTo(classes) {
                 it.isObjCClass() || it.declarations.size <= LibraryUse.LARGE
@@ -185,6 +192,7 @@ class SurfaceExtension(private val options: Options) : IrGenerationExtension {
                     ?.owner
                     // The aliases of the standard library, such as HashMap, are its API as well.
                     ?.takeIf { it.kotlinFqName.parent() == pk || p.startsWith("kotlin.") }
+                    ?.takeUnless(others::has)
                     ?.let { classes.add(it) }
             for (n in names.callables(pk)) callables(pk, n)
         }

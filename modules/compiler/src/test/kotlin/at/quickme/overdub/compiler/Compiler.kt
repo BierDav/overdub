@@ -17,12 +17,25 @@ internal object Compiler {
     /** What the small apps are made with. */
     val LIBRARIES: List<File> = CLASSPATH.split(File.pathSeparator).map(::File)
 
+    init {
+        // Like a Kotlin daemon: keep what the compiler knows about the JARs for the next
+        // compilation.
+        System.setProperty("kotlin.environment.keepalive", "true")
+    }
+
     /** Whether it compiled, and the messages of the compiler. */
     data class Result(val success: Boolean, val messages: String)
 
-    fun compile(sources: File, out: File, arguments: List<String> = emptyList()): Result {
+    /** @param modules compiled classes of other modules */
+    fun compile(
+        sources: File,
+        out: File,
+        arguments: List<String> = emptyList(),
+        modules: List<File> = emptyList(),
+    ): Result {
+        val classpath = (modules.map { it.path } + CLASSPATH).joinToString(File.pathSeparator)
         val common =
-            listOf(sources.path, "-d", out.path, "-cp", CLASSPATH, "-no-stdlib", "-no-reflect") +
+            listOf(sources.path, "-d", out.path, "-cp", classpath, "-no-stdlib", "-no-reflect") +
                 listOf("-nowarn", "-jvm-target", "17", "-Xplugin=$COMPOSE_PLUGIN") +
                 "-opt-in=androidx.compose.runtime.InternalComposeApi,androidx.compose.runtime.ComposeCompilerApi"
         val messages = ByteArrayOutputStream()
@@ -39,6 +52,7 @@ internal object Compiler {
             "-Xplugin=$PLUGIN",
             "-Xcompiler-plugin-order=at.quickme.overdub.surface>androidx.compose.compiler.plugins.kotlin",
             "-Xcompiler-plugin-order=androidx.compose.compiler.plugins.kotlin>at.quickme.overdub",
+            "-Xcompiler-plugin-order=at.quickme.overdub.surface>at.quickme.overdub",
         ) +
             pluginOptions("at.quickme.overdub", options) +
             pluginOptions("at.quickme.overdub.surface", surfaceOptions)

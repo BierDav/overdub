@@ -22,6 +22,7 @@ import at.quickme.overdub.compiler.codegen.outerFile
 import at.quickme.overdub.compiler.codegen.real
 import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.host.hostBuild
+import at.quickme.overdub.compiler.parts.Others
 import at.quickme.overdub.compiler.patch.Hash
 import at.quickme.overdub.compiler.patch.Safety
 import at.quickme.overdub.compiler.patch.patch
@@ -97,6 +98,25 @@ internal class Res(
 
 internal class Member(val sig: String, val overrides: List<String>)
 
+/**
+ * The files in an order that has nothing to do with the folder of the project. The numbers and with
+ * them the ID of a store build come from it, and updates are often built on another computer.
+ */
+internal fun IrModuleFragment.sources(): List<IrFile> = files.sortedWith(FILE_ORDER)
+
+internal val FILE_ORDER: Comparator<IrFile> =
+    compareBy(
+        { it.packageFqName.asString() },
+        { it.fileEntry.name.substringAfterLast('/') },
+        { it.fileEntry.name },
+    )
+
+internal const val TEMPLATES = "at.quickme.overdub.templates"
+
+/** Whether it is one of our templates. Every module has them in a package of its own. */
+internal fun IrFile.isTemplate() =
+    packageFqName.asString().let { it == TEMPLATES || it.startsWith("$TEMPLATES.") }
+
 class OverdubExtension(private val options: Options, internal val log: MessageCollector) :
     IrGenerationExtension {
     internal val o: Map<String, String>
@@ -116,15 +136,32 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
             }
             if (d is IrEnumEntry) d.correspondingClass?.let { go(it) }
         }
-        for (f in m.files) f.declarations.forEach { go(it) }
+        for (f in m.sources()) f.declarations.forEach { go(it) }
         return r
     }
 
-    internal fun skipFile(f: IrFile) = f.packageFqName.asString() == "at.quickme.overdub.templates"
+    /** The generated files. Every module has its own copy, in a package below this one. */
+    internal fun skipFile(f: IrFile) = f.isTemplate()
+
+    /** What is in the app besides the Kotlin code, one thing in each line. */
+    internal fun contents(): List<String> = o["contents"]?.let { File(it).readLines() }.orEmpty()
+
+    /** The other modules that updates can change. */
+    internal val others by lazy { Others(o["part"].orEmpty(), options.modules) }
+
+    /**
+     * Whether the installed app has no way to this function: all code that uses it is in the
+     * update.
+     */
+    internal fun isOnlyInUpdate(g: Gen, f: IrFunction): Boolean {
+        if (f is IrConstructor) return g.isInterp(f.parentAsClass) || g.createsItself(f)
+        val p = (f as IrSimpleFunction).correspondingPropertySymbol?.owner
+        return p != null && f.isDefaultAccessor() && p in g.newProps
+    }
 
     internal fun resources(m: IrModuleFragment, t: Safety): Map<String, Res> {
         val r = LinkedHashMap<String, Res>()
-        for (f in m.files) for (p in f.declarations.filterIsInstance<IrProperty>()) {
+        for (f in m.sources()) for (p in f.declarations.filterIsInstance<IrProperty>()) {
             val sb = StringBuilder()
             val unmoved = StringBuilder()
             val items = ArrayList<IrConstructorCall>()
@@ -230,7 +267,7 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
         host: IrClass,
         f: (IrDeclaration, IrDeclaration) -> Unit,
     ) {
-        for (fi in m.files) if (!skipFile(fi)) {
+        for (fi in m.sources()) if (!skipFile(fi)) {
             fun go(d: IrDeclaration) {
                 if (d === host) return
                 if (!kept(d)) {
@@ -376,7 +413,7 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
                 else -> {}
             }
         }
-        for (f in m.files) if (!skipFile(f)) f.declarations.forEach { decl(it, null) }
+        for (f in m.sources()) if (!skipFile(f)) f.declarations.forEach { decl(it, null) }
         return r
     }
 
@@ -400,7 +437,7 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
      * property has moved to another file, the patch has to bring its own.
      */
     internal fun staticSig(p: IrProperty) =
-        propSig(p) + ((p.parent as? IrFile)?.let { "@" + File(it.fileEntry.name).name } ?: "")
+        propSig(p) + ((p.parent as? IrFile)?.let { "@" + Keys.file(it) } ?: "")
 
     /** A field keeps its value in the installed class as long as this stays the same. */
     internal fun fieldKey(f: IrField) =
@@ -558,6 +595,8 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
         val m = moduleFragment
         val mode = o["mode"] ?: return
         val jvm = pluginContext.platform?.isJvm() == true
+        others.locate(pluginContext)
+        Keys.others = others
         val classes = appClasses(m)
         val host =
             classes.firstOrNull { it.kotlinFqName.asString() == o["host"] }
@@ -582,8 +621,9 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
             patch(m, classes, host, templates, rt, jvm, pluginContext)
             // The update is written, and nobody uses the classes of this build. For hot reload this
             // saves the compiler the second half of its work on the JVM, and the next save does not
-            // have to wait. Some mistakes are only found there, so a real update needs it.
-            if (jvm && mode == "dev") for (f in m.files) f.declarations.clear()
+            // have to wait. Some mistakes are only found there, so a real update needs it. The
+            // modules that are compiled against this one need it, too.
+            if (jvm && mode == "dev" && others.name == "") for (f in m.files) f.declarations.clear()
         } else hostBuild(m, classes, host, templates, rt, jvm, pluginContext, mode, options)
     }
 }
