@@ -18,7 +18,7 @@ internal class Adb(
     private val only: String? = System.getenv("ANDROID_SERIAL")?.ifEmpty { null },
     private val log: (String) -> Unit,
 ) {
-    private var process: Process? = null
+    @Volatile private var process: Process? = null
 
     /** Those that [log] has told about already, and whether they are connected. */
     private var told = emptyMap<String, Boolean>()

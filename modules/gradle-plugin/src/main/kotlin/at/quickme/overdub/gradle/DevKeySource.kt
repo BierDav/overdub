@@ -4,6 +4,7 @@ import java.io.File
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystemException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.security.KeyPairGenerator
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ValueSource
@@ -41,15 +42,24 @@ private fun createKey(file: File) {
     Files.write(new, halves)
     try {
         // Moving it could replace the key of another build, which an app may already have.
-        Files.createLink(file.toPath(), new)
+        linkOrMove(new, file.toPath())
     } catch (_: FileAlreadyExistsException) {
         // another build was faster, so its key counts
-    } catch (_: UnsupportedOperationException) {
-        Files.move(new, file.toPath())
-    } catch (_: FileSystemException) {
-        Files.move(new, file.toPath()) // not every disk has links
     } finally {
         Files.deleteIfExists(new)
+    }
+}
+
+/** Not every disk has links. */
+private fun linkOrMove(from: Path, to: Path) {
+    try {
+        Files.createLink(to, from)
+    } catch (e: FileAlreadyExistsException) {
+        throw e
+    } catch (_: UnsupportedOperationException) {
+        Files.move(from, to)
+    } catch (_: FileSystemException) {
+        Files.move(from, to)
     }
 }
 
