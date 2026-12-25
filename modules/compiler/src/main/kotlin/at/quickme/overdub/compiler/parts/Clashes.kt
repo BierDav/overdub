@@ -22,9 +22,12 @@ internal class Clashes(private val modules: List<Part>) {
 
     /** What two modules of the installed app have, with their names. */
     val installed: Map<String, String> =
-        names.map { it to having(it, Content::old) }.filter { it.second.size > 1 }.associate {
-            (name, all) -> name to bothHave(all, name)
-        }
+        names
+            .map { it to having(it, Content::old) }
+            .filter { it.second.size > 1 }
+            .associate { (name, all) ->
+                name to bothHave(all, name)
+            }
 
     /** Why such a change cannot be in the update. */
     fun changes(): List<String> = names.mapNotNull { name ->

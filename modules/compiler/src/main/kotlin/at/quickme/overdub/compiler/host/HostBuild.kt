@@ -14,7 +14,6 @@ import at.quickme.overdub.compiler.OverdubExtension
 import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.Native
-import at.quickme.overdub.compiler.codegen.allOverridden
 import at.quickme.overdub.compiler.codegen.created
 import at.quickme.overdub.compiler.codegen.creation
 import at.quickme.overdub.compiler.codegen.delegation

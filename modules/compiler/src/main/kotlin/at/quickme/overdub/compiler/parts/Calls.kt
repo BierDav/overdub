@@ -27,7 +27,8 @@ private val STATIC = FqName("kotlin.jvm.JvmStatic")
  */
 internal data class Call(val name: String, val parameters: List<String>, val result: String) {
     private val takesMore
-        get() = parameters.lastOrNull()?.let { it.startsWith(ARRAY) || it.endsWith("Array") } == true
+        get() =
+            parameters.lastOrNull()?.let { it.startsWith(ARRAY) || it.endsWith("Array") } == true
 
     /** Whether Java could choose this one for the same arguments. */
     fun fitsLike(other: Call) =
@@ -58,10 +59,16 @@ internal fun callsOf(f: IrFunction, jvm: Boolean): List<Call> {
             code.needsNoArguments() -> listOf(0, optional.size)
             else -> listOf(0)
         }
-    val result = if (code is IrConstructor) "new" else if (code.isSuspend) "suspend" else type(code.returnType)
+    val result =
+        if (code is IrConstructor) "new"
+        else if (code.isSuspend) "suspend" else type(code.returnType)
     return placesOf(f).flatMap { place ->
         leftOut.map { n ->
-            Call("$place.${code.nameForJava()}", (all - optional.takeLast(n).toSet()).map { type(it.type) }, result)
+            Call(
+                "$place.${code.nameForJava()}",
+                (all - optional.takeLast(n).toSet()).map { type(it.type) },
+                result,
+            )
         }
     }
 }
@@ -106,10 +113,12 @@ private fun type(t: IrType, isNullable: Boolean = false): String {
     val name = c.owner.kotlinFqName
     if (t.isArray() || t.isNullableArray())
         return Call.ARRAY +
-            ((t as IrSimpleType).arguments[0].typeOrNull?.let { type(it, true) } ?: "java.lang.Object")
+            ((t as IrSimpleType).arguments[0].typeOrNull?.let { type(it, true) }
+                ?: "java.lang.Object")
     val isPlain = t.makeNotNull().isPrimitiveType() || c.owner.isValue || t.makeNotNull().isUnit()
     if (isPlain) return name.asString() + if (canBeNull) "?" else ""
-    return JavaToKotlinClassMap.mapKotlinToJava(name.toUnsafe())?.asFqNameString() ?: name.asString()
+    return JavaToKotlinClassMap.mapKotlinToJava(name.toUnsafe())?.asFqNameString()
+        ?: name.asString()
 }
 
 /**
