@@ -3,13 +3,21 @@ package at.quickme.overdub.server
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
+import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.writeInt
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.zip.GZIPOutputStream
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -19,6 +27,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
 /** What the server does when something is wrong around it, or too large. */
@@ -98,6 +107,34 @@ internal class ServerTest : TestServer() {
         refused(400, "damaged", ByteArray(0))
         refused(413, "too large", number(1) + number(64 * 1024 * 1024 + 1) + content)
         assertEquals(HttpStatusCode.OK, publish(listOf(content)).status)
+    }
+
+    @Test
+    fun `an upload takes only the memory of what has arrived`() = runBlocking {
+        assertFailsWith<EOFException> { arriving(ByteReadChannel(ByteArray(4)), Int.MAX_VALUE) }
+        for (size in listOf(1, 65_536, 65_537, 300_000)) {
+            val file = Random.nextBytes(size)
+            assertContentEquals(file, arriving(ByteReadChannel(file + 1), size))
+        }
+    }
+
+    @Test
+    fun `a third upload waits until one of the others is done`() = test {
+        connect()
+        val token = token()
+        coroutineScope {
+            val bodies = List(2) { ByteChannel(autoFlush = true) }
+            val others = bodies.map { async { upload(it, token).status } }
+            bodies.forEach { it.writeInt(1) }
+            delay(500.milliseconds)
+            val third = async { publish(listOf(signed(BUILD, 5)), token).status }
+            delay(500.milliseconds)
+            assertFalse(third.isCompleted)
+            bodies[0].flushAndClose()
+            assertEquals(HttpStatusCode.OK, withTimeout(10.seconds) { third.await() })
+            bodies[1].flushAndClose()
+            assertEquals(List(2) { HttpStatusCode.BadRequest }, others.awaitAll())
+        }
     }
 
     @Test

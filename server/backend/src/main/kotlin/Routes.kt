@@ -46,6 +46,10 @@ import io.ktor.utils.io.readFully
 import io.ktor.utils.io.readInt
 import io.ktor.utils.io.readRemaining
 import java.io.EOFException
+import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
 import kotlinx.serialization.json.Json
 
@@ -55,7 +59,10 @@ private const val ATTEMPT_SECONDS = 600
 private const val MAX_UPLOAD = 64 * 1024 * 1024
 /** The console sends only some lines, also to sign in, when nobody knows yet who it is. */
 private const val MAX_JSON = 64L * 1024
+private const val PIECE = 64 * 1024
 private const val MAX_FILES = 1_000
+private const val UPLOADS = 2
+private val UPLOAD_TIME = 10.minutes
 
 fun Application.overdub(
     settings: Settings,
@@ -64,6 +71,7 @@ fun Application.overdub(
     rollouts: Rollouts,
     actions: GitHubActions,
 ) {
+    val uploads = Semaphore(UPLOADS)
     install(ContentNegotiation) { json() }
     // It would unpack requests as well, and some kilobytes can become gigabytes.
     install(Compression) { mode = CompressionConfig.Mode.CompressResponse }
@@ -100,13 +108,14 @@ fun Application.overdub(
                     token ?: throw Refused("A token is missing.", 401),
                     actions,
                 )
-            val rollout =
-                rollouts.publish(
-                    part("app"),
-                    call.request.queryParameters["title"].orEmpty(),
-                    files(call.receiveChannel()),
-                    who,
-                )
+            val title = call.request.queryParameters["title"].orEmpty()
+            // each of them may take a lot of memory, so the others wait
+            val rollout = uploads.withPermit {
+                val files =
+                    withTimeoutOrNull(UPLOAD_TIME) { files(call.receiveChannel()) }
+                        ?: throw Refused("The upload took too long.", 408)
+                rollouts.publish(part("app"), title, files, who)
+            }
             val before = rollouts.all(rollout.app).drop(1).find { it.state != State.UNDONE }
             // easy to forget, and later it is too late
             val note =
@@ -296,13 +305,24 @@ private suspend fun files(body: ByteReadChannel): List<ByteArray> =
             if (size < 1) throw Refused("The upload is damaged.")
             if (size > left) throw Refused("These updates are too large.", 413)
             left -= size
-            files += ByteArray(size).also { body.readFully(it) }
+            files += arriving(body, size)
         }
         if (!body.exhausted()) throw Refused("The upload is damaged.")
         files
     } catch (e: EOFException) {
         throw Refused("The upload is damaged.", cause = e)
     }
+
+/** Grows with what arrives, so a large [size] alone takes no memory. */
+internal suspend fun arriving(body: ByteReadChannel, size: Int): ByteArray {
+    var file = ByteArray(minOf(size, PIECE))
+    body.readFully(file)
+    while (file.size < size) {
+        val start = file.size
+        file = file.copyOf(minOf(size, start * 2))
+        body.readFully(file, start, file.size)
+    }
+    return file
 }
 
 private val Headers =
