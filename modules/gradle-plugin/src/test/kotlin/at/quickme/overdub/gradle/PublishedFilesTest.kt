@@ -40,8 +40,10 @@ class PublishedFilesTest {
         if (System.getenv("SIGNING_KEY").isNullOrEmpty()) return
         val files =
             poms.flatMap { it.parentFile.listFiles().orEmpty().toList() }.map { it.path }.toSet()
+        // Central gets no lists of versions, and snapshots have one in here.
         val toSign = files.filter {
-            File(it).extension !in setOf("asc", "md5", "sha1", "sha256", "sha512")
+            File(it).extension !in setOf("asc", "md5", "sha1", "sha256", "sha512") &&
+                File(it).name != "maven-metadata.xml"
         }
         assertEquals(emptyList(), toSign.filter { "$it.asc" !in files })
     }
