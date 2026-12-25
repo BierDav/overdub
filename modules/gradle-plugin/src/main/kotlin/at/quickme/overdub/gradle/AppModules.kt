@@ -223,8 +223,8 @@ internal class WriteModules(
         val compiled =
             if (lines.isEmpty()) emptyList()
             else
-                libraries.get().mapNotNull { (name, file) ->
-                    file?.let { "${it.path}\t$name\tclasses\n" }
+                libraries.get().mapNotNull { library ->
+                    library.file?.let { "${it.path}\t${library.name}\tclasses\n" }
                 }
         out.writeText((lines + compiled).joinToString(""))
     }
