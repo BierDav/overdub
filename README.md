@@ -319,6 +319,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 7
 - Installing into a running app (`live = true`) can lose the entries of a changed top-level list. If an image gets another variant, such as its first one for the dark theme, an object that already holds the image keeps the old variants, for example an entry of an enum. Prefer the next start.
 - A class that an update replaces cannot be a type argument of a library function such as Koin's `single<T>()`. Such an update is refused.
 - `@Volatile` has no effect in classes that exist only in an update, and on fields that an update adds.
+- If two start values change places and one reads the other only through a function that is kept in a variable, the update keeps the old order, and the build does not say so.
 - Reflection sees the annotations of the installed app. An update does not change them, and the build does not say so.
 - Code outside the module, such as Swift, can still call a constructor that an update changed. Such an object lacks the new fields, and reading one throws an exception that says so.
 - On the JVM and Android, the `val` fields of your classes are not `final` in the store build, because an update has to be able to set them. If threads share an object without any synchronization, they lose the guarantee that `final` gives.
