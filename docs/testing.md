@@ -66,7 +66,7 @@ We also tried the [deployment server](../server/README.md) with release builds o
 | When | Phone and commit | What we saw |
 | --- | --- | --- |
 | 2026-12-24 | Pixel 11 Pro, Android 17 with R8, `8650f02` | Check-ins, rollout by group, automatic pause, undo and a newer rollout. We also tried damaged updates, a server that went away and invalid replies. |
-| 2026-12-25 | Pixel 11 Pro, `936b242` (same runtime as `1c7da67`) | The app died twice before `worked()`. The third start ran the shipped app and reported the failure. An Android job started the next update without a UI. It reported `worked` after the screen opened and survived four minutes in the background. |
+| 2026-12-25 | Pixel 11 Pro, with the runtime of `1c7da67` | The app died twice before `worked()`. The third start ran the shipped app and reported the failure. An Android job started the next update without a UI. It reported `worked` after the screen opened and survived four minutes in the background. |
 | 2026-12-25 | iPhone 15, iOS 27.2.1, `10b6934` | The staff rollout, automatic pause, undo and a newer rollout worked. The app returned to its last working update after one uncaught exception, two hangs or two process deaths. A download woke the app, then we started it three more times without opening the UI. None counted as a failure. |
 
 On both phones the server saw signals with and without an update. Crash reports named the interpreted functions and left out the exception messages. One real failure and two simulated failures paused a rollout. New devices got no update. When the server accepted a connection and sent nothing, both apps reached `worked()` after five seconds and reported the timeout after 60 seconds.
