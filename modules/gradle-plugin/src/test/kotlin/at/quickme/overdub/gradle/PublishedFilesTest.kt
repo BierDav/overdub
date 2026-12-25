@@ -9,7 +9,7 @@ import kotlin.test.assertEquals
 
 /**
  * What Maven Central refuses would only show up when a version is released, see
- * https://central.sonatype.org/publish/requirements/. The signatures are missing here.
+ * https://central.sonatype.org/publish/requirements/. CI signs with a key that it throws away.
  */
 class PublishedFilesTest {
     private val repository = File(System.getProperty("overdub.repository"))
@@ -33,6 +33,17 @@ class PublishedFilesTest {
     @Test
     fun `Maven Central takes every module`() {
         assertEquals(emptyList(), poms.flatMap(::problems))
+    }
+
+    @Test
+    fun `every file is signed if there is a key`() {
+        if (System.getenv("SIGNING_KEY").isNullOrEmpty()) return
+        val files =
+            poms.flatMap { it.parentFile.listFiles().orEmpty().toList() }.map { it.path }.toSet()
+        val toSign = files.filter {
+            File(it).extension !in setOf("asc", "md5", "sha1", "sha256", "sha512")
+        }
+        assertEquals(emptyList(), toSign.filter { "$it.asc" !in files })
     }
 
     /** Others download it by this name and expect this folder in it. */
