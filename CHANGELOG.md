@@ -4,6 +4,8 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+## 0.1.0-beta.2 (2026-12-25)
+
 ### Added
 
 - **Hot reload finds your computer by itself:** over a cable, in the same Wi-Fi and from any other network, through [iroh](https://www.iroh.computer). It goes on when you unplug the phone and when you plug it in again. No `adb reverse`, no address and no `--lan` any more. Only the computer that built the app can send it updates, and all connections are encrypted. See [ADR 0013](docs/decisions/0013-hot-reload-over-iroh.md).
