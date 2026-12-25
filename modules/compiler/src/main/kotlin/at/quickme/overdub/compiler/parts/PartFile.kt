@@ -28,7 +28,26 @@ internal object PartFile {
 
     /** Lines of the manifest that other modules need. */
     private val NEEDED =
-        setOf("H", "V", "m", "Z", "N", "n", "B", "@", "D", "A", "L", "a", "c", "d", "E", "I", "T", "j")
+        setOf(
+            "H",
+            "V",
+            "m",
+            "Z",
+            "N",
+            "n",
+            "B",
+            "@",
+            "D",
+            "A",
+            "L",
+            "a",
+            "c",
+            "d",
+            "E",
+            "I",
+            "T",
+            "j",
+        )
 
     fun isOne(file: File) =
         file.length() > MAGIC.length &&

@@ -16,7 +16,8 @@ class StartOrderTest {
         val count = "var count = 12"
         val start = "init { reset() }"
         for (reset in listOf("count = 24", "listOf(24).forEach { count = it }", "Sets().run()")) {
-            val more = "private fun reset() { $reset }\nclass Sets : Runnable { override fun run() { count = 24 } }"
+            val more =
+                "private fun reset() { $reset }\nclass Sets : Runnable { override fun run() { count = 24 } }"
             assertPatchMatchesNative(app(count, start, more = more), app(start, count, more = more))
         }
     }
@@ -45,7 +46,8 @@ class StartOrderTest {
     fun `outside of classes`() {
         val count = "var count = 12"
         val other = "val other = listOf(24).onEach { count = it }"
-        fun file(vararg lines: String) = lines.joinToString("\n") + "\nfun result() = \"\" + count + other"
+        fun file(vararg lines: String) =
+            lines.joinToString("\n") + "\nfun result() = \"\" + count + other"
         val app = Build(file(count, other))
         app.compileHost()
         val message = app.compilePatch(file(other, count), expectSuccess = false)
@@ -58,7 +60,8 @@ class StartOrderTest {
         val more = "val all = ArrayList<Int>()"
         val start = "init { all += 1 }"
         val a = app(more, "var count = 12", start, "val size = 3", "val word = \"a\"")
-        val moved = app("val word = \"b\"", more, start, "var count = 12", "val size = 3", show = "word")
+        val moved =
+            app("val word = \"b\"", more, start, "var count = 12", "val size = 3", show = "word")
         assertPatchMatchesNative(a, moved)
         val new =
             app(
@@ -74,7 +77,16 @@ class StartOrderTest {
             )
         assertPatchMatchesNative(a, new)
         // the init block has a use for it, and it comes in front of that
-        val used = app(more, "val first = 2", "var count = 12", "init { all += first }", "val size = 3", "val word = \"a\"", show = "all")
+        val used =
+            app(
+                more,
+                "val first = 2",
+                "var count = 12",
+                "init { all += first }",
+                "val size = 3",
+                "val word = \"a\"",
+                show = "all",
+            )
         assertPatchMatchesNative(a, used)
     }
 }

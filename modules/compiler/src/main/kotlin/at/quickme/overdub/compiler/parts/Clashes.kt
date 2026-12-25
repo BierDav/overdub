@@ -44,12 +44,13 @@ internal class Clashes(modules: List<Part>) {
             .mapKeys { it.key.substringAfterLast(' ') }
 
     /** Why such a change cannot be in the update. */
-    fun changes(): List<String> = all.values.mapNotNull { some ->
-        val isTwice = isTwice(some, Content::old) || isTwice(some, Content::now)
-        if (isTwice && some.any { it.content.isDifferent })
-            "${bothHave(some)}, and the app can only use one of them. Rename the other one"
-        else null
-    }
+    fun changes(): List<String> =
+        all.values.mapNotNull { some ->
+            val isTwice = isTwice(some, Content::old) || isTwice(some, Content::now)
+            if (isTwice && some.any { it.content.isDifferent })
+                "${bothHave(some)}, and the app can only use one of them. Rename the other one"
+            else null
+        }
 
     private fun bothHave(some: List<Owned>): String {
         val all = some.map { it.module }.distinct()
