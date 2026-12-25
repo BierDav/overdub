@@ -24,6 +24,14 @@ internal val JVM_NAME = FqName("kotlin.jvm.JvmName")
 internal fun IrAnnotationContainer.textIn(annotation: FqName): String? =
     (getAnnotation(annotation)?.arguments?.firstOrNull() as? IrConst)?.value as? String
 
+/** The JVM keeps everything outside of classes in a class for each file. */
+internal fun fileClassOf(f: IrFile): String {
+    val name =
+        f.textIn(JVM_NAME)
+            ?: (NameUtils.getPackagePartClassNamePrefix(f.name.substringBeforeLast('.')) + "Kt")
+    return f.packageFqName.child(Name.identifier(name)).asString()
+}
+
 /**
  * All that the store build writes down about the content of a module. An update makes the same from
  * the new source.
@@ -155,14 +163,8 @@ internal class ModuleState(
 
     private fun nameOf(c: IrClass) = CLASS + c.kotlinFqName.asString()
 
-    /** The JVM keeps everything outside of classes in a class for each file. */
-    fun nameOf(f: IrFile): String {
-        if (!jvm) return "file ${Keys.touch(f).substringAfter(':')}"
-        val name =
-            f.textIn(JVM_NAME)
-                ?: (NameUtils.getPackagePartClassNamePrefix(f.name.substringBeforeLast('.')) + "Kt")
-        return FILE_CLASS + f.packageFqName.child(Name.identifier(name)).asString()
-    }
+    fun nameOf(f: IrFile): String =
+        if (jvm) FILE_CLASS + fileClassOf(f) else "file ${Keys.touch(f).substringAfter(':')}"
 
     internal companion object {
         private const val CLASS = "class "

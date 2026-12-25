@@ -9,6 +9,7 @@ import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.Unsupported
 import at.quickme.overdub.compiler.codegen.ctorFn
 import at.quickme.overdub.compiler.codegen.isInsideCode
+import at.quickme.overdub.compiler.codegen.real
 import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.patch.Hash
 import at.quickme.overdub.compiler.patch.Safety
@@ -22,7 +23,6 @@ import org.jetbrains.kotlin.ir.util.*
 import org.jetbrains.kotlin.name.FqName
 
 private val PUBLISHED = FqName("kotlin.PublishedApi")
-private val OVERLOADS = FqName("kotlin.jvm.JvmOverloads")
 private val UNUSED = OtherEffect(null, false, emptySet())
 
 /** Whether code of other modules can use this, also inside of an inline function. */
@@ -134,7 +134,10 @@ internal class Exporter(
     }
 
     private fun function(f: IrFunction) {
-        if (f.isExpect || f is IrSimpleFunction && f.isFakeOverride) return
+        if (f.isExpect) return
+        val code = (f as? IrSimpleFunction)?.real() ?: f
+        if (g.isApp(code) || g.isOther(code)) calls(f, Keys.fn(code))
+        if (f.isFakeOverride) return
         val key = Keys.fn(f)
         val onlyInUpdate = direct != null && ext.isOnlyInUpdate(g, f)
         var content = ""
@@ -164,12 +167,19 @@ internal class Exporter(
                 safety.effectForOthers(f),
             )
         // Java can only leave out an argument with a function that Kotlin has made for it
-        if (forJava && !f.hasAnnotation(OVERLOADS)) return
+        if (forJava && !f.hasOverloads()) return
         for ((i, p) in f.parameters.withIndex()) p.defaultValue?.expression?.let { e ->
             val (c, b) = code("default:$key#$i", e) { g.defaultFn(f, i) }
             exports.defaults["$key#$i"] =
                 OtherFunction("", c, b, safety.effectForOthers(e, f.parameters))
         }
+    }
+
+    private fun calls(f: IrFunction, code: String) {
+        val all = callsOf(f, g.jvm)
+        exports.calls[all.first()] = code
+        // Kotlin does not make a function that the source has itself.
+        for (c in all.drop(1)) exports.calls.putIfAbsent(c, code)
     }
 
     private fun constructor(f: IrConstructor, key: String): Pair<String, String?> {
