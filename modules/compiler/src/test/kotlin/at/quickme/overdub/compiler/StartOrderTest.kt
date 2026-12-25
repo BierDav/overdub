@@ -60,6 +60,37 @@ class StartOrderTest {
     }
 
     @Test
+    fun `a start value that is read through a class of another module`() {
+        fun app(vararg lines: String) =
+            """
+            // MODULE: core
+            open class Reader { open fun read() = -1 }
+            // MODULE: app(core)
+            object Stats {
+                ${lines.joinToString("\n")}
+                class Mine : Reader() { override fun read() = count }
+            }
+            fun result() = "" + Stats.seen
+            """
+        val count = "var count = 12"
+        val seen = "val seen = Mine().let { r: Reader -> r.read() }"
+        assertUpdateMatchesNative(app(count, seen), app(seen, count))
+    }
+
+    /** They only keep the lambda, so it does not matter what it reads. */
+    @Test
+    fun `new start values with a lambda that runs later`() {
+        val count = "var count = 12\n"
+        val new =
+            """
+            val actions = listOf<() -> Unit>({ count++ })
+            val items = sequenceOf("x").map { it + count }
+            fun result(): String { actions.first()(); return items.first() }
+            """
+        assertPatchMatchesNative(count + "fun result() = \"\"", count + new, Build.DEFAULTS)
+    }
+
+    @Test
     fun `a new start value behind an init block that writes it`() {
         assertPatchMatchesNative(
             app("init { reset() }", more = "fun reset() {}\nval count get() = 1"),
