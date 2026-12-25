@@ -6,12 +6,18 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 
-/** Two installed apps that are not the same must have different IDs, or one takes the other's updates. */
+/**
+ * Two installed apps that are not the same must have different IDs, or one takes the other's
+ * updates.
+ */
 class BuildIdTest {
     private fun ids(source: String) =
-        Modules(source).apply { compileHost() }.manifests().mapValues { (_, text) ->
-            Manifest(text.lines()).hostId
-        }
+        Modules(source)
+            .apply { compileHost() }
+            .manifests()
+            .mapValues { (_, text) ->
+                Manifest(text.lines()).hostId
+            }
 
     @Test
     fun `a default value that only Java code uses`() {
@@ -71,6 +77,9 @@ class BuildIdTest {
             }
         }
         // so that the example above does not lose one without anybody noticing
-        assertContains(kinds.sorted().joinToString(""), Regex("A.*C.*D.*F.*N.*O.*P.*S.*V.*a.*j.*k.*m"))
+        assertContains(
+            kinds.sorted().joinToString(""),
+            Regex("A.*C.*D.*F.*N.*O.*P.*S.*V.*a.*j.*k.*m"),
+        )
     }
 }

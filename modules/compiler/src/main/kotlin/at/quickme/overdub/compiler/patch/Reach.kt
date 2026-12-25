@@ -44,7 +44,8 @@ internal class Reach(private val g: Gen) {
     fun of(start: IrDeclaration): Set<IrProperty> =
         memo.getOrPut(start) {
             // The start values around it are not a part of it.
-            Visitor(start.parent).also { v ->
+            Visitor(start.parent)
+                .also { v ->
                     if (start is IrProperty) start.backingField?.initializer?.acceptVoid(v)
                     else start.acceptChildrenVoid(v)
                 }

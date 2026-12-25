@@ -384,8 +384,8 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             dependsOn(switch)
             doFirst(WriteCompileOnlyPackages(absentPackages, compileOnly))
             // Only the app contains all of them, also those that the other modules do not see.
-            val compiled = if (isApp) libraries else project.provider { emptyList() }
-            doFirst(WriteModules(moduleList, used, onlyToCompile, users, compiled))
+            val others = if (isApp) libraries else project.provider { emptyList() }
+            doFirst(WriteModules(moduleList, used, onlyToCompile, users, others))
             if (isApp && mode == OverdubMode.PATCH) doFirst(checkStarter)
             inputs
                 .files(used.map { it.values }, onlyToCompile.map { it.values })
@@ -411,7 +411,6 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             // In the others the compiler compares the files.
             if (isApp) keepOrCompare(this, mode, libraryList, contents, output)
             // after the other `doFirst`, so that it runs before them
-            val others = if (isApp) libraries else project.provider { emptyList() }
             doFirst(WriteContents(contents, others, files, project))
             if (mode != OverdubMode.HOST) outputs.dir(output).withPropertyName("overdub.output")
             // Overdub compares the whole module, so it has to see all of it in every build.

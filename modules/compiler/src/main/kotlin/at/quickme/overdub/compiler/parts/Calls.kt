@@ -166,8 +166,8 @@ internal fun changedForJava(old: Exports, now: Exports, others: List<Part>): Str
     }
     // Java can only leave out an argument with a function that Kotlin has made for it.
     val shorter =
-        old.calls.entries
-            .groupBy({ it.value }, { it.key.parameters.size })
-            .filterValues { it.distinct().size > 1 }
+        old.calls.entries.groupBy({ it.value }, { it.key.parameters.size }).filterValues {
+            it.distinct().size > 1
+        }
     return changedOutside(old, now, others) { it in shorter } ?: find(old, now) ?: find(now, old)
 }

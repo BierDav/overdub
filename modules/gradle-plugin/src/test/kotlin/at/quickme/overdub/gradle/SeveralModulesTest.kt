@@ -208,7 +208,9 @@ class SeveralModulesTest {
             "kotlin { sourceSets.commonMain.dependencies { implementation(project(\":core\")) } }",
         )
         val core = File(app.dir, "core/src/commonMain/kotlin/Core.kt")
-        core.appendText("public fun rate(x: String = \"red\"): String = x\npublic const val LIMIT: Int = 1\n")
+        core.appendText(
+            "public fun rate(x: String = \"red\"): String = x\npublic const val LIMIT: Int = 1\n"
+        )
         app.write(
             "design/src/commonMain/kotlin/Design.kt",
             "import core.*\nfun frame(s: String) = s + rate()",

@@ -109,8 +109,8 @@ internal class ModuleState(
     }
 
     /**
-     * Compiled code can leave out an argument. Then the default value is a part of what the function
-     * does, but not of its code: that has only what its callers in this module do with it.
+     * Compiled code can leave out an argument. Then the default value is a part of what the
+     * function does, but not of its code: that has only what its callers in this module do with it.
      */
     private fun defaults(m: IrModuleFragment, host: IrClass) {
         val all =
@@ -201,8 +201,8 @@ internal class ModuleState(
         private const val FILE_CLASS = "file class "
 
         /**
-         * What a [name] of [hashes] is in the app. For the JVM a file with functions is a class like
-         * every other, so `Utils.kt` and `object UtilsKt` are two things with one name.
+         * What a [name] of [hashes] is in the app. For the JVM a file with functions is a class
+         * like every other, so `Utils.kt` and `object UtilsKt` are two things with one name.
          */
         fun inApp(name: String) = name.replace(FILE_CLASS, CLASS)
 
