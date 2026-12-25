@@ -38,7 +38,7 @@ import org.jetbrains.kotlin.name.*
 private const val SLOT_BITS = 6
 
 /** How many calls one dispatcher has room for. */
-private const val SLOTS = 1 shl SLOT_BITS
+internal const val SLOTS = 1 shl SLOT_BITS
 
 /** Estimated size at which a dispatcher is full. HotSpot never compiles more than 8,000 bytes. */
 private const val DISPATCHER_SIZE = 3800
@@ -1021,6 +1021,9 @@ class Thunks(
             }
 
     // ---- dispatch
+    /** The groups of [SLOTS] entry points that are next to the functions of a file. */
+    val inFiles = HashMap<Int, IrFile>()
+
     /** @param uses the host objects of the other modules that this one is compiled against */
     fun generate(
         ns: Collection<Native>,
@@ -1068,6 +1071,7 @@ class Thunks(
                     else if (jvm && file === hostFile)
                         hostHolders.getOrPut(hostParts++ / 128) { holder(file, "OverdubH$gn$tag") }
                     else null
+                if (holder == null) inFiles[gn] = file
                 val f = dispatcher("overdub\$t$gn$tag", susp, holder ?: file)
                 val (id, o, p, bs) = f.parameters.takeLast(4)
                 val env = Env(o, p, bs)

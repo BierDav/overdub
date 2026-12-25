@@ -1,60 +1,46 @@
 package at.quickme.overdub.compiler.parts
 
-import at.quickme.overdub.compiler.codegen.Keys
+import at.quickme.overdub.compiler.ModuleState
 
 /**
- * An app can have only one class with a name, also if two of its modules have one. With Native that
- * is true for functions as well: Kotlin takes one of them for all callers, and which one depends on
- * the order of the libraries. So nobody can say what a change in one of them would do.
+ * An app can have only one class with a name, also if two of its modules have one. On the JVM that
+ * includes the class that holds the functions of a file. With Native it is true for every function:
+ * Kotlin takes one of them for all callers, and which one depends on the order of the libraries. So
+ * nobody can say what a change in one of them would do.
  *
- * @param app the module that starts the app
- * @param own its functions outside of classes, and whether they are others than in the installed
- *   app
- * @return why such a change cannot be in the update
+ * Something that moves from one module to another one is fine: the app never has two of it.
+ *
+ * @param modules with the one that starts the app
  */
-internal fun clashes(
-    app: Part,
-    parts: List<Part>,
-    own: Map<String, Boolean>,
-    jvm: Boolean,
-): List<String> {
-    val modules = LinkedHashMap<String, ArrayList<String>>()
-    val different = HashSet<String>()
-    fun add(name: String, module: String, isDifferent: Boolean) {
-        modules.getOrPut(name) { ArrayList() }.add(module)
-        if (isDifferent) different.add(name)
+internal class Clashes(private val modules: List<Part>) {
+    private val names =
+        modules.flatMapTo(LinkedHashSet()) { it.content.keys }.filter(ModuleState::isForWholeApp)
+
+    private fun having(name: String, version: (Content) -> String?) = modules.filter { p ->
+        p.content[name]?.let(version) != null
     }
-    if (!jvm) for ((name, isDifferent) in own) add(name, "", isDifferent)
-    for (p in listOf(app) + parts) for ((name, isDifferent) in p.ownClasses) add(
-        "the class $name",
-        p.exports.name,
-        isDifferent,
-    )
-    if (!jvm)
-        for (p in parts) for (f in p.exports.functions.keys + p.shipped.functions.keys) if (
-            f.isForWholeApp()
-        )
-            add(f, p.exports.name, p.isDifferent(f))
-    return modules
-        .filter { (name, all) -> all.size > 1 && name in different }
-        .map { (name, all) ->
-            val who =
-                all.joinToString(" and ") {
-                    if (it == "") "the module that starts the app" else "'$it'"
-                }
-            "$who both have $name, and the app can only use one of them. Rename the other one"
+
+    /** What two modules of the installed app have, with their names. */
+    val installed: Map<String, String> =
+        names.map { it to having(it, Content::old) }.filter { it.second.size > 1 }.associate {
+            (name, all) -> name to bothHave(all, name)
         }
-}
 
-private fun Part.isDifferent(function: String): Boolean {
-    val old = shipped.functions[function] ?: return true
-    val now = exports.functions[function] ?: return true
-    return old.sig != now.sig ||
-        old.content != now.content ||
-        isPatched(function, null) ||
-        isDirect(function, null)
-}
+    /** Why such a change cannot be in the update. */
+    fun changes(): List<String> = names.mapNotNull { name ->
+        val all = modules.filter { name in it.content }
+        val isTwice = name in installed || having(name, Content::now).size > 1
+        if (isTwice && all.any { it.content.getValue(name).isDifferent })
+            "${bothHave(all, name)}, and the app can only use one of them. Rename the other one"
+        else null
+    }
 
-/** Not a member of a class, and none that Kotlin or Overdub keep apart. */
-private fun String.isForWholeApp() =
-    Keys.isOwn(this) && ".kt/" !in this && ':' !in substringBefore('/')
+    private fun bothHave(all: List<Part>, name: String): String {
+        val who =
+            all.joinToString(" and ") {
+                val module = it.exports.name
+                if (module == "") "the module that starts the app" else "'$module'"
+            }
+        return "$who both have the $name"
+    }
+}

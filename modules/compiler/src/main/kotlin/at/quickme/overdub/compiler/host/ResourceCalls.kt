@@ -169,6 +169,11 @@ internal class ResourceCalls(private val m: IrModuleFragment, private val ctx: I
                 "readResourceBytes",
             )
 
+        /** The same for the name of an entry point. */
+        fun isReader(key: String) =
+            key.startsWith("call:$COMPOSE_RESOURCES/") &&
+                key.substringBefore('(').substringAfterLast('/') in READERS
+
         /** Whether the store build leads calls of this function into the update. */
         fun IrFunction.isReader() =
             name.asString() in READERS &&

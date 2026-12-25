@@ -420,6 +420,8 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             compilerOptions.freeCompilerArgs.addAll(
                 "-Xcompiler-plugin-order=$SURFACE_ID>$COMPOSE_ID",
                 "-Xcompiler-plugin-order=$COMPOSE_ID>$GROUP",
+                // also in a module without the compiler plugin of Compose
+                "-Xcompiler-plugin-order=$SURFACE_ID>$GROUP",
             )
             fun option(id: String, name: String, value: String) =
                 listOf("-P", "plugin:$id:$name=$value")

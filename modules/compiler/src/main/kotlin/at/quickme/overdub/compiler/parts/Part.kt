@@ -1,7 +1,9 @@
 package at.quickme.overdub.compiler.parts
 
+import at.quickme.overdub.compiler.ModuleState
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.Keys
+import at.quickme.overdub.compiler.host.ResourceCalls
 import at.quickme.overdub.compiler.patch.ModuleFiles
 import at.quickme.overdub.compiler.patch.PatchFile
 import at.quickme.overdub.compiler.patch.PatchText
@@ -47,6 +49,12 @@ internal class Look(
     }
 }
 
+/** The hash of a class or file in the installed app and in the new version, null without it. */
+internal class Content(val old: String?, val now: String?) {
+    val isDifferent
+        get() = old != now
+}
+
 /**
  * What one module of the app contributes to an update. The module that starts the app puts all of
  * them together, see `Link`. Until then every reference to another module is a name.
@@ -61,8 +69,17 @@ internal class Part(
 
     /** The entry points that the code of other modules can use, with the names they have there. */
     val offered: Set<String> by lazy {
-        (installed.natives.keys - installed.hidden).mapTo(HashSet()) { Keys.of(exports.name, it) }
+        installed.natives.keys.filter(::offers).mapTo(HashSet()) { Keys.of(exports.name, it) }
     }
+
+    /**
+     * Whether other modules can use the entry point [key]. Not if it reads an image from the
+     * installed app, although it could be in the update: a module without the UI of Compose has no
+     * way to look there.
+     */
+    fun offers(key: String) =
+        key !in installed.hidden &&
+            !("files" !in installed.resources.takes && ResourceCalls.isReader(key))
 
     /** The place in the list of modules, see `Op.PART`. */
     var number = 0
@@ -86,8 +103,8 @@ internal class Part(
     /** Classes that exist only in the update, with the names of all that is above them. */
     var classes: Map<String, Set<String>> = emptyMap()
 
-    /** All of its classes, and whether anything in them is different from the installed app. */
-    var ownClasses: Map<String, Boolean> = emptyMap()
+    /** Its classes, source files and resources, see [ModuleState]. */
+    var content: Map<String, Content> = emptyMap()
 
     /** It replaces classes of the app, so it can only take over at a start. */
     var replaces = false
@@ -98,8 +115,18 @@ internal class Part(
     /** The code is compiled against it, but only another module can put it into the app. */
     var isCompileOnly = false
 
-    /** Whether the module is another one than in the installed app. */
-    var isChanged = false
+    /**
+     * Whether the module is another one than in the installed app. All that it has for the update
+     * counts, too: whatever leaves this module out must not lose anything of it.
+     */
+    val isChanged: Boolean
+        get() =
+            isBroken ||
+                content.values.any { it.isDifferent } ||
+                listOf(entries, reinit, versions, texts, files, classes.keys).any {
+                    it.isNotEmpty()
+                }
+
     var report = ""
 
     /** Nobody could compare it with the installed app, so nothing else in here means anything. */

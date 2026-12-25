@@ -126,20 +126,36 @@ internal class Link(
      * so any will do.
      */
     private fun native(key: String, home: Part): Int? {
-        if (Keys.isOwn(key)) return home.installed.natives[key]?.let(home::at)
+        if (Keys.isOwn(key)) return reach(home, key)
         Keys.moduleOf(key)?.let(::named)?.let { p ->
             val own = Keys.inside(key)
-            if (own !in p.installed.hidden)
-                p.installed.natives[own]?.let {
-                    return p.at(it)
+            if (p.offers(own))
+                reach(p, own)?.let {
+                    return it
                 }
         }
         val at = asked[key] ?: home
         // all code has to agree on the bridge class of an object
         val order = if (BRIDGES.any(key::startsWith)) parts else listOf(at) + parts
         return order.firstNotNullOfOrNull { p ->
-            p.installed.natives[key]?.takeIf { p === at || key !in p.installed.hidden }?.let(p::at)
+            if (p === at || p.offers(key)) reach(p, key) else null
         }
+    }
+
+    /**
+     * Classes that two modules of the installed app have, with those modules. The JVM has loaded
+     * the one of the other module, perhaps, and that has no entry points of this one.
+     */
+    var doubled: Map<String, String> = emptyMap()
+
+    private fun reach(p: Part, key: String): Int? {
+        val id = p.installed.natives[key] ?: return null
+        doubled[p.installed.placeOf(id)]?.let {
+            errors.add(
+                "$cur$it, and the installed app has only one of them. The update cannot tell which one, and it needs $key. Rename the other one, and make a new store build"
+            )
+        }
+        return p.at(id)
     }
 
     /** The modules of the classes that the calls of new members ask for. */

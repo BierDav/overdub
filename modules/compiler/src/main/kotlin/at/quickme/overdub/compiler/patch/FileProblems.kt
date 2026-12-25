@@ -20,9 +20,7 @@ internal class FileProblems(parts: List<Part>) {
             fun refuse(place: String, reason: String, wanted: (Part, PatchFile) -> Boolean) {
                 for ((owner, _) in modules) for ((isRemoved, files) in
                     owner.files.filter { wanted(owner, it) }.groupBy { it.isRemoved }) {
-                    val names =
-                        files.take(NAMES).joinToString { it.label } +
-                            if (files.size > NAMES) " and ${files.size - NAMES} more" else ""
+                    val names = names(files.map { it.label })
                     val of = if (owner === user) "" else " of ${nameOf(owner)}"
                     val at = if (user.exports.name == "") place else "$place in ${nameOf(user)}"
                     val what = if (isRemoved) "was removed" else "changed or is new"
@@ -52,8 +50,22 @@ internal class FileProblems(parts: List<Part>) {
                 }
             }
         }
-        return result.toList() + samePlaces()
+        return result.toList() + usedWithoutPlugin() + samePlaces()
     }
+
+    /** The installed accessors lead to the files of the installed app. */
+    private fun usedWithoutPlugin(): List<String> = modules.mapNotNull { (p, it) ->
+        val files = (it.stale + it.missing).distinct()
+        if (p.users.isEmpty() || files.isEmpty()) return@mapNotNull null
+        "file ${names(files)} of ${nameOf(p)} changed or is new, but its Res is public, and " +
+            "${p.users.joinToString { u -> if ("'" in u) u else "'$u'" }} can use it without the " +
+            "plugin and would keep the old version. Apply the plugin at.quickme.overdub there, " +
+            "too, or make Res internal, and make a new store build"
+    }
+
+    private fun names(files: List<String>) =
+        files.take(NAMES).joinToString() +
+            if (files.size > NAMES) " and ${files.size - NAMES} more" else ""
 
     /** The app can only have one file with a path. */
     private fun samePlaces(): List<String> =
@@ -72,17 +84,15 @@ internal class FileProblems(parts: List<Part>) {
                     "packageOfResClass = \"…\" }, and make a new store build"
             }
 
-    /** What modules without the plugin still show as before. */
-    fun notes(): List<String> = modules.flatMap { (p, it) ->
-        // nobody tells the module that starts the app who uses it, such as one for Android
-        val who =
-            if (p.exports.name == "") "Res is public, and code outside of this module"
-            else if (p.users.isEmpty()) null
-            else
-                "Res of ${nameOf(p)} is public, and code without the plugin in " +
-                    p.users.joinToString()
+    /**
+     * What code outside of the module that starts the app still shows as before, such as in one for
+     * Android. Nobody tells that module who uses it.
+     */
+    fun notes(): List<String> = modules.filter { (p, _) -> p.exports.name == "" }.flatMap { (_, it) ->
         fun note(what: String, files: List<String>) =
-            who?.takeIf { files.isNotEmpty() }?.let { w -> "$w $what " + files.joinToString() }
+            files
+                .takeIf { it.isNotEmpty() }
+                ?.let { "Res is public, and code outside of this module $what ${it.joinToString()}" }
         listOfNotNull(
             note("still shows the old", it.stale),
             // The accessor leads there, and the installed app has no such file.

@@ -46,6 +46,7 @@ internal object Compiler {
             "-Xplugin=$PLUGIN",
             "-Xcompiler-plugin-order=at.quickme.overdub.surface>androidx.compose.compiler.plugins.kotlin",
             "-Xcompiler-plugin-order=androidx.compose.compiler.plugins.kotlin>at.quickme.overdub",
+            "-Xcompiler-plugin-order=at.quickme.overdub.surface>at.quickme.overdub",
         ) +
             pluginOptions("at.quickme.overdub", options) +
             pluginOptions("at.quickme.overdub.surface", surfaceOptions)
