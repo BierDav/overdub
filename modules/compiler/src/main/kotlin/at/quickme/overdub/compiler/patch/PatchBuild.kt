@@ -527,7 +527,9 @@ internal fun OverdubExtension.patch(
     val l = Link(g, { ids[it] }, bm, { it in set })
     l.known = { "call:" + Keys.fn(it) in ids }
     l.debugNames = o["names"] != "false"
-    l.stateless = (ownAccessors + movedLambdas).mapTo(HashSet()) { "prop:" + Keys.prop(it) }
+    // for hot reload also the moved lambdas that are new
+    val moved = np.filter { reload != null && it.getter?.movedLambda() != null }
+    l.stateless = (ownAccessors + moved).mapTo(HashSet()) { "prop:" + Keys.prop(it) }
     l.replaces = replaced.isNotEmpty() || extended.values.any { it.added.isNotEmpty() }
     l.texts = brought.patchTexts
     l.files = brought.patchFiles

@@ -116,7 +116,8 @@ Two things about glass that have nothing to do with hot reload:
 ## Limits
 
 - **A function starts anew** if you add, remove or reorder a `remember` in it, or go back from such a change.
-- **It also starts anew** if you change a lambda that Compose remembers, such as a click handler or a `SideEffect`, or a local value or function that such a lambda uses.
+- **It also starts anew** if you change a lambda that Compose remembers, such as a click handler or a `SideEffect`, or a local value, function or class that such a lambda uses.
+- **Put what you edit into a function of its own**, such as `OverdubDev(…) { App() }`. A change to content that stands directly in `setContent { … }` shows after a restart of the app.
 - **Rows of lazy lists** and everything else with a composition of its own start anew, too.
 - **The whole UI starts anew** if a class gets another supertype or an existing field gets another type.
 - One Gradle module, like every update. Changes in other modules need a normal build.

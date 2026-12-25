@@ -10,6 +10,7 @@ import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.allOverridden
 import at.quickme.overdub.compiler.codegen.constant
+import at.quickme.overdub.compiler.codegen.isInsideCode
 import at.quickme.overdub.compiler.codegen.sha
 import java.util.IdentityHashMap
 import org.jetbrains.kotlin.ir.IrElement
@@ -82,7 +83,7 @@ internal fun slots(f: IrFunction, text: (IrElement) -> String): Slots? {
                 val constant = expression.arguments.getOrNull(key) as? IrConst
                 when {
                     // a remembered value with another calculation starts again, like in React
-                    name == "cache" && t.isTopLevel -> {
+                    t.kotlinFqName.asString() == "androidx.compose.runtime.cache" -> {
                         shape.append('r').append(text(expression))
                         expression.usedByLambda().forEach { shape.append(text(it)) }
                     }
@@ -111,15 +112,16 @@ private fun hasStatic(flags: Int) = (1..28 step 3).any { flags ushr it and 7 == 
 private fun IrFunction.isComposable() = parameters.any { it.name.asString() == "\$composer" }
 
 /**
- * If this remembers a lambda: the local values and functions that the lambda uses, also through
- * each other. Compose makes the lambda again if a value in its condition changes. It leaves out
- * what it takes for constant, such as `val step = 1`, but an update can change that.
+ * If this remembers a lambda: the local values, functions and classes that the lambda uses, and the
+ * lambdas that Compose has moved into objects, also through each other. Compose makes the lambda
+ * again if a value in its condition changes. It leaves out what it takes for constant, such as `val
+ * step = 1`, but an update can change that.
  */
 private fun IrCall.usedByLambda(): List<IrElement> {
     val (condition, block) = arguments.takeLast(2)
     val made = (block as? IrFunctionExpression)?.function?.body?.statements?.singleOrNull()
-    val value = (made as? IrReturn)?.value
-    val lambda = (value as? IrTypeOperatorCall)?.argument ?: value
+    var lambda = (made as? IrReturn)?.value
+    while (lambda is IrTypeOperatorCall) lambda = lambda.argument
     if (lambda !is IrFunctionExpression && lambda !is IrRichFunctionReference) return emptyList()
     val watched = HashSet<IrElement>()
     condition?.acceptVoid(LocalUses { watched.add(it) })
@@ -131,7 +133,9 @@ private fun IrCall.usedByLambda(): List<IrElement> {
     return found.toList()
 }
 
-/** Calls [use] for every local variable and local function that the code mentions. */
+/**
+ * Calls [use] for every local variable, function and class, and every [movedLambda] in the code.
+ */
 private class LocalUses(private val use: (IrElement) -> Unit) : IrVisitorVoid() {
     override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
 
@@ -140,7 +144,10 @@ private class LocalUses(private val use: (IrElement) -> Unit) : IrVisitorVoid() 
     }
 
     override fun visitMemberAccess(expression: IrMemberAccessExpression<*>) {
-        (expression.symbol.owner as? IrSimpleFunction)?.takeIf { it.isLocal }?.let(use)
+        when (val owner = expression.symbol.owner) {
+            is IrSimpleFunction -> if (owner.isLocal) use(owner) else owner.movedLambda()?.let(use)
+            is IrConstructor -> owner.parentAsClass.takeIf { it.isInsideCode() }?.let(use)
+        }
         super.visitMemberAccess(expression)
     }
 }

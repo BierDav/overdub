@@ -298,6 +298,65 @@ class HotReloadTest {
     }
 
     @Test
+    fun `a remembered lambda uses a changed text in content that was moved out`() {
+        val app = { text: String ->
+            """
+            @Composable fun App() {
+                var shown by remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
+                val body: @Composable () -> Unit = { Text("$text") }
+                tap = { shown = body }
+                Text("app")
+                shown?.invoke()
+            }
+            """
+        }
+        assertEquals(
+            listOf("app", "app,a", "app", "app,b", "app", "app,a"),
+            screens(app("a"), app("b"), app("a")),
+        )
+    }
+
+    @Test
+    fun `a remembered lambda uses a changed local class`() {
+        val app = { word: String ->
+            """
+            val said = mutableStateOf("")
+            @Composable fun App() {
+                class Action { init { said.value = "$word" } }
+                tap = { Action() }
+                Text("said ${'$'}{said.value}")
+            }
+            """
+        }
+        assertEquals(
+            listOf("said ", "said a", "said a", "said b"),
+            screens(app("a"), app("b")),
+        )
+    }
+
+    @Test
+    fun `new content of another function keeps the state of the screen`() {
+        val app = { more: String, text: String ->
+            """
+            fun cache() = "$text" // not the one of Compose
+            @Composable fun Frame(content: @Composable () -> Unit) { content() }
+            @Composable fun Part() { $more }
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Text(cache() + " ${'$'}taps")
+                Part()
+            }
+            """
+        }
+        val more = "Frame { Text(\"new\") }"
+        assertEquals(
+            listOf("a 0", "a 1", "a 1,new", "a 2,new", "b 2,new", "b 3,new"),
+            screens(app("", "a"), app(more, "a"), app(more, "b")),
+        )
+    }
+
+    @Test
     fun `a composition inside of the composition`() {
         val app = { text: String ->
             """
