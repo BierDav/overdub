@@ -238,6 +238,49 @@ class ResourcesTest {
         app.delete()
     }
 
+    @Test
+    @EnabledIfEnvironmentVariable(named = "ANDROID_HOME", matches = ".+")
+    fun `an Android app takes images and fonts of another module`() {
+        val android = "com.android.kotlin.multiplatform.library"
+        val target = ANDROID_BUILD.substringAfter("kotlin {\n").substringBefore("sourceSets")
+        writeModules(ANDROID_BUILD, target.replace("test.app", "test.ui"))
+        val build = File(app.dir, "ui/build.gradle.kts")
+        build.writeText(
+            build
+                .readText()
+                .replaceFirst("plugins {", "plugins {\n                id(\"$android\")")
+        )
+        app.run("overdubReleaseAndroid")
+        for (module in listOf("", "ui/")) {
+            val manifest = File(app.dir, "overdub/1.0/${module}android.manifest").readLines()
+            assertContains(manifest, "T\tfiles", "'$module' does not ask the update for images")
+            assertContains(manifest, "T\tfontFiles")
+        }
+
+        photo("photo", Color.CYAN)
+        font("block", "right.ttf")
+        app.run("overdubUpdateAndroid", "-Poverdub.mode=patch")
+        assertEquals(
+            listOf("drawable/photo.png", "font/block.ttf"),
+            filesIn(File(app.dir, UPDATE.replace("desktop", "android")).path),
+        )
+        app.delete()
+    }
+
+    /** For iOS and macOS, Kotlin also shows what the other module has with `implementation`. */
+    @Test
+    fun `a module that cannot see the library of Compose does not need it`() {
+        // its name comes first, so that Gradle also asks it first
+        val targets = "macosArm64(\"arm\")\n                jvm(\"desktop\")"
+        writeModules(BUILD.replace("jvm(\"desktop\")", targets), targets)
+        val build = File(app.dir, "ui/build.gradle.kts")
+        build.writeText(build.readText().replace("api(", "implementation("))
+        app.write("src/commonMain/kotlin/App.kt", "fun app(): String = \"\"")
+        File(app.dir, "src/commonMain/kotlin/Added.kt").delete()
+        app.run("compileKotlinDesktop")
+        app.delete()
+    }
+
     /** The app that is in the store. */
     private fun store() {
         write(BUILD)

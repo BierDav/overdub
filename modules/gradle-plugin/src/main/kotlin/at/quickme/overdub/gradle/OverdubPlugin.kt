@@ -158,7 +158,8 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
 
     /**
      * The libraries that `commonMain` can use, also those that it only gets through `api` of
-     * another module. All targets have them, so any target can tell.
+     * another module. All targets have to see them: for iOS and macOS, Kotlin also shows what
+     * another module has with `implementation`.
      */
     private fun commonLibraries(project: Project): Provider<Set<String>> {
         val declared = project.provider {
@@ -172,12 +173,29 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 project.extensions
                     .findByType(KotlinMultiplatformExtension::class.java)
                     ?.targets
-                    ?.firstOrNull { it.platformType != KotlinPlatformType.common }
-                    ?.compilations
-                    ?.findByName(KotlinCompilation.MAIN_COMPILATION_NAME)
-                    ?.compileDependencyConfigurationName
+                    .orEmpty()
+                    .filter { it.platformType != KotlinPlatformType.common }
+                    .mapNotNull {
+                        it.compilations.findByName(KotlinCompilation.MAIN_COMPILATION_NAME)
+                    }
+                    .map {
+                        librariesBehind(project, it.compileDependencyConfigurationName, declared)
+                    }
             }
-            .flatMap { project.configurations.named(it) }
+            .flatMap { all ->
+                all.reduceOrNull { some, more -> some.zip(more) { a, b -> a intersect b } }
+                    ?: project.provider { emptySet() }
+            }
+    }
+
+    /** What a configuration has because of the [declared] dependencies. */
+    private fun librariesBehind(
+        project: Project,
+        configuration: String,
+        declared: Provider<Set<String>>,
+    ): Provider<Set<String>> =
+        project.configurations
+            .named(configuration)
             .flatMap { it.incoming.resolutionResult.rootComponent }
             .zip(declared) { root, names ->
                 root.dependencies
@@ -185,10 +203,9 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                     .filter { nameOf(it.requested) in names }
                     .flatMap { AppModules.allOf(it.selected) }
                     .mapNotNull { (it.id as? ModuleComponentIdentifier)?.moduleIdentifier }
-                    .mapTo(HashSet<String>()) { it.toString() } as Set<String>
+                    .map { it.toString() }
+                    .toSet()
             }
-            .orElse(emptySet())
-    }
 
     private fun nameOf(wanted: ComponentSelector) =
         when (wanted) {
