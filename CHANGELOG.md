@@ -4,6 +4,14 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+### Added
+
+- **Hot reload finds your computer by itself:** over a cable, in the same Wi-Fi and from any other network, through [iroh](https://www.iroh.computer). It goes on when you unplug the phone and when you plug it in again. No `adb reverse`, no address and no `--lan` any more. Only the computer that built the app can send it updates, and all connections are encrypted. See [ADR 0013](docs/decisions/0013-hot-reload-over-iroh.md).
+
+### Changed
+
+- `overdub dev` needs Java 21, and so does hot reload on the desktop. `--port` and `--lan` are gone, and `OverdubDev` takes the public key of the computer instead of an address. The Gradle plugin puts it into the app, so leave the parameter out. Build and install the app again.
+
 ## 0.1.0-beta.1 (2026-12-25)
 
 The first version on Maven Central, for trying Overdub out.

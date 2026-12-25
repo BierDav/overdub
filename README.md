@@ -245,7 +245,7 @@ The same updates can show every saved change in the running app, with its state.
 OverdubDev(OverdubApp) { App() }
 ```
 
-Start the app, then run `overdub dev` next to it. With the small sample a change takes 1 to 3 seconds, also on a real iPhone. [The proposal](docs/proposals/hot-reload.md) says how it works, what is missing, and which other tools there are.
+Start the app, then run `overdub dev` next to it (this needs Java 21). The app finds your computer over a cable, in the same Wi-Fi and from any other network, and goes on when you unplug the phone. With the small sample a change takes 1 to 3 seconds, also on a real iPhone. [The proposal](docs/proposals/hot-reload.md) says how it works, what is missing, and which other tools there are.
 
 ## Compiler options
 

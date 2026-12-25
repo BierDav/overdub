@@ -1,104 +1,150 @@
 package at.quickme.overdub.cli
 
-import com.sun.net.httpserver.HttpExchange
-import com.sun.net.httpserver.HttpServer
+import computer.iroh.BiStream
+import computer.iroh.Connection
+import computer.iroh.Endpoint
+import computer.iroh.EndpointOptions
+import computer.iroh.Incoming
+import computer.iroh.IrohException
+import computer.iroh.RelayMode
+import computer.iroh.presetMinimal
+import computer.iroh.presetN0
 import java.io.IOException
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Hands updates to running apps: `GET /<build>?after=<hash of the last update>` answers as soon as
- * there is another one, or with nothing after a while.
+ * Hands updates to running apps, over iroh. An app asks with its build and the hash of the last
+ * update, and gets an answer as soon as there is another one, or an empty one after a while.
+ *
+ * @param isCurrent whether an app of this build gets the updates, or is an older one
+ * @param isPublic whether apps in other networks find it, with the help of the servers of iroh
  */
 internal class DevServer(
-    port: Int,
-    lan: Boolean,
+    private val key: DevKey,
+    private val isCurrent: (String) -> Boolean = { true },
+    private val isPublic: Boolean = true,
     private val wait: Long = WAIT,
     private val log: (String) -> Unit,
 ) {
-    private val server =
-        HttpServer.create(
-            if (lan) InetSocketAddress(port)
-            else InetSocketAddress(InetAddress.getLoopbackAddress(), port),
-            0,
-        )
-    private val lock = ReentrantLock()
-    private val changed = lock.newCondition()
-    private val updates = HashMap<String, ByteArray>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val updates = MutableStateFlow(emptyMap<String, ByteArray>())
     private val greeted = HashSet<String>()
 
     /** When an update was ready that no app has shown yet, by build. */
     private val waiting = HashMap<String, Long>()
+    private var endpoint: Endpoint? = null
 
-    val port: Int
-        get() = server.address.port
-
+    /**
+     * Throws an [IOException] if the port is taken. Not the one of iroh: whoever names that needs
+     * Java 21, and that would be every command.
+     */
     fun start() {
-        // every waiting app keeps one thread
-        server.executor = Executors.newCachedThreadPool { Thread(it).apply { isDaemon = true } }
-        server.createContext("/") { it.use(::answer) }
-        server.start()
-    }
-
-    fun stop() = server.stop(0)
-
-    fun offer(build: String, update: ByteArray) = lock.withLock {
-        // for example after a change in a comment
-        if (update.contentEquals(updates[build])) return@withLock
-        updates[build] = update
-        waiting[build] = System.nanoTime()
-        changed.signalAll()
-    }
-
-    private fun answer(exchange: HttpExchange) {
-        val build = exchange.requestURI.path.trim('/')
-        val after = exchange.requestURI.query.orEmpty().substringAfter("after=", "").toIntOrNull()
-        val update = lock.withLock {
-            if (greeted.add(build)) greet(build)
-            // an app that has just started did not wait for what is already there
-            if (after == null || after == 0) waiting.remove(build)
-            // an app asks for the next update as soon as it shows the last one
-            if (after != null && after == updates[build]?.contentHashCode())
-                waiting.remove(build)?.let {
-                    val time = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - it)
-                    log("on the screen after $time ms")
-                }
-            next(build, after ?: 0)
+        val options =
+            EndpointOptions(
+                preset = if (isPublic) presetN0() else presetMinimal(),
+                bindAddr = "0.0.0.0:${key.port}",
+                secretKey = key.secret,
+                alpns = listOf(PROTOCOL.encodeToByteArray()),
+                relayMode = if (isPublic) null else RelayMode.disabled(),
+            )
+        val endpoint =
+            try {
+                runBlocking { Endpoint.bind(options) }
+            } catch (e: IrohException) {
+                throw IOException(e.message, e)
+            }
+        this.endpoint = endpoint
+        scope.launch {
+            while (true) {
+                val app = endpoint.acceptNext() ?: break
+                launch { serve(app) }
+            }
         }
+    }
+
+    /** Tells the apps, so that they do not have to find out. */
+    fun stop() {
+        scope.cancel()
+        runBlocking { withTimeoutOrNull(GOODBYE) { endpoint?.shutdown() } }
+    }
+
+    fun offer(build: String, update: ByteArray) {
+        synchronized(this) {
+            // for example after a change in a comment
+            if (update.contentEquals(updates.value[build])) return
+            waiting[build] = System.nanoTime()
+        }
+        updates.update { it + (build to update) }
+    }
+
+    private suspend fun serve(app: Incoming) {
         try {
-            exchange.sendResponseHeaders(OK, if (update.isEmpty()) -1 else update.size.toLong())
-            if (update.isNotEmpty()) exchange.responseBody.write(update)
-        } catch (_: IOException) {
-            // the app is gone, it asks again after its next start
+            val connection: Connection = app.accept().connect()
+            while (true) {
+                val stream = connection.acceptBi()
+                scope.launch { answer(stream) }
+            }
+        } catch (_: IrohException) {
+            // the app is gone, it connects again after its next start
         }
     }
 
-    private fun greet(build: String) {
-        log(
-            if (updates.isEmpty() || build in updates) "an app is connected"
-            else "an app of another build is connected. Start the newest one to see changes."
-        )
-    }
-
-    private fun next(build: String, after: Int): ByteArray {
-        var left = TimeUnit.MILLISECONDS.toNanos(wait)
-        while (left > 0) {
-            updates[build]
-                ?.takeIf { it.contentHashCode() != after }
-                ?.let {
-                    return it
-                }
-            left = changed.awaitNanos(left)
+    private suspend fun answer(stream: BiStream) {
+        try {
+            val question = stream.recv().readToEnd(LONGEST_QUESTION).decodeToString()
+            val build = question.substringBefore('\n')
+            val after = question.substringAfter('\n').toIntOrNull() ?: 0
+            seen(build, after)
+            stream.send().run {
+                writeAll(next(build, after))
+                finish()
+            }
+        } catch (_: IrohException) {
+            // as above
         }
-        return ByteArray(0)
     }
 
-    private companion object {
-        const val WAIT = 25_000L
-        const val OK = 200
+    @Synchronized
+    private fun seen(build: String, after: Int) {
+        val updates = updates.value
+        if (greeted.add(build))
+            log(
+                if (isCurrent(build)) "an app is connected"
+                else "an app of another build is connected. Start the newest one to see changes."
+            )
+        // an app that has just started did not wait for what is already there
+        if (after == 0) waiting.remove(build)
+        // an app asks for the next update as soon as it shows the last one
+        if (after == updates[build]?.contentHashCode())
+            waiting.remove(build)?.let {
+                val time = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - it)
+                log("on the screen after $time ms")
+            }
+    }
+
+    private suspend fun next(build: String, after: Int): ByteArray =
+        withTimeoutOrNull(wait) {
+            updates.mapNotNull { it[build] }.first { it.contentHashCode() != after }
+        } ?: ByteArray(0)
+
+    companion object {
+        /** Both sides have to speak the same version, see `Protocol.kt` in `overdub-dev`. */
+        const val PROTOCOL = "overdub/dev/1"
+
+        /** Short, so that an app soon notices if nobody is there any more. */
+        private const val WAIT = 2_000L
+        private const val GOODBYE = 1_000L
+        private const val LONGEST_QUESTION = 1_000u
     }
 }

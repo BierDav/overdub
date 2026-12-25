@@ -72,6 +72,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 version.set(VERSION)
                 templates.set(commonLibraries(target).map { templatesFor(target, it) })
                 module.set(target.provider { moduleOf(target, overdub) })
+                devServer.set(devServerFor(target))
                 output.set(target.layout.buildDirectory.dir("generated/overdub/commonMain/kotlin"))
             }
         target.plugins.withId("org.jetbrains.kotlin.multiplatform") {
@@ -87,6 +88,25 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                         .configureEach { addCoroutines(this, overdub) }
             }
         }
+    }
+
+    /**
+     * The key of this checkout, if any module of the build uses `overdub-dev`. It need not be the
+     * one with the plugin: an app for Android can have it only in its debug build.
+     */
+    private fun devServerFor(target: Project): Provider<String> {
+        val hasDev = target.provider {
+            target.rootProject.allprojects.any { project ->
+                project.configurations.any { configuration ->
+                    configuration.dependencies.any { it.group == GROUP && it.name == "overdub-dev" }
+                }
+            }
+        }
+        val key =
+            target.providers.of(DevKeySource::class.java) {
+                parameters.file.set(target.rootDir.resolve(".gradle/overdub/dev.key"))
+            }
+        return hasDev.flatMap { if (it) key else target.provider { null } }
     }
 
     /** In the other modules a task for a whole app has nothing to do. */

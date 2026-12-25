@@ -1,5 +1,5 @@
-<!-- Hot reload asks the computer over plain HTTP. -->
+<!-- Hot reload asks the computer. Without the second one it may take a longer way than your Wi-Fi. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:usesCleartextTraffic="true" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 </manifest>

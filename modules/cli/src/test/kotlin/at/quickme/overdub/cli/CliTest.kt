@@ -4,15 +4,12 @@ import at.quickme.overdub.Overdub
 import at.quickme.overdub.SignedUpdate
 import com.github.ajalt.clikt.testing.test
 import java.io.File
-import java.net.URI
+import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
-import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -144,39 +141,18 @@ class CliTest {
     }
 
     @Test
-    fun `an app waits for the next update`() {
-        val said = CopyOnWriteArrayList<String>()
-        val server = DevServer(0, lan = false, wait = 300) { said += it }
-        server.start()
-        try {
-            fun ask(after: Int) =
-                URI("http://127.0.0.1:${server.port}/host?after=$after").toURL().readBytes()
-            assertEquals(0, ask(0).size, "nothing there yet")
-            val first = byteArrayOf(1, 2, 3)
-            thread {
-                Thread.sleep(50)
-                server.offer("other", byteArrayOf(9))
-                server.offer("host", first)
+    fun `the commands start without iroh, which needs a newer Java`() {
+        val paths = System.getProperty("java.class.path").split(File.pathSeparator)
+        val urls = paths.map { File(it).toURI().toURL() }.toTypedArray()
+        val withoutIroh =
+            object : URLClassLoader(urls, ClassLoader.getPlatformClassLoader()) {
+                override fun findClass(name: String): Class<*> {
+                    if (name.startsWith("computer.iroh.")) throw ClassNotFoundException(name)
+                    return super.findClass(name)
+                }
             }
-            assertContentEquals(first, ask(0))
-            assertFalse(said.any { "on the screen" in it }, "it has only fetched it")
-            repeat(2) {
-                assertEquals(0, ask(first.contentHashCode()).size, "it has this one already")
-            }
-            assertEquals(1, said.count { "on the screen after" in it })
-
-            server.offer("host", first.copyOf())
-            ask(first.contentHashCode())
-            assertEquals(1, said.count { "on the screen after" in it }, "nothing has changed")
-
-            val second = byteArrayOf(4)
-            server.offer("host", second)
-            assertContentEquals(second, ask(0), "the app was started after the change")
-            ask(second.contentHashCode())
-            assertEquals(1, said.count { "on the screen after" in it }, "nobody waited for it")
-        } finally {
-            server.stop()
-        }
+        val main = withoutIroh.loadClass("at.quickme.overdub.cli.MainKt")
+        main.getMethod("overdub").invoke(null)
     }
 
     @Test
@@ -196,6 +172,7 @@ class CliTest {
             ),
             apps,
         )
+        assertEquals(setOf("x"), installedApps(dir).map { it.build }.toSet())
     }
 
     @Test

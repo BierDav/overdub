@@ -6,6 +6,8 @@ coroutines = "1.11.0"
 serialization = "1.13.0"
 
 clikt = "5.2.1"
+# The hashes in modules/dev/build.gradle.kts belong to it.
+iroh = "2.0.0"
 r8 = "9.6.3"
 detekt = "2.0.0-alpha.8"
 spotless = "8.12.0"
@@ -18,6 +20,8 @@ kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", v
 spotless-gradle-plugin = { module = "com.diffplug.spotless:spotless-plugin-gradle", version.ref = "spotless" }
 
 clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
+iroh = { module = "computer.iroh:iroh", version.ref = "iroh" }
+iroh-android = { module = "computer.iroh:iroh-android", version.ref = "iroh" }
 kotlin-compiler = { module = "org.jetbrains.kotlin:kotlin-compiler-embeddable", version.ref = "kotlin" }
 
 # What the small apps in the tests are compiled against
