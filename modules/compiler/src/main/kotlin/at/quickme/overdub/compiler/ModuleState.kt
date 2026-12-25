@@ -206,6 +206,10 @@ internal class ModuleState(
          */
         fun inApp(name: String) = name.replace(FILE_CLASS, CLASS)
 
+        /** The full name of the class that a [name] of [hashes] stands for, if it is one. */
+        fun classIn(name: String): String? =
+            inApp(name).takeIf { it.startsWith(CLASS) }?.removePrefix(CLASS)
+
         /** Whether an app can only have one with this name of [hashes], also of two modules. */
         fun isForWholeApp(name: String) =
             listOf(CLASS, FILE_CLASS, "function ", "property ").any(name::startsWith)

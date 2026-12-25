@@ -4,6 +4,7 @@ package at.quickme.overdub.compiler
 
 import at.quickme.overdub.compiler.host.LibrarySurface
 import at.quickme.overdub.compiler.host.SurfaceExtension
+import at.quickme.overdub.compiler.parts.Compiled
 import at.quickme.overdub.compiler.parts.Exports
 import at.quickme.overdub.compiler.parts.Manifest
 import at.quickme.overdub.compiler.parts.Part
@@ -42,21 +43,31 @@ class Options {
      * The other modules that this one uses and that updates can change: the manifests of their
      * store builds, or for an update what they contribute to it. A line can also have the modules
      * without the plugin that use this one, and `compileOnly`.
+     *
+     * A line with `classes` at its end is such a module itself, see [Compiled].
      */
     internal val modules: List<Part> by lazy {
         val list = main["modules"] ?: surface["modules"]
-        list
-            ?.let { File(it).readLines() }
-            .orEmpty()
-            .filter { it.isNotEmpty() }
-            .map { line ->
-                val columns = line.split('\t')
+        val (compiled, parts) =
+            list
+                ?.let { File(it).readLines() }
+                .orEmpty()
+                .filter { it.isNotEmpty() }
+                .map { it.split('\t') }
+                .partition { it.getOrNull(2) == "classes" }
+        val libraries = compiled.map { Compiled(it[1], File(it[0])) }
+        parts
+            .map { columns ->
                 val file = File(columns[0])
                 val part =
                     if (PartFile.isOne(file)) PartFile.read(file)
                     else Manifest(file.readLines()).let { Part(it, Exports.of(it.lines)) }
                 part.users = columns.getOrElse(1) { "" }.split(',').filter { it.isNotEmpty() }
                 part.isCompileOnly = columns.getOrNull(2) == "compileOnly"
+                // Only an update has to know, and only if there is something new for them.
+                if (PartFile.isOne(file) && part.isChanged)
+                    part.users =
+                        (part.users + libraries.filter { it.uses(part) }.map { it.name }).distinct()
                 part
             }
             .sortedBy { it.exports.name }

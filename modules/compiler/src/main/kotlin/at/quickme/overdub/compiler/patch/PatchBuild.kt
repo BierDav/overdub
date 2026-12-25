@@ -720,7 +720,7 @@ private fun neighborsOf(
                 else
                     "the module '$name' is new in the app or did not have the plugin in the store build. Ship it with the next store build"
             )
-        val java = withJava.filter { name in it.installed.uses }
+        val java = withJava.filter { it.installed.knows(name) }
         if (p.isBroken || p.users.isEmpty() && java.isEmpty()) continue
         val outside = changedOutside(p.shipped, p.exports, modules - p)
         if (p.users.isNotEmpty() && outside != null)

@@ -133,13 +133,19 @@ internal class AppModules(private val project: Project) {
     /**
      * Modules and libraries without the plugin that use one with it. The app contains them as they
      * were compiled for the store.
+     *
+     * Gradle does not say here which of them use one with `compileOnly`. The compiler plugin finds
+     * these in their classes, see [WriteModules].
      */
     fun users(compilation: KotlinCompilation<*>): Provider<Map<String, List<String>>> =
         project.configurations.named(runtimeOf(compilation)).flatMap { configuration ->
             configuration.incoming.resolutionResult.rootComponent.map { root ->
                 val users = sortedMapOf<String, MutableList<String>>()
+                val all = allOf(root)
+                // most apps: nothing to look for behind hundreds of libraries
+                if (all.none { it != root && isPart(it.id) }) return@map emptyMap()
                 // it can also see one through `api` of another
-                for (component in allOf(root)) if (component != root && !isPart(component.id))
+                for (component in all) if (component != root && !isPart(component.id))
                     for (used in allOf(component)) if (isPart(used.id))
                         users
                             .getOrPut((used.id as ProjectComponentIdentifier).projectPath) {
@@ -204,6 +210,7 @@ internal class WriteModules(
     private val modules: Provider<Map<String, File>>,
     private val compileOnly: Provider<Map<String, File>>,
     private val users: Provider<Map<String, List<String>>>,
+    private val libraries: Provider<List<Library>>,
 ) : Action<Task> {
     override fun execute(task: Task) {
         val out = file.get().asFile
@@ -213,7 +220,13 @@ internal class WriteModules(
                 // Kotlin skips targets that this computer cannot build
                 "${data.path}\t${users.get()[path].orEmpty().joinToString(",")}\n"
             } + compileOnly.get().toSortedMap().map { (_, data) -> "${data.path}\t\tcompileOnly\n" }
-        out.writeText(lines.joinToString(""))
+        val compiled =
+            if (lines.isEmpty()) emptyList()
+            else
+                libraries.get().mapNotNull { (name, file) ->
+                    file?.let { "${it.path}\t$name\tclasses\n" }
+                }
+        out.writeText((lines + compiled).joinToString(""))
     }
 }
 

@@ -383,7 +383,9 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         kotlinCompilation.compileTaskProvider.configure {
             dependsOn(switch)
             doFirst(WriteCompileOnlyPackages(absentPackages, compileOnly))
-            doFirst(WriteModules(moduleList, used, onlyToCompile, users))
+            // Only the app contains all of them, also those that the other modules do not see.
+            val compiled = if (isApp) libraries else project.provider { emptyList() }
+            doFirst(WriteModules(moduleList, used, onlyToCompile, users, compiled))
             if (isApp && mode == OverdubMode.PATCH) doFirst(checkStarter)
             inputs
                 .files(used.map { it.values }, onlyToCompile.map { it.values })

@@ -59,6 +59,12 @@ internal class Manifest(val lines: List<String>) {
     /** Modules with the plugin that the app cannot reach, because one between them has none. */
     val cutOff = LinkedHashMap<String, String>()
 
+    /** Modules with the plugin that this one is only compiled against. */
+    private val compileOnly = HashSet<String>()
+
+    /** Whether the code of this module can have something of the other [module] in it. */
+    fun knows(module: String) = module in uses || module in cutOff || module in compileOnly
+
     init {
         for (line in lines) read(line.split('\t'))
     }
@@ -69,6 +75,7 @@ internal class Manifest(val lines: List<String>) {
             "V" -> toolchain = p.drop(1).joinToString("\t")
             "m" -> uses[p[1]] = p[2]
             "Z" -> cutOff[p[1]] = p[2]
+            "c" -> compileOnly.add(p[1])
             "N" -> natives[p[2]] = p[1].toInt()
             "n" -> {
                 natives[p[2]] = p[1].toInt()

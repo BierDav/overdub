@@ -39,7 +39,7 @@ internal class Neighbors(others: Others, private val g: Gen, context: IrPluginCo
         found.sortedBy { it.exports.name }
     }
 
-    private val compileOnly = others.parts.filter { it.isCompileOnly }
+    val compileOnly = others.parts.filter { it.isCompileOnly }
 
     /** The others are behind a module without the plugin. */
     val cutOff: List<Part> = others.parts - uses.toSet() - compileOnly.toSet()
