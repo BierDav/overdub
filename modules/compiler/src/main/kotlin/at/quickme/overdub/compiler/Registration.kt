@@ -100,6 +100,7 @@ class OverdubCommandLineProcessor : CommandLineProcessor {
     override val pluginOptions =
         listOf(
                 option("mode", "host, patch, dev or force"),
+                option("clr", "1 for the dotkt CLR backend"),
                 option("host", "name of the host object"),
                 option("manifest", "file the store build writes and an update build reads"),
                 option("out", "the update"),

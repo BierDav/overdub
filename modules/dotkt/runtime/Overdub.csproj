@@ -1,0 +1,19 @@
+<Project Sdk="DotKt.Sdk.Mpp">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <PackageId>Overdub.DotKt</PackageId>
+    <Description>Overdub runtime and compiler integration for Kotlin on .NET.</Description>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <OverdubCompilerJar Condition="'$(OverdubCompilerJar)' == ''">$(MSBuildThisFileDirectory)../../compiler/build/libs/overdub-compiler-0.1.0-SNAPSHOT.jar</OverdubCompilerJar>
+  </PropertyGroup>
+  <ItemGroup>
+    <DotKtCommon Include="../../runtime/src/commonMain/kotlin/**/*.kt" />
+    <KotlinCompile Include="@(DotKtCommon)" />
+    <ProjectReference Include="../platform/Overdub.Platform.csproj" PrivateAssets="all" />
+    <None Include="../platform/bin/$(Configuration)/net10.0/Overdub.Platform.dll" Pack="true" PackagePath="lib/net10.0/" />
+    <None Include="../buildTransitive/Overdub.DotKt.targets" Pack="true" PackagePath="buildTransitive/" />
+    <None Include="../tools/Host.kt;../../compiler/src/templates/kotlin/Stdlib.kt" Pack="true" PackagePath="tools/" />
+    <None Include="$(OverdubCompilerJar)" Pack="true" PackagePath="tools/overdub-compiler.jar" />
+  </ItemGroup>
+</Project>

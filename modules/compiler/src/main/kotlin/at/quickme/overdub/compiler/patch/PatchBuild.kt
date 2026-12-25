@@ -104,7 +104,7 @@ internal fun OverdubExtension.patch(
     }
     val tm = HashMap<String, IrSimpleFunction>()
     fun gen(a: Set<IrClass>, b: Set<IrProperty>) =
-        Gen(jvm, m, a, b, tm, rt, pluginContext.irBuiltIns, others).also {
+        Gen(jvm, m, a, b, tm, rt, pluginContext.irBuiltIns, others, clr).also {
             it.refs = refs(pluginContext)
         }
     gen(emptySet(), emptySet()).let { x -> for (t in templates) tm[x.tkey(t)] = t }

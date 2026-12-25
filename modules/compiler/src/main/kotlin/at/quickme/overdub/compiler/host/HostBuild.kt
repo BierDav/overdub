@@ -141,6 +141,7 @@ internal fun OverdubExtension.hostBuild(
                 rt,
                 pluginContext.irBuiltIns,
                 others,
+                clr,
             )
             .also {
                 it.refs = refs(pluginContext)
@@ -169,7 +170,17 @@ internal fun OverdubExtension.hostBuild(
                 !c.isExpect
         ) {
             val y =
-                Gen(jvm, m, setOf(c), emptySet(), g.templates, rt, pluginContext.irBuiltIns, others)
+                Gen(
+                        jvm,
+                        m,
+                        setOf(c),
+                        emptySet(),
+                        g.templates,
+                        rt,
+                        pluginContext.irBuiltIns,
+                        others,
+                        clr,
+                    )
                     .also { it.refs = refs(pluginContext) }
             y.translate(c)
             for ((k, v) in y.natives) if ("'" !in k) g.natives.getOrPut(k) { v }

@@ -57,6 +57,7 @@ internal constructor(
     val rt: (String) -> IrSimpleFunction,
     val builtIns: IrBuiltIns,
     internal val others: Others,
+    val clr: Boolean = false,
 ) {
     val natives = LinkedHashMap<String, Native>()
     val an = Analysis(this)
