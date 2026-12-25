@@ -83,9 +83,10 @@ internal fun slots(f: IrFunction, text: (IrElement) -> String): Slots? {
                 val constant = expression.arguments.getOrNull(key) as? IrConst
                 when {
                     // a remembered value with another calculation starts again, like in React
-                    t.kotlinFqName.asString() == "androidx.compose.runtime.cache" -> {
+                    t.kotlinFqName.asString() == "androidx.compose.runtime.cache" &&
+                        t.parameters.size == 3 -> {
                         shape.append('r').append(text(expression))
-                        expression.usedByLambda().forEach { shape.append(text(it)) }
+                        expression.usedByCalculation().forEach { shape.append(text(it)) }
                     }
                     owner == "Composer" && name.startsWith("start") && constant != null -> {
                         keys.add(constant)
@@ -112,21 +113,17 @@ private fun hasStatic(flags: Int) = (1..28 step 3).any { flags ushr it and 7 == 
 private fun IrFunction.isComposable() = parameters.any { it.name.asString() == "\$composer" }
 
 /**
- * If this remembers a lambda: the local values, functions and classes that the lambda uses, and the
- * lambdas that Compose has moved into objects, also through each other. Compose makes the lambda
- * again if a value in its condition changes. It leaves out what it takes for constant, such as `val
- * step = 1`, but an update can change that.
+ * What a remembered value is made from: the local values, functions and classes that its
+ * calculation uses, and the lambdas that Compose has moved into objects, also through each other.
+ * Compose calculates it again if a value in its condition changes. It leaves out what it takes for
+ * constant, such as `val step = 1`, but an update can change that.
  */
-private fun IrCall.usedByLambda(): List<IrElement> {
-    val (condition, block) = arguments.takeLast(2)
-    val made = (block as? IrFunctionExpression)?.function?.body?.statements?.singleOrNull()
-    var lambda = (made as? IrReturn)?.value
-    while (lambda is IrTypeOperatorCall) lambda = lambda.argument
-    if (lambda !is IrFunctionExpression && lambda !is IrRichFunctionReference) return emptyList()
+private fun IrCall.usedByCalculation(): List<IrElement> {
+    val (condition, calculation) = arguments.takeLast(2)
     val watched = HashSet<IrElement>()
     condition?.acceptVoid(LocalUses { watched.add(it) })
     val found = LinkedHashSet<IrElement>()
-    val open = ArrayDeque(listOf<IrElement>(lambda))
+    val open = ArrayDeque(listOfNotNull<IrElement>(calculation))
     while (open.isNotEmpty()) open
         .removeFirst()
         .acceptVoid(LocalUses { if (it !in watched && found.add(it)) open += it })
@@ -157,8 +154,7 @@ private class LocalUses(private val use: (IrElement) -> Unit) : IrVisitorVoid() 
  * getter makes it when somebody asks for it the first time, in older versions the object does.
  */
 internal fun IrSimpleFunction.movedLambda(): IrExpression? {
-    if (parentClassOrNull?.name?.asString()?.startsWith("ComposableSingletons$") != true)
-        return null
+    if (parentClassOrNull?.holdsMovedLambdas() != true) return null
     val field = correspondingPropertySymbol?.owner?.backingField ?: return null
     var made = field.initializer?.expression
     body?.acceptChildrenVoid(
@@ -172,6 +168,9 @@ internal fun IrSimpleFunction.movedLambda(): IrExpression? {
     )
     return made
 }
+
+/** The object for the moved lambdas of a file, see [movedLambda]. */
+internal fun IrClass.holdsMovedLambdas() = name.asString().startsWith("ComposableSingletons$")
 
 /** A composable function that the running app has to run again. See `Group` in the runtime. */
 internal class DirtyGroup(
