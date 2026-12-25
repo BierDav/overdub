@@ -6,20 +6,11 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## 0.1.0-beta.2 (2026-12-25)
 
+The first version on Maven Central, for trying Overdub out. 0.1.0-beta.1 was never published.
+
 ### Added
 
 - **Hot reload finds your computer by itself:** over a cable, in the same Wi-Fi and from any other network, through [iroh](https://www.iroh.computer). It goes on when you unplug the phone and when you plug it in again. No `adb reverse`, no address and no `--lan` any more. Only the computer that built the app can send it updates, and all connections are encrypted. See [ADR 0013](docs/decisions/0013-hot-reload-over-iroh.md).
-
-### Changed
-
-- `overdub dev` needs Java 21, and so does hot reload on the desktop. `--port` and `--lan` are gone, and `OverdubDev` takes the public key of the computer instead of an address. The Gradle plugin puts it into the app, so leave the parameter out. Build and install the app again.
-
-## 0.1.0-beta.1 (2026-12-25)
-
-The first version on Maven Central, for trying Overdub out.
-
-### Added
-
 - **Use Overdub without a checkout:** the plugin and the libraries are on Maven Central, and every GitHub release has them as a Maven repository in a ZIP file, next to the command line tool.
 - **Updates of apps with several modules:** apply the plugin to every module that updates should be able to change. One update contains the changes of all of them, also where they use each other. Hot reload and `-Poverdub.mode=force` do the same.
 - **Images, fonts and files in updates:** an update brings the new and changed files of Compose resources, not only texts, and native code shows them as well. Going back shows the old ones again. Hot reload shows a changed image, too. In an app with several modules, every module with the plugin can have such files, and code in the others shows them as well. What an update cannot do right is refused with the name of the file, for example `Res.getUri` of a changed file. See [what we tried on Android and iOS](docs/testing.md#images-and-fonts).
@@ -30,7 +21,7 @@ The first version on Maven Central, for trying Overdub out.
 - **Updates that do not work go away by themselves:** `Updates` downloads and stores updates in the app, and goes back to the last one that worked if one crashes or hangs.
 - **Old updates cannot be offered again:** every signed update has a number that grows.
 - **`overdub update`** builds the updates for every release that you keep and every target that the computer can build, and says which of them need a store release and why. `overdub publish` takes all of them as one rollout.
-- **A check for pull requests:** `uses: BierDav/overdub/check@v0.1.0-beta.1` in GitHub Actions, or `overdub update --check`, says whether a change can go out as an update.
+- **A check for pull requests:** `uses: BierDav/overdub/check@v0.1.0-beta.2` in GitHub Actions, or `overdub update --check`, says whether a change can go out as an update.
 - `./gradlew overdubUpdate` builds the updates of one release for all targets, and `-Poverdub.release=1.3.0` goes before `release` in the build file.
 - **Benchmarks** for updates, hot reload and the interpreter in `benchmarks`, with [the results](docs/benchmarks.md).
 - `overdub dev` says how long the app took to show a change.
@@ -44,6 +35,7 @@ The first version on Maven Central, for trying Overdub out.
 
 ### Changed
 
+- `overdub dev` needs Java 21, and so does hot reload on the desktop. `--port` and `--lan` are gone, and `OverdubDev` takes the public key of the computer instead of an address. The Gradle plugin puts it into the app, so leave the parameter out. Build and install the app again.
 - Set `overdub { release = … }` in the module that starts the app. A module without it is a part of the app, and `project.version` no longer counts as the release.
 - Updates have another format, and the manifest of a store build lists the files of Compose. Make a new store build before you update resources.
 - `overdub withdraw` says so if the published update has another format than it writes. The apps would refuse it and keep their update.
