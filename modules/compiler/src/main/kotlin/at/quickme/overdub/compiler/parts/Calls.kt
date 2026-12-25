@@ -131,12 +131,12 @@ private fun type(t: IrType, isNullable: Boolean = false): String {
 internal fun changedOutside(
     old: Exports,
     now: Exports,
-    others: List<Part>,
+    others: List<Exports>,
     canLeaveOut: (String) -> Boolean = { true },
 ): String? {
     for ((k, f) in old.functions) {
         val new = now.functions[k]
-        if (new == null && others.any { k in it.exports.functions }) return k
+        if (new == null && others.any { k in it.functions }) return k
         if (new != null && (new.sig != f.sig || new.content != f.content)) return k
     }
     for ((k, f) in old.defaults) if (
@@ -147,7 +147,7 @@ internal fun changedOutside(
     for (k in old.classes.keys) if (k !in now.classes) return k
     for ((call, f) in old.calls) {
         val new = now.calls[call]
-        if (new != null && new != f || new == null && others.any { call in it.exports.calls })
+        if (new != null && new != f || new == null && others.any { call in it.calls })
             return "the meaning of the call $call"
     }
     return null
@@ -157,7 +157,7 @@ internal fun changedOutside(
  * Java looks for the function that fits best when it is compiled. So its code can call another one
  * as soon as one is added or gone, although nobody has touched it.
  */
-internal fun changedForJava(old: Exports, now: Exports, others: List<Part>): String? {
+internal fun changedForJava(old: Exports, now: Exports, others: List<Exports>): String? {
     fun find(some: Exports, all: Exports): String? {
         val names = all.calls.keys.groupBy { it.name }
         return (some.calls.keys - all.calls.keys)

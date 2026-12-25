@@ -38,7 +38,14 @@ internal class Compiled(val name: String, private val classes: File) {
         }
     }
 
-    fun uses(p: Part) = p.content.keys.any { ModuleState.classIn(it) in used }
+    /**
+     * @param above for every class of the modules with the plugin, the names of all above it. A
+     *   call of something that a class inherits only names that class.
+     */
+    fun uses(p: Part, above: Map<String, Set<String>>): Boolean {
+        val names = p.content.keys.mapNotNullTo(HashSet(), ModuleState::classIn)
+        return used.any { it in names || above[it].orEmpty().any(names::contains) }
+    }
 
     private companion object {
         /** Marks the name of a class among the constants of a class file. */
