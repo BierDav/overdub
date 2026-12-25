@@ -40,6 +40,7 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.exhausted
 import io.ktor.utils.io.readFully
 import io.ktor.utils.io.readInt
@@ -54,6 +55,7 @@ private const val ATTEMPT_SECONDS = 600
 private const val MAX_UPLOAD = 64 * 1024 * 1024
 /** The console sends only some lines, also to sign in, when nobody knows yet who it is. */
 private const val MAX_JSON = 64L * 1024
+private const val MAX_FILES = 1_000
 
 fun Application.overdub(
     settings: Settings,
@@ -102,7 +104,7 @@ fun Application.overdub(
                 rollouts.publish(
                     part("app"),
                     call.request.queryParameters["title"].orEmpty(),
-                    files(call),
+                    files(call.receiveChannel()),
                     who,
                 )
             val before = rollouts.all(rollout.app).drop(1).find { it.state != State.UNDONE }
@@ -280,25 +282,27 @@ private suspend fun RoutingContext.user(auth: Auth): User =
 private fun RoutingContext.part(name: String): String = call.parameters[name].orEmpty()
 
 /**
- * Each file with its size before it, see `DeploymentServer` in the command line tool. Read one by
- * one, so that they are in memory only once.
+ * The number of files, then each with its size before it, see `DeploymentServer` in the command
+ * line tool. Without the number, an upload that ends between two files would look complete.
  */
-private suspend fun files(call: ApplicationCall): List<ByteArray> {
-    val body = call.receiveChannel()
-    val files = ArrayList<ByteArray>()
-    var left = MAX_UPLOAD
+private suspend fun files(body: ByteReadChannel): List<ByteArray> =
     try {
-        while (!body.exhausted()) {
+        val number = body.readInt()
+        if (number !in 1..MAX_FILES) throw Refused("The upload is damaged.")
+        var left = MAX_UPLOAD
+        val files = ArrayList<ByteArray>()
+        repeat(number) {
             val size = body.readInt()
             if (size < 1) throw Refused("The upload is damaged.")
             if (size > left) throw Refused("These updates are too large.", 413)
             left -= size
             files += ByteArray(size).also { body.readFully(it) }
         }
+        if (!body.exhausted()) throw Refused("The upload is damaged.")
+        files
     } catch (e: EOFException) {
         throw Refused("The upload is damaged.", cause = e)
     }
-    return files.ifEmpty { throw Refused("There is no update in it.") }
 }
 
 private val Headers =

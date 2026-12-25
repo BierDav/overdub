@@ -467,7 +467,11 @@ internal class RolloutTest : TestServer() {
         refused(bad)
         assertContains(refused(signed(BUILD, 5), signed(OTHER, 6)), "signed together")
         assertContains(refused(good, good), "same build")
+        val back = signed(BUILD, 6L or SignedUpdate.BACK)
         assertContains(refused(good, signed(OTHER, 6L or SignedUpdate.BACK)), "does not belong")
+        // it could be taken back for one build, and not for the other
+        assertContains(refused(good, signed(OTHER, 5), back), "one file to go back")
+        assertContains(refused(good, back, back), "one file to go back")
         assertEquals(HttpStatusCode.OK, publish(listOf(good)).status)
         assertContains(refused(good), "newer")
         assertContains(send("POST", "/rollouts/${rollout().id}/undo").bodyAsText(), "--no-undo")
