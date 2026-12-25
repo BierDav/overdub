@@ -21,7 +21,7 @@ The times are from an Apple laptop with a warm Gradle daemon.
 - **Anything in `modules/runtime`:** its own tests, and on a Mac the ones of the Gradle plugin. After a change to the interpreter also the [benchmarks](benchmarks.md), before and after.
 - **`Reports.kt`, `CrashTrace.kt` or anything else that the app sends:** also the tests of the server.
 - **`ResourceFiles.kt`, or a new version of Compose:** `:overdub-gradle-plugin:test --tests '*ResourcesTest*'`, and the check by hand below.
-- **`modules/dev` or `HotReload.kt`:** `:overdub-compiler:test --tests '*HotReloadTest*'`. Then try it in [`samples/counter`](../samples/counter) and look at the window: keep a counter above zero and check that it survives.
+- **`modules/dev` or `HotReload.kt`:** `:overdub-compiler:test --tests '*HotReload*'`. Then try it in [`samples/counter`](../samples/counter) and look at the window: keep a counter above zero and check that it survives.
 
 ## Work with the conformance suite
 

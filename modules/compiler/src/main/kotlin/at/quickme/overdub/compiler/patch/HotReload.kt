@@ -37,12 +37,13 @@ internal class Slots(val keys: List<IrConst>, val shape: String, val calls: List
  * A call for which Compose knows at compile time that some arguments never change. That is not true
  * for an update, so the runtime has to find the calls with other arguments.
  *
- * @property flags the constant that tells the called function which arguments never change
+ * @property flags the constant that tells the called function which arguments never change, or null
+ *   if all of them can
  * @property name the called function, which of its calls this is, and which of its flags
  * @property arguments a hash of the source code of every such argument, by [name] plus its first
- *   bit in the flags
+ *   bit in the flags, and by [name] alone which arguments these are
  */
-internal class ComposableCall(val flags: IrConst, val name: Int, val arguments: Map<Int, Int>)
+internal class ComposableCall(val flags: IrConst?, val name: Int, val arguments: Map<Int, Int>)
 
 /** The [Slots] that the installed app has, from its manifest. */
 internal class InstalledSlots(val keys: List<Int>, val shape: String, val calls: Map<Int, Int>)
@@ -74,14 +75,15 @@ internal fun slots(f: IrFunction, text: (IrElement) -> String): Slots? {
         val n = count.merge(name, 1, Int::plus)
         // Compose has its own place for receivers, so there all arguments count as one
         val single = t.parameters.all { it.kind == IrParameterKind.Regular }
-        for ((i, flag) in flags.withIndex()) if (flag != null) {
-            val call = "$self $name $n $i".hashCode()
-            val arguments =
-                staticBits(flag).associate { bit ->
-                    val source = if (single) sources.getOrNull(i * 10 + bit / 3) else null
-                    call + bit to (source ?: "$sources").hashCode()
-                }
-            calls.add(ComposableCall(flag, call, arguments))
+        for ((i, flag) in flags.withIndex()) {
+            // the space at the end leaves room for the bits between two names
+            val call = "$self $name $n $i ".hashCode()
+            val static = flag?.let(::staticBits).orEmpty()
+            val arguments = static.associate { bit ->
+                val source = if (single) sources.getOrNull(i * 10 + bit / 3) else null
+                call + bit to (source ?: "$sources").hashCode()
+            }
+            calls.add(ComposableCall(flag, call, arguments + (call to static.hashCode())))
         }
     }
     f.acceptChildrenVoid(
@@ -127,7 +129,7 @@ private fun staticBits(flags: IrConst) =
 /** The constant with [staticBits], also if the flags of other arguments are added with `or`. */
 private fun IrExpression.staticFlags(): IrConst? =
     when {
-        this is IrConst -> takeIf { staticBits(it).isNotEmpty() }
+        this is IrConst -> takeIf { value is Int && staticBits(it).isNotEmpty() }
         this is IrCall && symbol.owner.name.asString() == "or" ->
             arguments.firstNotNullOfOrNull { it?.staticFlags() }
         else -> null
@@ -250,7 +252,7 @@ internal class HotReload(
         // give new keys to all groups behind it, and their state would be lost. Groups that have
         // the same shape as before get the same keys as before.
         for ((item, own) in slots) {
-            for (call in own.calls) callFlags[call.flags] = call.name
+            for (call in own.calls) call.flags?.let { callFlags[it] = call.name }
             val old = installed[item.key]?.takeIf { it.shape == own.shape }
             for ((n, key) in own.keys.withIndex()) keptKeys[key] =
                 old?.keys?.get(n)
