@@ -41,7 +41,8 @@ internal fun refusal(a: String, b: String): String {
  * with Java code.
  *
  * A module only sees what it uses itself, like with `implementation` in Gradle. Those who use a
- * module with `(api other)` see the other one as well.
+ * module with `(api other)` see the other one as well. With `(only other)` a module is compiled
+ * against another one that somebody else has to bring into the app, like `compileOnly`.
  *
  * Files in `composeResources` are those of the module that has them, see [SmallResources].
  *
@@ -67,6 +68,7 @@ internal class Modules(private val source: String, private val isShared: Boolean
         val name: String,
         val uses: List<String>,
         val api: Set<String>,
+        val only: Set<String>,
         val hasPlugin: Boolean,
         val code: String,
     ) {
@@ -86,14 +88,15 @@ internal class Modules(private val source: String, private val isShared: Boolean
             val (kind, name, uses) =
                 checkNotNull(HEAD.matchAt(text, 0)) { "no module: $text" }.destructured
             val all = uses.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-            val names = all.map { it.removePrefix("api ") }
+            val names = all.map { it.removePrefix("api ").removePrefix("only ") }
             val api = names.filterTo(HashSet()) { "api $it" in all }
-            Source(name, names, api, kind == "MODULE", text.substringAfter('\n'))
+            val only = names.filterTo(HashSet()) { "only $it" in all }
+            Source(name, names, api, only, kind == "MODULE", text.substringAfter('\n'))
         }
 
-    /** All modules behind [m], the ones that it needs itself first. */
+    /** All modules that [m] brings into the app, the ones that it needs itself first. */
     private fun behind(m: Source, all: List<Source>): List<Source> {
-        val direct = m.uses.map { name -> all.single { it.name == name } }
+        val direct = (m.uses - m.only).map { name -> all.single { it.name == name } }
         return (direct + direct.flatMap { behind(it, all) }).distinct()
     }
 
@@ -190,7 +193,7 @@ internal class Modules(private val source: String, private val isShared: Boolean
             val behind = behind(m, modules)
             val own = if (m.hasPlugin && options != null) options(m) else null
             val list = File(root, "${m.name}.modules")
-            if (own != null) writeModules(list, m, behind, modules, mode)
+            if (own != null) writeModules(list, m, modules, mode, root)
             fun make() {
                 val sources = writeSources(m, root)
                 if (m.hasPlugin) generate(m, sources)
@@ -206,8 +209,9 @@ internal class Modules(private val source: String, private val isShared: Boolean
             try {
                 if (!isShared || m.isApp) make()
                 else {
+                    val seen = (behind + visible(m, modules)).distinct().map { keys[it.name] }
                     val key =
-                        listOf(m.name, m.code, behind.map { keys[it.name] }, own).toString() +
+                        listOf(m.name, m.code, seen, own).toString() +
                             (if (own == null) "" else list.readText()) +
                             (if (own == null || mode == "host") ""
                             else File(manifest(m)).readText())
@@ -298,19 +302,27 @@ internal class Modules(private val source: String, private val isShared: Boolean
     private fun writeModules(
         list: File,
         m: Source,
-        behind: List<Source>,
         all: List<Source>,
         mode: String,
+        root: File,
     ) {
+        val behind = behind(m, all)
+        fun file(x: Source) = if (mode == "host") manifest(x) else part(mode, x)
         list.parentFile.mkdirs()
         list.writeText(
             behind
                 .filter { it.hasPlugin }
                 .joinToString("") { x ->
                     val users = behind.filter { !it.hasPlugin && x in behind(it, all) }
-                    val file = if (mode == "host") manifest(x) else part(mode, x)
-                    file + "\t" + users.joinToString(",") { it.name } + "\n"
-                } + if (m.isApp) more.joinToString("") { "$it\n" } else ""
+                    file(x) + "\t" + users.joinToString(",") { it.name } + "\n"
+                } +
+                (visible(m, all) - behind.toSet())
+                    .filter { it.hasPlugin }
+                    .joinToString("") { file(it) + "\t\tcompileOnly\n" } +
+                behind
+                    .filter { m.isApp && !it.hasPlugin }
+                    .joinToString("") { "${File(root, it.name)}\t${it.name}\tclasses\n" } +
+                if (m.isApp) more.joinToString("") { "$it\n" } else ""
         )
     }
 
