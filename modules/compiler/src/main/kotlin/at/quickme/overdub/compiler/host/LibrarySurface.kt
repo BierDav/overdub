@@ -90,11 +90,19 @@ class SurfaceExtension(private val options: Options) : IrGenerationExtension {
                     it in setOf("UInt", "ULong", "UByte", "UShort")
             } == true
         fun add(x: IrFunction) {
+            if (!ok(x)) return
+            if (options.main["clr"] == "1") {
+                if (x.name.asString() == "<get-entries>") return
+                if (
+                    x is IrConstructor &&
+                        x.parentAsClass.symbol == pluginContext.irBuiltIns.stringClass
+                )
+                    return
+            }
             if (
-                !ok(x) ||
-                    x.parameters
-                        .firstOrNull { it.kind == IrParameterKind.ExtensionReceiver }
-                        ?.let { arr(it.type) } == true ||
+                x.parameters
+                    .firstOrNull { it.kind == IrParameterKind.ExtensionReceiver }
+                    ?.let { arr(it.type) } == true ||
                     x.parameters.size > 60 ||
                     x.name.asString() in
                         setOf(

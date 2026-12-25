@@ -5,7 +5,9 @@
   </picture>
 </h1>
 
-Over-the-air updates for Compose Multiplatform apps, written in nothing but Kotlin.
+Over-the-air updates for Compose Multiplatform apps.
+
+For Kotlin on .NET 10, see the experimental [DotKt integration](modules/dotkt/README.md).
 
 Your app ships fully native. An update replaces only the functions you changed and runs them in a small interpreter; everything else stays native. In music, an overdub is a new part recorded over a finished track that itself stays untouched.
 

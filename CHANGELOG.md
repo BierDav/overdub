@@ -4,6 +4,8 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+- Experimental [DotKt support](modules/dotkt/README.md) for .NET 10 includes MSBuild integration, signed updates and optional JIT compilation of integer arithmetic.
+
 ## 0.1.0-beta.2 (2026-12-25)
 
 The first version on Maven Central, for trying Overdub out. 0.1.0-beta.1 was never published.

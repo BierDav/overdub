@@ -8,3 +8,6 @@ local.properties
 /benchmarks/app/
 *.db
 *.db-*
+
+/modules/dotkt/**/bin/
+/modules/dotkt/**/obj/
