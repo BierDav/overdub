@@ -122,11 +122,15 @@ primitives:
   - id: universal
     group: delivery
     name: Universal updates
-    summary: Builds one archive for compatible installs. The app checks its index, skips native bodies it already has and resolves calls using its own inventory.
+    summary: Links one archive in CI, on the dev host or on the device. Resolves native calls and omits matching bodies for each installation.
     code:
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/host/Inventory.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/UniversalWriter.kt
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/UniversalUpdate.kt
+      - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/BuildInventory.kt
+      - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/op/InventoryFile.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/LinkedUpdate.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Inventory.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Site.kt
       - modules/gradle-plugin/src/test/kotlin/at/quickme/overdub/gradle/UniversalTest.kt
     docs:
@@ -134,6 +138,7 @@ primitives:
       - docs/testing.md
     adrs:
       - docs/decisions/0015-universal-updates.md
+      - docs/decisions/0016-link-for-the-installed-build.md
 
   - id: rollback
     group: device

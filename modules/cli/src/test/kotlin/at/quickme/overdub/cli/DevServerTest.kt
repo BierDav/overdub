@@ -35,7 +35,15 @@ class DevServerTest {
     private var endpoint: Endpoint? = null
     private val said = CopyOnWriteArrayList<String>()
     private val server =
-        DevServer(key, { it == "host" }, isPublic = false, wait = 300) { said += it }
+        DevServer(
+            key,
+            { it == "host" },
+            isPublic = false,
+            wait = 300,
+            known = mapOf("old" to lazy { null }),
+        ) {
+            said += it
+        }
 
     @AfterTest fun stop() = server.stop()
 
@@ -95,8 +103,12 @@ class DevServerTest {
         val family = "u1234567890abcdef"
         val file = byteArrayOf(1, 2, 3)
         val hash = java.security.MessageDigest.getInstance("SHA-256").digest(file).toHexString()
-        val index = "OVU1 $family 0123456789abcdef\n$hash 3\n\n".encodeToByteArray()
+        val index = "OVU2 $family 0123456789abcdef\n$hash 3\n\n".encodeToByteArray()
         server.offer(family, index + file)
+        val refused = app.ask(42, "$family:old")
+        assertEquals("!requires-new-build", refused.decodeToString())
+        assertTrue(app.ask(refused.contentHashCode(), "$family:old").isEmpty())
+        assertFalse(said.any { "on the screen" in it })
         assertContentEquals(index, app.ask(0, family))
         assertContentEquals(file, app.ask(0, "$family/$hash"))
         assertTrue(app.ask(0, "another/$hash").isEmpty())

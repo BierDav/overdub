@@ -30,9 +30,9 @@ Follow the [DotKt build and test instructions](../modules/dotkt/README.md). The 
 
 ## Universal updates
 
-Run `./gradlew :overdub-gradle-plugin:test --tests '*UniversalTest*' :overdub-cli:test :overdub-dev:jvmTest`. The fixture publishes before building the other app, compares the HTTP requests of the two installs, runs them again offline and checks tampering, withdrawal and incompatible builds. The iroh test asks for an index and an individual piece.
+Run `./gradlew :overdub-gradle-plugin:test --tests '*UniversalTest*' :overdub-cli:test :overdub-dev:jvmTest :overdub-runtime:jvmTest`. The fixture publishes before building the other app, compares the HTTP requests of the two installs, runs them again offline and checks tampering, withdrawal and incompatible builds. It also checks a single compilation across two release manifests, one conditional request per exact update, external inventory integrity and JVM dependency content. CheckInTest covers the rollout server path. The iroh test asks for an index and an individual piece.
 
-For a live check, build two copies of the counter with `-Poverdub.universal=true`, changing only the text in `greeting` between builds. Connect both to the same trusted dev key, tap the counter and edit the text again. Check that the count survives. Setting `server = null` should return to the original code.
+For a live check, build two copies of the counter with the default settings, changing only the text in `greeting` between builds. Connect both to the same trusted dev key, tap the counter and edit the text again. Check that the count survives. Setting `server = null` should return to the original code.
 
 ## Add a kind of change
 

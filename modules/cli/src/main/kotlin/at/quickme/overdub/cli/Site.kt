@@ -1,5 +1,6 @@
 package at.quickme.overdub.cli
 
+import at.quickme.overdub.BuildInventory
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.SignedUpdate
 import at.quickme.overdub.UniversalUpdate
@@ -28,11 +29,7 @@ import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.writeBytes
 
-/**
- * The folder that a web server shows to the apps: `<build>/<hash>.ovd` for every update, and
- * `<build>/latest` with the name of the current one. Files never change once they are there, except
- * for `latest`.
- */
+/** Only latest and current.ovd change on publication. Hashed files are immutable. */
 internal class Site(private val root: Path) {
     /** Signs the [update] with a higher number than everything before it, see [SignedUpdate]. */
     fun publish(build: String, update: ByteArray, key: SigningKey): String {
@@ -51,8 +48,17 @@ internal class Site(private val root: Path) {
         val name =
             MessageDigest.getInstance("SHA-256").digest(file).toHexString().take(NAME) + ".ovd"
         write(root.resolve(build).resolve(name), file)
+        // Preserve the pointer for older clients and publish a single-request endpoint.
+        if (archive == null) write(root.resolve(build).resolve("current.ovd"), file)
         write(root.resolve(build).resolve(LATEST), name.toByteArray())
         return "$build/$name"
+    }
+
+    fun inventory(inventory: BuildInventory) {
+        write(
+            root.resolve(inventory.build).resolve("inventory"),
+            inventory.data.encodeToByteArray(),
+        )
     }
 
     /** What the apps get at the moment. */
@@ -91,6 +97,8 @@ internal class Publish : CliktCommand(name = "publish") {
         option(help = "private key of `overdub keygen`")
             .path(mustExist = true, canBeDir = false)
             .required()
+    private val universal by
+        option("--universal", help = "publish a portable preview from a universal archive").flag()
     private val to by option(help = "folder of the web server").path(canBeFile = false)
     private val server by
         option(
@@ -110,13 +118,18 @@ internal class Publish : CliktCommand(name = "publish") {
             .flag("--no-undo", default = true)
 
     override fun run() {
-        val files = updates.map(UpdateFile::read)
+        if (universal && server != null) throw UsageError("--universal needs a static site (--to)")
+        val files = updates.map {
+            val file = UpdateFile.read(it)
+            if (universal) {
+                if (file.universal == null) throw UsageError("$it is already linked to one build")
+                file
+            } else file.delivery()
+        }
         onlyOneForEachBuild(files)
         val folder = to
         val address = server
         if ((folder == null) == (address == null)) throw UsageError("pass either --to or --server")
-        if (address != null && files.any { it.universal != null })
-            throw UsageError("universal updates need a static folder (--to)")
         val signing = SigningKey.read(key)
         if (folder != null)
             for (file in files) {
@@ -126,7 +139,7 @@ internal class Publish : CliktCommand(name = "publish") {
                 )
             }
         if (address != null) {
-            val earlier = before.map(UpdateFile::read)
+            val earlier = before.map { UpdateFile.read(it).delivery() }
             val builds = files.map { it.build }
             earlier
                 .find { it.build !in builds }

@@ -1,5 +1,6 @@
 package at.quickme.overdub.cli
 
+import at.quickme.overdub.BuildInventory
 import at.quickme.overdub.PatchError
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
@@ -27,6 +28,10 @@ internal class Dev : CliktCommand(name = "dev") {
                 "--target",
                 help = "such as desktop or iosSimulatorArm64; without it, all that you built",
             )
+            .multiple()
+    private val manifests by
+        option("--manifest", help = "additional trusted build manifest, may be repeated")
+            .path(mustExist = true, canBeDir = false)
             .multiple()
     private val verbose by option(help = "show everything that Gradle prints").flag()
 
@@ -57,7 +62,19 @@ internal class Dev : CliktCommand(name = "dev") {
         if (Runtime.version().feature() < JAVA)
             fail("hot reload needs Java $JAVA or newer, this is ${Runtime.version()}")
         val isCurrent = { build: String -> apps.any { it.build == build } }
-        val server = DevServer(key, isCurrent) { echo(it) }
+        val known =
+            (keptApps(root).map { it.manifest } + manifests.map { it.toFile() }).associate { file ->
+                val id = file.useLines { it.first().substringAfter("H\t") }
+                id to
+                    lazy {
+                        try {
+                            BuildInventory.fromManifest(file.readLines()).takeIf { it.build == id }
+                        } catch (_: IOException) {
+                            null
+                        }
+                    }
+            }
+        val server = DevServer(key, isCurrent, known = known) { echo(it) }
         try {
             server.start()
             Cables(key.port).start()
@@ -86,7 +103,7 @@ internal class Dev : CliktCommand(name = "dev") {
         if (!app.matches(update)) return
         server.offer(update.build, bytes)
         val names =
-            update.module.let { m ->
+            (update.universal?.link() ?: update.module).let { m ->
                 m.entries.filterIndexed { i, _ -> i % 2 == 1 }.map { m.fns[it].name }
             }
         val text =

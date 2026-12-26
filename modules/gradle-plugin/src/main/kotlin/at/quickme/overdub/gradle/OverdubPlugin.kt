@@ -49,7 +49,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             target.providers
                 .gradleProperty("overdub.universal")
                 .map(String::toBoolean)
-                .orElse(false)
+                .orElse(devServerFor(target).map { true }.orElse(false))
         )
         overdub.full.convention(
             target.providers.gradleProperty("overdub.full").map(String::toBoolean).orElse(false)
@@ -273,15 +273,35 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
     /** All that is in the app as it was compiled for the store: no modules with the plugin. */
     private fun librariesOf(compilation: KotlinCompilation<*>): Provider<List<Library>> {
         val parts = AppModules(compilation.target.project)
-        val libraries =
+        val compiled =
             artifactsOf(compilation, compilation.compileDependencyConfigurationName) {
-                    !parts.isPart(it)
-                }
-                .map(::toLibraries)
-        // What another module uses with `implementation` is not there while this one is compiled.
+                !parts.isPart(it)
+            }
+        // What another module uses with implementation need not be on our compile classpath.
         val runtime =
             compilation.runtimeDependencyConfigurationName
-                ?: return libraries.zip(composeResourcesOf(compilation)) { a, b -> a + b }
+                ?: return compiled.map(::toLibraries).zip(composeResourcesOf(compilation)) { a, b ->
+                    a + b
+                }
+        val libraries =
+            if (compilation.platformType == KotlinPlatformType.jvm) {
+                val packaged = artifactsOf(compilation, runtime) { it is ModuleComponentIdentifier }
+                compiled.zip(packaged) { seen, shipped ->
+                    val jars = shipped.groupBy { it.id.componentIdentifier }
+                    val counts = seen.groupingBy { it.id.componentIdentifier }.eachCount()
+                    seen.map { artifact ->
+                        val id = artifact.id.componentIdentifier
+                        // A transformed artifact or a second classifier may have different bytes.
+                        val both =
+                            id is ModuleComponentIdentifier &&
+                                counts[id] == 1 &&
+                                artifact.file.extension == "jar" &&
+                                jars[id]?.singleOrNull()?.file == artifact.file
+                        if (both) Library(id.displayName, null, artifact.file)
+                        else library(artifact)
+                    }
+                }
+            } else compiled.map(::toLibraries)
         fun modules(type: String) =
             artifactsOf(compilation, runtime, type) {
                 it !is ModuleComponentIdentifier && !parts.isPart(it)
@@ -333,10 +353,11 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             .map { all -> all.map { Library("composeResources of ${it.name}", it.file) } }
     }
 
-    private fun toLibraries(artifacts: Set<ResolvedArtifactResult>): List<Library> = artifacts.map {
-        val id = it.id.componentIdentifier
-        // its version stands for the content
-        Library(nameOf(id), it.file.takeIf { id !is ModuleComponentIdentifier })
+    private fun toLibraries(artifacts: Set<ResolvedArtifactResult>) = artifacts.map(::library)
+
+    private fun library(artifact: ResolvedArtifactResult): Library {
+        val id = artifact.id.componentIdentifier
+        return Library(nameOf(id), artifact.file.takeIf { id !is ModuleComponentIdentifier })
     }
 
     /** Gradle calls a build that is included like its folder, which can have any name. */
@@ -424,7 +445,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             else outputs.file(manifest).withPropertyName("overdub.manifest")
             // Kotlin sees only what others can call. A change inside of a function counts, too.
             inputs
-                .files(libraries.map { all -> all.mapNotNull { it.file } })
+                .files(libraries.map { all -> all.mapNotNull { it.input } })
                 .withPropertyName("overdub.modules")
             inputs.property("overdub.libraries", libraries.map { all -> all.map { it.name } })
             reads(resources)
@@ -501,10 +522,9 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         fun option(name: String, value: String) = add(SubpluginOption(name, value))
         option("mode", mode.name.lowercase())
         option("host", GenerateOverdubSources.hostName(module))
-        if (isApp && overdub.universal.get()) {
-            if (overdub.full.get())
-                throw GradleException("Overdub: choose either universal or full")
-            option("universal", "${project.path}/$target")
+        if (isApp && !overdub.full.get()) {
+            val storage = if (overdub.universal.get()) "embed" else "external"
+            option("universal", "$storage ${project.path}/$target")
         }
         if (!isApp) option("part", project.path)
         overdub.keep.orNull?.let { option("keep", it) }

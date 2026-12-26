@@ -4,7 +4,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
-- **Experimental universal OTA updates.** With `overdub { universal = true }`, compatible builds can share a signed update on a static server or follow the same live dev host. Devices fetch the function bodies they need and reuse verified pieces. The app supplies its own UI, including the choice of trusted dev host.
+- **Universal OTA compilation is the default for regular Gradle updates.** Rebuild the app for the new manifest and OVU2 archive. `overdub update` shares compilation across compatible builds, keeps the portable archive and produces a compact file per release for static hosting or rollouts. `overdub dev` links on demand for known builds. Other compatible dev builds link locally. `universal` now controls inventory embedding. Use `publish --universal` for static previews and `inventory` to add a later build. Updates and any UI remain optional.
 
 - Experimental [DotKt support](modules/dotkt/README.md) for .NET 10 includes MSBuild integration, signed updates and optional JIT compilation of integer arithmetic.
 
