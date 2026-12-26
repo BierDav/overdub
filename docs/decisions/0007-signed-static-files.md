@@ -3,6 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-12-23
 - **Changed:** 2026-12-24 by [ADR 0009](0009-updates-go-back-by-themselves.md): updates have a number, and the app stores them and goes back by itself. And by [ADR 0010](0010-optional-deployment-server.md): there is an optional server for rollouts.
+- **Changed:** 2026-12-26 by [ADR 0015](0015-universal-updates.md) for apps that opt into universal updates.
 
 ## Context
 

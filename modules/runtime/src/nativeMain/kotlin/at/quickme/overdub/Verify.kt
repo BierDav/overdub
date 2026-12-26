@@ -67,3 +67,17 @@ private fun List<ByteArray>.toCFData(): CFDataRef? {
         }
     return data
 }
+
+internal actual fun digest(bytes: ByteArray): String {
+    val result = ByteArray(32)
+    result.usePinned { out ->
+        bytes.usePinned { input ->
+            platform.CoreCrypto.CC_SHA256(
+                if (bytes.isEmpty()) null else input.addressOf(0),
+                bytes.size.toUInt(),
+                out.addressOf(0).reinterpret(),
+            )
+        }
+    }
+    return result.toHexString()
+}

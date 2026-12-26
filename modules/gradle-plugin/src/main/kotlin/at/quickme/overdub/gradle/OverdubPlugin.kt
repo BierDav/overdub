@@ -45,6 +45,12 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 .orElse(OverdubMode.HOST)
         )
         overdub.releases.convention(target.layout.projectDirectory.dir("overdub"))
+        overdub.universal.convention(
+            target.providers
+                .gradleProperty("overdub.universal")
+                .map(String::toBoolean)
+                .orElse(false)
+        )
         overdub.full.convention(
             target.providers.gradleProperty("overdub.full").map(String::toBoolean).orElse(false)
         )
@@ -475,7 +481,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             }
 
         return project.provider {
-            optionsOf(project, overdub, module, output.get()) +
+            optionsOf(project, overdub, module, output.get(), target.name) +
                 SubpluginOption("resources", resources.get().values.joinToString(pathSeparator)) +
                 SubpluginOption("manifest", manifest.get().asFile.path) +
                 SubpluginOption("contents", contents.get().asFile.path)
@@ -488,12 +494,18 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         overdub: OverdubExtension,
         module: String,
         output: Directory,
+        target: String,
     ): List<SubpluginOption> = buildList {
         val mode = overdub.mode.get()
         val isApp = module.isEmpty()
         fun option(name: String, value: String) = add(SubpluginOption(name, value))
         option("mode", mode.name.lowercase())
         option("host", GenerateOverdubSources.hostName(module))
+        if (isApp && overdub.universal.get()) {
+            if (overdub.full.get())
+                throw GradleException("Overdub: choose either universal or full")
+            option("universal", "${project.path}/$target")
+        }
         if (!isApp) option("part", project.path)
         overdub.keep.orNull?.let { option("keep", it) }
         if (mode != OverdubMode.HOST) option("out", output.file(updateName(isApp)).asFile.path)

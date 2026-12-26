@@ -3,7 +3,10 @@ package at.quickme.overdub
 import at.quickme.overdub.op.Op
 
 /** The update is damaged, not signed with the right key, or not for this app. */
-class PatchError(msg: String) : Exception(msg)
+open class PatchError(msg: String) : Exception(msg)
+
+/** The update needs a native interface the installed build does not provide. */
+class RequiresNewBuild(msg: String) : PatchError(msg)
 
 /** Loads updates. The Gradle plugin generates the [OverdubHost] of an app. */
 object Overdub {
@@ -18,9 +21,26 @@ object Overdub {
      * Reads an update after checking that the owner of [publicKey] signed it. `overdub keygen`
      * makes the key, `overdub publish` signs. Throws [PatchError] if anything is wrong.
      */
-    fun open(update: ByteArray, publicKey: String, host: OverdubHost): Module {
+    fun open(update: ByteArray, publicKey: String, host: OverdubHost): Module =
+        open(update, publicKey, host) { null }
+
+    /** Verifies the index before calling [file] for any piece. */
+    fun open(
+        update: ByteArray,
+        publicKey: String,
+        host: OverdubHost,
+        file: (String) -> ByteArray?,
+    ): Module {
         val signed = SignedUpdate.of(update)
         if (!signed.isFrom(publicKey)) throw PatchError("the update is not signed with this key")
+        UniversalUpdate.of(signed.payload)?.let {
+            return it.load(host, file)
+        }
+        if (
+            host.updateTarget != host.hostId &&
+                signed.payload.contentEquals(nothing(host.updateTarget))
+        )
+            return parse(nothing(host.hostId), host)
         return parse(signed.payload, host)
     }
 
@@ -30,7 +50,7 @@ object Overdub {
      */
     fun parse(update: ByteArray, host: OverdubHost): Module =
         try {
-            read(Reader(update), host)
+            UniversalUpdate.of(update)?.load(host) { null } ?: read(Reader(update), host)
         } catch (e: IndexOutOfBoundsException) {
             throw PatchError("the update is damaged: $e")
         }
@@ -107,11 +127,28 @@ object Overdub {
         return r.str() to r.str()
     }
 
+    internal fun linkUniversal(
+        bytes: ByteArray,
+        host: OverdubHost,
+        family: String,
+        skip: Set<Int>,
+    ): Module =
+        try {
+            read(Reader(bytes), host, family, skip)
+        } catch (e: IndexOutOfBoundsException) {
+            throw PatchError("the update is damaged: $e")
+        }
+
     /** @param app null to only look into the update */
-    private fun read(r: Reader, app: OverdubHost?): Module {
+    private fun read(
+        r: Reader,
+        app: OverdubHost?,
+        family: String? = null,
+        skip: Set<Int> = emptySet(),
+    ): Module {
         val (hid, label) = header(r)
         val host = app ?: NoApp(hid)
-        if (hid != host.hostId)
+        if (hid != (family ?: host.hostId))
             throw PatchError("the update is for app build $hid, this is ${host.hostId}")
         val strs = Array(r.size()) { r.str() }
         val longs = LongArray(r.size()) { r.long() }
@@ -143,7 +180,10 @@ object Overdub {
         // each of them is mentioned somewhere
         if (nk !in 0..r.total) throw PatchError("the update is damaged: $nk keys")
         val si = r.ints(r.size())
-        val en = r.ints(r.size() * 2)
+        val entries = r.ints(r.size() * 2)
+        val en =
+            if (skip.isEmpty()) entries
+            else entries.filterIndexed { i, _ -> entries[i - i % 2] !in skip }.toIntArray()
         val k = r.ints(4)
         val re = r.ints(r.size() * 3)
         val lv = r.v()
@@ -164,7 +204,22 @@ object Overdub {
             if (!known || en[e + 1] !in fns.indices)
                 throw PatchError("the update is damaged: function ${en[e]} does not exist")
         }
-        return Module(hid, label, strs, longs, fns, cls, nk, si, en, host, k[0], k[1], k[2], k[3])
+        return Module(
+                host.hostId,
+                label,
+                strs,
+                longs,
+                fns,
+                cls,
+                nk,
+                si,
+                en,
+                host,
+                k[0],
+                k[1],
+                k[2],
+                k[3],
+            )
             .also {
                 it.reinit = re
                 it.live = lv

@@ -3,6 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-12-23
 - **Changed:** 2026-12-24. The ID of a build covers its libraries, Java sources and resources as well.
+- **Changed:** 2026-12-26 by [ADR 0015](0015-universal-updates.md) for apps that opt into universal updates.
 
 ## Context
 

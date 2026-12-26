@@ -136,6 +136,13 @@ abstract class OverdubHost {
     abstract val hostId: String
     abstract val nFns: Int
 
+    /** Generated only for apps that take universal updates. */
+    open val inventory: String
+        get() = ""
+
+    /** Directory to ask for on a static server, or the ID to send to a dev host. */
+    val updateTarget: String by lazy { inventory.substringBefore(' ').ifEmpty { hostId } }
+
     /** The name of this module, empty for the one that starts the app. */
     open val part: String
         get() = ""
@@ -309,6 +316,9 @@ suspend fun overdubPartS(
     p: LongArray,
     b: Int,
 ): Any? = host.parts[id ushr Op.PART].callS(id and Op.IN_PART, o, p, b)
+
+/** The JVM limits the size of one string constant. */
+fun overdubInventory(vararg pieces: String): String = pieces.joinToString("")
 
 /** For the generated [OverdubHost.uses]. */
 fun overdubHosts(vararg hosts: OverdubHost): List<OverdubHost> = hosts.asList()

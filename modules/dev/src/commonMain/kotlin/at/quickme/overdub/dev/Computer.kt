@@ -1,5 +1,9 @@
 package at.quickme.overdub.dev
 
+import at.quickme.overdub.Module
+import at.quickme.overdub.Overdub
+import at.quickme.overdub.OverdubHost
+import at.quickme.overdub.UniversalUpdate
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
@@ -31,6 +35,24 @@ internal class Computer(private val key: String) {
         } catch (_: TimeoutCancellationException) {
             forget()
         }
+
+    private val cache = HashMap<String, ByteArray>()
+
+    /**
+     * A save can replace the index during a transfer. In that case ask again without acknowledging
+     * the interrupted update. Keep at most one update's worth of pieces.
+     */
+    suspend fun load(bytes: ByteArray, host: OverdubHost): Module? {
+        val index = UniversalUpdate.of(bytes) ?: return Overdub.parse(bytes, host)
+        val needed = index.required(host)
+        cache.keys.retainAll(needed)
+        for (hash in needed) if (hash !in cache) {
+            val part = updateAfter("${index.family}/$hash", 0)
+            if (part == null || part.isEmpty()) return null
+            cache[hash] = part
+        }
+        return index.load(host, cache::get)
+    }
 
     private suspend fun connect(): Connected {
         val iroh = iroh ?: Iroh().also { iroh = it }

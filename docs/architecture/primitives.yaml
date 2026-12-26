@@ -119,6 +119,22 @@ primitives:
       - docs/decisions/0001-interpret-updates-on-the-apps-heap.md
       - docs/decisions/0007-signed-static-files.md
 
+  - id: universal
+    group: delivery
+    name: Universal updates
+    summary: Builds one archive for compatible installs. The app checks its index, skips native bodies it already has and resolves calls using its own inventory.
+    code:
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/host/Inventory.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/UniversalWriter.kt
+      - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/UniversalUpdate.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Site.kt
+      - modules/gradle-plugin/src/test/kotlin/at/quickme/overdub/gradle/UniversalTest.kt
+    docs:
+      - README.md
+      - docs/testing.md
+    adrs:
+      - docs/decisions/0015-universal-updates.md
+
   - id: rollback
     group: device
     name: Stored updates
