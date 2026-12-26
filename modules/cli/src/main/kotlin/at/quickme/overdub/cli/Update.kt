@@ -1,5 +1,8 @@
 package at.quickme.overdub.cli
 
+import at.quickme.overdub.BuildInventory
+import at.quickme.overdub.PatchError
+import at.quickme.overdub.UniversalUpdate
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.PrintMessage
@@ -33,14 +36,32 @@ internal class Update : CliktCommand(name = "update") {
         // Only what this run says may be published, and nothing of an older one.
         kept.forEach { it.updates.deleteRecursively() }
         val seen = HashMap<String, KeptApp>()
+        val archives = HashMap<String, UniversalUpdate>()
         val results =
             apps
                 .groupBy { it.release }
                 .flatMap { (release, targets) ->
-                    echo("building the updates for $release")
-                    val runs = runsFor(targets)
-                    for (run in runs) build(release, run, run[0].path.takeIf { runs.size > 1 })
-                    targets.map { it.result(seen) }
+                    // Try the archives already compiled in this run. A missing native call can make
+                    // this particular build need its own compilation, even with the same family.
+                    val linked =
+                        targets
+                            .mapNotNull { app ->
+                                app.link(archives)?.let { app to it }
+                            }
+                            .toMap()
+                    if (linked.size < targets.size) {
+                        echo("building the updates for $release")
+                        // Gradle sees every app's installed modules, even when an archive
+                        // already supplied all of that app's updates.
+                        val runs = runsFor(targets)
+                        for (run in runs) build(
+                            release,
+                            run,
+                            linked.keys,
+                            run[0].path.takeIf { runs.size > 1 },
+                        )
+                    }
+                    targets.map { it.result(seen, archives, linked[it]) }
                 }
         echo()
         echo(asText(results))
@@ -86,13 +107,25 @@ internal class Update : CliktCommand(name = "update") {
      *
      * @param app its path if Gradle has to know which app the modules are for
      */
-    private fun build(release: String, apps: List<KeptApp>, app: String?) {
+    private fun build(release: String, targets: List<KeptApp>, linked: Set<KeptApp>, app: String?) {
+        val apps = targets.filterNot { it in linked }
+        if (apps.isEmpty()) return
+        val tasks = apps.map { it.task }.distinct()
+        // The aggregate task ignores removed targets. Exclude only already linked targets
+        // in a module that still has work to do.
+        val exclude =
+            targets
+                .filter { it in linked && it.task in tasks }
+                .flatMap {
+                    listOf("-x", it.task + it.target.replaceFirstChar(Char::uppercase))
+                }
         // What is there afterwards is from this run, also for a target that is no longer built.
         apps.forEach { it.built.deleteRecursively() }
         val gradle =
             startGradle(
                 project.toFile().canonicalFile,
-                apps.map { it.task }.distinct() +
+                tasks +
+                    exclude +
                     listOf("-Poverdub.mode=patch", "-Poverdub.release=$release") +
                     listOfNotNull(app?.let { "-Poverdub.app=:$it" }) +
                     listOf("-Poverdub.refused=ok", "--continue", "--console=plain"),
@@ -153,29 +186,61 @@ internal class KeptApp(root: File, val module: File, val release: String, val ta
     /** Where the updates of all releases are collected. */
     val updates = File(module, "build/overdub/updates")
 
+    val manifest = File(module, "overdub/$release/$target.manifest")
+
+    fun link(archives: Map<String, UniversalUpdate>): UpdateFile? {
+        if (archives.isEmpty()) return null
+        val family = manifest.useLines {
+            it.drop(1).firstOrNull()?.substringAfter("universal\t", "")?.substringBefore(' ')
+        }
+        val archive = archives[family] ?: return null
+        return try {
+            val inventory = BuildInventory.fromManifest(manifest.readLines())
+            UpdateFile.parse(archive.forBuild(inventory, release))
+        } catch (_: PatchError) {
+            null
+        }
+    }
+
     /** @param seen the builds that already have an update: two releases can contain the same one */
-    fun result(seen: MutableMap<String, KeptApp>): Result {
+    fun result(
+        seen: MutableMap<String, KeptApp>,
+        archives: MutableMap<String, UniversalUpdate>,
+        linked: UpdateFile?,
+    ): Result {
         val refused = File(built, "refused.txt")
         val file = File(built, "update.ovd")
-        if (refused.exists()) {
+        if (linked == null && refused.exists()) {
             keep(refused, "txt")
             return Result(this, Kind.REFUSED, "needs a store release", refused.readLines())
         }
-        if (!file.exists())
+        if (linked == null && !file.exists())
             return Result(
                 this,
                 Kind.NOT_BUILT,
                 "not built, not possible here or no longer a target",
             )
-        val update = UpdateFile.read(file.toPath())
+        val update =
+            linked
+                ?: UpdateFile.read(file.toPath())
+                    .also { source ->
+                        source.universal?.let {
+                            archives[it.family] = it
+                            keep(file, "ovu")
+                        }
+                    }
+                    .delivery()
         if (update.module.isEmpty)
             return Result(this, Kind.NOTHING, "nothing changed", build = update.build)
         seen[update.build]?.let {
             return Result(this, Kind.UPDATE, "same app as ${it.name} ${it.release}, same update")
         }
         seen[update.build] = this
-        keep(file, "ovd")
-        keep(File(built, "report.txt"), "txt")
+        val kept = File(updates, "$release/$target.ovd")
+        kept.parentFile.mkdirs()
+        kept.writeBytes(update.payload)
+        if (linked == null) keep(File(built, "report.txt"), "txt")
+        else File(kept.parentFile, "$target.txt").writeText("Linked for build ${update.build}\n")
         val size = (update.payload.size + KB - 1) / KB
         fun count(n: Int, what: String) = "$n $what${if (n == 1) "" else "s"}".takeIf { n > 0 }
         val content =
@@ -190,7 +255,8 @@ internal class KeptApp(root: File, val module: File, val release: String, val ta
     }
 
     private fun keep(file: File, type: String) {
-        file.copyTo(File(updates, "$release/$target.$type"), overwrite = true)
+        val directory = if (type == "ovu") "archives/$release" else release
+        file.copyTo(File(updates, "$directory/$target.$type"), overwrite = true)
     }
 
     private companion object {

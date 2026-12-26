@@ -2,6 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-26
+- **Changed:** 2026-12-26 by [ADR 0016](0016-link-for-the-installed-build.md) for the default compilation format, compatibility and delivery.
 
 ## Context
 

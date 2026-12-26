@@ -31,7 +31,7 @@ interface OverdubExtension {
     /** Puts the whole module into an update instead of only what changed. */
     val full: Property<Boolean>
 
-    /** Publish one update for installed apps with the same native interface. */
+    /** Bundle the inventory for on-device linking. Defaults to true for hot reload. */
     val universal: Property<Boolean>
 }
 

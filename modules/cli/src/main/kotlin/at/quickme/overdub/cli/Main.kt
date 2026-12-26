@@ -9,7 +9,17 @@ import com.github.ajalt.clikt.core.subcommands
 fun main(args: Array<String>) = overdub().main(args)
 
 internal fun overdub(): CliktCommand =
-    Main().subcommands(Update(), Keygen(), Publish(), Withdraw(), Inspect(), Verify(), Dev())
+    Main()
+        .subcommands(
+            Update(),
+            Keygen(),
+            Publish(),
+            Inventory(),
+            Withdraw(),
+            Inspect(),
+            Verify(),
+            Dev(),
+        )
 
 private class Main : NoOpCliktCommand(name = "overdub") {
     override fun help(context: Context) = "Over-the-air updates for Compose Multiplatform apps."

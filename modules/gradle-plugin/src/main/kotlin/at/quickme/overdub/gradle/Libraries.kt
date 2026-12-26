@@ -145,21 +145,30 @@ internal fun packagesOf(library: File): Set<String> {
  * @property name like `group:name:version`, `project ':name'`, `plain.jar` or `file 'src/…'`
  * @property file what is in it, if [name] does not say so: another module of the build, or a file
  */
-internal class Library(val name: String, val file: File?) : java.io.Serializable
+internal class Library(val name: String, val file: File?, val jar: File? = null) :
+    java.io.Serializable {
+    val input: File?
+        get() = file ?: jar
+}
 
 /** One line for every library, with a digest of those whose name stays the same if they change. */
 internal fun linesOf(
     libraries: List<Library>,
     folders: SourceFolders = SourceFolders(),
 ): List<String> =
-    libraries.groupBy({ it.name }, { it.file }).toSortedMap().map { (name, files) ->
-        val contents =
-            files
-                .filterNotNull()
-                .map { if (name.startsWith(FILE)) digestOfFile(it) else digestOf(it, folders) }
-                .sorted()
-        if (contents.isEmpty()) name else name + DIGEST + sha256(contents.joinToString())
-    }
+    libraries
+        .groupBy { it.name }
+        .toSortedMap()
+        .map { (name, group) ->
+            val jar = group.singleOrNull()?.jar
+            if (jar != null) return@map "$name jar=" + digestOfFile(jar)
+            val contents =
+                group
+                    .mapNotNull { it.file }
+                    .map { if (name.startsWith(FILE)) digestOfFile(it) else digestOf(it, folders) }
+                    .sorted()
+            if (contents.isEmpty()) name else name + DIGEST + sha256(contents.joinToString())
+        }
 
 /** The app gets a resource as it is, so every byte counts, also of a ZIP file. */
 private fun digestOfFile(file: File): String =
@@ -229,6 +238,7 @@ private fun sha256(content: InputStream): String {
     }
 }
 
+private val JAR = Regex("[^: ]+:[^: ]+:[^: ]+ jar=[0-9a-f]{64}")
 private const val DIGEST = " sha256:"
 private const val FILE = "file '"
 
@@ -242,9 +252,13 @@ internal fun libraryChanges(old: List<String>, new: List<String>): List<String> 
                 { separator(it) + it.substringAfterLast(separator(it), "") },
             )
             .mapValues { (_, v) -> v.sorted().joinToString("") }
-    fun shown(version: String) = version.takeIf { DIGEST !in it }.orEmpty()
+    fun shown(version: String) =
+        version.takeIf { DIGEST !in it }?.substringBefore(" jar=").orEmpty()
     val a = versions(old)
     val b = versions(new)
+    // Only the very same JVM bytes under the same module coordinates may change version.
+    fun jar(name: String, version: String) =
+        if (JAR.matches(name + version)) version.substringAfter(" jar=") else null
     return (a.keys + b.keys).sorted().mapNotNull { name ->
         val x = a[name]
         val y = b[name]
@@ -252,9 +266,10 @@ internal fun libraryChanges(old: List<String>, new: List<String>): List<String> 
             x == y -> null
             x == null -> "$name${shown(y.orEmpty())} is new"
             y == null -> "$name${shown(x)} was removed"
-            DIGEST in x && DIGEST in y ->
+            jar(name, x) != null && jar(name, x) == jar(name, y) -> null
+            shown(x) == shown(y) ->
                 "$name has other ${if (name.startsWith("project ")) "code" else "content"}"
-            else -> "$name: ${x.removePrefix(":")} -> ${y.removePrefix(":")}"
+            else -> "$name: ${shown(x).removePrefix(":")} -> ${shown(y).removePrefix(":")}"
         }
     }
 }

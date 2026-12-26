@@ -73,6 +73,8 @@ class Module(
 
     /** The names of the other modules that updates of this app can change. */
     var parts = emptyList<String>()
+    var partIds = emptyList<String>()
+        internal set
 
     /** Images, fonts and other files of Compose. */
     var files = emptyList<ResourceFile>()
@@ -140,8 +142,19 @@ abstract class OverdubHost {
     open val inventory: String
         get() = ""
 
-    /** Directory to ask for on a static server, or the ID to send to a dev host. */
-    val updateTarget: String by lazy { inventory.substringBefore(' ').ifEmpty { hostId } }
+    /** The family for portable previews, or the exact build ID for a host without one. */
+    val updateTarget: String by lazy {
+        when {
+            inventory.isEmpty() -> hostId
+            inventory.startsWith('@') -> inventory.drop(1).substringBefore(' ')
+            else -> inventory.substringBefore('\n')
+        }
+    }
+
+    /** SHA-256 of the external inventory. Null when local linking needs no extra file. */
+    val inventoryHash: String? by lazy {
+        inventory.takeIf { it.startsWith('@') }?.substringAfter(' ')
+    }
 
     /** The name of this module, empty for the one that starts the app. */
     open val part: String

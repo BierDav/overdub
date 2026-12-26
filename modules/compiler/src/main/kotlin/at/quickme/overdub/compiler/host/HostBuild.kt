@@ -580,9 +580,10 @@ internal fun OverdubExtension.hostBuild(
     val content =
         if (o["universal"] == null) original
         else {
-            val inventory = inventory(original, contents, its, linkProblems(g, its, th))
-            th.writeInventory(host, inventory)
-            listOf("universal\t" + inventory.substringBefore('\n')) + original
+            val (header, data) =
+                inventory(original, contents, its, linkProblems(g, its, th), state.compatibleShapes)
+            th.writeInventory(host, data)
+            listOf("universal\t$header") + original
         }
     // Two builds with different code must not take each other's updates.
     val hostId = Manifest.idOf(content, if (isPart) emptyList() else contents)

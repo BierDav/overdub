@@ -18,6 +18,7 @@ import kotlin.test.assertTrue
 /** What an app says to a deployment server. */
 class CheckInTest {
     private val directory = kotlin.io.path.createTempDirectory("overdub-check-in").toFile()
+    private val paths = java.util.concurrent.CopyOnWriteArrayList<String>()
     private val said = ArrayList<List<String>>()
     private var latest = "check-in 1"
     private var status = 200
@@ -28,6 +29,7 @@ class CheckInTest {
     private val server =
         HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
             createContext("/") {
+                paths += it.requestURI.path
                 val path = it.requestURI.path.substringAfterLast('/')
                 val answer =
                     when (path) {
@@ -83,6 +85,27 @@ class CheckInTest {
 
     private fun lines(start: String) =
         said.last().filter { it.startsWith("$start ") }.map { it.substringAfter(' ') }
+
+    @Test
+    fun `a build with an embedded inventory checks in and receives its exact update`() {
+        val host =
+            object : TestHost() {
+                override val inventory = "u1234567890abcdef\n"
+            }
+        val app = UpdateStore(Folder(directory.path), publicKey, host)
+        app.start(true)
+        offer(42, payload = 2)
+        assertTrue(app.download(address))
+        assertEquals(
+            listOf(
+                "/shop/host/current.ovd",
+                "/shop/u1234567890abcdef/latest",
+                "/shop/host/check-in",
+                "/shop/host/$offer",
+            ),
+            paths.toList(),
+        )
+    }
 
     @Test
     fun `a server that asks learns how the update does`() {

@@ -205,6 +205,7 @@ internal class Link(
         val patched = to.isPatched(key, ir) && !c.overridable && !throughApp
         if (!c.inline && !patched && !to.isDirect(key, ir))
             reach(to, "call:$key")?.let {
+                if (to === own && !c.overridable) universal?.direct(f, x.pos, x.opPos, key)
                 f.code[x.pos] = it
                 return
             }

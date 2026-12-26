@@ -82,6 +82,9 @@ fun OverdubDev(
         }
         status(DevStatus.CONNECTING)
         val computer = Computer(publicKey)
+        val target =
+            if (host.updateTarget == host.hostId) host.hostId
+            else "${host.updateTarget}:${host.hostId}"
         try {
             var last = 0
             var result = DevStatus.CONNECTING
@@ -89,13 +92,18 @@ fun OverdubDev(
             while (isActive) {
                 val update =
                     withContext(Dispatchers.Default) {
-                        computer.updateAfter(host.updateTarget, last)
+                        computer.updateAfter(target, last)
                     }
                 // Losing the host or its build temporarily does not revoke the installed revision.
                 val current =
                     when {
                         update == null -> DevStatus.DISCONNECTED
-                        update.contentEquals(NEEDS_BUILD) -> DevStatus.REQUIRES_NEW_BUILD
+                        update.contentEquals(NEEDS_BUILD) -> {
+                            // A known build can get a cached refusal. Wait for the next save.
+                            last = update.contentHashCode()
+                            result = DevStatus.REQUIRES_NEW_BUILD
+                            result
+                        }
                         update.isEmpty() -> result
                         else -> {
                             try {

@@ -19,10 +19,11 @@ import platform.darwin.dispatch_semaphore_create
 import platform.darwin.dispatch_semaphore_signal
 import platform.darwin.dispatch_semaphore_wait
 
-internal actual fun ask(url: String, body: ByteArray?): Answer? {
+internal actual fun ask(url: String, body: ByteArray?, tag: String?): Answer? {
     val address = NSURL.URLWithString(url) ?: return null
     // a cached answer would hide a new update
     val request = NSMutableURLRequest(address, NSURLRequestReloadIgnoringLocalCacheData, TIMEOUT)
+    if (tag != null) request.setValue(tag, forHTTPHeaderField = "If-None-Match")
     if (body != null) {
         request.setHTTPMethod("POST")
         request.setHTTPBody(body.toNSData())
@@ -34,7 +35,14 @@ internal actual fun ask(url: String, body: ByteArray?): Answer? {
     session
         .dataTaskWithRequest(request) { data, response, _ ->
             if (response is NSHTTPURLResponse)
-                answer = Answer(response.statusCode.toInt(), data?.toByteArray() ?: ByteArray(0))
+                answer =
+                    Answer(
+                        response.statusCode.toInt(),
+                        data?.toByteArray() ?: ByteArray(0),
+                        response.allHeaderFields.entries
+                            .firstOrNull { it.key.toString().equals("etag", ignoreCase = true) }
+                            ?.value as? String,
+                    )
             dispatch_semaphore_signal(done)
         }
         .resume()

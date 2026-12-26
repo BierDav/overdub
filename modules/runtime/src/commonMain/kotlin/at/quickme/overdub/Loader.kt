@@ -129,12 +129,14 @@ object Overdub {
 
     internal fun linkUniversal(
         bytes: ByteArray,
-        host: OverdubHost,
+        host: OverdubHost?,
         family: String,
         skip: Set<Int>,
+        bindings: Bindings,
+        build: String,
     ): Module =
         try {
-            read(Reader(bytes), host, family, skip)
+            read(Reader(bytes), host, family, skip, bindings, build)
         } catch (e: IndexOutOfBoundsException) {
             throw PatchError("the update is damaged: $e")
         }
@@ -145,6 +147,8 @@ object Overdub {
         app: OverdubHost?,
         family: String? = null,
         skip: Set<Int> = emptySet(),
+        bindings: Bindings? = null,
+        build: String? = null,
     ): Module {
         val (hid, label) = header(r)
         val host = app ?: NoApp(hid)
@@ -180,17 +184,23 @@ object Overdub {
         // each of them is mentioned somewhere
         if (nk !in 0..r.total) throw PatchError("the update is damaged: $nk keys")
         val si = r.ints(r.size())
-        val entries = r.ints(r.size() * 2)
-        val en =
-            if (skip.isEmpty()) entries
-            else entries.filterIndexed { i, _ -> entries[i - i % 2] !in skip }.toIntArray()
+        val en = entries(r.ints(r.size() * 2), skip, bindings)
         val k = r.ints(4)
         val re = r.ints(r.size() * 3)
+        if (bindings != null) for (i in re.indices step 3) re[i] = bindings.entry(re[i])
         val lv = r.v()
         val texts = List(r.size()) { Text(r.str(), r.long(), r.long(), r.bytes(r.size())) }
         val groups =
             List(r.size()) {
-                Group(r.v(), r.v(), r.long(), r.long(), r.long(), calls(r), calls(r))
+                Group(
+                    r.v(),
+                    r.v().let { bindings?.entry(it) ?: it },
+                    r.long(),
+                    r.long(),
+                    r.long(),
+                    calls(r),
+                    calls(r),
+                )
             }
         val files = List(r.size()) { r.file() }
         val parts =
@@ -205,7 +215,7 @@ object Overdub {
                 throw PatchError("the update is damaged: function ${en[e]} does not exist")
         }
         return Module(
-                host.hostId,
+                build ?: host.hostId,
                 label,
                 strs,
                 longs,
@@ -226,9 +236,28 @@ object Overdub {
                 it.texts = texts
                 it.groups = groups
                 it.parts = parts.map { (name, _) -> name }
+                it.partIds = parts.map { it.second }
                 it.files = files
                 it.link()
             }
+    }
+
+    private fun entries(all: IntArray, skip: Set<Int>, bindings: Bindings?): IntArray {
+        if (bindings == null) return all
+        var n = 0
+        for (i in all.indices step 2) {
+            if (all[i] in skip) continue
+            val slot = bindings.entry(all[i])
+            if (slot < 0) continue
+            all[n++] = slot
+            all[n++] = all[i + 1]
+        }
+        val result = all.copyOf(n + bindings.extra.size * 2)
+        for ((slot, function) in bindings.extra) {
+            result[n++] = slot
+            result[n++] = function
+        }
+        return result
     }
 
     /** The numbers in an update only make sense with exactly the modules it was made for. */

@@ -59,6 +59,8 @@ internal class ModuleState(
     /** For the manifest. The functions are not in it: they also have a number there. */
     val lines = ArrayList<String>()
 
+    val compatibleShapes = HashMap<String, String>()
+
     private val about = LinkedHashMap<String, ArrayList<String>>()
 
     private fun add(what: String, line: String) {
@@ -77,6 +79,13 @@ internal class ModuleState(
     init {
         val own = classes.filter { !it.isInsideCode() && it !== host && !ext.skipFile(it.file) }
         for (c in own) {
+            if (ext.o["universal"] != null && ext.o["mode"] == "host" && ext.independentFields(c)) {
+                // Both the class and its synthesized field assignments record declaration order.
+                // The shape includes each constructor body and all literal values.
+                val shape = ext.shape(c, byName = true)
+                compatibleShapes[Keys.cls(c)] = shape
+                for (ctor in c.constructors) compatibleShapes["ctor:" + Keys.fn(ctor)] = shape
+            }
             add(nameOf(c), "C\t${ext.shape(c)}\t${Keys.cls(c)}")
             for ((f, sig) in ext.members(c)) {
                 val o = f.allOverridden().filter { !it.isFakeOverride }.map { Keys.fn(it) }

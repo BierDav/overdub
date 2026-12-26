@@ -120,7 +120,7 @@ internal class UpdateStore(
             return false
         return try {
             if (isPassing) problem = null
-            fetch("${server.trimEnd('/')}/${host.updateTarget}", groups)
+            fetch(server.trimEnd('/'), groups)
             // also one that an earlier download has brought
             (folder.read(NEXT)?.let(::numberOf) ?: 0) > memory.newest
         } catch (_: Unreadable) {
@@ -130,11 +130,39 @@ internal class UpdateStore(
         }
     }
 
-    private fun fetch(directory: String, groups: Set<String>) {
+    /** A prelinked static site can answer in one request. Other hosts serve the family index. */
+    private fun exact(directory: String): Boolean {
+        val key = digest(directory.encodeToByteArray()) + " "
+        val saved = folder.read(LATEST)?.decodeToString()
+        val tag = saved?.takeIf { it.startsWith(key) }?.removePrefix(key)
+        val current = ask("$directory/current.ovd", tag = tag)
+        when (current?.status) {
+            Answer.NOT_FOUND -> return false
+            Answer.UNCHANGED -> return true
+            Answer.OK -> {
+                if (check(current.body) == Answers.REFUSED) isPassing = true
+                else
+                    current.tag
+                        ?.takeIf { it.none { c -> c == '\n' || c == '\r' } }
+                        ?.let {
+                            folder.write(LATEST, (key + it).encodeToByteArray())
+                        } ?: folder.delete(LATEST)
+            }
+            else -> offline("no answer from the server", current)
+        }
+        return true
+    }
+
+    private fun fetch(server: String, groups: Set<String>) {
+        val build = "$server/${host.hostId}"
+        if (host.updateTarget != host.hostId && exact(build)) return
+        var directory = "$server/${host.updateTarget}"
         val latest = ask("$directory/$LATEST")
         var name = latest?.text
-        if (name == Reports.CHECK_IN) name = checkIn("$directory/check-in", groups)
-        else if (latest == null || latest.status !in setOf(Answer.OK, Answer.NOT_FOUND))
+        if (name == Reports.CHECK_IN) {
+            directory = build
+            name = checkIn("$directory/check-in", groups)
+        } else if (latest == null || latest.status !in setOf(Answer.OK, Answer.NOT_FOUND))
             offline("no answer from the server", latest)
         if (name.isNullOrEmpty()) return
         // Whatever else a server says, such as the login page of a hotel, is no name.
@@ -182,7 +210,11 @@ internal class UpdateStore(
                 fresh[name]
                     ?: folder.read(name)?.takeIf { digest(it) == hash }
                     ?: directory?.let {
-                        ask("$it/$name")
+                        val path =
+                            if (hash == host.inventoryHash)
+                                "${it.substringBeforeLast('/')}/${host.hostId}/inventory"
+                            else "$it/$name"
+                        ask(path)
                             ?.takeIf { response -> response.status == Answer.OK }
                             ?.body
                             ?.also { bytes -> fresh[name] = bytes }
@@ -306,11 +338,11 @@ internal class UpdateStore(
             for (name in keep) {
                 val file = folder.read(name) ?: continue
                 try {
-                    UniversalUpdate.of(SignedUpdate.of(file).payload)?.required(host)?.mapTo(
-                        pieces
-                    ) {
-                        "$it.part"
-                    }
+                    UniversalUpdate.of(SignedUpdate.of(file).payload)
+                        ?.required(host) { folder.read("$it.part") }
+                        ?.mapTo(pieces) {
+                            "$it.part"
+                        }
                 } catch (_: PatchError) {
                     // firstGood will go back if the update is damaged.
                 }

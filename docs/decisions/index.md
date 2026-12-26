@@ -19,3 +19,4 @@ Durable decisions that shape Overdub, each with its reasons. When you add or sup
 | [0013](0013-hot-reload-over-iroh.md) | Hot reload finds the computer by its key, over iroh | accepted | 2026-12-25 |
 | [0014](0014-dotkt.md) | DotKt runs the same updates on the CLR | accepted | 2026-12-25 |
 | [0015](0015-universal-updates.md) | One signed index for compatible builds | accepted | 2026-12-26 |
+| [0016](0016-link-for-the-installed-build.md) | Link for the installed build | accepted | 2026-12-26 |
