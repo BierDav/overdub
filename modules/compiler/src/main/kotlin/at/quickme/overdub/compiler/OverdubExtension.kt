@@ -460,10 +460,32 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
 
     internal var txt: Safety? = null
 
+    /**
+     * Native field access goes through named thunks. Only literal initializers can move
+     * independently of each other and the rest of the constructor.
+     */
+    internal fun independentFields(c: IrClass): Boolean =
+        c.kind == ClassKind.CLASS &&
+            !c.isData &&
+            !c.isValue &&
+            c.declarations.all { d ->
+                when (d) {
+                    is IrAnonymousInitializer,
+                    is IrField -> false
+                    is IrProperty ->
+                        d.backingField == null ||
+                            d.backingField?.initializer?.expression?.constant() != null
+                    else -> true
+                }
+            }
+
     /** Everything about a class that native code relies on without calling it. */
-    internal fun shape(c: IrClass): String {
+    internal fun shape(c: IrClass, byName: Boolean = false): String {
         val sb = StringBuilder(base(c))
-        for (d in c.declarations) when (d) {
+        val declarations =
+            if (byName) c.declarations.sortedBy { (it as? IrProperty)?.name?.asString() }
+            else c.declarations
+        for (d in declarations) when (d) {
             is IrProperty ->
                 if (c.kind != ClassKind.OBJECT && d.backingField != null)
                     sb.append(d.name).append(propSig(d))

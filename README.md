@@ -182,28 +182,28 @@ A downloaded update is used from the next start on. An app takes only updates th
 
 `download` returns `true` if an update waits for the next start. An app that runs for weeks, such as a kiosk, can use that: `if (Updates.download(server)) restartWhenIdle()`.
 
-### One update for several installed builds
+### One compilation for several installed builds
 
-Experimental. Set this in the module that starts the app **before building the apps**.
+With the current Gradle plugin, regular updates start as a universal archive. Rebuild the app and record a new release before using this format. Your project still decides whether to enable updates, which hosts to trust, when to check and what UI to show.
 
-```kotlin
-overdub {
-    release = "1.4.0"
-    universal = true
-}
+**Production.** Run `overdub update` as above. It reuses the archive across compatible releases of the same target. Each known build gets a compact `.ovd` with its own call numbers and only the bodies it needs. Publish those files to a static site or the rollout server. A static site can answer in one request. Allow revalidation of `current.ovd` and `latest` and serve missing files as 404. An ETag lets an unchanged check return 304.
+
+**Live previews.** Give your coworker the `overdub://dev/…` link printed by `overdub dev`. The host links on the first request from a known build and caches that result until the next edit. It knows its own build and releases kept in the project. Pass `--manifest path/to/desktop.manifest` for another trusted build. A compatible build unknown to the host can pick the pieces it needs on the device. It needs its inventory for this. Builds with `overdub-dev` embed it by default. Set `overdub { universal = true }` to embed it explicitly or `false` to keep just a fingerprint. Pass `server = null` to `OverdubDev` to leave the preview.
+
+**Signed previews.** To let a build made tomorrow try today's PR, publish the archive instead of an exact file. Use a separate directory for each preview or channel. An exact update takes precedence over a family preview in the same directory.
+
+```sh
+overdub update --release 1.4.0
+overdub publish shared/build/overdub/updates/archives/1.4.0/*.ovu --universal --key overdub.key --to public/pr-42/
+# For another build without an embedded inventory, add its inventory at any time
+overdub inventory shared/overdub/1.5.0/desktop.manifest --to public/pr-42/
 ```
 
-With this option two people can have different functions installed and follow the same dev host. A phone built tomorrow can take a PR preview published today. Each app still has its own build ID. `OverdubApp.updateTarget` is the ID they share when they are compatible.
+Serve the whole directory and point `Updates.download` at its URL. The device verifies the signed index, checks each piece by SHA-256 and keeps the files needed for offline use and rollback. `overdub withdraw` takes the family ID printed by `publish`. The rollout server uses exact files. Publishing an archive without `--universal` links for its reference build.
 
-1. Keep one reference build with `./gradlew overdubRelease`. For hot reload just build the app normally.
-2. Run `overdub dev` for live previews. For a signed preview or a release, use `overdub update --release 1.4.0` and `overdub publish … --key overdub.key --to public/` as above. Serve the whole folder, including the `.part` files. You can put each PR or channel in its own folder.
-3. In a released app use the same `Updates.start`, `Updates.download` and `Updates.worked` calls. The project decides when to check and what to show. The signed index tells each device which code it can keep native. Remaining pieces are checked by SHA-256, cached and used at the next start. `overdub withdraw` takes the family ID printed by `publish`.
+For a custom transport use `Overdub.open(index, publicKey, OverdubApp) { digest -> … }`. When the digest matches `OverdubApp.inventoryHash`, return `<hostId>/inventory`. Otherwise return `<updateTarget>/<digest>.part`. The caller owns storage, replay protection and rollback.
 
-A custom transport can pass a signed index to `Overdub.open(index, publicKey, OverdubApp) { digest -> … }`. Return the bytes of `<digest>.part` from that family's directory. The callback runs only after signature and compatibility checks. As with ordinary `open`, the caller owns storage, replay protection and rollback.
-
-**Limits.** This works for different replaceable function bodies in the app module. Installed apps must agree on their target, toolchain, dependencies, other modules, entry signatures and positions, class layouts, initializers, Compose slots and bundled resources. Missing native calls also require a new build. Updates may still add new code or change resources under the usual compiler checks. One artifact covers one compatible family per target. The optional rollout server does not yet serve universal artifacts. Use static hosting for them.
-
-See [ADR 0015](docs/decisions/0015-universal-updates.md) for what travels with every update and what the app can skip.
+**Compatibility.** Entry numbers can move. A missing helper can run interpreted for a direct, final call. Independent fields with literal initializers can change order. The same JVM module can change version when its sole compile and runtime JAR is byte-identical. Targets, toolchains, other installed modules, native requirements, initialization, Compose slots and bundled resources still matter. The compiler can add Kotlin code and resources under the usual patch checks. New platform permissions, entitlements and missing native APIs need another app build. See [ADR 0016](docs/decisions/0016-link-for-the-installed-build.md).
 
 ### To a few devices first
 

@@ -109,8 +109,6 @@ internal fun OverdubExtension.patch(
         }
     gen(emptySet(), emptySet()).let { x -> for (t in templates) tm[x.tkey(t)] = t }
     val full = o["full"] == "1"
-    if (full && installed.inventory != null)
-        return refuse(listOf("a full swap cannot target a universal release"))
     if (full && (others.name != "" || others.parts.isNotEmpty()))
         return refuse(
             listOf("a full patch can only be made for an app with the plugin in one single module")
@@ -515,7 +513,9 @@ internal fun OverdubExtension.patch(
     val bodies = HashMap<Int, String>()
     if (universal) {
         if (installed.inventory == null)
-            return refuse(listOf("universal updates need a build made with overdub.universal=true"))
+            return refuse(
+                listOf("this release has no link information. Rebuild it with the current plugin")
+            )
         // A body unchanged on this machine may differ on the phone. Keep entries that the
         // safety checks forced even when their own hash did not change.
         for (i in its) {
@@ -526,17 +526,15 @@ internal fun OverdubExtension.patch(
         }
         // A class in this or another module may exist only in the update. A native
         // x::class would see its bridge, even when the body has the right hash.
-        for (look in looks) bodies.remove(look.id)
-        val missing = installed.portable - changed.map { it.id }.toSet()
-        if (missing.isNotEmpty())
-            errs.add(
-                "universal update cannot replace removed entries: " +
-                    fns.filterValues { it.first in missing }.keys.joinToString()
-            )
+        if (named.isNotEmpty() || others.parts.any { it.classes.isNotEmpty() })
+            for (look in looks) bodies.remove(look.id)
     }
     o["also"]?.let { r ->
         val re = Regex(r)
-        for (i in its) if (i.g != null && re.containsMatchIn(i.key)) add(i)
+        for (i in its) if (i.g != null && re.containsMatchIn(i.key)) {
+            add(i)
+            bodies.remove(i.id)
+        }
     } // benchmark: unchanged functions that shall run interpreted
     changed.sortBy { its.indexOf(it) }
     // nothing may be left out: every difference has to be in the patch, or the patch is refused
@@ -675,7 +673,7 @@ internal fun OverdubExtension.patch(
     val l = Link(g, part, parts)
     l.debugNames = o["names"] != "false"
     l.throughApp = reload != null || universal
-    if (universal) l.universal = UniversalWriter(installed, bodies)
+    if (universal) l.universal = UniversalWriter(installed, bodies, fresh)
     l.doubled = clashes.installed
     l.mixed = clashes.mixed
     val bytes = l.write(o["label"] ?: "patch")

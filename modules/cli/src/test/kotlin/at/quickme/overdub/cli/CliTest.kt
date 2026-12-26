@@ -26,6 +26,36 @@ class CliTest {
     private fun run(vararg arguments: String) = overdub().test(arguments.toList())
 
     @Test
+    fun `a published preview can also be linked for the rollout server`() {
+        val key = File(dir, "overdub.key")
+        run("keygen", key.path)
+        val family = "u0123456789abcdef"
+        val id = "0011223344556677"
+        val source = Overdub.nothing(family)
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(source).toHexString()
+        val index = "OVU2 $family $id\n$hash ${source.size}\n\n".encodeToByteArray()
+        update.writeBytes(index + source)
+        val other = KeptApp(dir, dir, "2.0", "desktop")
+        val digest =
+            java.security.MessageDigest.getInstance("SHA-256")
+                .digest("$family\n".encodeToByteArray())
+                .toHexString()
+        other.manifest.parentFile.mkdirs()
+        other.manifest.writeText("H\t0123456789abcdef\nuniversal\t$family external $digest \n")
+        val archive = checkNotNull(UpdateFile.read(update.toPath()).universal)
+        val linked = checkNotNull(other.link(mapOf(family to archive)))
+        assertEquals("2.0", linked.module.label)
+        val site = File(dir, "site")
+        val published =
+            run("publish", update.path, "--universal", "--key", key.path, "--to", site.path)
+        assertEquals(0, published.statusCode, published.output)
+        val preview = File(site, "$family/${File(site, "$family/latest").readText()}")
+        val exact = UpdateFile.read(preview.toPath()).delivery()
+        assertEquals(id, exact.build)
+        assertEquals(null, exact.universal)
+    }
+
+    @Test
     fun `from the key to an update that the app accepts`() {
         val key = File(dir, "overdub.key")
         val publicKey = run("keygen", key.path).output.trim().lines().last()

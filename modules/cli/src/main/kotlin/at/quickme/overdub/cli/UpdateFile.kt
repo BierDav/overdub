@@ -19,13 +19,14 @@ import kotlin.io.path.readBytes
 
 /** An update outside of its app: everything can be read, nothing can run. */
 internal class UpdateFile(private val signed: SignedUpdate, file: Path? = null) {
-    val universal = UniversalUpdate.of(signed.payload)
-    private val unpacked = universal?.unpack { hash ->
+    private val index = UniversalUpdate.of(signed.payload)
+    private val unpacked = index?.unpack { hash ->
         file?.resolveSibling("$hash.part")?.takeIf { it.toFile().isFile }?.readBytes()
     }
     val payload: ByteArray =
-        if (universal != null && universal.files.isEmpty()) universal.index + checkNotNull(unpacked)
+        if (index != null && index.files.isEmpty()) index.index + checkNotNull(unpacked)
         else signed.payload
+    val universal = if (payload === signed.payload) index else UniversalUpdate.of(payload)
     val isSigned = signed.signature.isNotEmpty()
     val published: Instant = Instant.ofEpochMilli(signed.order)
     val module: Module = Overdub.inspect(unpacked ?: payload)
@@ -35,6 +36,8 @@ internal class UpdateFile(private val signed: SignedUpdate, file: Path? = null) 
         if (universal != null && universal.family != build)
             throw PatchError("the index and its files name different builds")
     }
+
+    fun delivery(): UpdateFile = universal?.let { parse(it.forBuild()) } ?: this
 
     fun isFrom(publicKey: String) = signed.isFrom(publicKey)
 
