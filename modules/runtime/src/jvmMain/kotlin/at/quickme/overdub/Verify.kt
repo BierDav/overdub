@@ -30,3 +30,6 @@ internal actual fun verify(
         // the signature is no DER, or the point is not on the curve
         false
     }
+
+internal actual fun digest(bytes: ByteArray): String =
+    java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()

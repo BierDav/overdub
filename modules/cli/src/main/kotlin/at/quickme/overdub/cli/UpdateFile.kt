@@ -4,6 +4,7 @@ import at.quickme.overdub.Module
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.PatchError
 import at.quickme.overdub.SignedUpdate
+import at.quickme.overdub.UniversalUpdate
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.PrintMessage
@@ -17,12 +18,23 @@ import java.time.Instant
 import kotlin.io.path.readBytes
 
 /** An update outside of its app: everything can be read, nothing can run. */
-internal class UpdateFile(private val signed: SignedUpdate) {
-    val payload: ByteArray = signed.payload
+internal class UpdateFile(private val signed: SignedUpdate, file: Path? = null) {
+    val universal = UniversalUpdate.of(signed.payload)
+    private val unpacked = universal?.unpack { hash ->
+        file?.resolveSibling("$hash.part")?.takeIf { it.toFile().isFile }?.readBytes()
+    }
+    val payload: ByteArray =
+        if (universal != null && universal.files.isEmpty()) universal.index + checkNotNull(unpacked)
+        else signed.payload
     val isSigned = signed.signature.isNotEmpty()
     val published: Instant = Instant.ofEpochMilli(signed.order)
-    val build: String = Overdub.describe(payload).first
-    val module: Module = Overdub.inspect(payload)
+    val module: Module = Overdub.inspect(unpacked ?: payload)
+    val build: String = module.hostId
+
+    init {
+        if (universal != null && universal.family != build)
+            throw PatchError("the index and its files name different builds")
+    }
 
     fun isFrom(publicKey: String) = signed.isFrom(publicKey)
 
@@ -31,7 +43,7 @@ internal class UpdateFile(private val signed: SignedUpdate) {
 
         fun read(file: Path): UpdateFile =
             try {
-                parse(file.readBytes())
+                UpdateFile(SignedUpdate.of(file.readBytes()), file)
             } catch (e: PatchError) {
                 throw PrintMessage("$file: ${e.message}", 1, true)
             }

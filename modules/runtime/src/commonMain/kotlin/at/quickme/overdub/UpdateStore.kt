@@ -14,6 +14,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * - `<number>.ovd`: the current update, and the last one before it that worked.
  * - `<number>-<index>.font`: a font of this update, only on Android, see [putOnDisk].
  * - `next`: an update that arrived while the app was running. Only downloads write it.
+ * - `<sha256>.part`: verified pieces of universal updates, shared by current, previous and next.
  * - `latest`: what the server had to offer last, so that nothing is fetched twice.
  * - `id`, `failed`, `crash`, `signals`: only for a deployment server, see [Reports].
  */
@@ -119,7 +120,7 @@ internal class UpdateStore(
             return false
         return try {
             if (isPassing) problem = null
-            fetch("${server.trimEnd('/')}/${host.hostId}", groups)
+            fetch("${server.trimEnd('/')}/${host.updateTarget}", groups)
             // also one that an earlier download has brought
             (folder.read(NEXT)?.let(::numberOf) ?: 0) > memory.newest
         } catch (_: Unreadable) {
@@ -143,7 +144,7 @@ internal class UpdateStore(
         if (answer?.status != Answer.OK)
             return offline("the update could not be downloaded", answer)
         // A damaged one may be whole next time.
-        if (check(answer.body) == Answers.REFUSED) isPassing = true
+        if (check(answer.body, directory) == Answers.REFUSED) isPassing = true
         else folder.write(LATEST, name.encodeToByteArray())
     }
 
@@ -172,17 +173,35 @@ internal class UpdateStore(
         REFUSED,
     }
 
-    private fun check(update: ByteArray): Answers {
+    private fun check(update: ByteArray, directory: String? = null): Answers {
+        // Keep new pieces in memory until the whole index has verified and linked.
+        val fresh = mutableMapOf<String, ByteArray>()
         try {
-            Overdub.open(update, publicKey, host)
+            Overdub.open(update, publicKey, host) { hash ->
+                val name = "$hash.part"
+                fresh[name]
+                    ?: folder.read(name)?.takeIf { digest(it) == hash }
+                    ?: directory?.let {
+                        ask("$it/$name")
+                            ?.takeIf { response -> response.status == Answer.OK }
+                            ?.body
+                            ?.also { bytes -> fresh[name] = bytes }
+                    }
+            }
         } catch (e: PatchError) {
             report("refused an update: ${e.message}")
             return Answers.REFUSED
         }
         val waiting = folder.read(NEXT)?.let(::numberOf) ?: 0
         if (numberOf(update) <= maxOf(memory.newest, waiting)) return Answers.OLD
-        val isKept = (folder.read(MEMORY) != null || save()) && folder.write(NEXT, update)
-        if (!isKept) report("cannot write to the folder for updates")
+        val isKept =
+            (folder.read(MEMORY) != null || save()) &&
+                fresh.all { (name, bytes) -> folder.write(name, bytes) } &&
+                folder.write(NEXT, update)
+        if (!isKept) {
+            fresh.keys.forEach(folder::delete)
+            report("cannot write to the folder for updates")
+        }
         return if (isKept) Answers.TAKEN else Answers.REFUSED
     }
 
@@ -234,7 +253,7 @@ internal class UpdateStore(
             val update = memory.current ?: return null
             try {
                 val file = folder.read(update.file) ?: throw PatchError("its file is gone")
-                val module = Overdub.open(file, publicKey, host)
+                val module = Overdub.open(file, publicKey, host) { folder.read("$it.part") }
                 if (!module.isEmpty) return module
                 // `overdub withdraw`: what worked before is not wanted any more, either
                 memory = memory.copy(current = null, previous = null)
@@ -281,9 +300,22 @@ internal class UpdateStore(
             folder.names().filter { name ->
                 name.endsWith(FONT) && updates.any { name.startsWith(fontsOf(it)) }
             }
-        folder.keepOnly(
-            updates.map(::fileOf).toSet() + fonts + MEMORY + LATEST + NEXT + Reports.FILES
-        )
+        val keep = updates.mapTo(mutableSetOf(), ::fileOf) + NEXT
+        val pieces = mutableSetOf<String>()
+        if (host.updateTarget != host.hostId)
+            for (name in keep) {
+                val file = folder.read(name) ?: continue
+                try {
+                    UniversalUpdate.of(SignedUpdate.of(file).payload)?.required(host)?.mapTo(
+                        pieces
+                    ) {
+                        "$it.part"
+                    }
+                } catch (_: PatchError) {
+                    // firstGood will go back if the update is damaged.
+                }
+            }
+        folder.keepOnly(keep + pieces + fonts + MEMORY + LATEST + Reports.FILES)
         return true
     }
 

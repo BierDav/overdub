@@ -89,6 +89,22 @@ class DevServerTest {
     }
 
     @Test
+    fun `a dev app asks for the index and only the pieces it needs`() {
+        server.start()
+        val app = connect(key.port)
+        val family = "u1234567890abcdef"
+        val file = byteArrayOf(1, 2, 3)
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(file).toHexString()
+        val index = "OVU1 $family 0123456789abcdef\n$hash 3\n\n".encodeToByteArray()
+        server.offer(family, index + file)
+        assertContentEquals(index, app.ask(0, family))
+        assertContentEquals(file, app.ask(0, "$family/$hash"))
+        assertTrue(app.ask(0, "another/$hash").isEmpty())
+        assertTrue(app.ask(index.contentHashCode(), family).isEmpty())
+        assertEquals("!requires-new-build", app.ask(0, "u0000000000000000").decodeToString())
+    }
+
+    @Test
     fun `the port only depends on the key`() {
         // The same as in `CableTest` of `overdub-dev`.
         val port = 20_000 + (0xb12b6f2dL % 10_000).toInt()

@@ -112,6 +112,7 @@ class OverdubCommandLineProcessor : CommandLineProcessor {
                     "file that lists what else is in the app, for the ID of a build",
                 ),
                 option("keep", "regular expression for what always stays native"),
+                option("universal", "application and target for universal updates"),
                 option("full", "1 puts the whole module into the update"),
                 option("resources", "directories with the files that Compose has prepared"),
                 option("absent", "file with the packages that the finished app may not contain"),

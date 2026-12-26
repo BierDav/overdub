@@ -47,6 +47,7 @@ import at.quickme.overdub.compiler.patch.Link
 import at.quickme.overdub.compiler.patch.Safety
 import at.quickme.overdub.compiler.patch.Texts
 import at.quickme.overdub.compiler.patch.force
+import at.quickme.overdub.compiler.patch.linkProblems
 import at.quickme.overdub.compiler.patch.slots
 import at.quickme.overdub.compiler.sources
 import at.quickme.overdub.op.Op
@@ -542,7 +543,7 @@ internal fun OverdubExtension.hostBuild(
     for (i in its) if (i.id >= 0) instrument(pluginContext, th, g, i, host.takeIf { isPart })
     if (takesFiles) resourceCalls.redirect()
     val bad = its.filter { it.why != null }
-    val content = buildList {
+    val original = buildList {
         add("V\t" + toolchain)
         // First its name, so that `overdub` sees at once that this is not an app.
         if (isPart) addAll(exports.lines())
@@ -576,6 +577,13 @@ internal fun OverdubExtension.hostBuild(
         for (i in bad) add("X\t${i.key}\t${i.loc} ${i.bad ?: i.g?.bad ?: i.why}")
         for ((k, v) in th.failed) add("Y\t$k\t$v")
     }
+    val content =
+        if (o["universal"] == null) original
+        else {
+            val inventory = inventory(original, contents, its, linkProblems(g, its, th))
+            th.writeInventory(host, inventory)
+            listOf("universal\t" + inventory.substringBefore('\n')) + original
+        }
     // Two builds with different code must not take each other's updates.
     val hostId = Manifest.idOf(content, if (isPart) emptyList() else contents)
     th.writeId(host, hostId)

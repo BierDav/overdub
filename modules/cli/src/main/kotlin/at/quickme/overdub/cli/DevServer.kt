@@ -1,5 +1,6 @@
 package at.quickme.overdub.cli
 
+import at.quickme.overdub.UniversalUpdate
 import computer.iroh.BiStream
 import computer.iroh.Connection
 import computer.iroh.Endpoint
@@ -38,7 +39,10 @@ internal class DevServer(
     private val log: (String) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val updates = MutableStateFlow(emptyMap<String, ByteArray>())
+
+    private class Published(val index: ByteArray, val files: Map<String, ByteArray>)
+
+    private val updates = MutableStateFlow(emptyMap<String, Published>())
     private val greeted = HashSet<String>()
 
     /** When an update was ready that no app has shown yet, by build. */
@@ -80,12 +84,14 @@ internal class DevServer(
     }
 
     fun offer(build: String, update: ByteArray) {
+        val archive = UniversalUpdate.of(update)
+        val index = archive?.index ?: update
         synchronized(this) {
             // for example after a change in a comment
-            if (update.contentEquals(updates.value[build])) return
+            if (index.contentEquals(updates.value[build]?.index)) return
             waiting[build] = System.nanoTime()
         }
-        updates.update { it + (build to update) }
+        updates.update { it + (build to Published(index, archive?.files.orEmpty())) }
     }
 
     private suspend fun serve(app: Incoming) {
@@ -105,9 +111,16 @@ internal class DevServer(
             val question = stream.recv().readToEnd(LONGEST_QUESTION).decodeToString()
             val build = question.substringBefore('\n')
             val after = question.substringAfter('\n').toIntOrNull() ?: 0
-            seen(build, after)
+            val bytes =
+                if ('/' in build) {
+                    val current = updates.value[build.substringBefore('/')]
+                    current?.files?.get(build.substringAfter('/')) ?: ByteArray(0)
+                } else {
+                    seen(build, after)
+                    next(build, after)
+                }
             stream.send().run {
-                writeAll(next(build, after))
+                writeAll(bytes)
                 finish()
             }
         } catch (_: IrohException) {
@@ -126,7 +139,7 @@ internal class DevServer(
         // an app that has just started did not wait for what is already there
         if (after == 0) waiting.remove(build)
         // an app asks for the next update as soon as it shows the last one
-        if (after == updates[build]?.contentHashCode())
+        if (after == updates[build]?.index?.contentHashCode())
             waiting.remove(build)?.let {
                 val time = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - it)
                 log("on the screen after $time ms")
@@ -135,8 +148,11 @@ internal class DevServer(
 
     private suspend fun next(build: String, after: Int): ByteArray =
         withTimeoutOrNull(wait) {
-            updates.mapNotNull { it[build] }.first { it.contentHashCode() != after }
-        } ?: ByteArray(0)
+            updates.mapNotNull { it[build]?.index }.first { it.contentHashCode() != after }
+        }
+            ?: if (build.startsWith("u") && build !in updates.value && !isCurrent(build))
+                "!requires-new-build".encodeToByteArray()
+            else ByteArray(0)
 
     companion object {
         /** Both sides have to speak the same version, see `Protocol.kt` in `overdub-dev`. */

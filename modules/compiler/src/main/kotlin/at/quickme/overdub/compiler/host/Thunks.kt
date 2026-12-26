@@ -1162,6 +1162,18 @@ class Thunks(
     /** Tells the app the ID of its build. This comes last, see `Manifest.idOf`. */
     fun writeId(host: IrClass, id: String) = getter(host, "hostId") { irString(id) }
 
+    fun writeInventory(host: IrClass, inventory: String) =
+        getter(host, "inventory") {
+            val join = rt("overdubInventory")
+            irCall(join).also { call ->
+                call.arguments[0] =
+                    irVararg(
+                        join.owner.parameters[0].varargElementType!!,
+                        inventory.chunked(32_000).map { irString(it) },
+                    )
+            }
+        }
+
     private fun getter(host: IrClass, n: String, v: IrBuilderWithScope.() -> IrExpression) {
         val f =
             host.declarations

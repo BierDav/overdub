@@ -2,6 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-25
+- **Changed:** 2026-12-26 by [ADR 0015](0015-universal-updates.md) for apps that opt into universal updates.
 
 ## Context
 
