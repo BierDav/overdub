@@ -5,12 +5,13 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URISyntaxException
 
-internal actual fun ask(url: String, body: ByteArray?): Answer? =
+internal actual fun ask(url: String, body: ByteArray?, tag: String?): Answer? =
     try {
         (URI(url).toURL().openConnection() as? HttpURLConnection)?.run {
             connectTimeout = TIMEOUT
             readTimeout = TIMEOUT
             useCaches = false
+            if (tag != null) setRequestProperty("If-None-Match", tag)
             if (body != null) {
                 // only the server that the app names may know what is in it
                 instanceFollowRedirects = false
@@ -22,7 +23,7 @@ internal actual fun ask(url: String, body: ByteArray?): Answer? =
             // an error without a body has no stream at all
             val stream =
                 if (status < HttpURLConnection.HTTP_BAD_REQUEST) inputStream else errorStream
-            Answer(status, stream?.use { it.readBytes() } ?: ByteArray(0))
+            Answer(status, stream?.use { it.readBytes() } ?: ByteArray(0), getHeaderField("ETag"))
         }
     } catch (_: IOException) {
         null

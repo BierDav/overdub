@@ -1,18 +1,26 @@
 package at.quickme.overdub
 
+import at.quickme.overdub.op.Op
+
 /**
  * One archive for all builds of a compatible app. The publisher splits it into a signed [index] and
  * immutable pieces. The device chooses pieces before fetching any of them. A dev host authenticates
  * the index through its pinned connection instead.
  */
 class UniversalUpdate
-private constructor(val index: ByteArray, val family: String, val reference: String) {
+private constructor(
+    val index: ByteArray,
+    val family: String,
+    val reference: String,
+) {
     private class Piece(val digest: String, val size: Int, val entry: Int?, val hash: String?)
 
-    private class Call(val function: Int, val offset: Int, val symbol: String)
+    private val pools = ArrayList<String>()
+    private val slots = HashMap<Int, EntrySymbol>()
+    private val added = ArrayList<EntrySymbol>()
 
     private val pieces = ArrayList<Piece>()
-    private val calls = ArrayList<Call>()
+    private val calls = ArrayList<NativeCall>()
     private val bundled = HashMap<String, ByteArray>()
 
     /** The files to publish, named by SHA-256. Empty for an index alone. */
@@ -22,9 +30,28 @@ private constructor(val index: ByteArray, val family: String, val reference: Str
     private fun read(lines: List<String>, archive: ByteArray) {
         var offset = index.size
         for (line in lines) {
+            if (line.startsWith("P ")) {
+                pools += line
+                continue
+            }
             val p = line.split(' ')
-            if (p[0] == "N" && p.size == 4) {
-                calls += Call(p[1].number(), p[2].number(), p[3])
+            if (p[0] == "A" && p.size == 4) {
+                added += EntrySymbol(p[1], p[2], p[3].number())
+                continue
+            }
+            if (p[0] == "E" && p.size == 5) {
+                slots[p[1].number()] = EntrySymbol(p[2], p[3], p[4].number())
+                continue
+            }
+            if (p[0] == "N" && (p.size == 4 || p.size == 6)) {
+                calls +=
+                    NativeCall(
+                        p[1].number(),
+                        p[2].number(),
+                        p[3],
+                        p.getOrNull(4)?.number(),
+                        p.getOrNull(5)?.number(),
+                    )
                 continue
             }
             if (p.size != 2 && p.size != 4 || !DIGEST.matches(p[0])) damaged()
@@ -42,23 +69,31 @@ private constructor(val index: ByteArray, val family: String, val reference: Str
         if (pieces.isEmpty() || offset != archive.size) damaged()
     }
 
-    /** The device has already compiled these entries from the same source. */
-    private fun native(host: OverdubHost): Map<Int, String> {
-        val lines = host.inventory.lineSequence().iterator()
-        val header = lines.next()
-        if (family != header.substringBefore(' '))
+    private fun bindings(build: String, inventory: BuildInventory?): Bindings {
+        if (build == reference) return Bindings(slots, null, calls)
+        if (inventory == null || inventory.build != build || inventory.family != family)
             throw RequiresNewBuild("this update needs a different app build")
-        val ids = header.substringAfter(' ').split(',').filter { it.isNotEmpty() }
-        val hashes = lines.next().split(',')
-        return ids.mapIndexed { i, id -> id.number() to hashes[i] }.toMap()
+        return Bindings(slots, inventory, calls, added)
     }
 
+    private fun skipped(bindings: Bindings) =
+        pieces.mapNotNullTo(hashSetOf()) { p ->
+            p.entry?.takeIf { bindings.same(it, checkNotNull(p.hash)) }
+        }
+
     /** Digests required on this device. A caller can use this for a custom transport or cache. */
-    fun required(host: OverdubHost): Set<String> {
-        val local = native(host)
-        return pieces
-            .filterNot { it.entry != null && local[it.entry] == it.hash }
-            .mapTo(linkedSetOf()) { it.digest }
+    fun required(host: OverdubHost, file: (String) -> ByteArray? = { null }): Set<String> {
+        val skip = skipped(bindings(host.hostId, inventory(host, file)))
+        val needed = pieces.filterNot { it.entry in skip }.mapTo(linkedSetOf()) { it.digest }
+        if (host.hostId != reference) host.inventoryHash?.let(needed::add)
+        return needed
+    }
+
+    private fun inventory(host: OverdubHost, file: (String) -> ByteArray?): BuildInventory? {
+        if (host.hostId == reference) return null
+        if (host.updateTarget != family)
+            throw RequiresNewBuild("this update needs a different app build")
+        return BuildInventory.forHost(host, host.inventoryHash?.let(file))
     }
 
     /** For inspection by the publisher. */
@@ -66,30 +101,43 @@ private constructor(val index: ByteArray, val family: String, val reference: Str
         assemble(emptySet()) { bundled[it] ?: file(it) }
 
     /** Only for an authenticated index. For signed files use [Overdub.open]. */
-    fun load(host: OverdubHost, file: (String) -> ByteArray?): Module {
-        val local = native(host)
-        val skip = pieces.mapNotNull { p -> p.entry?.takeIf { local[it] == p.hash } }.toSet()
-        val bytes = assemble(skip) { bundled[it] ?: file(it) }
-        val module = Overdub.linkUniversal(bytes, host, family, skip)
-        val symbols =
-            host.inventory
-                .lineSequence()
-                .drop(2)
-                .filter { it.isNotEmpty() }
-                .associate { it.substringBefore(' ') to it.substringAfter(' ').number() }
-        for (call in calls) {
-            val code =
-                if (call.function == -1) module.reinit
-                else module.fns.getOrNull(call.function)?.code ?: damaged()
-            if (code.isEmpty() && call.function >= 0) continue
-            if (call.offset !in code.indices) damaged()
-            code[call.offset] =
-                symbols[call.symbol]
-                    ?: throw RequiresNewBuild(
-                        "this update needs a new build with native symbol ${call.symbol}"
-                    )
+    fun load(host: OverdubHost, file: (String) -> ByteArray?): Module =
+        resolve(host, host.hostId, inventory(host, file), file)
+
+    /** For a build machine without an app. The result can be serialized as an exact update. */
+    fun link(target: BuildInventory? = null): Module =
+        resolve(null, target?.build ?: reference, target) { null }
+
+    /** References to constants and interpreted functions, for compacting the linked file. */
+    fun references(module: Module, use: (Int, Int, Char) -> Unit) {
+        for (line in pools) {
+            val p = line.split(' ')
+            val fn = p[1].number()
+            for (name in p.drop(2)) {
+                if (name.length < 2) damaged()
+                use(fn, name.substring(1).number(), name.first())
+            }
         }
-        return module
+        for (call in calls) {
+            val op = call.opcode ?: continue
+            val code = module.fns.getOrNull(call.function)?.code ?: damaged()
+            if (code.isEmpty()) continue
+            val kind = code.getOrNull(op) ?: damaged()
+            if (kind == Op.CALI || kind == Op.CALIS) use(call.function, call.offset, 'I')
+        }
+    }
+
+    private fun resolve(
+        host: OverdubHost?,
+        build: String,
+        inventory: BuildInventory?,
+        file: (String) -> ByteArray?,
+    ): Module {
+        val bindings = bindings(build, inventory)
+        val skip = skipped(bindings)
+        val bytes = assemble(skip) { bundled[it] ?: file(it) }
+        return Overdub.linkUniversal(bytes, host, family, skip, bindings, build)
+            .also(bindings::bind)
     }
 
     private fun assemble(skip: Set<Int>, file: (String) -> ByteArray?): ByteArray {
@@ -124,7 +172,7 @@ private constructor(val index: ByteArray, val family: String, val reference: Str
 
         /** Null for an ordinary update. Throws [PatchError] for a damaged universal one. */
         fun of(bytes: ByteArray): UniversalUpdate? {
-            if (bytes.size < 4 || bytes.decodeToString(0, 4) != "OVU1") return null
+            if (bytes.size < 4 || bytes.decodeToString(0, 4) != "OVU2") return null
             val end =
                 (1 until bytes.size).firstOrNull {
                     bytes[it] == 10.toByte() && bytes[it - 1] == 10.toByte()
@@ -133,9 +181,14 @@ private constructor(val index: ByteArray, val family: String, val reference: Str
             val header = lines.first().split(' ')
             if (header.size != 3 || !FAMILY.matches(header[1]) || !FAMILY.matches("u" + header[2]))
                 damaged()
-            return UniversalUpdate(bytes.copyOf(end + 1), header[1], header[2]).apply {
-                read(lines.drop(1), bytes)
-            }
+            return UniversalUpdate(
+                    bytes.copyOf(end + 1),
+                    header[1],
+                    header[2],
+                )
+                .apply {
+                    read(lines.drop(1), bytes)
+                }
         }
     }
 }

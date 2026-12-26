@@ -1,5 +1,7 @@
 package at.quickme.overdub.cli
 
+import at.quickme.overdub.BuildInventory
+import at.quickme.overdub.PatchError
 import at.quickme.overdub.UniversalUpdate
 import computer.iroh.BiStream
 import computer.iroh.Connection
@@ -11,6 +13,7 @@ import computer.iroh.RelayMode
 import computer.iroh.presetMinimal
 import computer.iroh.presetN0
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,11 +39,30 @@ internal class DevServer(
     private val isCurrent: (String) -> Boolean = { true },
     private val isPublic: Boolean = true,
     private val wait: Long = WAIT,
+    private val known: Map<String, Lazy<BuildInventory?>> = emptyMap(),
     private val log: (String) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private class Published(val index: ByteArray, val files: Map<String, ByteArray>)
+    /** One cache per save. Only builds the owner knows can allocate a cache entry. */
+    private inner class Published(val index: ByteArray, val archive: UniversalUpdate?) {
+        val files = archive?.files.orEmpty()
+        private val linked = ConcurrentHashMap<String, ByteArray>()
+
+        fun payload(id: String): ByteArray {
+            val update = archive ?: return index
+            if (id.isEmpty() || (id != update.reference && id !in known)) return index
+            return linked.computeIfAbsent(id) {
+                try {
+                    if (id == update.reference) update.forBuild()
+                    else known.getValue(id).value?.let { update.forBuild(it) } ?: NEEDS_BUILD
+                } catch (e: PatchError) {
+                    log("cannot link for $id: ${e.message}")
+                    NEEDS_BUILD
+                }
+            }
+        }
+    }
 
     private val updates = MutableStateFlow(emptyMap<String, Published>())
     private val greeted = HashSet<String>()
@@ -91,7 +113,7 @@ internal class DevServer(
             if (index.contentEquals(updates.value[build]?.index)) return
             waiting[build] = System.nanoTime()
         }
-        updates.update { it + (build to Published(index, archive?.files.orEmpty())) }
+        updates.update { it + (build to Published(index, archive)) }
     }
 
     private suspend fun serve(app: Incoming) {
@@ -116,8 +138,11 @@ internal class DevServer(
                     val current = updates.value[build.substringBefore('/')]
                     current?.files?.get(build.substringAfter('/')) ?: ByteArray(0)
                 } else {
-                    seen(build, after)
-                    next(build, after)
+                    val family = build.substringBefore(':')
+                    val id = build.substringAfter(':', "")
+                    val current = updates.value[family]?.payload(id)
+                    seen(family, after, current)
+                    next(family, id, after)
                 }
             stream.send().run {
                 writeAll(bytes)
@@ -129,8 +154,7 @@ internal class DevServer(
     }
 
     @Synchronized
-    private fun seen(build: String, after: Int) {
-        val updates = updates.value
+    private fun seen(build: String, after: Int, current: ByteArray?) {
         if (greeted.add(build))
             log(
                 if (isCurrent(build)) "an app is connected"
@@ -139,19 +163,19 @@ internal class DevServer(
         // an app that has just started did not wait for what is already there
         if (after == 0) waiting.remove(build)
         // an app asks for the next update as soon as it shows the last one
-        if (after == updates[build]?.index?.contentHashCode())
+        if (current !== NEEDS_BUILD && after == current?.contentHashCode())
             waiting.remove(build)?.let {
                 val time = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - it)
                 log("on the screen after $time ms")
             }
     }
 
-    private suspend fun next(build: String, after: Int): ByteArray =
+    private suspend fun next(build: String, id: String, after: Int): ByteArray =
         withTimeoutOrNull(wait) {
-            updates.mapNotNull { it[build]?.index }.first { it.contentHashCode() != after }
+            updates.mapNotNull { it[build]?.payload(id) }.first { it.contentHashCode() != after }
         }
             ?: if (build.startsWith("u") && build !in updates.value && !isCurrent(build))
-                "!requires-new-build".encodeToByteArray()
+                NEEDS_BUILD
             else ByteArray(0)
 
     companion object {
@@ -159,6 +183,7 @@ internal class DevServer(
         const val PROTOCOL = "overdub/dev/1"
 
         /** Short, so that an app soon notices if nobody is there any more. */
+        private val NEEDS_BUILD = "!requires-new-build".encodeToByteArray()
         private const val WAIT = 2_000L
         private const val GOODBYE = 1_000L
         private const val LONGEST_QUESTION = 1_000u

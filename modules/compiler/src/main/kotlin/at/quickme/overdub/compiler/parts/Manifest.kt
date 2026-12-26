@@ -26,7 +26,7 @@ internal class Manifest(val lines: List<String>) {
     val inventory = lines.firstOrNull { it.startsWith("universal\t") }?.substringAfter('\t')
     val portable =
         inventory
-            ?.substringAfter(' ')
+            ?.substringAfterLast(' ')
             ?.split(',')
             ?.filter { it.isNotEmpty() }
             ?.mapTo(hashSetOf()) { it.toInt() }

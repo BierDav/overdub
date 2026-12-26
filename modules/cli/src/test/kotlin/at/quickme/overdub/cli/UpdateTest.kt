@@ -145,6 +145,32 @@ class UpdateTest {
     }
 
     @Test
+    fun `a linked app still shares a module with the one that has to compile`() {
+        val family = "u0123456789abcdef"
+        val id = "0011223344556677"
+        val source = Overdub.nothing(family)
+        fun hash(bytes: ByteArray) =
+            java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
+        val index = "OVU2 $family $id\n${hash(source)} ${source.size}\n\n".encodeToByteArray()
+        release("1", "desktop", "update.ovd", index + source)
+        val digest = hash("$family\n".encodeToByteArray())
+        write(
+            "shared/overdub/2/desktop.manifest",
+            "H\t$id\nuniversal\t$family external $digest \n".toByteArray(),
+        )
+        write("other/overdub/2/desktop.manifest", byteArrayOf())
+        for (app in listOf("shared", "other")) write("$app/overdub/2/core/desktop.manifest", PART)
+        File(dir, "gradle/2").mkdirs()
+        run("--check")
+        val calls = File(dir, "calls.txt")
+        val isolated = "-Poverdub.app=:other" in calls.readLines().last()
+        write("shared/overdub/2/android.manifest", byteArrayOf())
+        run("--check")
+        val excluded = "-x :shared:overdubUpdateDesktop" in calls.readText()
+        assertTrue(isolated && excluded, calls.readText())
+    }
+
+    @Test
     fun `nothing of an earlier run is left`() {
         release("1.4.0", "desktop", "update.ovd", UPDATE)
         run()
