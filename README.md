@@ -182,6 +182,29 @@ A downloaded update is used from the next start on. An app takes only updates th
 
 `download` returns `true` if an update waits for the next start. An app that runs for weeks, such as a kiosk, can use that: `if (Updates.download(server)) restartWhenIdle()`.
 
+### One update for several installed builds
+
+Experimental. Set this in the module that starts the app **before building the apps**.
+
+```kotlin
+overdub {
+    release = "1.4.0"
+    universal = true
+}
+```
+
+With this option two people can have different functions installed and follow the same dev host. A phone built tomorrow can take a PR preview published today. Each app still has its own build ID. `OverdubApp.updateTarget` is the ID they share when they are compatible.
+
+1. Keep one reference build with `./gradlew overdubRelease`. For hot reload just build the app normally.
+2. Run `overdub dev` for live previews. For a signed preview or a release, use `overdub update --release 1.4.0` and `overdub publish … --key overdub.key --to public/` as above. Serve the whole folder, including the `.part` files. You can put each PR or channel in its own folder.
+3. In a released app use the same `Updates.start`, `Updates.download` and `Updates.worked` calls. The project decides when to check and what to show. The signed index tells each device which code it can keep native. Remaining pieces are checked by SHA-256, cached and used at the next start. `overdub withdraw` takes the family ID printed by `publish`.
+
+A custom transport can pass a signed index to `Overdub.open(index, publicKey, OverdubApp) { digest -> … }`. Return the bytes of `<digest>.part` from that family's directory. The callback runs only after signature and compatibility checks. As with ordinary `open`, the caller owns storage, replay protection and rollback.
+
+**Limits.** This works for different replaceable function bodies in the app module. Installed apps must agree on their target, toolchain, dependencies, other modules, entry signatures and positions, class layouts, initializers, Compose slots and bundled resources. Missing native calls also require a new build. Updates may still add new code or change resources under the usual compiler checks. One artifact covers one compatible family per target. The optional rollout server does not yet serve universal artifacts. Use static hosting for them.
+
+See [ADR 0015](docs/decisions/0015-universal-updates.md) for what travels with every update and what the app can skip.
+
 ### To a few devices first
 
 With the optional [deployment server](server/README.md), an update goes to 1 % of the devices, then to 10 %, then to all, or to your staff first. It pauses by itself if the update crashes, and you can watch it and take it back in a console. In the app only the address changes:
@@ -246,6 +269,16 @@ The same updates can show every saved change in the running app, with its state.
 ```kotlin
 OverdubDev(OverdubApp) { App() }
 ```
+
+To preview another checkout, pass the trusted `overdub://dev/…` link printed by `overdub dev` as `server`. Your app supplies the picker, link handling and approval. A link identifies a computer that can run code with the app's permissions. **Never connect automatically to an incoming link.** Verify the key with its owner or use an allowlist. Keep `overdub-dev` out of production.
+
+```kotlin
+OverdubDev(OverdubApp, server = selectedLink, onStatus = { status = it }) {
+    App()
+}
+```
+
+Choose another link to switch sources. Set `selectedLink` to `null` to end the preview and restart the UI with the original code. Preview code stays in memory. It shares the app's files, database and backend, so use test data. While a host is offline the last preview stays on screen. `DevStatus.REQUIRES_NEW_BUILD` means the selected host cannot serve this app's native interface.
 
 Start the app, then run `overdub dev` next to it (this needs Java 21). The app finds your computer over a cable, in the same Wi-Fi and from any other network, and goes on when you unplug the phone. With the small sample a change takes 1 to 3 seconds, also on a real iPhone. [The proposal](docs/proposals/hot-reload.md) says how it works, what is missing, and which other tools there are.
 

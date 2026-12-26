@@ -2,6 +2,7 @@ package at.quickme.overdub.cli
 
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.SignedUpdate
+import at.quickme.overdub.UniversalUpdate
 import at.quickme.overdub.op.Op
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
@@ -37,8 +38,16 @@ internal class Site(private val root: Path) {
     fun publish(build: String, update: ByteArray, key: SigningKey): String {
         // The time needs no memory. If the clock of the last computer was ahead, count on.
         val number = maxOf(System.currentTimeMillis(), (current(build)?.order ?: 0) + 1)
-        val signature = key.sign(SignedUpdate.signedPart(number, update))
-        val file = SignedUpdate(signature, number, update).toByteArray()
+        val archive = UniversalUpdate.of(update)
+        if (archive != null) {
+            for ((hash, bytes) in archive.files) write(
+                root.resolve(build).resolve("$hash.part"),
+                bytes,
+            )
+        }
+        val payload = archive?.index ?: update
+        val signature = key.sign(SignedUpdate.signedPart(number, payload))
+        val file = SignedUpdate(signature, number, payload).toByteArray()
         val name =
             MessageDigest.getInstance("SHA-256").digest(file).toHexString().take(NAME) + ".ovd"
         write(root.resolve(build).resolve(name), file)
@@ -106,6 +115,8 @@ internal class Publish : CliktCommand(name = "publish") {
         val folder = to
         val address = server
         if ((folder == null) == (address == null)) throw UsageError("pass either --to or --server")
+        if (address != null && files.any { it.universal != null })
+            throw UsageError("universal updates need a static folder (--to)")
         val signing = SigningKey.read(key)
         if (folder != null)
             for (file in files) {

@@ -64,6 +64,7 @@ internal class Link(
      * update, such as a click handler, finds the version of the newest one.
      */
     var throughApp = false
+    var universal: UniversalWriter? = null
 
     // ---- references to other modules
     private val linked = HashMap<String, Any>()
@@ -221,8 +222,9 @@ internal class Link(
         f.code[x.pos] = if (code == null) 0 else fn(code)
     }
 
-    fun fn(f0: GFn): Int {
+    fun fn(f0: GFn, entry: Boolean = false): Int {
         val f = real(f0)
+        if (!entry) universal?.required?.add(f)
         if (f.id >= 0) return f.id
         val caller = curPart to cur
         val (part, place) = places[f] ?: caller
@@ -333,32 +335,15 @@ internal class Link(
     }
 
     fun write(label: String): ByteArray {
-        val hostId = own.installed.hostId
+        val hostId = universal?.family ?: own.installed.hostId
         val entries = parts.flatMap { p -> p.entries.map { p to it } } + looks()
         for ((p, e) in entries) places[e.code] = p to e.where
-        for ((_, e) in entries) fn(e.code)
+        for ((_, e) in entries) fn(e.code, entry = true)
+        universal?.entries(entries.map { (p, e) -> p.at(e.id) to real(e.code) })
         val k = ANY_KEYS.map { keys.getOrPut(it) { keys.size } }
-        val o = ByteArrayOutputStream()
-        fun v(x: Int) {
-            var z = (x shl 1) xor (x shr 31)
-            while (z ushr 7 != 0) {
-                o.write(z and 127 or 128)
-                z = z ushr 7
-            }
-            o.write(z)
-        }
-        fun u(x: Int) {
-            var z = x
-            while (z ushr 7 != 0) {
-                o.write(z and 127 or 128)
-                z = z ushr 7
-            }
-            o.write(z)
-        }
-        fun str(x: String) {
-            u(x.length)
-            for (c in x) u(c.code)
-        }
+        val o = Output()
+        fun v(x: Int) = o.v(x)
+        fun str(x: String) = o.str(x)
         o.write("OVD1".toByteArray())
         v(Op.FORMAT)
         str(hostId)
@@ -399,19 +384,7 @@ internal class Link(
                 v(b)
             }
         }
-        v(fns.size)
-        for ((i, f) in fns.withIndex()) {
-            v(ns[i])
-            v(f.pk.size)
-            for (x in f.pk) v(x)
-            v(f.ret)
-            v(f.nregs.coerceAtLeast(f.pk.size))
-            v((if (f.suspend) 1 else 0) + (if (f.sync) 2 else 0))
-            v(f.code.size)
-            for (x in f.code) v(x)
-            v(f.handlers.size)
-            for (h in f.handlers) for (x in h) v(x)
-        }
+        o.functions(ns)
         v(keys.size)
         v(statics.size)
         for (x in statics) v(real(x.init!!).id)
@@ -422,7 +395,11 @@ internal class Link(
         }
         for (x in k) v(x)
         v(parts.sumOf { it.reinit.size })
+        var offset = 0
         for (p in parts) for ((a, b, c) in p.reinit) {
+            universal?.native(-1, offset + 1, p.at(b))
+            if (c >= 0) universal?.native(-1, offset + 2, p.at(c))
+            offset += 3
             v(p.at(a))
             v(p.at(b))
             v(if (c < 0) c else p.at(c))
@@ -462,6 +439,7 @@ internal class Link(
             str(x.name)
             v(if (x.needsDisk) 1 else 0)
             v(x.content.size)
+            if (x.content.isNotEmpty()) universal?.file(o.size(), x.content.size)
             o.write(x.content)
         }
         if (own.installed.uses.isNotEmpty()) {
@@ -471,7 +449,51 @@ internal class Link(
                 str(id)
             }
         }
-        return o.toByteArray()
+        val bytes = o.toByteArray()
+        return universal?.pack(bytes) ?: bytes
+    }
+
+    private fun Output.functions(ns: List<Int>) {
+        v(fns.size)
+        for ((i, f) in fns.withIndex()) {
+            val start = size()
+            v(ns[i])
+            v(f.pk.size)
+            for (x in f.pk) v(x)
+            v(f.ret)
+            v(f.nregs.coerceAtLeast(f.pk.size))
+            v((if (f.suspend) 1 else 0) + (if (f.sync) 2 else 0))
+            v(f.code.size)
+            for (x in f.code) v(x)
+            v(f.handlers.size)
+            for (h in f.handlers) for (x in h) v(x)
+            universal?.function(i, f, start, size())
+        }
+    }
+
+    private class Output : ByteArrayOutputStream() {
+        fun v(x: Int) {
+            var z = (x shl 1) xor (x shr 31)
+            while (z ushr 7 != 0) {
+                write(z and 127 or 128)
+                z = z ushr 7
+            }
+            write(z)
+        }
+
+        fun u(x: Int) {
+            var z = x
+            while (z ushr 7 != 0) {
+                write(z and 127 or 128)
+                z = z ushr 7
+            }
+            write(z)
+        }
+
+        fun str(x: String) {
+            u(x.length)
+            for (c in x) u(c.code)
+        }
     }
 
     var debugNames = true

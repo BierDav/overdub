@@ -41,6 +41,7 @@ internal class Dev : CliktCommand(name = "dev") {
                         "start it again."
                 )
         val server = serverFor(root, key, apps)
+        echo("overdub://dev/${key.public}")
         echo("waiting for changes of ${apps.joinToString { it.name }}")
         val gradle = continuousBuild(root, apps)
         val log = GradleLog(verbose) { echo(it) }
@@ -82,7 +83,7 @@ internal class Dev : CliktCommand(name = "dev") {
             }
         app.shown()
         // left over from before the last normal build
-        if (update.build != app.build) return
+        if (!app.matches(update)) return
         server.offer(update.build, bytes)
         val names =
             update.module.let { m ->
@@ -123,14 +124,24 @@ internal class Dev : CliktCommand(name = "dev") {
 internal class InstalledApp(root: File, private val module: File, val target: String) {
     private val manifest = File(module, "build/overdub/installed/$target.manifest")
 
-    /** The ID of the last normal build, null while Gradle writes another one. */
     val build: String?
-        get() =
-            try {
-                manifest.useLines { it.firstOrNull()?.substringAfter("H\t", "")?.ifEmpty { null } }
-            } catch (_: IOException) {
-                null
+        get() = header()?.second
+
+    fun matches(update: UpdateFile) =
+        header() == ((update.universal?.reference ?: update.build) to update.build)
+
+    /** Exact reference for stale output checks, family for requests from devices. */
+    private fun header(): Pair<String, String>? =
+        try {
+            manifest.useLines {
+                val header = it.take(2).toList()
+                val family = header.getOrNull(1)?.takeIf { line -> line.startsWith("universal\t") }
+                val id = header.firstOrNull()?.substringAfter("H\t", "")?.ifEmpty { null }
+                id?.let { it to (family?.substringAfter('\t')?.substringBefore(' ') ?: it) }
             }
+        } catch (_: IOException) {
+            null
+        }
 
     private val path = pathOf(module, root)
     val name = listOf(path, target).filter { it.isNotEmpty() }.joinToString(" ")

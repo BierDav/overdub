@@ -28,6 +28,12 @@ Follow the [DotKt build and test instructions](../modules/dotkt/README.md). The 
 - **`ResourceFiles.kt`, or a new version of Compose:** `:overdub-gradle-plugin:test --tests '*ResourcesTest*'`, and the check by hand below.
 - **`modules/dev`, `HotReload.kt` or `DevServer.kt`:** `:overdub-compiler:test --tests '*HotReload*'`, `:overdub-cli:test :overdub-dev:jvmTest`, and on a Mac `:overdub-gradle-plugin:test --tests '*NativeAppTest*'`. Then try it in [`samples/counter`](../samples/counter) and look at the window: keep a counter above zero and check that it survives.
 
+## Universal updates
+
+Run `./gradlew :overdub-gradle-plugin:test --tests '*UniversalTest*' :overdub-cli:test :overdub-dev:jvmTest`. The fixture publishes before building the other app, compares the HTTP requests of the two installs, runs them again offline and checks tampering, withdrawal and incompatible builds. The iroh test asks for an index and an individual piece.
+
+For a live check, build two copies of the counter with `-Poverdub.universal=true`, changing only the text in `greeting` between builds. Connect both to the same trusted dev key, tap the counter and edit the text again. Check that the count survives. Setting `server = null` should return to the original code.
+
 ## Add a kind of change
 
 If an update was wrong without a word, or refused without a reason, add the change to the list in [`ChangesTest`](../modules/compiler/src/test/kotlin/at/quickme/overdub/compiler/ChangesTest.kt): the old code, the new code, and what shows it in Kotlin and in Java. The test then tries it at every place. If it cannot be an update there, add it to one of these lists of the place:

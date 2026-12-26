@@ -45,6 +45,41 @@ internal fun OverdubExtension.force(
     part: Part,
     names: Map<String, Any>,
 ) {
+    val prob = linkProblems(g, its, th)
+    // callers and fields that stay native expect the native anonymous object
+    for (i in its) if (anon(i.fn?.returnType ?: (i.owner as? IrField)?.type ?: continue))
+        i.bad = i.bad ?: "is an anonymous object without a declared type"
+    val good = its.filter {
+        it.id >= 0 && it.g != null && it.bad == null && prob[it.g!!] == null
+    }
+    val set = good.mapNotNull { it.fn }.toSet()
+    part.isPatched = { _, f -> f in set }
+    good.mapTo(part.entries) { Entry(it.id, it.g!!, "") }
+    val info =
+        "good=${good.size} of=${th.nFns}\n" +
+            its.filter { it.id >= 0 && it !in good }
+                .joinToString("\n") {
+                    "NOT ${it.key}: ${it.bad ?: it.g?.let { g -> prob[g] }}"
+                } +
+            "\n"
+    val out = File(o["out"]!!)
+    if (g.others.name != "") {
+        val patched = set.mapTo(HashSet()) { Keys.fn(it) }
+        PartFile.write(out, part, names, patched, emptySet(), g::codeOf)
+        return File(out.path + ".info").writeText(info)
+    }
+    val places = part.installed.uses.keys.toList()
+    val modules = g.others.parts.filter { it.exports.name in places }
+    for (p in modules) p.number = places.indexOf(p.exports.name) + 1
+    val l = Link(g, part, modules)
+    val bytes = l.write(o["label"] ?: "force")
+    if (l.errors.isNotEmpty()) warn("force link: " + l.errors.take(5))
+    out.writeBytes(bytes)
+    File(out.path + ".info").writeText(info + l.dump())
+}
+
+/** Translation can succeed even when a native call was left out of the app, e.g. compileOnly. */
+internal fun linkProblems(g: Gen, its: List<Item>, th: Thunks): Map<Any, String?> {
     val prob = HashMap<Any, String?>()
     val offered = g.others.parts.flatMapTo(HashSet()) { it.offered }
     fun p(f: GFn): String? {
@@ -83,27 +118,7 @@ internal fun OverdubExtension.force(
                     'I' -> p(x.v as GFn)
                     'C' -> pc(x.v as GCls)
                     'V' -> (x.v as GStatic).init?.let { p(it) }
-                    'F' -> {
-                        val t = x.v
-                        if (t is Callee)
-                            if (t.inline) g.others.content("fn:" + t.key)?.bad else null
-                        else if (t !is IrFunction) null
-                        else if (t.isInline) {
-                            try {
-                                val q = g.function(t)
-                                g.drain()
-                                p(q)
-                            } catch (e: Unsupported) {
-                                e.message
-                            }
-                        } else if ("call:" + Keys.fn(t) in th.ids) null
-                        else {
-                            val it2 = its.firstOrNull { it.fn === t }
-                            if (it2 == null)
-                                "no thunk ${Keys.fn(t)} ${th.failed["call:" + Keys.fn(t)] ?: ""}"
-                            else it2.bad ?: it2.g?.let { q -> p(q) }
-                        }
-                    }
+                    'F' -> callProblem(x.v, g, th, its, ::p)
                     else -> null
                 }
             if (r != null) {
@@ -119,36 +134,33 @@ internal fun OverdubExtension.force(
         prob.putAll(old)
         for (i in its) i.g?.let { p(it) }
     }
-    // callers and fields that stay native expect the native anonymous object
-    for (i in its) if (anon(i.fn?.returnType ?: (i.owner as? IrField)?.type ?: continue))
-        i.bad = i.bad ?: "is an anonymous object without a declared type"
-    val good = its.filter {
-        it.id >= 0 && it.g != null && it.bad == null && prob[it.g!!] == null
-    }
-    val set = good.mapNotNull { it.fn }.toSet()
-    part.isPatched = { _, f -> f in set }
-    good.mapTo(part.entries) { Entry(it.id, it.g!!, "") }
-    val info =
-        "good=${good.size} of=${th.nFns}\n" +
-            its.filter { it.id >= 0 && it !in good }
-                .joinToString("\n") {
-                    "NOT ${it.key}: ${it.bad ?: it.g?.let { g -> prob[g] }}"
-                } +
-            "\n"
-    val out = File(o["out"]!!)
-    if (g.others.name != "") {
-        val patched = set.mapTo(HashSet()) { Keys.fn(it) }
-        PartFile.write(out, part, names, patched, emptySet(), g::codeOf)
-        return File(out.path + ".info").writeText(info)
-    }
-    val places = part.installed.uses.keys.toList()
-    val modules = g.others.parts.filter { it.exports.name in places }
-    for (p in modules) p.number = places.indexOf(p.exports.name) + 1
-    val l = Link(g, part, modules)
-    val bytes = l.write(o["label"] ?: "force")
-    if (l.errors.isNotEmpty()) warn("force link: " + l.errors.take(5))
-    out.writeBytes(bytes)
-    File(out.path + ".info").writeText(info + l.dump())
+    return prob
+}
+
+private fun callProblem(
+    target: Any,
+    g: Gen,
+    th: Thunks,
+    items: List<Item>,
+    check: (GFn) -> String?,
+): String? {
+    if (target is Callee)
+        return if (target.inline) g.others.content("fn:" + target.key)?.bad else null
+    if (target !is IrFunction) return null
+    if (target.isInline)
+        return try {
+            val code = g.function(target)
+            g.drain()
+            check(code)
+        } catch (e: Unsupported) {
+            e.message
+        }
+    val key = Keys.fn(target)
+    if ("call:$key" in th.ids) return null
+    val item =
+        items.firstOrNull { it.fn === target }
+            ?: return "no thunk $key ${th.failed["call:$key"] ?: ""}"
+    return item.bad ?: item.g?.let(check)
 }
 
 internal fun anon(t: IrType): Boolean =

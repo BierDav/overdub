@@ -100,6 +100,7 @@ abstract class GenerateOverdubSources : DefaultTask() {
             /** The Overdub compiler plugin fills this in: direct calls to everything a patch may use. */
             public object OverdubApp : OverdubHost() {
                 override val hostId: String get() = ""
+                override val inventory: String get() = ""
                 override val nFns: Int get() = 0
                 override val part: String get() = ""
                 override val uses: List<OverdubHost> get() = emptyList()
