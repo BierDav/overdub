@@ -30,6 +30,9 @@ interface OverdubExtension {
 
     /** Puts the whole module into an update instead of only what changed. */
     val full: Property<Boolean>
+
+    /** Publish one update for installed apps with the same native interface. */
+    val universal: Property<Boolean>
 }
 
 enum class OverdubMode {

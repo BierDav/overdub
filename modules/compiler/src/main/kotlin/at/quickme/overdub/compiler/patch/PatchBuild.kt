@@ -109,6 +109,8 @@ internal fun OverdubExtension.patch(
         }
     gen(emptySet(), emptySet()).let { x -> for (t in templates) tm[x.tkey(t)] = t }
     val full = o["full"] == "1"
+    if (full && installed.inventory != null)
+        return refuse(listOf("a full swap cannot target a universal release"))
     if (full && (others.name != "" || others.parts.isNotEmpty()))
         return refuse(
             listOf("a full patch can only be made for an app with the plugin in one single module")
@@ -509,6 +511,29 @@ internal fun OverdubExtension.patch(
             }
         }
     }
+    val universal = installed.inventory != null || o["universal"] != null
+    val bodies = HashMap<Int, String>()
+    if (universal) {
+        if (installed.inventory == null)
+            return refuse(listOf("universal updates need a build made with overdub.universal=true"))
+        // A body unchanged on this machine may differ on the phone. Keep entries that the
+        // safety checks forced even when their own hash did not change.
+        for (i in its) {
+            val (id, hash) = fns[i.key] ?: continue
+            if (id !in installed.portable) continue
+            if (i !in changed || i.hash != hash) bodies[id] = i.hash
+            add(i)
+        }
+        // A class in this or another module may exist only in the update. A native
+        // x::class would see its bridge, even when the body has the right hash.
+        for (look in looks) bodies.remove(look.id)
+        val missing = installed.portable - changed.map { it.id }.toSet()
+        if (missing.isNotEmpty())
+            errs.add(
+                "universal update cannot replace removed entries: " +
+                    fns.filterValues { it.first in missing }.keys.joinToString()
+            )
+    }
     o["also"]?.let { r ->
         val re = Regex(r)
         for (i in its) if (i.g != null && re.containsMatchIn(i.key)) add(i)
@@ -649,7 +674,8 @@ internal fun OverdubExtension.patch(
     errs += clashes.changes()
     val l = Link(g, part, parts)
     l.debugNames = o["names"] != "false"
-    l.throughApp = reload != null
+    l.throughApp = reload != null || universal
+    if (universal) l.universal = UniversalWriter(installed, bodies)
     l.doubled = clashes.installed
     l.mixed = clashes.mixed
     val bytes = l.write(o["label"] ?: "patch")

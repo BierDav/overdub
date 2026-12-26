@@ -129,7 +129,7 @@ Two things about glass that have nothing to do with hot reload:
 
 ## Android and iOS
 
-There is nothing to set up for a cable, a Wi-Fi or another network. The first build makes a key in `.gradle/overdub/dev.key` and puts the public half into the app. After `git clean` or in another checkout there is another key, so build and install the app again.
+There is nothing to set up for a cable, a Wi-Fi or another network. The first build makes a key in `.gradle/overdub/dev.key` and puts the public half into the app. After `git clean` or in another checkout there is another key. To follow that computer, explicitly trust and pass its `overdub://dev/…` link to `OverdubDev`, or build and install the app there. [Universal updates](../decisions/0015-universal-updates.md) let compatible builds ask the same host for an index and fetch just the pieces they need.
 
 - **Android:** the debug build needs the permission `INTERNET`. Since Android 17 an app also has to ask for `ACCESS_LOCAL_NETWORK`. Without it hot reload works over the cable, a VPN or the internet, but not directly through your Wi-Fi. See `androidApp/src/debug` in the sample. This allows it without asking: `adb shell pm grant <your app> android.permission.ACCESS_LOCAL_NETWORK`.
 - **Several devices:** `overdub dev` uses all that adb shows. With `ANDROID_SERIAL` it is only one, as for adb itself.

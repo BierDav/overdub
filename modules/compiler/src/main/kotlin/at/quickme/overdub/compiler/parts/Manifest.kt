@@ -22,6 +22,16 @@ internal class Manifest(val lines: List<String>) {
     /** Numbers of the entry points, also of those that only this module may use. */
     val natives = HashMap<String, Int>()
 
+    /** The compatibility group and the entries whose implementations may vary across phones. */
+    val inventory = lines.firstOrNull { it.startsWith("universal\t") }?.substringAfter('\t')
+    val portable =
+        inventory
+            ?.substringAfter(' ')
+            ?.split(',')
+            ?.filter { it.isNotEmpty() }
+            ?.mapTo(hashSetOf()) { it.toInt() }
+            .orEmpty()
+
     /** The class with a group of entry points, if it is the one that holds a file. */
     private val places = HashMap<Int, String>()
 

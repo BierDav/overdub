@@ -4,6 +4,8 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+- **Experimental universal OTA updates.** With `overdub { universal = true }`, compatible builds can share a signed update on a static server or follow the same live dev host. Devices fetch the function bodies they need and reuse verified pieces. The app supplies its own UI, including the choice of trusted dev host.
+
 - Experimental [DotKt support](modules/dotkt/README.md) for .NET 10 includes MSBuild integration, signed updates and optional JIT compilation of integer arithmetic.
 
 ## 0.1.0-beta.2 (2026-12-25)
