@@ -12,6 +12,7 @@ An update has to behave exactly like a new native version. These are the tests t
 | `server/try-image.sh <image>` | Starts the image of the server and looks at it from outside: health, console, sign-in, data after a new container, and its end. Needs Docker. CI does it on amd64 and on arm64. | seconds |
 | `./gradlew :overdub-cli:test :overdub-dev:jvmTest` | Every command, and both ends of hot reload over iroh: who gets which update, the key, and the cable to Android devices, also after it was pulled out. Without any other computer. | seconds |
 | `./gradlew :overdub-gradle-plugin:test --tests '*UpdateCommandTest*'` | A part of the tests of the plugin: `overdub update` for two releases and for an app of two modules, with good and refused updates and code that does not compile. | 1 to 2 min |
+| `python3 scripts/test-release.py` | Checks that prereleases stop before Central credentials are read and verifies the ZIPs and version tags in a temporary local registry. Requires crane, zip and jq. | seconds |
 
 The times are from an Apple laptop with a warm Gradle daemon.
 
@@ -96,7 +97,7 @@ If a real app shows a mistake, make the smallest program that shows it, put it i
 - **Shrunk apps.** A test lets R8 build an Android app and fails on its warnings about our classes. It does not run the result: R8's output for the JVM crashes in this setup, with and without Overdub.
 - **The download in `check/action.yml`.** CI runs the action on the sample, but with the command line tool from the source. Only a release has the file that it fetches.
 - **A real UI as machine code.** The test on macOS uses the Compose runtime without a window. Layout, drawing and touch are only used in the sample.
-- **Maven Central.** The tests look for the files and the metadata that it asks for. CI signs them with a key that it throws away, but only a release uploads them.
+- **Maven Central.** The tests look for the files and the metadata that it asks for. CI signs them with a key that it throws away, but only a stable release uploads them to Central.
 - **Speed.** [`benchmarks`](benchmarks.md) measures it, but only when somebody runs it. No test fails if something gets slower.
 
 ### Phones
