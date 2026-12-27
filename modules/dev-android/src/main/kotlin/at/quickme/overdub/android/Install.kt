@@ -14,6 +14,12 @@ import java.io.File
 import java.security.DigestInputStream
 import java.security.MessageDigest
 
+internal enum class CompanionResult {
+    INSTALLED,
+    DEFERRED,
+    UNAVAILABLE,
+}
+
 internal class Installer(private val context: Context, private val client: Client) {
     private val installer = context.packageManager.packageInstaller
     private val prefs = context.getSharedPreferences("overdub-install", Context.MODE_PRIVATE)
@@ -30,21 +36,31 @@ internal class Installer(private val context: Context, private val client: Clien
     }
 
     /** Only send a private development build to the explicitly pinned companion. */
-    fun companion(file: File, metadata: ByteArray): Boolean {
+    fun companion(file: File, metadata: ByteArray, safe: () -> Boolean): CompanionResult {
         val pm = context.packageManager
-        if (pm.resolveContentProvider(AUTHORITY, 0)?.packageName != INSTALLER) return false
+        if (pm.resolveContentProvider(AUTHORITY, 0)?.packageName != INSTALLER)
+            return CompanionResult.UNAVAILABLE
         if (pm.getPackageInfo(INSTALLER, signingFlags).certificate != client.companionSigner)
-            return false
+            return CompanionResult.UNAVAILABLE
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
             val extras =
                 Bundle().apply {
+                    putBinder(
+                        "readiness",
+                        object : IReadiness.Stub() {
+                            override fun ready() = safe()
+                        },
+                    )
                     putParcelable("apk", fd)
                     putByteArray("metadata", metadata)
                 }
             val uri = Uri.parse("content://$AUTHORITY")
-            context.contentResolver
-                .call(uri, "install", context.packageName, extras)
-                ?.getBoolean("installed") == true
+            val result = context.contentResolver.call(uri, "install", context.packageName, extras)
+            when {
+                result?.getBoolean("installed") == true -> CompanionResult.INSTALLED
+                result?.getBoolean("deferred") == true -> CompanionResult.DEFERRED
+                else -> CompanionResult.UNAVAILABLE
+            }
         }
     }
 

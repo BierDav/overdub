@@ -8,12 +8,26 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import java.io.File
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 import rikka.shizuku.Shizuku
 
+/** Shizuku can deliver the Binder after Android creates our provider on a cold start. */
+internal fun awaitShizuku(): Boolean {
+    if (Shizuku.pingBinder()) return allowed()
+    val ready = CountDownLatch(1)
+    val listener = Shizuku.OnBinderReceivedListener { ready.countDown() }
+    Shizuku.addBinderReceivedListenerSticky(listener)
+    try {
+        return ready.await(3, TimeUnit.SECONDS) && allowed()
+    } finally {
+        Shizuku.removeBinderReceivedListener(listener)
+    }
+}
+
 /** Called on the provider's Binder thread, so the main thread can receive the service. */
-internal fun Context.upgrade(file: File): Boolean {
+internal fun Context.upgrade(file: File, confirm: () -> Boolean): Boolean {
     val args =
         Shizuku.UserServiceArgs(ComponentName(this, Upgrade::class.java))
             .daemon(false)
@@ -34,7 +48,7 @@ internal fun Context.upgrade(file: File): Boolean {
     try {
         val service = remote.get(15, TimeUnit.SECONDS)
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use {
-            service.install(it, file.length(), Process.myUserHandle().hashCode())
+            confirm() && service.install(it, file.length(), Process.myUserHandle().hashCode())
         }
     } finally {
         Shizuku.unbindUserService(args, connection, true)

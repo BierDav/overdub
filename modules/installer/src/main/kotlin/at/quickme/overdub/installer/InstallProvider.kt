@@ -10,6 +10,7 @@ import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
 import at.quickme.overdub.android.Client
+import at.quickme.overdub.android.IReadiness
 import at.quickme.overdub.android.certificate
 import at.quickme.overdub.android.signingFlags
 import at.quickme.overdub.apk.ApkRelease
@@ -34,8 +35,7 @@ class InstallProvider : ContentProvider() {
             fun authorized() =
                 client.app.uid == uid &&
                     client.mode == "SHIZUKU" &&
-                    context.approvals().getString(arg, null) == client.approval &&
-                    allowed()
+                    context.approvals().getString(arg, null) == client.approval
             if (
                 !authorized() ||
                     client.companionSigner !=
@@ -47,6 +47,8 @@ class InstallProvider : ContentProvider() {
                             .certificate
             )
                 return reply
+            val readiness =
+                IReadiness.Stub.asInterface(extras.getBinder("readiness")) ?: return reply
             val bytes = extras.getByteArray("metadata") ?: return reply
             require(bytes.size <= ApkRelease.MAX_METADATA)
             val release = client.verify(bytes)
@@ -54,7 +56,7 @@ class InstallProvider : ContentProvider() {
             descriptor.use { fd ->
                 val stat = Os.fstat(fd.fileDescriptor)
                 require(OsConstants.S_ISREG(stat.st_mode) && stat.st_size == release.size)
-                if (!busy.compareAndSet(false, true)) return reply
+                if (!awaitShizuku() || !busy.compareAndSet(false, true)) return reply
                 try {
                     // A client may still hold a writable descriptor. Verify and pass our own copy.
                     val file = File(context.noBackupFilesDir, "update.apk")
@@ -63,7 +65,13 @@ class InstallProvider : ContentProvider() {
                             it.copyApk(file, release.size)
                         }
                         client.verifyArchive(release, file)
-                        if (authorized()) reply.putBoolean("installed", context.upgrade(file))
+                        val installed =
+                            context.upgrade(file) {
+                                val ready = readiness.ready()
+                                if (!ready) reply.putBoolean("deferred", true)
+                                ready && authorized() && allowed()
+                            }
+                        reply.putBoolean("installed", installed)
                     } finally {
                         file.delete()
                     }

@@ -30,7 +30,7 @@ OverdubDev(OverdubApp, server = selectedLink, onStatus = updates::onStatus) { Ap
 OverdubUpdateDialog(updates)
 ```
 
-Without hot reload, omit the `OverdubDev` wrapper and call `App()` directly. The updater checks on foreground entry at most once every 15 minutes. A native incompatibility triggers an earlier check. It can only offer what was published for this channel. Keep the channel aligned with the checkout your testers use. When the OS replaces the app, open it again.
+To use hot reload, also declare `debugImplementation("at.quickme.overdub:overdub-dev:0.1.0-beta.4")` explicitly. Only that dependency enables the checkout key and embedded inventories. Without hot reload, omit the `OverdubDev` wrapper and call `App()` directly. The updater checks on foreground entry at most once every 15 minutes. A native incompatibility triggers an earlier check. It can only offer what was published for this channel. Keep the channel aligned with the checkout your testers use. When the OS replaces the app, open it again.
 
 The default asks before downloading. Set `automatic = true` to download automatically and request unattended installation when the app is ready. Allow installation from this source in Android settings when prompted. On Android 12 and newer, [eligible self-updates](https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionParams#setRequireUserAction(int)) can finish without another confirmation. The OS may still ask.
 

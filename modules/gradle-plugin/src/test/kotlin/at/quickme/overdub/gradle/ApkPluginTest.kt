@@ -14,6 +14,7 @@ class ApkPluginTest {
             "build.gradle.kts",
             """
             plugins {
+                kotlin("multiplatform") version "2.5.0" apply false
                 id("com.android.application") version "9.5.3"
                 id("at.quickme.overdub.apk") version "${app.version}"
             }
@@ -31,7 +32,25 @@ class ApkPluginTest {
                 .trimIndent(),
         )
         app.write("src/main/AndroidManifest.xml", "<manifest><application /></manifest>")
-        app.run("processDebugMainManifest", "processReleaseMainManifest")
+        app.append("settings.gradle.kts", "include(\":shared\")")
+        app.write(
+            "shared/build.gradle.kts",
+            """
+            plugins { kotlin("multiplatform"); id("at.quickme.overdub") }
+            kotlin { jvm() }
+            overdub { release = "1" }
+            """
+                .trimIndent(),
+        )
+        app.run(
+            "processDebugMainManifest",
+            "processReleaseMainManifest",
+            ":shared:generateOverdubSources",
+        )
+        assertFalse(
+            app.dir.resolve(".gradle/overdub/dev.key").exists(),
+            "APK updates must not enable previews",
+        )
         fun manifest(variant: String) =
             app.dir
                 .resolve("build/intermediates/merged_manifest/$variant")

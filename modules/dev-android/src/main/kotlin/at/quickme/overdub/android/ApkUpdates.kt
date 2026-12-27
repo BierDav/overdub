@@ -82,7 +82,7 @@ class ApkUpdates private constructor(private val context: Context) {
     /** The app controls when it is safe for Android to terminate it. */
     fun foreground(safeToInstall: Boolean = true, groups: Set<String> = emptySet()) {
         this.groups = groups
-        ready = safeToInstall
+        readiness(safeToInstall)
         when {
             settings && context.packageManager.canRequestPackageInstalls() -> {
                 settings = false
@@ -95,8 +95,12 @@ class ApkUpdates private constructor(private val context: Context) {
         }
     }
 
-    fun background() {
-        ready = false
+    fun background() = readiness(false)
+
+    private fun readiness(safeToInstall: Boolean) {
+        ready = safeToInstall
+        if (!ready && mutable.value == ApkUpdateState.AwaitingApproval)
+            mutable.value = ApkUpdateState.Ready
     }
 
     private fun work(action: suspend () -> Unit) {
@@ -200,6 +204,10 @@ class ApkUpdates private constructor(private val context: Context) {
 
     private fun installWhenReady() {
         if (!ready || mutable.value != ApkUpdateState.Ready) return
+        if (approval != null || settings) {
+            mutable.value = ApkUpdateState.AwaitingApproval
+            return
+        }
         mutable.value = ApkUpdateState.Installing
         work {
             withContext(Dispatchers.IO) {
@@ -216,18 +224,25 @@ class ApkUpdates private constructor(private val context: Context) {
                 return@work
             }
             if (mode == InstallMode.SHIZUKU && !fallback) {
-                fallback = true
-                val installed =
+                val outcome =
                     withContext(Dispatchers.IO) {
-                        runCatching { installer.companion(file, metadata) }
+                        runCatching { installer.companion(file, metadata) { ready } }
                             .getOrElse {
                                 android.util.Log.w("Overdub", "Installer unavailable", it)
-                                false
+                                CompanionResult.UNAVAILABLE
                             }
                     }
-                if (installed) {
-                    completed()
-                    return@work
+                when (outcome) {
+                    CompanionResult.INSTALLED -> {
+                        completed()
+                        return@work
+                    }
+                    CompanionResult.DEFERRED -> {
+                        mutable.value = ApkUpdateState.Ready
+                        installWhenReady()
+                        return@work
+                    }
+                    CompanionResult.UNAVAILABLE -> fallback = true
                 }
             }
             if (!ready) {
@@ -249,7 +264,7 @@ class ApkUpdates private constructor(private val context: Context) {
     }
 
     fun approve(activity: Activity) {
-        if (mutable.value != ApkUpdateState.AwaitingApproval) return
+        if (!ready || mutable.value != ApkUpdateState.AwaitingApproval) return
         val intent =
             approval
                 ?: Intent(
@@ -280,7 +295,7 @@ class ApkUpdates private constructor(private val context: Context) {
 
     internal fun requestApproval(intent: Intent) {
         approval = intent
-        mutable.value = ApkUpdateState.AwaitingApproval
+        mutable.value = if (ready) ApkUpdateState.AwaitingApproval else ApkUpdateState.Ready
     }
 
     internal fun failed(message: String) {
