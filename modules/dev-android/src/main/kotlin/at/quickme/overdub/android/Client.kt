@@ -9,8 +9,6 @@ import at.quickme.overdub.apk.apkFeed
 import java.io.File
 import java.security.MessageDigest
 
-internal const val INSTALLER = "at.quickme.overdub.installer"
-internal const val AUTHORITY = "$INSTALLER.updates"
 private const val PREFIX = "at.quickme.overdub.apk."
 
 @Suppress("DEPRECATION")
@@ -38,10 +36,10 @@ private fun PackageInfo.devApp(): ApplicationInfo {
     return app
 }
 
-/** Read the trust anchors from the installed manifest, never from an IPC request or a preview. */
-internal class Client(val pm: PackageManager, val id: String) {
+/** Read the trust anchors from the installed manifest, never from a preview. */
+internal class Client(private val pm: PackageManager, val id: String) {
     val installed = pm.getPackageInfo(id, signingFlags or PackageManager.GET_META_DATA)
-    val app = installed.devApp()
+    private val app = installed.devApp()
 
     private fun setting(name: String) =
         app.metaData?.getString(PREFIX + name).orEmpty().removePrefix("value:")
@@ -50,16 +48,10 @@ internal class Client(val pm: PackageManager, val id: String) {
     val channel = setting("channel")
     val server = setting("server").trimEnd('/')
     val mode = setting("mode")
-    val companionSigner = setting("installer")
     val feed = apkFeed(id, channel)
-    val approval = listOf(installed.certificate, key, channel).joinToString("|")
 
     init {
         require(key.isNotBlank() && server.isNotBlank()) { "Missing development APK settings" }
-    }
-
-    fun verify(bytes: ByteArray): ApkRelease {
-        return ApkRelease.verify(bytes, key).also(::checkTarget)
     }
 
     fun checkTarget(release: ApkRelease) {

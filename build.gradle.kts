@@ -51,20 +51,3 @@ tasks.register("releaseFiles") {
     description = "Builds the files of a GitHub release in build/release."
     dependsOn(mavenArchive, ":overdub-cli:distZip")
 }
-
-if (findProject(":installer") != null) {
-    val installerArchive =
-        tasks.register<Zip>("installerArchive") {
-            dependsOn(":installer:assembleRelease")
-            from("modules/installer/build/outputs/apk/release") { include("*.apk") }
-            archiveFileName = "overdub-installer-unsigned-$version.zip"
-            destinationDirectory = layout.buildDirectory.dir("release")
-        }
-    tasks.named("releaseFiles") { dependsOn(installerArchive) }
-}
-
-spotless {
-    kotlin {
-        target("android/common/**/*.kt")
-    }
-}

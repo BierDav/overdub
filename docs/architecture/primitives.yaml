@@ -275,10 +275,8 @@ primitives:
     code:
       - modules/apk/
       - modules/dev-android/
-      - modules/installer/
+      - modules/dev-shizuku/
       - modules/apk-sample/
-      - android/common/
-      - android/aidl/
       - modules/gradle-plugin/src/main/kotlin/at/quickme/overdub/gradle/ApkPlugin.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/PublishApk.kt
       - server/backend/src/main/kotlin/Apk.kt

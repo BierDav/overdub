@@ -62,7 +62,7 @@ jobs:
               :overdub-gradle-plugin:test -Poverdub.pluginTests=other
           - name: Development APKs
             tasks: >-
-              -Poverdub.android=true :installer:assembleRelease :apk-sample:assembleDebug
+              -Poverdub.android=true -PsampleMode=SHIZUKU :overdub-dev-shizuku:assembleRelease :apk-sample:assembleDebug
               :apk-sample:assembleDebugAndroidTest :apk-sample:assembleRelease :overdub-gradle-plugin:test --tests at.quickme.overdub.gradle.ApkPluginTest
           - name: Sample
             directory: samples/counter

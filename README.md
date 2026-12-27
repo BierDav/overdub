@@ -263,7 +263,7 @@ All of this also works from one module to another, if both have the plugin: a ne
 
 ## Android development APKs
 
-[Install a new development APK](docs/android-apk.md) when a preview needs a native change, or whenever CI publishes a newer version. Use `overdub publish-apk` with a static directory, a live dev host or the rollout server. Android can request confirmation. A separately authorized Shizuku installer is optional.
+[Install a new development APK](docs/android-apk.md) when a preview needs a native change, or whenever CI publishes a newer version. Use `overdub publish-apk` with a static directory, a live dev host or the rollout server. Android can request confirmation. With optional Shizuku support, the development app can install its own upgrades after you authorize it once.
 
 ## Hot reload
 

@@ -42,6 +42,24 @@ fun OverdubUpdateDialog(updates: ApkUpdates) {
                 updates::dismiss,
             )
         }
+        ApkUpdateState.AwaitingShizuku ->
+            AlertDialog(
+                onDismissRequest = updates::dismiss,
+                title = { Text("Use Shizuku for updates?") },
+                text = {
+                    Text(
+                        "Shizuku gives this entire development app, including live preview code, elevated access. Only authorize it if you trust every preview source. Future updates can install without asking."
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = updates::authorizeShizuku) { Text("Authorize") }
+                },
+                dismissButton = {
+                    TextButton(onClick = updates::useAndroidInstaller) {
+                        Text("Use Android installer")
+                    }
+                },
+            )
         ApkUpdateState.AwaitingApproval ->
             Prompt(
                 "Confirm installation",
