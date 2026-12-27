@@ -4,7 +4,17 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
-- **Universal OTA compilation is the default for regular Gradle updates.** Rebuild the app for the new manifest and OVU2 archive. `overdub update` shares compilation across compatible builds, keeps the portable archive and produces a compact file per release for static hosting or rollouts. `overdub dev` links on demand for known builds. Other compatible dev builds link locally. `universal` now controls inventory embedding. Use `publish --universal` for static previews and `inventory` to add a later build. Updates and any UI remain optional.
+## 0.1.0-beta.3 (2026-12-27)
+
+**Build and ship a new app and record its release before using beta.3.** Use the same version of the compiler plugin, CLI and runtime.
+
+- In an app, `OverdubApp.start(directory, publicKey, server)` installs the stored update and checks for the next one in the background. In Compose, `OverdubApp.UpdateEffect()` confirms startup after five seconds. The manual `Updates` API still works.
+- Run `overdub release` to keep the manifests, then `overdub update` and `overdub publish --key overdub.key --to public/`. Publishing without file arguments checks that the files belong to the last successful update. Use `--preview` for a signed static preview. The older `--universal` spelling still works.
+- In the Gradle DSL use `embedInventory` in place of `universal` (still accepted). Move `mode` and `full` to `-Poverdub.mode=…` and `-Poverdub.full=true`. Remove `releases` and move any custom release directory to `overdub/` in the app module so the CLI and server can find it.
+- Interpreter frames, closures and platform helpers are internal. Calls emitted by the compiler are marked with `OverdubCompilerApi`. Both linkers share one writer for the common binary records.
+- DotKt implements the new HTTP and inventory digest interfaces. Its download checks can revalidate an exact update.
+
+- **Universal OTA compilation is the default for regular Gradle updates.** Rebuild the app for the new manifest and OVU2 archive. `overdub update` shares compilation across compatible builds, keeps the portable archive and produces a compact file per release for static hosting or rollouts. `overdub dev` links on demand for known builds. Other compatible dev builds link locally. `embedInventory` controls inventory embedding. Use `publish --preview` for static previews and `inventory` to add a later build. Updates and any UI remain optional.
 
 - Experimental [DotKt support](modules/dotkt/README.md) for .NET 10 includes MSBuild integration, signed updates and optional JIT compilation of integer arithmetic.
 

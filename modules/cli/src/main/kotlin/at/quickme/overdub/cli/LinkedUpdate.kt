@@ -4,8 +4,8 @@ import at.quickme.overdub.BuildInventory
 import at.quickme.overdub.Module
 import at.quickme.overdub.PatchError
 import at.quickme.overdub.UniversalUpdate
+import at.quickme.overdub.compiler.format.UpdateWriter
 import at.quickme.overdub.op.Op
-import java.io.ByteArrayOutputStream
 
 /** Link once before signing, or once per dev revision for a known device. */
 internal fun UniversalUpdate.forBuild(
@@ -18,8 +18,7 @@ internal fun UniversalUpdate.forBuild(
  * routed entries. Drop unused bodies and constants. All code offsets remain instruction offsets, so
  * exception handlers and jumps stay valid.
  */
-private class LinkedUpdate(private val module: Module, archive: UniversalUpdate) :
-    ByteArrayOutputStream() {
+private class LinkedUpdate(private val module: Module, archive: UniversalUpdate) : UpdateWriter() {
     private val strings = linkedMapOf<String, Int>()
     private val longs = linkedMapOf<Long, Int>()
     private val functions = linkedMapOf<Int, Int>()
@@ -81,10 +80,7 @@ private class LinkedUpdate(private val module: Module, archive: UniversalUpdate)
 
     fun encode(label: String?): ByteArray {
         val m = module
-        write("OVD1".toByteArray())
-        v(Op.FORMAT)
-        text(m.hostId)
-        text(label ?: m.label)
+        header(m.hostId, label ?: m.label)
         v(strings.size)
         strings.keys.forEach(::text)
         v(longs.size)
@@ -119,34 +115,20 @@ private class LinkedUpdate(private val module: Module, archive: UniversalUpdate)
         list(m.reinit, 3)
         v(m.live)
         v(m.texts.size)
-        for (t in m.texts) {
-            text(t.path)
-            long(t.offset)
-            long(t.size)
-            v(t.record.size)
-            write(t.record)
-        }
+        for (t in m.texts) resource(t.path, t.offset, t.size, t.record)
         v(m.groups.size)
-        for (group in m.groups) {
-            v(group.key)
-            v(group.entry)
-            long(group.code)
-            long(group.slots)
-            long(group.installedSlots)
-            for (calls in listOf(group.calls, group.installedCalls)) {
-                v(calls.size)
-                for ((key, arguments) in calls) {
-                    v(key)
-                    v(arguments)
-                }
-            }
-        }
+        for (g in m.groups) group(
+            g.key,
+            g.entry,
+            g.code,
+            g.slots,
+            g.installedSlots,
+            g.calls,
+            g.installedCalls,
+        )
         v(m.files.size)
         for (f in m.files) {
-            text(f.path)
-            text(f.name)
-            v(if (f.needsDisk) 1 else 0)
-            v(f.size)
+            fileHeader(f.path, f.name, f.needsDisk, f.size)
             write(f.read())
         }
         if (m.live and Op.HAS_PARTS != 0) {
@@ -164,25 +146,5 @@ private class LinkedUpdate(private val module: Module, archive: UniversalUpdate)
     private fun list(xs: IntArray, stride: Int = 1) {
         v(xs.size / stride)
         xs.forEach(::v)
-    }
-
-    private fun long(x: Long) {
-        repeat(8) { write((x ushr (8 * it)).toInt()) }
-    }
-
-    private fun text(s: String) {
-        u(s.length)
-        for (c in s) u(c.code)
-    }
-
-    private fun v(x: Int) = u((x shl 1) xor (x shr 31))
-
-    private fun u(x: Int) {
-        var n = x
-        while (n ushr 7 != 0) {
-            write(n and 127 or 128)
-            n = n ushr 7
-        }
-        write(n)
     }
 }

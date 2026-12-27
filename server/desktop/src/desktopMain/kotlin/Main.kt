@@ -37,7 +37,6 @@ import java.awt.datatransfer.StringSelection
 import java.io.File
 import java.net.URI
 import java.util.prefs.Preferences
-import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -83,8 +82,8 @@ private fun download() {
 fun main() {
     if (updateKey != null) {
         val folder = File(System.getProperty("user.home"), ".overdub-console").apply { mkdirs() }
-        Updates.start(folder.path, updateKey, OverdubApp)
-        thread(isDaemon = true) { download() }
+        if (updateServer == null) Updates.start(folder.path, updateKey, OverdubApp)
+        else OverdubApp.start(folder.path, updateKey, updateServer)
     }
     val window = Window()
     val barlow =

@@ -15,3 +15,5 @@ internal class Answer(val status: Int, val body: ByteArray, val tag: String? = n
 
 /** Sends [body], or only asks if there is none. Null if there is no answer. */
 internal expect fun ask(url: String, body: ByteArray? = null, tag: String? = null): Answer?
+
+internal expect fun inBackground(work: () -> Unit)

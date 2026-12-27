@@ -18,7 +18,7 @@ internal class UniversalWriter(
     private val fresh: List<Item>,
 ) {
     private val reference = installed.hostId
-    val family = checkNotNull(installed.inventory).substringBefore(' ')
+    val family = checkNotNull(installed.family)
     private val symbols = installed.natives.entries.associate { it.value to it.key }
     private val relocations = StringBuilder()
     private val direct = HashMap<Pair<GFn, Int>, Pair<Int, Int>>()

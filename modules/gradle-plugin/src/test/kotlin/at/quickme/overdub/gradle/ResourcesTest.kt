@@ -67,9 +67,9 @@ class ResourcesTest {
             start("-", first, second, first, "-").lines(),
         )
 
-        // every function interpreted, as with `full = true`
+        // every function interpreted, with the full swap
         change()
-        write(BUILD.replace("release = \"1.0\"", "release = \"1.0\"; full = true"), files = false)
+        app.append("gradle.properties", "overdub.full=true")
         val full = update("full")
         assertEquals(listOf(CHANGED, SHIPPED), start(full, "-").lines())
         app.delete()

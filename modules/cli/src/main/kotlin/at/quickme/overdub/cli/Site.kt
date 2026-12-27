@@ -11,6 +11,7 @@ import com.github.ajalt.clikt.core.PrintMessage
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.multiple
+import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
@@ -90,15 +91,27 @@ internal class Publish : CliktCommand(name = "publish") {
         "Signs updates and puts them into a folder that any web server can serve, or sends them to a deployment server as one rollout."
 
     private val updates by
-        argument("update", help = "update.ovd from the build; one for every build that gets it")
+        argument(
+                "update",
+                help = "update files, by default those from the last successful overdub update",
+            )
             .path(mustExist = true, canBeDir = false)
-            .multiple(required = true)
+            .multiple()
+    private val project by
+        option(help = "project of the last update")
+            .path(mustExist = true, canBeFile = false)
+            .default(Path.of("."))
     private val key by
         option(help = "private key of `overdub keygen`")
             .path(mustExist = true, canBeDir = false)
             .required()
-    private val universal by
-        option("--universal", help = "publish a portable preview from a universal archive").flag()
+    private val preview by
+        option(
+                "--preview",
+                "--universal",
+                help = "publish a portable preview from a universal archive",
+            )
+            .flag()
     private val to by option(help = "folder of the web server").path(canBeFile = false)
     private val server by
         option(
@@ -118,11 +131,15 @@ internal class Publish : CliktCommand(name = "publish") {
             .flag("--no-undo", default = true)
 
     override fun run() {
-        if (universal && server != null) throw UsageError("--universal needs a static site (--to)")
-        val files = updates.map {
-            val file = UpdateFile.read(it)
-            if (universal) {
-                if (file.universal == null) throw UsageError("$it is already linked to one build")
+        if (preview && server != null) throw UsageError("--preview needs a static site (--to)")
+        val selected =
+            if (updates.isEmpty())
+                Publication(project.toFile().canonicalFile).files(preview, server != null)
+            else updates.map { UpdateFile.read(it) }
+        val files = selected.map { file ->
+            if (preview) {
+                if (file.universal == null)
+                    throw UsageError("${file.build} is already linked to one build")
                 file
             } else file.delivery()
         }
@@ -160,13 +177,20 @@ internal class Publish : CliktCommand(name = "publish") {
             .groupBy { it.build }
             .values
             .firstOrNull { it.size > 1 }
-            ?.let { throw UsageError("two updates are for build ${it.first().build}") }
+            ?.let {
+                throw UsageError(
+                    if (preview)
+                        "Two archives for ${it.first().build}. Run `overdub update --release <version>` or pass one archive."
+                    else "two updates are for build ${it.first().build}"
+                )
+            }
     }
 
     /** What the change is called in Git. */
     private fun lastCommit(): String? =
         try {
             ProcessBuilder("git", "log", "-1", "--format=%s")
+                .directory(project.toFile())
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start()
                 .inputStream

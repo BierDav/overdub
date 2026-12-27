@@ -6,14 +6,15 @@ import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.host.SLOTS
 import at.quickme.overdub.compiler.patch.InstalledResources
 import at.quickme.overdub.compiler.patch.InstalledSlots
+import at.quickme.overdub.op.ManifestHeader
 
 /**
  * What the store build has written about one module of the app: a line for everything that an
  * update has to know, with tabs between the columns. The first column says what it is.
  */
 internal class Manifest(val lines: List<String>) {
-    var hostId = ""
-        private set
+    private val header = ManifestHeader(lines)
+    val hostId = header.build.orEmpty()
 
     /** Versions of Kotlin and of the plugin. */
     var toolchain = ""
@@ -23,14 +24,8 @@ internal class Manifest(val lines: List<String>) {
     val natives = HashMap<String, Int>()
 
     /** The compatibility group and the entries whose implementations may vary across phones. */
-    val inventory = lines.firstOrNull { it.startsWith("universal\t") }?.substringAfter('\t')
-    val portable =
-        inventory
-            ?.substringAfterLast(' ')
-            ?.split(',')
-            ?.filter { it.isNotEmpty() }
-            ?.mapTo(hashSetOf()) { it.toInt() }
-            .orEmpty()
+    val family = header.family
+    val portable = header.portable.mapTo(hashSetOf(), String::toInt)
 
     /** The class with a group of entry points, if it is the one that holds a file. */
     private val places = HashMap<Int, String>()
@@ -81,7 +76,6 @@ internal class Manifest(val lines: List<String>) {
 
     private fun read(p: List<String>) {
         when (p[0]) {
-            "H" -> hostId = p[1]
             "V" -> toolchain = p.drop(1).joinToString("\t")
             "m" -> uses[p[1]] = p[2]
             "Z" -> cutOff[p[1]] = p[2]

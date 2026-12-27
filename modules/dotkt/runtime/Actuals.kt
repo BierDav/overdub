@@ -3,19 +3,19 @@ package at.quickme.overdub
 import System.Threading.Monitor
 import System.Runtime.CompilerServices.RuntimeHelpers
 
-actual fun mkRef(c: Any, arity: Int, name: String): Any = c
-actual fun lateinitError(s: String?): Throwable = IllegalStateException("lateinit property $s has not been initialized")
+internal actual fun mkRef(c: Any, arity: Int, name: String): Any = c
+internal actual fun lateinitError(s: String?): Throwable = IllegalStateException("lateinit property $s has not been initialized")
 class StackOverflowError(message: String) : Error(message)
-actual fun stackLow(): Boolean = !RuntimeHelpers.TryEnsureSufficientExecutionStack()
-actual fun stackOverflow(): Throwable = StackOverflowError("recursion in interpreted code")
-actual fun monitor(on: Any, block: () -> Int): Int {
+internal actual fun stackLow(): Boolean = !RuntimeHelpers.TryEnsureSufficientExecutionStack()
+internal actual fun stackOverflow(): Throwable = StackOverflowError("recursion in interpreted code")
+internal actual fun monitor(on: Any, block: () -> Int): Int {
     Monitor.Enter(on)
     try { return block() } finally { Monitor.Exit(on) }
 }
 class Lock
-actual fun newLock(): Any = Lock()
-actual fun lockOn(l: Any) { Monitor.Enter(l) }
-actual fun lockOff(l: Any) { Monitor.Exit(l) }
+internal actual fun newLock(): Any = Lock()
+internal actual fun lockOn(l: Any) { Monitor.Enter(l) }
+internal actual fun lockOff(l: Any) { Monitor.Exit(l) }
 private class KC(val c: ICls) : kotlin.reflect.KClass<Any> {
     override val members: Collection<kotlin.reflect.KCallable<*>> get() = emptyList()
     override val annotations: List<Annotation> get() = emptyList()
@@ -26,5 +26,5 @@ private class KC(val c: ICls) : kotlin.reflect.KClass<Any> {
     override fun hashCode() = c.qn.hashCode()
     override fun toString() = "class " + c.qn
 }
-actual fun mkClass(c: ICls): Any = KC(c)
-actual fun badEnum(cls: String, n: String): Throwable = IllegalArgumentException("No enum constant $cls.$n")
+internal actual fun mkClass(c: ICls): Any = KC(c)
+internal actual fun badEnum(cls: String, n: String): Throwable = IllegalArgumentException("No enum constant $cls.$n")

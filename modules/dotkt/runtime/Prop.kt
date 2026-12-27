@@ -65,7 +65,7 @@ private class P2(override val name: String, val g: Any?) : PB(g), KProperty2<Any
     override fun invoke(p1: Any?, p2: Any?) = get(p1, p2)
 }
 
-actual fun mkProp(name: String, arity: Int, get: Any?, set: Any?): Any =
+internal actual fun mkProp(name: String, arity: Int, get: Any?, set: Any?): Any =
     when (arity) {
         0 -> if (set == null) P0(name, get) else M0(name, get, set)
         1 -> if (set == null) P1(name, get) else M1(name, get, set)

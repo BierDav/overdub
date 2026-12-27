@@ -2,6 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-24
+- **Changed:** 2026-12-27. The generated app can start a background check and Compose can confirm startup.
 
 ## Context
 
@@ -31,6 +32,8 @@ One exception is enough for a new update, because its users should not see a sec
 **The app downloads through `Updates` as well.** Going back only works if the app does not fetch the bad update again at the next start, so both belong together. It is one request for `latest` and one for the file. When to ask is up to the app.
 
 **A process may start without a UI,** for example when Android delivers a push message, or iOS a silent one. It never calls `worked()`, and a few of them would condemn a good update. Such apps say so with `withUi = false`, and call `opened()` when the UI starts. Exceptions count in any case.
+
+**The generated shortcuts use the same lifecycle.** `OverdubApp.start` installs first. Only the first call schedules a background download, so a repair can arrive even if composition fails. `OverdubApp.UpdateEffect` calls `opened()` and waits five seconds in composition before calling `worked()`. Leaving composition cancels the wait. Apps with their own health check or scheduling can still call `Updates` directly.
 
 ## Consequences
 
