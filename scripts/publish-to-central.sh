@@ -8,6 +8,11 @@
 set -euo pipefail
 
 archive=$1
+name=$(basename "$archive" .zip)
+if [[ ! $name =~ ^overdub-maven-[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "Only stable releases can be published to Maven Central." >&2
+    exit 1
+fi
 api=https://central.sonatype.com/api/v1/publisher
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -30,7 +35,6 @@ request() {
 # Only for questions. A second upload would be a second deployment.
 ask() { request --retry 10 --retry-all-errors --retry-delay "${RETRY_DELAY:-10}" "$@"; }
 
-name=$(basename "$archive" .zip)
 component="namespace=at.quickme.overdub&name=overdub-runtime&version=${name#overdub-maven-}"
 published=$(ask "$api/published?$component")
 if [[ $(jq .published <<< "$published") == true ]]; then

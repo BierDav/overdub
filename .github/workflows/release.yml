@@ -31,6 +31,7 @@ jobs:
   central:
     name: Maven Central
     needs: build
+    if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -45,7 +46,7 @@ jobs:
         run: >-
           echo "::warning title=Not published on Maven Central::It needs the secrets
           MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD, SIGNING_KEY and SIGNING_PASSWORD,
-          see CONTRIBUTING.md. Only the GitHub release is made."
+          see CONTRIBUTING.md. GitHub Releases and GHCR are still available."
       - uses: actions/checkout@v7
         if: env.HAS_SECRETS == 'true'
       - uses: actions/download-artifact@v8
@@ -58,10 +59,14 @@ jobs:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
 
-  # Last, so that a version that Central refuses does not look released.
+  # Prereleases skip Central. A failed stable upload must still stop publication.
   release:
     name: GitHub release
-    needs: central
+    needs: [build, central]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' &&
+          (needs.central.result == 'success' ||
+           (needs.central.result == 'skipped' && contains(github.ref_name, '-'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -79,4 +84,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MISSING: >-
             ${{ needs.central.outputs.published != 'true'
-            && 'This version is not on Maven Central, use the file overdub-maven. ' || '' }}
+            && 'Use the bundled overdub-maven ZIP for this version. ' || '' }}
+
+  ghcr:
+    name: GitHub Container Registry
+    needs: release
+    # The skipped Central job is also an indirect dependency of this job.
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v8
+        with: { name: release, path: release }
+      - run: scripts/install-crane.sh
+      - name: Publish the release archives and tag the tested server image
+        run: |
+          echo "$TOKEN" | crane auth login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          python3 scripts/publish-to-ghcr.py release "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$GITHUB_SHA"
+        env:
+          TOKEN: ${{ github.token }}
