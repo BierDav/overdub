@@ -44,24 +44,7 @@ plugins { id("at.quickme.overdub") version "0.1.0-beta.5" }
 overdub { release = "1.4.0" } // the version in the store
 ```
 
-The [releases](https://github.com/BierDav/overdub/releases) list the versions there are. So far all of them are betas, for trying Overdub out.
-
-Releases are published on Maven Central. Gradle does not look for plugins there by itself, so say it in `settings.gradle.kts`:
-
-```kotlin
-pluginManagement {
-    repositories {
-        mavenCentral()
-        gradlePluginPortal()
-        google()
-    }
-}
-```
-
-<details>
-<summary>Without Maven Central</summary>
-
-A release also has the file `overdub-maven-<version>.zip`, a Maven repository as a folder. Use it if the release says that it is not on Maven Central, or if you want to keep a copy. Unzip it next to `settings.gradle.kts`, for example into `overdub-maven`, and add it there to both lists of repositories:
+For beta.5, download [the Maven repository](https://github.com/BierDav/overdub/releases/download/v0.1.0-beta.5/overdub-maven-0.1.0-beta.5.zip) from [GitHub Releases](https://github.com/BierDav/overdub/releases) and unzip it into `overdub-maven/` next to `settings.gradle.kts`. Add that folder to both lists of repositories in `settings.gradle.kts`. Keep your other repositories for dependencies.
 
 ```kotlin
 pluginManagement {
@@ -80,6 +63,25 @@ dependencyResolutionManagement {
     }
 }
 ```
+
+Starting with beta.5, GitHub Releases and GitHub Container Registry (GHCR) carry the same CLI and Maven ZIPs. Only stable versions will also go to Maven Central. For a stable version published on Maven Central, you can omit the two local `maven("overdub-maven")` entries and keep `mavenCentral()` in both blocks.
+
+<details>
+<summary>Download from GitHub Container Registry</summary>
+
+`ghcr.io/bierdav/overdub:0.1.0-beta.5` is an OCI artifact with two named ZIP files. If GitHub requires authentication, use an account with package read access. With [crane](https://github.com/google/go-containerregistry/tree/main/cmd/crane) and jq, download and extract the Maven repository like this.
+
+```sh
+version=0.1.0-beta.5
+repo=ghcr.io/bierdav/overdub
+file=overdub-maven-$version.zip
+digest=$(crane manifest "$repo:$version" | jq -er --arg file "$file" \
+    '.layers[] | select(.annotations["org.opencontainers.image.title"] == $file) | .digest')
+crane blob "$repo@$digest" > "$file"
+unzip "$file" -d overdub-maven
+```
+
+Use `overdub-cli-$version.zip` for the CLI. The [deployment server](server/README.md) has its own runnable image at `ghcr.io/bierdav/overdub-server:0.1.0-beta.5`.
 
 </details>
 

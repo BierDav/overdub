@@ -4,6 +4,8 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+- GitHub Releases and GHCR carry the CLI and Maven repository. Only stable versions will go to Maven Central. [Get beta.5](README.md#use-it-in-an-app) from GitHub Releases or `ghcr.io/bierdav/overdub:0.1.0-beta.5`. The server image is tagged `ghcr.io/bierdav/overdub-server:0.1.0-beta.5`.
+
 ## 0.1.0-beta.5 (2026-12-27)
 
 - **[Shizuku support now runs inside the development app](docs/android-apk.md#optional-shizuku-installer).** Set `shizuku = true` in `overdubApk`, remove `installerCertificate` and rebuild. The app asks for its own Shizuku grant. This also gives preview code elevated access. Only use trusted previews. You can uninstall the beta.4 companion once all your apps have migrated.

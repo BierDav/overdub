@@ -36,13 +36,17 @@ An idea that is not decided yet belongs into [docs/proposals](docs/proposals).
 1. In `CHANGELOG.md`, rename *Unreleased* to the version with the date, and put a new, empty *Unreleased* above it. Change the version in "Use it in an app" in `README.md`. Merge that.
 2. Wait until CI has passed on `main`. Then push a tag on that commit: `git tag v0.1.0 && git push origin v0.1.0`. A version for trying out looks like `v0.2.0-beta.1`.
 
-[`release.yml`](.github/workflows/release.yml) does the rest: it uses this version in small apps, publishes it on Maven Central, and makes a GitHub release with `overdub-cli-<version>.zip` and `overdub-maven-<version>.zip`. If a step fails, nothing after it happens. Then run the failed jobs again, or all jobs after a change to the signing key. If the code has to change, delete the tag and push it on the new commit. That only works as long as the version is not on Maven Central: there it stays forever, and changed code needs a new version.
+[`release.yml`](.github/workflows/release.yml) tests the tagged version in small apps and builds the CLI and Maven repository on a Mac. It publishes the same two ZIPs to GitHub Releases and GHCR. A tag like `v0.2.0-beta.1` skips Maven Central entirely. Only a stable tag like `v0.2.0` runs the Central job.
 
-To see the files without a release, run `./gradlew releaseFiles -Poverdub.version=0.1.0` on a Mac. They are in `build/release`, without signatures. Other computers leave out the parts for iOS and macOS.
+GHCR uses the version without the leading `v`. The two ZIPs are named layers in `ghcr.io/<owner>/overdub:<version>`. The job also tags the tested, multi-architecture `overdub-server:sha-<commit>` as `overdub-server:<version>` if it exists. If the server workflow is still running, rerun the GHCR job after it finishes. Publishing uses the workflow's package write permission. On first publication, check package visibility and the repository's Actions access in GitHub package settings.
 
-### Secrets for Maven Central
+Rerun failed jobs without moving a published version. The registry publisher checks the digest and refuses to replace different content at the same tag. Once a version has been published, changes need a new version. If a stable upload fails, the workflow stops before announcing the release.
 
-Without these four secrets of the repository, the workflow skips Maven Central, says so, and only makes the GitHub release.
+To build the release archives locally, run `./gradlew releaseFiles -Poverdub.android=true -Poverdub.version=0.1.0` with the Android SDK on a Mac. Other computers leave out the Apple targets. The files are in `build/release`.
+
+### Signing and Maven Central
+
+Set the two signing secrets for signed Maven bundles, including prereleases. Stable releases need all four secrets to publish to Maven Central. Without them the workflow warns and continues with GitHub Releases and GHCR.
 
 | Secret | Where it comes from |
 | --- | --- |
