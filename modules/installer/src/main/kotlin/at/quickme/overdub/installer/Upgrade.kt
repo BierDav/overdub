@@ -15,7 +15,6 @@ import rikka.shizuku.Shizuku
 
 /** Shizuku can deliver the Binder after Android creates our provider on a cold start. */
 internal fun awaitShizuku(): Boolean {
-    if (Shizuku.pingBinder()) return allowed()
     val ready = CountDownLatch(1)
     val listener = Shizuku.OnBinderReceivedListener { ready.countDown() }
     Shizuku.addBinderReceivedListenerSticky(listener)
