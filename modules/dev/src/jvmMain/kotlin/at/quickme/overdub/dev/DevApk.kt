@@ -1,6 +1,10 @@
 package at.quickme.overdub.dev
 
+import java.io.IOException
 import java.io.OutputStream
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 
 /** Stream one file from the explicitly chosen dev host, with a bound even for a faulty peer. */
@@ -30,6 +34,11 @@ suspend fun downloadDevApk(
             out.write(part)
             progress(total)
         }
+    } catch (e: Gone) {
+        throw IOException("APK host is unavailable", e)
+    } catch (e: TimeoutCancellationException) {
+        currentCoroutineContext().ensureActive()
+        throw IOException("APK host timed out", e)
     } finally {
         way.close()
         connection?.close()

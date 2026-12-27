@@ -24,3 +24,5 @@ dependencies {
 }
 
 android.sourceSets.getByName("main").kotlin.directories.add("../../android/common")
+
+android.sourceSets.getByName("main").aidl.directories.add("../../android/aidl")

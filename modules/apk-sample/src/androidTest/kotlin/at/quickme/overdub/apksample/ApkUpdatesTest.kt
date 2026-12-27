@@ -40,6 +40,20 @@ class ApkUpdatesTest {
             .clear()
             .commit()
         test.runOnMainSync { updates.onStatus(DevStatus.REQUIRES_NEW_BUILD) }
+        // In automatic modes the first download starts immediately. A manual retry of a
+        // deferred version must still present exactly the same offer.
+        val info =
+            test.targetContext.packageManager.getApplicationInfo(
+                test.targetContext.packageName,
+                android.content.pm.PackageManager.GET_META_DATA,
+            )
+        if (info.metaData.getString("at.quickme.overdub.apk.mode") != "value:ASK") {
+            until { it == ApkUpdateState.Ready }
+            test.runOnMainSync {
+                updates.dismiss()
+                updates.checkForUpdates(manual = true)
+            }
+        }
         val offer = until { it is ApkUpdateState.Available } as ApkUpdateState.Available
         assertEquals(2L, offer.release.versionCode)
         // An idle emulator pauses the activity before it has drawn the first frame.
@@ -77,6 +91,10 @@ class ApkUpdatesTest {
         test.runOnMainSync { updates.download() }
         until { it == ApkUpdateState.Ready }
         if (!test.targetContext.packageManager.canRequestPackageInstalls()) {
+            test.runOnMainSync { updates.foreground() }
+            until { it == ApkUpdateState.AwaitingApproval }
+            test.runOnMainSync { updates.foreground(safeToInstall = false) }
+            assertEquals(ApkUpdateState.Ready, updates.state.value)
             test.runOnMainSync { updates.foreground() }
             until { it == ApkUpdateState.AwaitingApproval }
         }
