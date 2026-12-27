@@ -96,6 +96,19 @@ jobs:
         uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v6
+      # Parallel Linux jobs share rate limits on Central. TestKit uses this Gradle home too.
+      - name: Use Google's Maven Central mirror
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p "$HOME/.m2" "$GRADLE_USER_HOME"
+          cat > "$HOME/.m2/settings.xml" <<'EOF'
+          <settings><mirrors><mirror>
+            <id>google-central</id>
+            <mirrorOf>central</mirrorOf>
+            <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+          </mirror></mirrors></settings>
+          EOF
+          echo 'org.gradle.mirror.maven.settings=true' >> "$GRADLE_USER_HOME/gradle.properties"
       # A release signs its files, which can fail by itself. This key is only for this run.
       - name: Make a key to sign with
         if: contains(matrix.tasks, ':overdub-gradle-plugin:test')

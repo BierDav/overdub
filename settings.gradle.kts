@@ -9,8 +9,13 @@ pluginManagement {
 
 dependencyResolutionManagement {
     repositories {
-        // A 429 from Central would stop Gradle before it reaches R8 on Google Maven.
-        mavenCentral { content { excludeModule("com.android.tools", "r8") } }
+        // Avoid a request to Central for every artifact that only Google Maven hosts.
+        mavenCentral {
+            content {
+                excludeModule("com.android.tools", "r8")
+                excludeGroupAndSubgroups("androidx")
+            }
+        }
         google()
     }
 }
