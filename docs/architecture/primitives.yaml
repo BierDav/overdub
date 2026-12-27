@@ -215,11 +215,14 @@ primitives:
   - id: release
     group: delivery
     name: Releases of Overdub
-    summary: A tag builds the plugin, the libraries and the command line tool with its version, and publishes them on GitHub and Maven Central.
+    summary: Publishes the versioned CLI and Maven repository on GitHub Releases and GHCR. Only stable versions also go to Maven Central.
     code:
       - .github/workflows/release.yml
       - build-logic/src/main/kotlin/OverdubPublishPlugin.kt
       - scripts/publish-to-central.sh
+      - scripts/publish-to-ghcr.py
+      - scripts/install-crane.sh
+      - scripts/test-release.py
       - modules/gradle-plugin/src/test/kotlin/at/quickme/overdub/gradle/PublishedFilesTest.kt
     docs:
       - CONTRIBUTING.md
