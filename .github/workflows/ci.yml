@@ -69,17 +69,11 @@ jobs:
             os: macos-15
             directory: samples/counter
             tasks: iosSimulatorApp
-          # Five Mac jobs including the sample. Test the Apple publications and native
-          # executables here, leaving the portable TestKit projects to the Linux jobs.
-          - name: Native hot reload and rollback
-            os: macos-15
-            tasks: :overdub-gradle-plugin:test -Poverdub.pluginTests=apple-app
+          # Keep the two Compose executables on one Mac so they share compiled libraries.
+          # Three Macs including the sample can start together even with two runners busy.
           - name: Native resources
             os: macos-15
             tasks: :overdub-gradle-plugin:test -Poverdub.pluginTests=apple-resources
-          - name: Native module resources
-            os: macos-15
-            tasks: :overdub-gradle-plugin:test -Poverdub.pluginTests=apple-files
           - name: iOS and macOS
             os: macos-15
             tasks: >-
@@ -92,6 +86,12 @@ jobs:
       # Macs come with it, so they do not depend on the server that it would be loaded from.
       - if: runner.os == 'macOS'
         run: echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
+      - name: Reuse Kotlin/Native tools and compiled dependencies
+        if: runner.os == 'macOS'
+        uses: actions/cache@v6
+        with:
+          path: ~/.konan
+          key: konan-${{ matrix.os }}-${{ runner.arch }}-${{ matrix.name }}-${{ hashFiles('gradle/libs.versions.toml') }}
       - if: runner.os != 'macOS'
         uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 21 }

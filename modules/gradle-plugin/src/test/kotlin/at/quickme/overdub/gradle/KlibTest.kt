@@ -159,7 +159,7 @@ class KlibTest {
     }
 
     @Test
-    @Tag("apple-resources")
+    @Tag("apple-modules")
     @EnabledOnOs(OS.MAC)
     fun `an app of two modules is the same build in every folder`() {
         val (first, second) = List(2) { nativeApp() }
@@ -192,7 +192,7 @@ class KlibTest {
     }
 
     @Test
-    @Tag("apple-files")
+    @Tag("apple-modules")
     @EnabledOnOs(OS.MAC)
     fun `an app and a library can be two builds in a third one`() {
         val (first, second) =

@@ -159,7 +159,7 @@ class ResourcesTest {
     }
 
     @Test
-    @Tag("apple-files")
+    @Tag("apple-resources")
     @EnabledOnOs(OS.MAC)
     fun `an executable shows the files of another module`() {
         writeModules(MAC_BUILD, "macosArm64()")

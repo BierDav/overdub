@@ -17,7 +17,7 @@ import org.junit.jupiter.api.condition.OS
  * The same round as on the JVM, but as machine code. Everything else in this repository runs the
  * interpreter for the JVM, and iOS uses the same one as macOS.
  */
-@Tag("apple-app")
+@Tag("apple-modules")
 @EnabledOnOs(OS.MAC)
 class NativeAppTest {
     private val app = TestApp()

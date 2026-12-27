@@ -4,6 +4,8 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+- Three Mac jobs share the CI work and cache Kotlin/Native dependencies.
+
 ## 0.1.0-beta.3 (2026-12-27)
 
 **Build and ship a new app and record its release before using beta.3.** Use the same version of the compiler plugin, CLI and runtime.
