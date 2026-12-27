@@ -4,7 +4,10 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
-- **Shizuku is now part of the development app.** Set `shizuku = true` in `overdubApk`, remove `installerCertificate` and rebuild. The app asks for its own Shizuku grant. This also gives preview code elevated access. Only use trusted previews. You can uninstall the beta.4 companion once all your apps have migrated.
+## 0.1.0-beta.5 (2026-12-27)
+
+- **[Shizuku support now runs inside the development app](docs/android-apk.md#optional-shizuku-installer).** Set `shizuku = true` in `overdubApk`, remove `installerCertificate` and rebuild. The app asks for its own Shizuku grant. This also gives preview code elevated access. Only use trusted previews. You can uninstall the beta.4 companion once all your apps have migrated.
+- **Verification gap.** Android 17 tests covered the signed download and fallback to Android confirmation. We simulated permission being granted while the app was paused. We have yet to verify an end-to-end upgrade with a live, authorized Shizuku service.
 
 ## 0.1.0-beta.4 (2026-12-27)
 
