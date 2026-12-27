@@ -4,6 +4,10 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+## 0.1.0-beta.4 (2026-12-27)
+
+- [Android development APK updates](docs/android-apk.md) with `overdub publish-apk`, debug-only Gradle setup, optional Compose UI and a separately authorized Shizuku installer. Static sites, iroh and the deployment server can deliver signed upgrades. The installer archive is unsigned so each team can sign and pin its own copy.
+
 - Three Mac jobs share the CI work and cache Kotlin/Native dependencies.
 
 ## 0.1.0-beta.3 (2026-12-27)

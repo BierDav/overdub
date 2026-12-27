@@ -26,6 +26,16 @@ class CliTest {
     private fun run(vararg arguments: String) = overdub().test(arguments.toList())
 
     @Test
+    fun `only signed development APKs can be published`() {
+        val key = File(dir, "overdub.key")
+        run("keygen", key.path)
+        val result = run("publish-apk", update.path, "--key", key.path, "--to", dir.path)
+        assertEquals(1, result.statusCode, result.output)
+        assertContains(result.output, "APK")
+        assertFalse(File(dir, "apk").exists())
+    }
+
+    @Test
     fun `a published preview can also be linked for the rollout server`() {
         val key = File(dir, "overdub.key")
         run("keygen", key.path)

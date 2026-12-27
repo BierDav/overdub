@@ -1,0 +1,41 @@
+plugins {
+    alias(libs.plugins.kotlin.compose)
+    id("com.android.application")
+    id("overdub.lint")
+}
+
+android {
+    namespace = "at.quickme.overdub.apksample"
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
+    defaultConfig {
+        applicationId = "at.quickme.overdub.apksample"
+        minSdk = 26
+        targetSdk = 37
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = providers.gradleProperty("sampleCode").getOrElse("1").toInt()
+        versionName = "1.$versionCode"
+    }
+    buildTypes.getByName("debug") {
+        manifestPlaceholders.putAll(
+            mapOf(
+                "overdubApkChannel" to "development",
+                "overdubApkKey" to providers.gradleProperty("sampleKey").getOrElse("unset"),
+                "overdubApkServer" to "http://127.0.0.1:18872",
+                "overdubApkMode" to providers.gradleProperty("sampleMode").getOrElse("ASK"),
+                "overdubApkInstaller" to providers.gradleProperty("sampleInstaller").getOrElse(""),
+            )
+        )
+    }
+}
+
+dependencies {
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:core:1.7.0")
+    // API 37 removed InputManager.getInstance, used by older Espresso.
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.8.0-alpha04")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.12.1")
+    androidTestImplementation("junit:junit:4.13.2")
+    debugImplementation("androidx.compose.material3:material3:1.4.0")
+    debugImplementation(project(":overdub-dev-android"))
+    debugImplementation("androidx.activity:activity-compose:1.13.1")
+}

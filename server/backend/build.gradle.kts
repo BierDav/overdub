@@ -13,6 +13,7 @@ application {
 dependencies {
     implementation(project(":shared"))
     implementation("at.quickme.overdub:overdub-runtime:0.1.0-SNAPSHOT")
+    implementation("at.quickme.overdub:overdub-apk:0.1.0-SNAPSHOT")
     implementation("io.ktor:ktor-server-netty:3.6.3")
     implementation("io.ktor:ktor-server-content-negotiation:3.6.3")
     implementation("io.ktor:ktor-server-status-pages:3.6.3")

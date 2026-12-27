@@ -267,3 +267,22 @@ primitives:
       - CONTRIBUTING.md
     adrs:
       - docs/decisions/0005-ktfmt-and-detekt.md
+
+  - id: android-apk
+    group: delivery
+    name: Android development builds
+    summary: Publishes a signed APK feed, delivers it through static hosting, iroh or rollouts, and installs an authorized upgrade.
+    code:
+      - modules/apk/
+      - modules/dev-android/
+      - modules/installer/
+      - modules/apk-sample/
+      - android/common/
+      - modules/gradle-plugin/src/main/kotlin/at/quickme/overdub/gradle/ApkPlugin.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/PublishApk.kt
+      - server/backend/src/main/kotlin/Apk.kt
+    docs:
+      - docs/android-apk.md
+      - docs/testing.md
+    adrs:
+      - docs/decisions/0017-android-development-builds.md

@@ -24,6 +24,8 @@ kotlin.sourceSets.main {
 
 dependencies {
     implementation(project(":overdub-runtime"))
+    implementation(project(":overdub-apk"))
+    implementation("com.android.tools.build:apksig:9.5.3")
     implementation(libs.clikt)
     implementation(libs.coroutines.core)
     implementation(libs.iroh)

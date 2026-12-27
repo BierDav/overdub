@@ -84,7 +84,9 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         val hasDev = target.provider {
             target.rootProject.allprojects.any { project ->
                 project.configurations.any { configuration ->
-                    configuration.dependencies.any { it.group == GROUP && it.name == "overdub-dev" }
+                    configuration.dependencies.any {
+                        it.group == GROUP && it.name in setOf("overdub-dev", "overdub-dev-android")
+                    }
                 }
             }
         }

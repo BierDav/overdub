@@ -39,7 +39,7 @@ There is no JavaScript engine, no second heap and no downloaded native code. If 
 Apply the plugin to the module with your shared code, next to the Kotlin Multiplatform and Compose plugins:
 
 ```kotlin
-plugins { id("at.quickme.overdub") version "0.1.0-beta.3" }
+plugins { id("at.quickme.overdub") version "0.1.0-beta.4" }
 
 overdub { release = "1.4.0" } // the version in the store
 ```
@@ -140,7 +140,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 21 }
-      - uses: BierDav/overdub/check@v0.1.0-beta.3
+      - uses: BierDav/overdub/check@v0.1.0-beta.4
 ```
 
 The answer is on the page of the run. The check fails if the code does not compile, but not because a change needs a store release. It needs no secret, so it also works for forks. If your Gradle project is in a folder, add `with: { project: app }`. Everywhere else, `overdub update --check` does the same.
@@ -175,7 +175,7 @@ OverdubApp.UpdateEffect()
 
 `start` installs the stored update synchronously and checks the server in the background, once per process. Pass a persistent directory, such as Application Support on iOS. Omit `withUi = false` for apps that always start with a UI. The effect calls `Updates.opened()` and confirms startup with `Updates.worked()` after five seconds in composition. Leaving earlier cancels confirmation. For a different health check, call these functions yourself instead of using the effect.
 
-If this code is in another module than your shared code, such as `androidApp`, that module needs the runtime, too: `implementation("at.quickme.overdub:overdub-runtime:0.1.0-beta.3")`.
+If this code is in another module than your shared code, such as `androidApp`, that module needs the runtime, too: `implementation("at.quickme.overdub:overdub-runtime:0.1.0-beta.4")`.
 
 A downloaded update is used from the next start on. An app takes only updates that are signed with your key, made for exactly this build, and newer than all it had before.
 
@@ -260,6 +260,10 @@ All of this also works from one module to another, if both have the plugin: a ne
 ### Test an app
 
 `-Poverdub.mode=force` builds the app and an update that contains every function. Run your tests with that update installed: they have to pass just like without it.
+
+## Android development APKs
+
+[Install a new development APK](docs/android-apk.md) when a preview needs a native change, or whenever CI publishes a newer version. Use `overdub publish-apk` with a static directory, a live dev host or the rollout server. Android can request confirmation. A separately authorized Shizuku installer is optional.
 
 ## Hot reload
 

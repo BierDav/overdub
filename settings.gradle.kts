@@ -23,12 +23,18 @@ dependencyResolutionManagement {
 rootProject.name = "overdub"
 
 include(
+    ":overdub-apk",
     ":overdub-cli",
     ":overdub-compiler",
     ":overdub-dev",
     ":overdub-gradle-plugin",
     ":overdub-runtime",
 )
+
+// The JVM, Apple and CLI builds still work without an Android SDK.
+if (providers.gradleProperty("overdub.android").orNull == "true") {
+    include(":overdub-dev-android", ":installer", ":apk-sample")
+}
 
 // The folders have no prefix, the published artifacts do: `overdub-cli` is in `modules/cli`.
 for (module in rootProject.children) {
