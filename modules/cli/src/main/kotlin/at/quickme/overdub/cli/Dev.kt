@@ -33,6 +33,12 @@ internal class Dev : CliktCommand(name = "dev") {
         option("--manifest", help = "additional trusted build manifest, may be repeated")
             .path(mustExist = true, canBeDir = false)
             .multiple()
+    private val apkFeed by
+        option(
+                "--apk-feed",
+                help = "one published apk/<applicationId>/<channel> directory to share",
+            )
+            .path(mustExist = true, canBeFile = false)
     private val verbose by option(help = "show everything that Gradle prints").flag()
 
     override fun run() {
@@ -74,7 +80,10 @@ internal class Dev : CliktCommand(name = "dev") {
                         }
                     }
             }
-        val server = DevServer(key, isCurrent, known = known) { echo(it) }
+        val server =
+            DevServer(key, isCurrent, known = known, apkFeed = apkFeed?.toFile()?.canonicalFile) {
+                echo(it)
+            }
         try {
             server.start()
             Cables(key.port).start()

@@ -1,5 +1,6 @@
 package at.quickme.overdub.server
 
+import at.quickme.overdub.apk.apkFeed
 import at.quickme.overdub.console.AppSettings
 import at.quickme.overdub.console.Name
 import at.quickme.overdub.console.Plan
@@ -107,16 +108,34 @@ fun Application.overdub(
             session(settings, auth)
             console(auth, apps, rollouts)
         }
-        devices(rollouts)
-        post("/{app}/rollouts") {
+        route("/{app}/{build}") { devices(rollouts) { part("build").takeIf(Git.BUILD::matches) } }
+        route("/{app}/apk/{package}/{channel}") {
+            devices(rollouts) {
+                runCatching { apkFeed(part("package"), part("channel")) }.getOrNull()
+            }
+        }
+        suspend fun RoutingContext.publisher(): String {
             val token =
                 call.request.header(HttpHeaders.Authorization)?.removePrefix("Bearer ")?.trim()
-            val who =
-                apps.publisher(
-                    part("app"),
-                    token ?: throw Refused("A token is missing.", 401),
-                    actions,
-                )
+            return apps.publisher(
+                part("app"),
+                token ?: throw Refused("A token is missing.", 401),
+                actions,
+            )
+        }
+        post("/{app}/apk") {
+            val who = publisher()
+            val rollout = uploads.withPermit {
+                withTimeoutOrNull(UPLOAD_TIME) {
+                    rollouts.uploadApk(part("app"), who, call.receiveChannel())
+                } ?: throw Refused("The upload took too long.", 408)
+            }
+            call.respondText(
+                "“${rollout.title}” goes out: ${settings.address}/#/rollouts/${rollout.id}"
+            )
+        }
+        post("/{app}/rollouts") {
+            val who = publisher()
             val title = call.request.queryParameters["title"].orEmpty()
             // each of them may take a lot of memory, so the others wait
             val rollout = uploads.withPermit {
@@ -140,48 +159,65 @@ fun Application.overdub(
 }
 
 /** The same paths as in a folder of `overdub publish`, see `Updates.download`. */
-private fun Route.devices(rollouts: Rollouts) =
-    route("/{app}/{build}") {
-        get("latest") { call.respondText(Report.ASK) }
-        post("check-in") {
-            val body = call.receiveChannel().readRemaining(Report.MAX_SIZE + 1L).readByteArray()
-            val report =
-                if (body.size > Report.MAX_SIZE) null else Report.parse(body.decodeToString())
-            if (report == null || !Git.BUILD.matches(part("build")))
-                throw Refused("That is no check-in.")
-            call.respondText(
-                rollouts.checkIn(part("app"), part("build"), report)
-                    ?: throw Refused("There is no app ${part("app")}.", 404)
-            )
-        }
-        get("{file}") {
-            val isThere =
-                rollouts.send(part("app"), part("build"), part("file")) { file ->
-                    // its name is a hash of what is in it
-                    call.response.header(
-                        HttpHeaders.CacheControl,
-                        "public, max-age=31536000, immutable",
-                    )
-                    // it would need as much memory again for every device
-                    call.suppressCompression()
-                    var sent: Deferred<Unit>? = null
-                    // respondBytes would copy all of it for every device
-                    call.respondBytesWriter(
-                        ContentType.Application.OctetStream,
-                        contentLength = file.size.toLong(),
-                    ) {
-                        sent = Answers.sent(call.pipelineCall.engineCall)
-                        for (start in file.indices step PIECE) writeFully(
-                            file,
-                            start,
-                            minOf(start + PIECE, file.size),
-                        )
-                    }
-                    sent?.await()
-                }
-            if (!isThere) call.respond(HttpStatusCode.NotFound)
-        }
+private fun Route.devices(rollouts: Rollouts, target: RoutingContext.() -> String?) {
+    get("latest") { call.respondText(Report.ASK) }
+    post("check-in") {
+        val body = call.receiveChannel().readRemaining(Report.MAX_SIZE + 1L).readByteArray()
+        val report = if (body.size > Report.MAX_SIZE) null else Report.parse(body.decodeToString())
+        val build = target()
+        if (report == null || build == null) throw Refused("That is no check-in.")
+        call.respondText(
+            rollouts.checkIn(part("app"), build, report)
+                ?: throw Refused("There is no app ${part("app")}.", 404)
+        )
     }
+    get("{file}") {
+        val build = target() ?: throw Refused("Invalid build.", 404)
+        if (build.startsWith("apk/") && part("file").endsWith(".apk")) {
+            val (id, size) =
+                rollouts.apks.find(part("app"), build, part("file"))
+                    ?: throw Refused("Unknown APK.", 404)
+            call.suppressCompression()
+            rollouts.apks.download {
+                call.respondBytesWriter(ContentType.Application.OctetStream, contentLength = size) {
+                    var sent = 0L
+                    var index = 0
+                    while (sent < size) {
+                        val bytes = rollouts.apks.chunk(id, index++)
+                        writeFully(bytes)
+                        sent += bytes.size
+                    }
+                }
+            }
+            return@get
+        }
+        val isThere =
+            rollouts.send(part("app"), build, part("file")) { file ->
+                // its name is a hash of what is in it
+                call.response.header(
+                    HttpHeaders.CacheControl,
+                    "public, max-age=31536000, immutable",
+                )
+                // it would need as much memory again for every device
+                call.suppressCompression()
+                var sent: Deferred<Unit>? = null
+                // respondBytes would copy all of it for every device
+                call.respondBytesWriter(
+                    ContentType.Application.OctetStream,
+                    contentLength = file.size.toLong(),
+                ) {
+                    sent = Answers.sent(call.pipelineCall.engineCall)
+                    for (start in file.indices step PIECE) writeFully(
+                        file,
+                        start,
+                        minOf(start + PIECE, file.size),
+                    )
+                }
+                sent?.await()
+            }
+        if (!isThere) call.respond(HttpStatusCode.NotFound)
+    }
+}
 
 private fun Route.session(settings: Settings, auth: Auth) {
     fun cookie(name: String, value: String, seconds: Int) =

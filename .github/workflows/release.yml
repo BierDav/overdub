@@ -18,7 +18,7 @@ jobs:
       - name: Use this version in small apps
         run: ./gradlew :overdub-gradle-plugin:test "-Poverdub.version=${GITHUB_REF_NAME#v}" --console=plain
       - name: Build and sign the files of the release
-        run: ./gradlew releaseFiles "-Poverdub.version=${GITHUB_REF_NAME#v}" --console=plain
+        run: ./gradlew releaseFiles -Poverdub.android=true "-Poverdub.version=${GITHUB_REF_NAME#v}" --console=plain
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}

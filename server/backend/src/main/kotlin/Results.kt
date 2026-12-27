@@ -150,7 +150,7 @@ internal fun Transaction.details(row: Row, time: Long): Rollout {
         }
     val builds =
         query(
-            """SELECT f.build, f.label, length(f.content) AS size, (SELECT min(target) FROM releases WHERE app = ? AND build = f.build) AS target,
+            """SELECT f.build, f.label, coalesce((SELECT size FROM apks WHERE rollout = f.rollout), length(f.content)) AS size, (SELECT min(target) FROM releases WHERE app = ? AND build = f.build) AS target,
             (SELECT count(*) FROM devices d WHERE d.app = ? AND d.build = f.build AND d.seen_at > ?) AS eligible,
             (SELECT max(platform) FROM devices d WHERE d.app = ? AND d.build = f.build) AS platform
             FROM files f WHERE f.rollout = ? AND f.is_back = 0 ORDER BY f.label, f.build""",

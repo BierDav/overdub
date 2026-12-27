@@ -138,3 +138,30 @@ After a change to `ResourceFiles.kt`, repeat this on both platforms. Check each 
 4. Take the update back. On the next start after the download, check that the original screen is back, the extra font files are gone and the server sees the shipped build. Check the log and `Updates.problem`.
 
 We still need to try another language or screen density and several weights in one font file.
+
+## Android development APKs
+
+`./gradlew :overdub-apk:test :overdub-cli:test :overdub-dev:jvmTest` covers the envelope, compatibility, bounded downloads and iroh. In `server/`, run `./gradlew :backend:test -Pconsole=off` for signed uploads, segmented downloads, groups and adoption.
+
+With the Android SDK, run `./gradlew -Poverdub.android=true :installer:assembleRelease :overdub-gradle-plugin:test --tests '*ApkPluginTest*'`. The published plugin must add the updater only to debug. The [sample](../modules/apk-sample) can test two real APKs signed with the same debug keystore. Use a fresh test device and a new working directory under `build/`.
+
+```sh
+./gradlew :overdub-cli:installDist
+cli=modules/cli/build/install/overdub/bin/overdub
+mkdir -p build/apk-test
+key=build/apk-test/publisher.key
+public=$("$cli" keygen "$key" | tail -1)
+./gradlew -Poverdub.android=true -PsampleKey="$public" -PsampleCode=2 :apk-sample:assembleDebug
+"$cli" publish-apk modules/apk-sample/build/outputs/apk/debug/apk-sample-debug.apk \
+    --key "$key" --to build/apk-test/public
+adb reverse tcp:18872 tcp:18872
+python3 -m http.server 18872 --bind 127.0.0.1 --directory build/apk-test/public &
+pid=$!
+./gradlew -Poverdub.android=true -PsampleKey="$public" :apk-sample:connectedDebugAndroidTest
+kill "$pid"
+adb reverse --remove tcp:18872
+```
+
+The test discovers the offer on an incompatible preview, checks the dialog, downloads and verifies the APK, defers installation while busy, remembers dismissal and retries explicitly. With unknown sources disabled it checks that the client requests approval. The test stops before changing the device's installation policy.
+
+For an interactive check, install build 1 again, use **Check for updates** and accept the upgrade. Reopen the app and confirm it shows 1.2. Repeat with `-PsampleMode=AUTOMATIC`. For Shizuku, use `-PsampleMode=SHIZUKU -PsampleInstaller=<lowercase SHA-256 without colons>` and the [companion setup](android-apk.md#optional-shizuku-installer). Try with approval, with approval revoked, and after stopping Shizuku. Only the approved client should install without Android's usual flow.
