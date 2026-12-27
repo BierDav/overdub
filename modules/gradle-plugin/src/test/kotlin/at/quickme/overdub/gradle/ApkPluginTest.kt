@@ -62,6 +62,15 @@ class ApkPluginTest {
         assertContains(debug, "value:nightly")
         assertContains(debug, "REQUEST_INSTALL_PACKAGES")
         assertFalse("INSTALL_PACKAGES" in release || "at.quickme.overdub" in release)
+        assertFalse("shizuku" in debug.lowercase())
+        app.append("build.gradle.kts", "overdubApk { shizuku = true }")
+        app.run("processDebugMainManifest", "processReleaseMainManifest")
+        val enabled = manifest("debug")
+        assertContains(enabled, "value:SHIZUKU")
+        assertContains(enabled, "org.example.dev.shizuku")
+        assertContains(enabled, "moe.shizuku.manager.permission.API_V23")
+        assertFalse("at.quickme.overdub.installer" in enabled)
+        assertFalse("shizuku" in manifest("release").lowercase())
         app.delete()
     }
 }

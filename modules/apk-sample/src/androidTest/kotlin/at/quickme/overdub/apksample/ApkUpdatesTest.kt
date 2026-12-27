@@ -1,5 +1,6 @@
 package at.quickme.overdub.apksample
 
+import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -10,7 +11,11 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import at.quickme.overdub.android.ApkUpdateState
 import at.quickme.overdub.android.ApkUpdates
+import at.quickme.overdub.android.ShizukuInstaller
+import at.quickme.overdub.android.ShizukuInstaller.Result
+import at.quickme.overdub.apk.ApkRelease
 import at.quickme.overdub.dev.DevStatus
+import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -47,7 +52,8 @@ class ApkUpdatesTest {
                 test.targetContext.packageName,
                 android.content.pm.PackageManager.GET_META_DATA,
             )
-        if (info.metaData.getString("at.quickme.overdub.apk.mode") != "value:ASK") {
+        val mode = info.metaData.getString("at.quickme.overdub.apk.mode")
+        if (mode != "value:ASK") {
             until { it == ApkUpdateState.Ready }
             test.runOnMainSync {
                 updates.dismiss()
@@ -90,6 +96,33 @@ class ApkUpdatesTest {
         assertEquals(offer, until { it is ApkUpdateState.Available })
         test.runOnMainSync { updates.download() }
         until { it == ApkUpdateState.Ready }
+        if (mode == "value:SHIZUKU") {
+            val actual = checkNotNull(ShizukuInstaller.instance)
+            val stub = TestInstaller(updates)
+            ShizukuInstaller.instance = stub
+            try {
+                test.runOnMainSync { updates.foreground() }
+                until { it == ApkUpdateState.AwaitingShizuku }
+                test.runOnMainSync { updates.authorizeShizuku() }
+                // The authorization UI paused the app. A grant must not terminate it yet.
+                assertEquals(ApkUpdateState.Ready, updates.state.value)
+                assertEquals(0, stub.installs)
+                test.runOnMainSync { updates.foreground() }
+                until { it == ApkUpdateState.Idle }
+                assertEquals(1, stub.installs)
+            } finally {
+                ShizukuInstaller.instance = actual
+            }
+            test.runOnMainSync {
+                updates.background()
+                updates.checkForUpdates(manual = true)
+            }
+            until { it is ApkUpdateState.Available }
+            test.runOnMainSync { updates.download() }
+            until { it == ApkUpdateState.Ready }
+        } else {
+            assertEquals(null, ShizukuInstaller.instance)
+        }
         if (!test.targetContext.packageManager.canRequestPackageInstalls()) {
             test.runOnMainSync { updates.foreground() }
             until { it == ApkUpdateState.AwaitingApproval }
@@ -99,5 +132,28 @@ class ApkUpdatesTest {
             until { it == ApkUpdateState.AwaitingApproval }
         }
         test.runOnMainSync { updates.dismiss() }
+    }
+}
+
+private class TestInstaller(private val updates: ApkUpdates) : ShizukuInstaller {
+    private var granted = false
+    var installs = 0
+
+    override fun install(
+        context: Context,
+        file: File,
+        release: ApkRelease,
+        ready: () -> Boolean,
+    ): Result {
+        check(ready())
+        if (!granted) return Result.ASK_PERMISSION
+        installs++
+        return Result.INSTALLED
+    }
+
+    override suspend fun requestPermission(): Boolean {
+        updates.background()
+        granted = true
+        return true
     }
 }

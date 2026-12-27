@@ -2,6 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-27
+- **Changed:** 2026-12-27. The development app can request Shizuku access itself.
 
 ## Context
 
@@ -15,7 +16,9 @@ Each package and channel has its own `latest`. One ordinary Overdub signature co
 
 The client checks the installed package, the signed descriptor and the downloaded archive. Android enforces its own update rules. Only a higher version code and the same signing certificate qualify. One complete APK is supported. A change to the signing key or a split installation needs separate distribution.
 
-The optional installer is a separate app. It has no preview runtime or network permission. It accepts a file descriptor from an approved app updating itself. It checks the caller, installed manifest, channel, publisher key and APK signer and verifies a private copy before passing it to a Shizuku user service. The service runs one fixed package installation command. Each team signs its installer and pins the certificate in its clients.
+An optional Android library adds a Shizuku provider and a user service to the development APK. The application asks for permission after the user chooses Shizuku. A running service with an existing grant can install a verified upgrade directly. The user service receives a read-only file descriptor and runs a fixed package installation command. Before handing over the APK, the app checks that it is still safe to stop. If Shizuku is unavailable the app uses the normal Android installation flow.
+
+Beta.4 used a separate installer to isolate privileges from previews. Maintaining an extra signed app and pairing it on every device made development setup harder. The in-app option instead requires trust in everything that can run in the development process.
 
 ## Consequences
 

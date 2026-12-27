@@ -4,6 +4,8 @@ plugins {
     id("overdub.lint")
 }
 
+val sampleMode = providers.gradleProperty("sampleMode").getOrElse("ASK")
+
 android {
     namespace = "at.quickme.overdub.apksample"
     compileSdk { version = release(37) { minorApiLevel = 1 } }
@@ -21,8 +23,7 @@ android {
                 "overdubApkChannel" to "development",
                 "overdubApkKey" to providers.gradleProperty("sampleKey").getOrElse("unset"),
                 "overdubApkServer" to "http://127.0.0.1:18872",
-                "overdubApkMode" to providers.gradleProperty("sampleMode").getOrElse("ASK"),
-                "overdubApkInstaller" to providers.gradleProperty("sampleInstaller").getOrElse(""),
+                "overdubApkMode" to sampleMode,
             )
         )
     }
@@ -36,6 +37,8 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4:1.12.1")
     androidTestImplementation("junit:junit:4.13.2")
     debugImplementation("androidx.compose.material3:material3:1.4.0")
-    debugImplementation(project(":overdub-dev-android"))
+    debugImplementation(
+        project(if (sampleMode == "SHIZUKU") ":overdub-dev-shizuku" else ":overdub-dev-android")
+    )
     debugImplementation("androidx.activity:activity-compose:1.13.1")
 }
