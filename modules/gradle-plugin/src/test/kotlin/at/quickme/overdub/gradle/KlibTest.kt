@@ -10,6 +10,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 
@@ -158,6 +159,7 @@ class KlibTest {
     }
 
     @Test
+    @Tag("apple-resources")
     @EnabledOnOs(OS.MAC)
     fun `an app of two modules is the same build in every folder`() {
         val (first, second) = List(2) { nativeApp() }
@@ -190,6 +192,7 @@ class KlibTest {
     }
 
     @Test
+    @Tag("apple-files")
     @EnabledOnOs(OS.MAC)
     fun `an app and a library can be two builds in a third one`() {
         val (first, second) =

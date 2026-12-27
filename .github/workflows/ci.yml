@@ -31,18 +31,35 @@ jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
-    timeout-minutes: 60
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
+          # Class groups are disjoint. Both "other" jobs also pick up new test classes.
+          - name: Compiler changes
+            tasks: :overdub-compiler:test -Poverdub.compilerTests=changes
+          - name: Compiler modules
+            tasks: :overdub-compiler:test -Poverdub.compilerTests=modules
+          - name: Compiler classes and resources
+            tasks: :overdub-compiler:test -Poverdub.compilerTests=classes
           - name: Compiler
-            tasks: :overdub-compiler:test
-          # docs/decisions/0004-kotlins-own-tests.md
-          - name: Conformance
-            tasks: :overdub-compiler:conformanceTest
+            tasks: :overdub-compiler:test -Poverdub.compilerTests=other
+          # Each job owns whole batches, including their known failures (ADR 0004).
+          - name: Conformance 1
+            tasks: :overdub-compiler:conformanceTest -Poverdub.conformance.shard=0
+          - name: Conformance 2
+            tasks: :overdub-compiler:conformanceTest -Poverdub.conformance.shard=1
+          - name: Gradle updates
+            tasks: :overdub-gradle-plugin:test -Poverdub.pluginTests=updates
+          - name: Gradle modules
+            tasks: :overdub-gradle-plugin:test -Poverdub.pluginTests=modules
+          - name: Gradle resources and previews
+            tasks: :overdub-gradle-plugin:test -Poverdub.pluginTests=resources
           - name: Runtime, plugin and CLI
-            tasks: :overdub-runtime:jvmTest :overdub-gradle-plugin:test :overdub-cli:test :overdub-dev:jvmTest :overdub-cli:installDist
+            tasks: >-
+              :overdub-runtime:jvmTest :overdub-cli:test :overdub-dev:jvmTest :overdub-cli:installDist
+              :overdub-gradle-plugin:test -Poverdub.pluginTests=other
           - name: Sample
             directory: samples/counter
             tasks: compileKotlinDesktop overdubRelease :androidApp:assembleDebug
@@ -52,12 +69,24 @@ jobs:
             os: macos-15
             directory: samples/counter
             tasks: iosSimulatorApp
+          # Five Mac jobs including the sample. Test the Apple publications and native
+          # executables here, leaving the portable TestKit projects to the Linux jobs.
+          - name: Native hot reload and rollback
+            os: macos-15
+            tasks: :overdub-gradle-plugin:test -Poverdub.pluginTests=apple-app
+          - name: Native resources
+            os: macos-15
+            tasks: :overdub-gradle-plugin:test -Poverdub.pluginTests=apple-resources
+          - name: Native module resources
+            os: macos-15
+            tasks: :overdub-gradle-plugin:test -Poverdub.pluginTests=apple-files
           - name: iOS and macOS
             os: macos-15
             tasks: >-
               :overdub-runtime:macosArm64Test :overdub-runtime:compileKotlinIosArm64
               :overdub-runtime:compileKotlinIosSimulatorArm64 :overdub-dev:compileKotlinIosArm64
               :overdub-dev:compileKotlinIosSimulatorArm64 :overdub-gradle-plugin:test
+              -Poverdub.pluginTests=apple-modules
     steps:
       - uses: actions/checkout@v7
       # Macs come with it, so they do not depend on the server that it would be loaded from.
@@ -67,6 +96,19 @@ jobs:
         uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v6
+      # Parallel Linux jobs share rate limits on Central. TestKit uses this Gradle home too.
+      - name: Use Google's Maven Central mirror
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p "$HOME/.m2" "$GRADLE_USER_HOME"
+          cat > "$HOME/.m2/settings.xml" <<'EOF'
+          <settings><mirrors><mirror>
+            <id>google-central</id>
+            <mirrorOf>central</mirrorOf>
+            <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+          </mirror></mirrors></settings>
+          EOF
+          echo 'org.gradle.mirror.maven.settings=true' >> "$GRADLE_USER_HOME/gradle.properties"
       # A release signs its files, which can fail by itself. This key is only for this run.
       - name: Make a key to sign with
         if: contains(matrix.tasks, ':overdub-gradle-plugin:test')

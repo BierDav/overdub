@@ -15,6 +15,16 @@ An update has to behave exactly like a new native version. These are the tests t
 
 The times are from an Apple laptop with a warm Gradle daemon.
 
+## Running a CI job locally
+
+The commands above run the full suites for your platform. To repeat one job, copy its Gradle tasks and properties from [CI](../.github/workflows/ci.yml). For example, run `./gradlew :overdub-gradle-plugin:test -Poverdub.pluginTests=updates` for the update commands. The `other` groups include any new compiler or plugin test class until you assign it to a group.
+
+Linux runs the portable plugin tests. Mac jobs run the executables and check the Apple publications. Give each new Mac-only test one of the `apple-*` tags used in the workflow alongside `@EnabledOnOs(OS.MAC)`.
+
+The Linux test jobs use Google's Maven Central mirror because Central rate-limited the parallel builds. Gradle TestKit shares the runner's Gradle home, so the generated apps use the same mirror and cache. This setting only applies to the CI test matrix.
+
+The two conformance jobs split whole compilation batches between them. Each checks its own failures against the same list. Run without `-Poverdub.conformance.shard` for a single report covering every program. The `Verify` check requires lint and every job in the test matrix to pass.
+
 ## DotKt on .NET 10
 
 Follow the [DotKt build and test instructions](../modules/dotkt/README.md). The platform tests exercise arithmetic, overflow, cache isolation and fallback. The integration test compares a signed update with an independent build across process restarts. On CoreCLR, set `OVERDUB_CHECK_JIT=1` to check the generated machine code with runtime diagnostics.
