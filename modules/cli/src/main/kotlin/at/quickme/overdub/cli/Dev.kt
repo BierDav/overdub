@@ -64,7 +64,7 @@ internal class Dev : CliktCommand(name = "dev") {
         val isCurrent = { build: String -> apps.any { it.build == build } }
         val known =
             (keptApps(root).map { it.manifest } + manifests.map { it.toFile() }).associate { file ->
-                val id = file.useLines { it.first().substringAfter("H\t") }
+                val id = file.manifestTarget()?.first ?: fail("invalid manifest: $file")
                 id to
                     lazy {
                         try {
@@ -150,12 +150,7 @@ internal class InstalledApp(root: File, private val module: File, val target: St
     /** Exact reference for stale output checks, family for requests from devices. */
     private fun header(): Pair<String, String>? =
         try {
-            manifest.useLines {
-                val header = it.take(2).toList()
-                val family = header.getOrNull(1)?.takeIf { line -> line.startsWith("universal\t") }
-                val id = header.firstOrNull()?.substringAfter("H\t", "")?.ifEmpty { null }
-                id?.let { it to (family?.substringAfter('\t')?.substringBefore(' ') ?: it) }
-            }
+            manifest.manifestTarget()
         } catch (_: IOException) {
             null
         }

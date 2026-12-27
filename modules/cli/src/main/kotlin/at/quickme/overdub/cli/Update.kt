@@ -31,7 +31,10 @@ internal class Update : CliktCommand(name = "update") {
     private val verbose by option(help = "show everything that Gradle prints").flag()
 
     override fun run() {
-        val kept = keptApps(project.toFile().canonicalFile)
+        val root = project.toFile().canonicalFile
+        val publication = Publication(root)
+        publication.begin()
+        val kept = keptApps(root)
         val apps = chosen(kept)
         // Only what this run says may be published, and nothing of an older one.
         kept.forEach { it.updates.deleteRecursively() }
@@ -61,7 +64,7 @@ internal class Update : CliktCommand(name = "update") {
                             run[0].path.takeIf { runs.size > 1 },
                         )
                     }
-                    targets.map { it.result(seen, archives, linked[it]) }
+                    targets.map { it.result(seen, archives, linked[it], publication) }
                 }
         echo()
         echo(asText(results))
@@ -73,7 +76,18 @@ internal class Update : CliktCommand(name = "update") {
         summary(text.joinToString("\n\n"))
         if (results.all { it.kind == Kind.NOT_BUILT })
             throw PrintMessage("none of the targets was built", 1, true)
-        if (!check) publishable(apps, results)
+        if (!check) {
+            if (results.any { it.kind == Kind.REFUSED }) throw ProgramResult(1)
+            publication.finish()
+            if (results.any { it.kind == Kind.UPDATE }) {
+                val location =
+                    if (project == Path.of(".")) ""
+                    else " --project '${project.toString().replace("'", "'\\''")}'"
+                echo(
+                    "Publish these updates with `overdub publish$location --key overdub.key --to public/`."
+                )
+            }
+        }
     }
 
     private fun chosen(kept: List<KeptApp>): List<KeptApp> {
@@ -147,17 +161,6 @@ internal class Update : CliktCommand(name = "update") {
         throw PrintMessage("Gradle failed, so there are no updates for $release", 1, true)
     }
 
-    private fun publishable(apps: List<KeptApp>, results: List<Result>) {
-        if (results.any { it.kind == Kind.UPDATE }) {
-            echo("Publish them as one rollout with `overdub publish` and these files:")
-            for (updates in apps.map { it.updates }.distinct()) {
-                val path = project.resolve(updates.relativeTo(project.toFile().canonicalFile).path)
-                echo("  ${path.normalize()}/*/*.ovd")
-            }
-        }
-        if (results.any { it.kind == Kind.REFUSED }) throw ProgramResult(1)
-    }
-
     /** GitHub shows this file on the page of the run. */
     private fun summary(markdown: String) {
         val file = currentContext.readEnvvar("GITHUB_STEP_SUMMARY")
@@ -190,9 +193,7 @@ internal class KeptApp(root: File, val module: File, val release: String, val ta
 
     fun link(archives: Map<String, UniversalUpdate>): UpdateFile? {
         if (archives.isEmpty()) return null
-        val family = manifest.useLines {
-            it.drop(1).firstOrNull()?.substringAfter("universal\t", "")?.substringBefore(' ')
-        }
+        val family = manifest.manifestTarget()?.second ?: return null
         val archive = archives[family] ?: return null
         return try {
             val inventory = BuildInventory.fromManifest(manifest.readLines())
@@ -207,6 +208,7 @@ internal class KeptApp(root: File, val module: File, val release: String, val ta
         seen: MutableMap<String, KeptApp>,
         archives: MutableMap<String, UniversalUpdate>,
         linked: UpdateFile?,
+        publication: Publication,
     ): Result {
         val refused = File(built, "refused.txt")
         val file = File(built, "update.ovd")
@@ -226,7 +228,7 @@ internal class KeptApp(root: File, val module: File, val release: String, val ta
                     .also { source ->
                         source.universal?.let {
                             archives[it.family] = it
-                            keep(file, "ovu")
+                            publication.add(keep(file, "ovu"), source.payload)
                         }
                     }
                     .delivery()
@@ -239,6 +241,7 @@ internal class KeptApp(root: File, val module: File, val release: String, val ta
         val kept = File(updates, "$release/$target.ovd")
         kept.parentFile.mkdirs()
         kept.writeBytes(update.payload)
+        publication.add(kept, update.payload)
         if (linked == null) keep(File(built, "report.txt"), "txt")
         else File(kept.parentFile, "$target.txt").writeText("Linked for build ${update.build}\n")
         val size = (update.payload.size + KB - 1) / KB
@@ -254,9 +257,9 @@ internal class KeptApp(root: File, val module: File, val release: String, val ta
         return Result(this, Kind.UPDATE, content.joinToString())
     }
 
-    private fun keep(file: File, type: String) {
+    private fun keep(file: File, type: String): File {
         val directory = if (type == "ovu") "archives/$release" else release
-        file.copyTo(File(updates, "$directory/$target.$type"), overwrite = true)
+        return file.copyTo(File(updates, "$directory/$target.$type"), overwrite = true)
     }
 
     private companion object {

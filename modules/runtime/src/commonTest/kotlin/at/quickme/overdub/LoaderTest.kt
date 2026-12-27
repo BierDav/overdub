@@ -12,6 +12,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** An update comes over the network: whatever arrives, the app has to go on. */
+@OptIn(OverdubCompilerApi::class)
 class LoaderTest {
     private object Host : TestHost()
 

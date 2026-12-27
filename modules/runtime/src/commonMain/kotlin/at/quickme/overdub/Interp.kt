@@ -7,7 +7,11 @@ import kotlin.coroutines.*
 import kotlin.coroutines.intrinsics.*
 import kotlin.jvm.JvmField
 
-class Frame(@JvmField val fn: Fn, @JvmField val o: Array<Any?>, @JvmField val p: LongArray) {
+internal class Frame(
+    @JvmField val fn: Fn,
+    @JvmField val o: Array<Any?>,
+    @JvmField val p: LongArray,
+) {
     @JvmField var pc = 0
     @JvmField var ro: Any? = null
     @JvmField var rp = 0L
@@ -29,7 +33,7 @@ class Frame(@JvmField val fn: Fn, @JvmField val o: Array<Any?>, @JvmField val p:
 }
 
 /** A suspended interpreter frame is just the frame: registers and pc. */
-class FrameCont(val f: Frame, val comp: Continuation<Any?>) : Continuation<Any?> {
+internal class FrameCont(val f: Frame, val comp: Continuation<Any?>) : Continuation<Any?> {
     override val context: CoroutineContext
         get() = comp.context
 
@@ -50,7 +54,7 @@ class FrameCont(val f: Frame, val comp: Continuation<Any?>) : Continuation<Any?>
     }
 }
 
-object Interp {
+internal object Interp {
     @JvmField var calls = 0L
 
     fun box(k: Int, v: Long): Any =
@@ -1115,31 +1119,31 @@ private fun noWhen(): Throwable = IllegalStateException("no when branch matched"
  * needs.
  */
 /** Makes a callable reference (`::f`) out of its closure. */
-expect fun mkRef(c: Any, arity: Int, name: String): Any
+internal expect fun mkRef(c: Any, arity: Int, name: String): Any
 
-expect fun lateinitError(s: String?): Throwable
+internal expect fun lateinitError(s: String?): Throwable
 
-expect fun badEnum(cls: String, n: String): Throwable
+internal expect fun badEnum(cls: String, n: String): Throwable
 
 /** Less native stack left than code needs to run safely. The JVM checks this itself. */
-expect fun stackLow(): Boolean
+internal expect fun stackLow(): Boolean
 
 /** An Error the app can catch, as on the JVM. */
-expect fun stackOverflow(): Throwable
+internal expect fun stackOverflow(): Throwable
 
 /** Runs [block] like `synchronized` of the JVM; Kotlin/Native has no monitors. */
-expect fun monitor(on: Any, block: () -> Int): Int
+internal expect fun monitor(on: Any, block: () -> Int): Int
 
-expect fun newLock(): Any
+internal expect fun newLock(): Any
 
-expect fun lockOn(l: Any)
+internal expect fun lockOn(l: Any)
 
-expect fun lockOff(l: Any)
+internal expect fun lockOff(l: Any)
 
 /** `x::class` of an object whose class exists only in the patch. */
-expect fun mkClass(c: ICls): Any
+internal expect fun mkClass(c: ICls): Any
 
-expect fun mkProp(name: String, arity: Int, get: Any?, set: Any?): Any
+internal expect fun mkProp(name: String, arity: Int, get: Any?, set: Any?): Any
 
 /** Runs a compiled primitive function when the platform supports it. */
 internal expect fun runCompiled(frame: Frame): Boolean

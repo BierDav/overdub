@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 
 namespace Overdub.Clr;
 
-public sealed record Reply(int Status, byte[] Body);
+public sealed record Reply(int Status, byte[] Body, string? Tag);
 
 public static class Services
 {
@@ -16,20 +16,27 @@ public static class Services
         UseCookies = false
     }) { Timeout = TimeSpan.FromSeconds(60) };
 
-    public static Reply? Ask(string url, byte[]? body)
+    public static void InBackground(Action work) => Task.Run(work);
+
+    public static string Digest(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+
+    public static Reply? Ask(string url, byte[]? body, string? tag)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             return null;
         try
         {
             using var request = new HttpRequestMessage(body is null ? HttpMethod.Get : HttpMethod.Post, uri);
+            if (System.Net.Http.Headers.EntityTagHeaderValue.TryParse(tag, out var etag))
+                request.Headers.IfNoneMatch.Add(etag);
             if (body != null)
             {
                 request.Content = new ByteArrayContent(body);
                 request.Content.Headers.ContentType = new("text/plain") { CharSet = "utf-8" };
             }
             using var response = (body is null ? Downloads : Reports).SendAsync(request).GetAwaiter().GetResult();
-            return new((int)response.StatusCode, response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult());
+            return new((int)response.StatusCode, response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult(),
+                response.Headers.ETag?.ToString());
         }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException)
         {

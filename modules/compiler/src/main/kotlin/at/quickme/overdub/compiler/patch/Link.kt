@@ -16,11 +16,11 @@ import at.quickme.overdub.compiler.codegen.Unsupported
 import at.quickme.overdub.compiler.codegen.isOverridable
 import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.codegen.virtual
+import at.quickme.overdub.compiler.format.UpdateWriter
 import at.quickme.overdub.compiler.parts.Entry
 import at.quickme.overdub.compiler.parts.Part
 import at.quickme.overdub.compiler.parts.Version
 import at.quickme.overdub.op.Op
-import java.io.*
 import java.util.IdentityHashMap
 import org.jetbrains.kotlin.descriptors.*
 import org.jetbrains.kotlin.ir.declarations.*
@@ -342,19 +342,16 @@ internal class Link(
         for ((_, e) in entries) fn(e.code, entry = true)
         universal?.entries(entries.map { (p, e) -> p.at(e.id) to real(e.code) })
         val k = ANY_KEYS.map { keys.getOrPut(it) { keys.size } }
-        val o = Output()
+        val o = UpdateWriter()
         fun v(x: Int) = o.v(x)
-        fun str(x: String) = o.str(x)
-        o.write("OVD1".toByteArray())
-        v(Op.FORMAT)
-        str(hostId)
-        str(label)
+        fun str(x: String) = o.text(x)
+        o.header(hostId, label)
         val ns = fns.map { s(if (debugNames) it.name else "") }
         val cn = classes.map { s(it.name) }
         v(strs.size)
         for (x in strs.keys) str(x)
         v(longs.size)
-        for (x in longs.keys) for (i in 0 until 8) o.write((x ushr (8 * i)).toInt())
+        longs.keys.forEach(o::long)
         v(classes.size)
         for ((i, c) in classes.withIndex()) {
             v(cn[i])
@@ -408,38 +405,23 @@ internal class Link(
         v(flags())
         val texts = parts.flatMap { it.texts }
         v(texts.size)
-        for (t in texts) {
-            str(t.path)
-            for (x in listOf(t.offset, t.size)) for (i in 0 until 8) o.write(
-                (x ushr (8 * i)).toInt()
-            )
-            v(t.record.size)
-            o.write(t.record)
-        }
+        for (t in texts) o.resource(t.path, t.offset, t.size, t.record)
         val groups = ReloadItem.dirty(parts)
         v(groups.size)
-        for (x in groups) {
-            v(x.key)
-            v(x.entry)
-            for (h in listOf(x.code, x.shape, x.installedShape ?: "0")) {
-                val bits = h.toULong(16).toLong()
-                for (i in 0 until 8) o.write((bits ushr (8 * i)).toInt())
-            }
-            for (calls in listOf(x.calls, x.installedCalls)) {
-                v(calls.size)
-                for ((name, arguments) in calls) {
-                    v(name)
-                    v(arguments)
-                }
-            }
-        }
+        fun bits(hash: String) = hash.toULong(16).toLong()
+        for (x in groups) o.group(
+            x.key,
+            x.entry,
+            bits(x.code),
+            bits(x.shape),
+            bits(x.installedShape ?: "0"),
+            x.calls,
+            x.installedCalls,
+        )
         val files = parts.flatMap { it.files }
         v(files.size)
         for (x in files) {
-            str(x.path)
-            str(x.name)
-            v(if (x.needsDisk) 1 else 0)
-            v(x.content.size)
+            o.fileHeader(x.path, x.name, x.needsDisk, x.content.size)
             if (x.content.isNotEmpty()) universal?.file(o.size(), x.content.size)
             o.write(x.content)
         }
@@ -454,7 +436,7 @@ internal class Link(
         return universal?.pack(bytes) ?: bytes
     }
 
-    private fun Output.functions(ns: List<Int>) {
+    private fun UpdateWriter.functions(ns: List<Int>) {
         v(fns.size)
         for ((i, f) in fns.withIndex()) {
             val start = size()
@@ -469,31 +451,6 @@ internal class Link(
             v(f.handlers.size)
             for (h in f.handlers) for (x in h) v(x)
             universal?.function(i, f, start, size())
-        }
-    }
-
-    private class Output : ByteArrayOutputStream() {
-        fun v(x: Int) {
-            var z = (x shl 1) xor (x shr 31)
-            while (z ushr 7 != 0) {
-                write(z and 127 or 128)
-                z = z ushr 7
-            }
-            write(z)
-        }
-
-        fun u(x: Int) {
-            var z = x
-            while (z ushr 7 != 0) {
-                write(z and 127 or 128)
-                z = z ushr 7
-            }
-            write(z)
-        }
-
-        fun str(x: String) {
-            u(x.length)
-            for (c in x) u(c.code)
         }
     }
 

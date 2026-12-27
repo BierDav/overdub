@@ -1,5 +1,6 @@
 package at.quickme.overdub.cli
 
+import at.quickme.overdub.BuildInventory
 import com.github.ajalt.clikt.core.PrintMessage
 import java.io.File
 import java.io.IOException
@@ -43,6 +44,8 @@ internal fun manifestsIn(root: File): Sequence<File> =
 private fun isPart(manifest: File) = manifest.useLines { lines ->
     lines.take(HEAD).any { it.startsWith("@\t") }
 }
+
+internal fun File.manifestTarget() = useLines { BuildInventory.targetOf(it.take(2).toList()) }
 
 private const val MODULE_DEPTH = 8
 private const val HEAD = 3

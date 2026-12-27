@@ -1,20 +1,20 @@
 package at.quickme.overdub
 
-actual fun lateinitError(s: String?): Throwable = UninitializedPropertyAccessException(s)
+internal actual fun lateinitError(s: String?): Throwable = UninitializedPropertyAccessException(s)
 
-actual fun stackLow(): Boolean = false
+internal actual fun stackLow(): Boolean = false
 
-actual fun stackOverflow(): Throwable = StackOverflowError("recursion in interpreted code")
+internal actual fun stackOverflow(): Throwable = StackOverflowError("recursion in interpreted code")
 
-actual fun monitor(on: Any, block: () -> Int): Int = synchronized(on) { block() }
+internal actual fun monitor(on: Any, block: () -> Int): Int = synchronized(on) { block() }
 
-actual fun newLock(): Any = java.util.concurrent.locks.ReentrantLock()
+internal actual fun newLock(): Any = java.util.concurrent.locks.ReentrantLock()
 
-actual fun lockOn(l: Any) {
+internal actual fun lockOn(l: Any) {
     (l as java.util.concurrent.locks.ReentrantLock).lock()
 }
 
-actual fun lockOff(l: Any) {
+internal actual fun lockOff(l: Any) {
     (l as java.util.concurrent.locks.ReentrantLock).unlock()
 }
 
@@ -37,9 +37,9 @@ private class KC(val c: ICls) :
     override fun toString() = "class " + c.qn
 }
 
-actual fun mkClass(c: ICls): Any = KC(c)
+internal actual fun mkClass(c: ICls): Any = KC(c)
 
-actual fun badEnum(cls: String, n: String): Throwable =
+internal actual fun badEnum(cls: String, n: String): Throwable =
     IllegalArgumentException("No enum constant $cls.$n")
 
 internal actual fun runCompiled(frame: Frame): Boolean = false

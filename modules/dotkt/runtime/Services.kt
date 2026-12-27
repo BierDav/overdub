@@ -14,9 +14,15 @@ internal actual fun onCrash(note: (Throwable) -> Unit) {
     Services.OnCrash { error -> note(error) }
 }
 
-internal actual fun ask(url: String, body: ByteArray?): Answer? {
-    val reply = Services.Ask(url, body?.asUByteArray()) ?: return null
-    return Answer(reply.Status, reply.Body.asByteArray())
+internal actual fun digest(bytes: ByteArray): String = Services.Digest(bytes.asUByteArray())
+
+internal actual fun inBackground(work: () -> Unit) {
+    Services.InBackground { work() }
+}
+
+internal actual fun ask(url: String, body: ByteArray?, tag: String?): Answer? {
+    val reply = Services.Ask(url, body?.asUByteArray(), tag) ?: return null
+    return Answer(reply.Status, reply.Body.asByteArray(), reply.Tag)
 }
 
 internal actual fun verify(

@@ -39,7 +39,7 @@ There is no JavaScript engine, no second heap and no downloaded native code. If 
 Apply the plugin to the module with your shared code, next to the Kotlin Multiplatform and Compose plugins:
 
 ```kotlin
-plugins { id("at.quickme.overdub") version "0.1.0-beta.2" }
+plugins { id("at.quickme.overdub") version "0.1.0-beta.3" }
 
 overdub { release = "1.4.0" } // the version in the store
 ```
@@ -86,10 +86,10 @@ dependencyResolutionManagement {
 Every normal build can now take updates. For the one that goes to the store, run this and commit the folder `overdub/1.4.0` that it writes. No update of this release is possible without it:
 
 ```sh
-./gradlew overdubRelease
+overdub release
 ```
 
-A computer keeps only the targets that it can build. For iOS that is a Mac.
+The [CLI](#bring-it-to-the-app) runs `./gradlew overdubRelease` and shows its output. A computer keeps only the targets that it can build. For iOS that is a Mac.
 
 If your app has several modules, apply the plugin to every one that updates should be able to change. In the others this line is all:
 
@@ -140,7 +140,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 21 }
-      - uses: BierDav/overdub/check@v0.1.0-beta.2
+      - uses: BierDav/overdub/check@v0.1.0-beta.3
 ```
 
 The answer is on the page of the run. The check fails if the code does not compile, but not because a change needs a store release. It needs no secret, so it also works for forks. If your Gradle project is in a folder, add `with: { project: app }`. Everywhere else, `overdub update --check` does the same.
@@ -154,33 +154,32 @@ Every [release](https://github.com/BierDav/overdub/releases) has the command lin
 ```sh
 overdub keygen                                                # once; prints the public key
 overdub update                                                # builds the updates
-overdub publish shared/build/overdub/updates/*/*.ovd --key overdub.key --to public/     # signs them
+overdub publish --key overdub.key --to public/                 # signs them
 overdub inspect update.ovd                                    # what is in it?
 overdub withdraw <build> --key overdub.key --from public/     # back to the shipped app
 ```
 
-`public/` is a folder of plain files that any web server can serve. In the app, `Updates` does the rest:
+`publish` uses the files that the last successful `overdub update` wrote. It checks their contents again before signing. A new run clears the list, even if it fails or uses `--check`. Check the table for targets your computer could not build. To combine results from different machines or pick individual builds, pass the files explicitly, for example `overdub publish desktop.ovd iosArm64.ovd --key overdub.key --to public/`. Use `--project path` on `release`, `update` and `publish` if the Gradle project is elsewhere.
+
+Serve `public/` with any web server. The plugin generates `OverdubApp` in the module that declares `release`.
 
 ```kotlin
-import at.quickme.overdub.Updates
-import at.quickme.overdub.app.OverdubApp // generated
+import at.quickme.overdub.app.OverdubApp
 
-// before anything else in the app, for example in Application.onCreate()
-Updates.start(filesDir.path, PUBLIC_KEY, OverdubApp)
-thread { Updates.download("https://example.com/updates") } // for the next start
+// At the beginning of Application.onCreate() on Android
+OverdubApp.start(filesDir.path, PUBLIC_KEY, "https://example.com/updates", withUi = false)
 
-// in the UI
-LaunchedEffect(Unit) {
-    delay(5.seconds)
-    Updates.worked()
-}
+// In the root of your Compose UI
+OverdubApp.UpdateEffect()
 ```
 
-If this code is in another module than your shared code, such as `androidApp`, that module needs the runtime, too: `implementation("at.quickme.overdub:overdub-runtime:0.1.0-beta.2")`.
+`start` installs the stored update synchronously and checks the server in the background, once per process. Pass a persistent directory, such as Application Support on iOS. Omit `withUi = false` for apps that always start with a UI. The effect calls `Updates.opened()` and confirms startup with `Updates.worked()` after five seconds in composition. Leaving earlier cancels confirmation. For a different health check, call these functions yourself instead of using the effect.
+
+If this code is in another module than your shared code, such as `androidApp`, that module needs the runtime, too: `implementation("at.quickme.overdub:overdub-runtime:0.1.0-beta.3")`.
 
 A downloaded update is used from the next start on. An app takes only updates that are signed with your key, made for exactly this build, and newer than all it had before.
 
-`download` returns `true` if an update waits for the next start. An app that runs for weeks, such as a kiosk, can use that: `if (Updates.download(server)) restartWhenIdle()`.
+To schedule checks yourself, use `Updates.start(directory, publicKey, OverdubApp)` from `at.quickme.overdub.Updates` and call `Updates.download(server)` on a background thread. This also works without Compose. `download` returns `true` if an update waits for the next start. An app that runs for weeks, such as a kiosk, can use that: `if (Updates.download(server)) restartWhenIdle()`.
 
 ### One compilation for several installed builds
 
@@ -188,18 +187,18 @@ With the current Gradle plugin, regular updates start as a universal archive. Re
 
 **Production.** Run `overdub update` as above. It reuses the archive across compatible releases of the same target. Each known build gets a compact `.ovd` with its own call numbers and only the bodies it needs. Publish those files to a static site or the rollout server. A static site can answer in one request. Allow revalidation of `current.ovd` and `latest` and serve missing files as 404. An ETag lets an unchanged check return 304.
 
-**Live previews.** Give your coworker the `overdub://dev/…` link printed by `overdub dev`. The host links on the first request from a known build and caches that result until the next edit. It knows its own build and releases kept in the project. Pass `--manifest path/to/desktop.manifest` for another trusted build. A compatible build unknown to the host can pick the pieces it needs on the device. It needs its inventory for this. Builds with `overdub-dev` embed it by default. Set `overdub { universal = true }` to embed it explicitly or `false` to keep just a fingerprint. Pass `server = null` to `OverdubDev` to leave the preview.
+**Live previews.** Give your coworker the `overdub://dev/…` link printed by `overdub dev`. The host links on the first request from a known build and caches that result until the next edit. It knows its own build and releases kept in the project. Pass `--manifest path/to/desktop.manifest` for another trusted build. A compatible build unknown to the host can pick the pieces it needs on the device. It needs its inventory for this. Builds with `overdub-dev` embed it by default. Set `overdub { embedInventory = true }` to embed it explicitly or `false` to keep just a fingerprint. Pass `server = null` to `OverdubDev` to leave the preview.
 
 **Signed previews.** To let a build made tomorrow try today's PR, publish the archive instead of an exact file. Use a separate directory for each preview or channel. An exact update takes precedence over a family preview in the same directory.
 
 ```sh
 overdub update --release 1.4.0
-overdub publish shared/build/overdub/updates/archives/1.4.0/*.ovu --universal --key overdub.key --to public/pr-42/
+overdub publish --preview --key overdub.key --to public/pr-42/
 # For another build without an embedded inventory, add its inventory at any time
 overdub inventory shared/overdub/1.5.0/desktop.manifest --to public/pr-42/
 ```
 
-Serve the whole directory and point `Updates.download` at its URL. The device verifies the signed index, checks each piece by SHA-256 and keeps the files needed for offline use and rollback. `overdub withdraw` takes the family ID printed by `publish`. The rollout server uses exact files. Publishing an archive without `--universal` links for its reference build.
+Serve the whole directory and point `Updates.download` at its URL. The device verifies the signed index, checks each piece by SHA-256 and keeps the files needed for offline use and rollback. `overdub withdraw` takes the family ID printed by `publish`. The rollout server uses exact files. Publishing an archive without `--preview` links for its reference build.
 
 For a custom transport use `Overdub.open(index, publicKey, OverdubApp) { digest -> … }`. When the digest matches `OverdubApp.inventoryHash`, return `<hostId>/inventory`. Otherwise return `<updateTarget>/<digest>.part`. The caller owns storage, replay protection and rollback.
 
@@ -210,19 +209,19 @@ For a custom transport use `Overdub.open(index, publicKey, OverdubApp) { digest 
 With the optional [deployment server](server/README.md), an update goes to 1 % of the devices, then to 10 %, then to all, or to your staff first. It pauses by itself if the update crashes, and you can watch it and take it back in a console. In the app only the address changes:
 
 ```sh
-overdub publish shared/build/overdub/updates/*/*.ovd --key overdub.key --server https://overdub.example.com/shop
+overdub publish --key overdub.key --server https://overdub.example.com/shop
 ```
 
 Two things are there for it. Without the server they do nothing:
 
 ```kotlin
-Updates.download(server, groups = setOf("staff")) // so that a plan can name them
-Updates.signal("checkout-done")                   // pause if this comes less often with the update
+OverdubApp.start(directory, PUBLIC_KEY, server, groups = setOf("staff"))
+Updates.signal("checkout-done") // pause if this comes less often with the update
 ```
 
 ### If an update does not work
 
-The app goes back to the last update that worked, or to what you shipped. You do not have to do anything for that, except for calling `worked()`:
+The app goes back to the last update that worked, or to what you shipped. You do not have to do anything for that, except for using `UpdateEffect()` or calling `worked()` yourself.
 
 - **A new update** is gone after one uncaught exception, or after two starts that did not come as far as `worked()`, because the app hung or crashed outside of Kotlin.
 - **One that has worked before** is gone after three runs in a row that ended like this.
@@ -231,8 +230,8 @@ It is not downloaded again. Publish a repair, and the apps get it like every oth
 
 Three things to know:
 
-- Without the call of `worked()`, every update is gone after two starts.
-- Start `download` early and not in the UI. If the app crashes, the repair should arrive before that.
+- Without confirmation, every new update is gone after two UI starts.
+- If scheduling manually, start `download` early on a background thread. If the app crashes, the repair should arrive before that.
 - If the system can start your app without a UI, call `Updates.start(…, withUi = false)`, and `Updates.opened()` when an activity starts or a scene enters the foreground. Otherwise such starts look like some that did not work. Android does it for push messages, for example, and iOS for silent push messages and background tasks.
 
 [ADR 0009](docs/decisions/0009-updates-go-back-by-themselves.md) explains the rules. If you want to store updates in your own way, use `Overdub.open` and `Overdub.install`, which `Updates` is made of. They do not go back and do not notice an old update, and on Android they keep the fonts of an update in the cache folder.

@@ -27,10 +27,34 @@ object Updates {
      *   Without that, a start that never shows a UI looks like one that did not work.
      */
     fun start(directory: String, publicKey: String, host: OverdubHost, withUi: Boolean = true) {
-        if (store != null) return
+        begin(directory, publicKey, host, withUi)
+    }
+
+    /** As [start], also checking [server] in the background on the first call only. */
+    fun start(
+        directory: String,
+        publicKey: String,
+        host: OverdubHost,
+        server: String,
+        withUi: Boolean = true,
+        groups: Set<String> = emptySet(),
+    ) {
+        val started = begin(directory, publicKey, host, withUi) ?: return
+        val audience = groups.toSet()
+        inBackground { started.checkForUpdates(server, audience) }
+    }
+
+    private fun begin(
+        directory: String,
+        publicKey: String,
+        host: OverdubHost,
+        withUi: Boolean,
+    ): UpdateStore? {
+        if (store != null) return null
         val new = UpdateStore(Folder("$directory/overdub"), publicKey, host)
         store = new
         new.start(withUi)
+        return new
     }
 
     /** From now on this start has to come as far as [worked]. Only needed without `withUi`. */

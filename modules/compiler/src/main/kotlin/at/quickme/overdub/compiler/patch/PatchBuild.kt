@@ -509,10 +509,10 @@ internal fun OverdubExtension.patch(
             }
         }
     }
-    val universal = installed.inventory != null || o["universal"] != null
+    val universal = installed.family != null || o["universal"] != null
     val bodies = HashMap<Int, String>()
     if (universal) {
-        if (installed.inventory == null)
+        if (installed.family == null)
             return refuse(
                 listOf("this release has no link information. Rebuild it with the current plugin")
             )
