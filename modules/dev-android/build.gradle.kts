@@ -25,9 +25,3 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
     implementation("androidx.compose.material3:material3:1.4.0")
 }
-
-android.buildFeatures.aidl = true
-
-android.sourceSets.getByName("main").kotlin.directories.add("../../android/common")
-
-android.sourceSets.getByName("main").aidl.directories.add("../../android/aidl")

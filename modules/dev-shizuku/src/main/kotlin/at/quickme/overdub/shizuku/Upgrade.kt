@@ -1,4 +1,4 @@
-package at.quickme.overdub.installer
+package at.quickme.overdub.shizuku
 
 import android.content.ComponentName
 import android.content.Context
@@ -6,27 +6,15 @@ import android.content.ServiceConnection
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import at.quickme.overdub.android.ShizukuInstaller.Result
 import java.io.File
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 import rikka.shizuku.Shizuku
 
-/** Shizuku can deliver the Binder after Android creates our provider on a cold start. */
-internal fun awaitShizuku(): Boolean {
-    val ready = CountDownLatch(1)
-    val listener = Shizuku.OnBinderReceivedListener { ready.countDown() }
-    Shizuku.addBinderReceivedListenerSticky(listener)
-    try {
-        return ready.await(3, TimeUnit.SECONDS) && allowed()
-    } finally {
-        Shizuku.removeBinderReceivedListener(listener)
-    }
-}
-
-/** Called on the provider's Binder thread, so the main thread can receive the service. */
-internal fun Context.upgrade(file: File, confirm: () -> Boolean): Boolean {
+/** Bind off the main thread. The user service receives one already verified file descriptor. */
+internal fun Context.upgrade(file: File, confirm: () -> Boolean): Result {
     val args =
         Shizuku.UserServiceArgs(ComponentName(this, Upgrade::class.java))
             .daemon(false)
@@ -47,7 +35,12 @@ internal fun Context.upgrade(file: File, confirm: () -> Boolean): Boolean {
     try {
         val service = remote.get(15, TimeUnit.SECONDS)
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use {
-            confirm() && service.install(it, file.length(), Process.myUserHandle().hashCode())
+            when {
+                !confirm() -> Result.DEFERRED
+                service.install(it, file.length(), Process.myUserHandle().hashCode()) ->
+                    Result.INSTALLED
+                else -> Result.UNAVAILABLE
+            }
         }
     } finally {
         Shizuku.unbindUserService(args, connection, true)

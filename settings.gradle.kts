@@ -33,7 +33,7 @@ include(
 
 // The JVM, Apple and CLI builds still work without an Android SDK.
 if (providers.gradleProperty("overdub.android").orNull == "true") {
-    include(":overdub-dev-android", ":installer", ":apk-sample")
+    include(":overdub-dev-android", ":overdub-dev-shizuku", ":apk-sample")
 }
 
 // The folders have no prefix, the published artifacts do: `overdub-cli` is in `modules/cli`.

@@ -1,4 +1,4 @@
-package at.quickme.overdub.installer;
+package at.quickme.overdub.shizuku;
 
 import android.os.ParcelFileDescriptor;
 

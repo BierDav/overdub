@@ -55,16 +55,16 @@ Two other ways to deliver the same build are available.
 
 ## Optional Shizuku installer
 
-Use this only on test devices you control. The separate installer holds Shizuku access. Neither the development app nor its live previews need a Shizuku grant.
+The in-app integration requires a version after beta.4. To try it from this checkout, include the Overdub build in the Android project and pass `-Poverdub.android=true`. With a checkout, omit the plugin version.
 
-1. Unzip the release's `overdub-installer-unsigned-…zip`, or build `./gradlew -Poverdub.android=true :installer:assembleRelease`. Sign the resulting APK with a dedicated, persistent installer keystore using Android build tools.
-2. Install the signed companion once. Install and start [Shizuku](https://shizuku.rikka.app/guide/setup/) and authorize Overdub Installer. Shizuku started via ADB may need restarting after reboot.
-3. Set `shizuku = true` and `installerCertificate = "…"` in `overdubApk`. Use the installer signer's SHA-256 printed below. Install that client build, then select its package and channel in Overdub Installer after checking the publisher key. A change of publisher, channel or Android signer needs new approval.
-4. Publish as usual. On supported devices the companion installs the verified package for the current Android user without per-update prompts. If it is unavailable or unauthorized, the client uses the standard Android confirmation flow. Deselect an app to revoke its approval.
+Add `shizuku = true` to the `overdubApk` block and rebuild the development app. The plugin adds the Shizuku integration only to debug builds. You need [Shizuku](https://shizuku.rikka.app/guide/setup/) running on the device. Shizuku started via ADB may need restarting after reboot.
 
-```sh
-apksigner sign --ks installer.jks --out installer.apk installer-release-unsigned.apk
-apksigner verify --print-certs installer.apk
-```
+**Only enable this for trusted development builds.** A Shizuku grant gives elevated privileges to the entire app, including any code it runs from a live preview. Leave this option off if you share previews with people whose code you would not run with these privileges.
+
+When an upgrade is ready, choose **Authorize** in the app and grant Shizuku permission to the development app. On supported devices subsequent updates can install without another prompt. Choose **Use Android installer** for ordinary confirmation instead. If Shizuku is offline or authorization fails, Android handles the installation. Revoke access in Shizuku.
+
+If you supply your own UI, handle `ApkUpdateState.AwaitingShizuku` by offering `authorizeShizuku()`, `useAndroidInstaller()` and `dismiss()`. Ask for permission only in response to a user action.
+
+**Migrating from beta.4.** Remove `installerCertificate` and upgrade the plugin and libraries together. The old companion's permission does not transfer. After migrating all your apps, revoke its grant and uninstall Overdub Installer.
 
 See [ADR 0017](decisions/0017-android-development-builds.md) for the trust boundaries and [testing](testing.md#android-development-apks) for the sample.
