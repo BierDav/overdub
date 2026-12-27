@@ -1,0 +1,137 @@
+package at.quickme.overdub.server
+
+import at.quickme.overdub.PatchError
+import at.quickme.overdub.apk.ApkRelease
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.exhausted
+import io.ktor.utils.io.readFully
+import io.ktor.utils.io.readInt
+import java.io.EOFException
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Spool before locking the app. A slow publisher must not hold a database connection. */
+internal suspend fun Rollouts.uploadApk(app: String, who: String, body: ByteReadChannel) =
+    withContext(Dispatchers.IO) {
+        val temp = Files.createTempFile("overdub-", ".apk").toFile()
+        try {
+            val size = body.readInt()
+            if (size !in 1..ApkRelease.MAX_METADATA) throw Refused("Invalid APK metadata size.")
+            val bytes = arriving(body, size)
+            val release = apks.verify(app, bytes)
+            temp.outputStream().use { out ->
+                val buffer = ByteArray(64 * 1024)
+                var left = release.size
+                while (left > 0) {
+                    val n = minOf(left, buffer.size.toLong()).toInt()
+                    body.readFully(buffer, 0, n)
+                    out.write(buffer, 0, n)
+                    left -= n
+                }
+            }
+            if (!body.exhausted() || ApkRelease.digest(temp) != release.sha256)
+                throw Refused("Damaged APK.")
+            publish(
+                app,
+                "${release.applicationId} ${release.versionName} (${release.channel})",
+                listOf(bytes),
+                who,
+                temp,
+            )
+        } catch (e: EOFException) {
+            throw Refused("Incomplete APK.", cause = e)
+        } finally {
+            temp.delete()
+        }
+    }
+
+internal fun verifiedApk(bytes: ByteArray, key: String): ApkRelease =
+    try {
+        ApkRelease.verify(bytes, key)
+    } catch (e: PatchError) {
+        throw Refused("Invalid APK signature.", cause = e)
+    } catch (e: IllegalArgumentException) {
+        throw Refused("Invalid APK metadata.", cause = e)
+    }
+
+/** Short transactions on download. Keep only a single chunk in memory per device. */
+internal class Apks(private val db: Database) {
+    private val transfers = kotlinx.coroutines.sync.Semaphore(16)
+
+    suspend fun download(action: suspend () -> Unit) {
+        if (!transfers.tryAcquire()) throw Refused("Too many APK downloads. Try again.", 503)
+        try {
+            action()
+        } finally {
+            transfers.release()
+        }
+    }
+
+    suspend fun verify(app: String, bytes: ByteArray): ApkRelease = db.use {
+        val key =
+            query("SELECT public_key FROM apps WHERE id = ?", app) { it.getString(1) }
+                .singleOrNull() ?: throw Refused("No such app.", 404)
+        verifiedApk(bytes, key)
+    }
+
+    suspend fun find(app: String, feed: String, name: String) = db.use {
+        query(
+                """SELECT a.rollout, a.size FROM apks a JOIN rollouts r ON r.id=a.rollout
+            JOIN files f ON f.rollout=r.id WHERE r.app=? AND f.build=? AND a.name=? LIMIT 1""",
+                app,
+                feed,
+                name,
+            ) {
+                it.getString(1) to it.getLong(2)
+            }
+            .firstOrNull()
+    }
+
+    suspend fun chunk(id: String, index: Int) = db.use {
+        query("SELECT content FROM apk_parts WHERE rollout=? AND part=?", id, index) {
+                it.getBytes(1)
+            }
+            .singleOrNull() ?: throw Refused("APK was deleted.", 404)
+    }
+}
+
+internal fun Transaction.storeApk(app: String, id: String, release: ApkRelease, file: File) {
+    val previous =
+        query(
+                """SELECT a.version_code, a.certificate FROM apks a JOIN rollouts r ON r.id=a.rollout
+        JOIN files f ON f.rollout=r.id WHERE r.app=? AND f.build=? ORDER BY r.number DESC LIMIT 1""",
+                app,
+                release.feed,
+            ) {
+                it.getLong(1) to it.getString(2)
+            }
+            .firstOrNull()
+    if (
+        previous != null &&
+            (previous.first >= release.versionCode || previous.second != release.certificate)
+    )
+        throw Refused("The APK needs a higher versionCode and the same signer.")
+    run(
+        "INSERT INTO apks (rollout, name, size, version_code, certificate) VALUES (?, ?, ?, ?, ?)",
+        id,
+        release.fileName,
+        release.size,
+        release.versionCode,
+        release.certificate,
+    )
+    file.inputStream().use { input ->
+        var index = 0
+        while (true) {
+            val chunk = input.readNBytes(1024 * 1024)
+            if (chunk.isEmpty()) break
+            run(
+                "INSERT INTO apk_parts (rollout, part, content) VALUES (?, ?, ?)",
+                id,
+                index++,
+                chunk,
+            )
+        }
+    }
+}

@@ -51,6 +51,19 @@ internal class DeploymentServer(
         return send(request)
     }
 
+    fun publishApk(metadata: ByteArray, file: java.nio.file.Path): String =
+        send(
+            HttpRequest.newBuilder(URI("$address/apk"))
+                .header("Authorization", "Bearer ${token()}")
+                .POST(
+                    BodyPublishers.concat(
+                        BodyPublishers.ofByteArray(bytesOf(metadata.size)),
+                        BodyPublishers.ofByteArray(metadata),
+                        BodyPublishers.ofFile(file),
+                    )
+                )
+        )
+
     private fun send(request: HttpRequest.Builder): String =
         try {
             val answer = client.send(request.build(), BodyHandlers.ofString())

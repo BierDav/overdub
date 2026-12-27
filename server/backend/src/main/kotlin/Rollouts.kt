@@ -34,6 +34,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
 
     private class File(val name: String, val rollout: Row)
 
+    internal val apks = Apks(db)
     internal val downloads = Downloads()
 
     suspend fun isHealthy(): Boolean = db.answers()
@@ -279,7 +280,13 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     // ---- publishing
 
     /** One change: a signed update for every build, and the files that take them back. */
-    suspend fun publish(app: String, title: String, files: List<ByteArray>, who: String): Rollout {
+    suspend fun publish(
+        app: String,
+        title: String,
+        files: List<ByteArray>,
+        who: String,
+        apk: java.io.File? = null,
+    ): Rollout {
         val id = UUID.randomUUID().toString()
         val time = now()
         db.use {
@@ -290,7 +297,20 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
                         it.getString(1) to it.getString(2)
                     }
                     .firstOrNull() ?: throw Refused("There is no app $app.", NOT_FOUND)
-            val signed = files.map { checked(it, key) }
+            val release = apk?.let { verifiedApk(files.single(), key) }
+            val signed =
+                if (release == null) files.map { checked(it, key) }
+                else
+                    listOf(
+                        Checked(
+                            files.single(),
+                            release.publishedAt,
+                            release.publishedAt,
+                            false,
+                            release.feed,
+                            "${release.versionName} (${release.versionCode})",
+                        )
+                    )
             val (backs, updates) = signed.partition { it.isBack }
             val number =
                 updates.map { it.number }.distinct().singleOrNull()
@@ -351,6 +371,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
                 if (file.isBack) 1 else 0,
                 file.content,
             )
+            if (release != null) storeApk(app, id, release, checkNotNull(apk))
             log(id, who, "published")
             // nobody gets it before that, so it is not the same as waiting for the next step
             if (Json.decodeFromString<Plan>(plan).steps.first().approval) {

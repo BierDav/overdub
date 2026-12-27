@@ -23,6 +23,8 @@ class PublishedFilesTest {
         for (name in
             listOf(
                 "at.quickme.overdub.gradle.plugin",
+                "at.quickme.overdub.apk.gradle.plugin",
+                "overdub-apk",
                 "overdub-compiler",
                 "overdub-dev",
                 "overdub-dev-jvm",

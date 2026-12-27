@@ -68,6 +68,10 @@ Taking a rollout back returns to the app as it was shipped, also without earlier
 
 Call `Updates.download` once more after `Updates.worked()`. Then the server knows about it now, and not only after the next start.
 
+## Android development APKs
+
+Use [publish-apk](../docs/android-apk.md) with `--server`. A package and channel share a rollout across installed versions. APKs use the same groups, steps, pause and reporting as patches. An Android package replacement cannot be undone. Each upload needs temporary disk space up to 512 MiB in the JVM temporary directory. Give a read-only container a writable temporary mount for APK uploads. The database holds the APK in chunks.
+
 ## Messages
 
 Each app has one address for messages in its settings. It gets one when a rollout pauses by itself or waits for approval, but not when a person has paused it. The settings can send a test message.
