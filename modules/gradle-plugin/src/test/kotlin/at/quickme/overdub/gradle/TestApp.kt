@@ -14,7 +14,13 @@ internal class TestApp {
             "settings.gradle.kts",
             """
             pluginManagement { repositories { maven("$repository"); gradlePluginPortal(); mavenCentral(); google() } }
-            dependencyResolutionManagement { repositories { maven("$repository"); mavenCentral(); google() } }
+            dependencyResolutionManagement {
+                repositories {
+                    maven("$repository")
+                    mavenCentral { content { excludeGroupAndSubgroups("androidx") } }
+                    google()
+                }
+            }
             rootProject.name = "app"
             """,
         )
