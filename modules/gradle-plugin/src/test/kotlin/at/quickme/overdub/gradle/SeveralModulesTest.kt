@@ -6,6 +6,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
@@ -323,6 +324,7 @@ class SeveralModulesTest {
 
     /** The same round as machine code, where the libraries of a module are something else. */
     @Test
+    @Tag("apple-modules")
     @EnabledOnOs(OS.MAC)
     fun `one update changes several modules of an executable`() {
         project("macosArm64 { binaries.executable { entryPoint = \"main\" } }")

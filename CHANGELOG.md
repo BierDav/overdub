@@ -13,6 +13,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 - In the Gradle DSL use `embedInventory` in place of `universal` (still accepted). Move `mode` and `full` to `-Poverdub.mode=…` and `-Poverdub.full=true`. Remove `releases` and move any custom release directory to `overdub/` in the app module so the CLI and server can find it.
 - Interpreter frames, closures and platform helpers are internal. Calls emitted by the compiler are marked with `OverdubCompilerApi`. Both linkers share one writer for the common binary records.
 - DotKt implements the new HTTP and inventory digest interfaces. Its download checks can revalidate an exact update.
+- CI runs compiler, conformance and Gradle plugin tests in parallel groups. The [local commands](docs/testing.md#running-a-ci-job-locally) still run the full suites for your platform.
 
 - **Universal OTA compilation is the default for regular Gradle updates.** Rebuild the app for the new manifest and OVU2 archive. `overdub update` shares compilation across compatible builds, keeps the portable archive and produces a compact file per release for static hosting or rollouts. `overdub dev` links on demand for known builds. Other compatible dev builds link locally. `embedInventory` controls inventory embedding. Use `publish --preview` for static previews and `inventory` to add a later build. Updates and any UI remain optional.
 

@@ -9,6 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.condition.OS
  * The same round as on the JVM, but as machine code. Everything else in this repository runs the
  * interpreter for the JVM, and iOS uses the same one as macOS.
  */
+@Tag("apple-app")
 @EnabledOnOs(OS.MAC)
 class NativeAppTest {
     private val app = TestApp()

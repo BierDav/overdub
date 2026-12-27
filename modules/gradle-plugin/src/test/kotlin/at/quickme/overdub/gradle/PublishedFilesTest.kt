@@ -6,11 +6,13 @@ import javax.xml.xpath.XPathFactory
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import org.junit.jupiter.api.Tag
 
 /**
  * What Maven Central refuses would only show up when a version is released, see
  * https://central.sonatype.org/publish/requirements/. CI signs with a key that it throws away.
  */
+@Tag("apple-modules")
 class PublishedFilesTest {
     private val repository = File(System.getProperty("overdub.repository"))
     private val poms = repository.walk().filter { it.extension == "pom" }.toList()
