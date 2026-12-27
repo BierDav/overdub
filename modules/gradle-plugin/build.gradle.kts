@@ -48,9 +48,7 @@ tasks.test {
                 "resources" to listOf("ResourcesTest", "UniversalTest"),
             )
         when (group) {
-            "apple-app",
             "apple-resources",
-            "apple-files",
             "apple-modules" -> useJUnitPlatform { includeTags(group) }
             "other" -> groups.values.flatten().forEach { filter.excludeTestsMatching(it) }
             else -> groups.getValue(group).forEach { filter.includeTestsMatching(it) }

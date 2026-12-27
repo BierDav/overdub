@@ -19,7 +19,7 @@ The times are from an Apple laptop with a warm Gradle daemon.
 
 The commands above run the full suites for your platform. To repeat one job, copy its Gradle tasks and properties from [CI](../.github/workflows/ci.yml). For example, run `./gradlew :overdub-gradle-plugin:test -Poverdub.pluginTests=updates` for the update commands. The `other` groups include any new compiler or plugin test class until you assign it to a group.
 
-Linux runs the portable plugin tests. Mac jobs run the executables and check the Apple publications. Give each new Mac-only test one of the `apple-*` tags used in the workflow alongside `@EnabledOnOs(OS.MAC)`.
+Linux runs the portable plugin tests. Three Mac jobs build the iOS sample, run both Compose resource executables together, and check the other executables and Apple publications. The jobs cache Kotlin/Native tools and compiled dependencies in `~/.konan`. Tag each new Mac-only test with `apple-resources` or `apple-modules` alongside `@EnabledOnOs(OS.MAC)`.
 
 The Linux test jobs use Google's Maven Central mirror because Central rate-limited the parallel builds. Gradle TestKit shares the runner's Gradle home, so the generated apps use the same mirror and cache. This setting only applies to the CI test matrix.
 
