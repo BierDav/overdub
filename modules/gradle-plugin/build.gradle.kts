@@ -36,6 +36,27 @@ gradlePlugin {
 }
 
 tasks.test {
+    // Reuse the runner's downloaded dependencies and Kotlin DSL caches in fixture builds.
+    if (providers.environmentVariable("GITHUB_ACTIONS").orNull == "true")
+        systemProperty("org.gradle.testkit.dir", gradle.gradleUserHomeDir.absolutePath)
+
+    providers.gradleProperty("overdub.pluginTests").orNull?.let { group ->
+        val groups =
+            mapOf(
+                "updates" to listOf("UpdateCommandTest"),
+                "modules" to listOf("SeveralModulesTest", "KlibTest"),
+                "resources" to listOf("ResourcesTest", "UniversalTest"),
+            )
+        when (group) {
+            "apple-app",
+            "apple-resources",
+            "apple-files",
+            "apple-modules" -> useJUnitPlatform { includeTags(group) }
+            "other" -> groups.values.flatten().forEach { filter.excludeTestsMatching(it) }
+            else -> groups.getValue(group).forEach { filter.includeTestsMatching(it) }
+        }
+    }
+
     // It uses the other modules through a repository, which Gradle does not know as an input.
     outputs.upToDateWhen { false }
     outputs.doNotCacheIf("it tests the other modules, too") { true }

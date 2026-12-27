@@ -8,6 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
@@ -158,6 +159,7 @@ class ResourcesTest {
     }
 
     @Test
+    @Tag("apple-files")
     @EnabledOnOs(OS.MAC)
     fun `an executable shows the files of another module`() {
         writeModules(MAC_BUILD, "macosArm64()")
@@ -183,6 +185,7 @@ class ResourcesTest {
 
     /** The reader for macOS is another one than on the JVM, and like the one for iOS. */
     @Test
+    @Tag("apple-resources")
     @EnabledOnOs(OS.MAC)
     fun `an executable shows new and changed images, fonts and files`() {
         write(MAC_BUILD)

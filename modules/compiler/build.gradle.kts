@@ -62,6 +62,21 @@ fun Test.useHarness(classpath: FileCollection) {
 
 tasks.test {
     useHarness(fixtureClasspath)
+    // Keep an unfiltered local run and put any new test classes in the last CI group.
+    providers.gradleProperty("overdub.compilerTests").orNull?.let { group ->
+        val groups =
+            mapOf(
+                "changes" to listOf("ChangesTest"),
+                "modules" to
+                    listOf("ModulesTest", "ModuleFilesTest", "CompiledCodeTest", "NamesTest"),
+                "classes" to listOf("ExtendedClassTest", "StartOrderTest", "ResourceFilesTest"),
+            )
+        filter {
+            if (group == "other") groups.values.flatten().forEach { excludeTestsMatching(it) }
+            else groups.getValue(group).forEach { includeTestsMatching(it) }
+        }
+    }
+
     // One warm compiler for all tests, used by several threads like in a Kotlin daemon. Every
     // compilation needs several hundred megabytes, so more threads would only collect garbage.
     systemProperty("junit.jupiter.execution.parallel.enabled", "true")
@@ -106,6 +121,9 @@ tasks.register<Test>("conformanceTest") {
     inputs.dir(programs)
     inputs.file(known)
     outputs.file(report)
+    providers.gradleProperty("overdub.conformance.shard").orNull?.let {
+        systemProperty("overdub.conformance.shard", it)
+    }
     val filter = providers.gradleProperty("overdub.conformance").orElse("")
     inputs.property("filter", filter)
     testLogging { showStandardStreams = true }
