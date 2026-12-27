@@ -22,6 +22,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - run: ./gradlew spotlessCheck detekt --continue --console=plain
 
+      - name: Check generated closure adapters
+        run: |
+          python3 scripts/generate-closures.py
+          ./gradlew :overdub-runtime:spotlessApply --console=plain
+          git diff --exit-code -- modules/runtime/src
+
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os || 'ubuntu-24.04' }}

@@ -3,7 +3,7 @@ package at.quickme.overdub
  * Native code does not check function types at run time, so the closure itself is enough. Reading
  * `::f.name` on it is not supported.
  */
-actual fun mkRef(c: Any, arity: Int, name: String): Any = c
+internal actual fun mkRef(c: Any, arity: Int, name: String): Any = c
 
 private class LI {
     lateinit var x: Any
@@ -13,7 +13,7 @@ private class LI {
  * The exception class is internal on Kotlin/Native, so the language construct makes it; the message
  * then names another property than the real one.
  */
-actual fun lateinitError(s: String?): Throwable =
+internal actual fun lateinitError(s: String?): Throwable =
     try {
         LI().x
         IllegalStateException(s)
@@ -25,19 +25,19 @@ actual fun lateinitError(s: String?): Throwable =
 class StackOverflowError(message: String) : Error(message)
 
 @kotlinx.cinterop.ExperimentalForeignApi
-actual fun stackLow(): Boolean = at.quickme.overdub.stack.overdub_low() != 0
+internal actual fun stackLow(): Boolean = at.quickme.overdub.stack.overdub_low() != 0
 
-actual fun stackOverflow(): Throwable = StackOverflowError("recursion in interpreted code")
+internal actual fun stackOverflow(): Throwable = StackOverflowError("recursion in interpreted code")
 
-actual fun monitor(on: Any, block: () -> Int): Int = block()
+internal actual fun monitor(on: Any, block: () -> Int): Int = block()
 
-actual fun newLock(): Any = platform.Foundation.NSRecursiveLock()
+internal actual fun newLock(): Any = platform.Foundation.NSRecursiveLock()
 
-actual fun lockOn(l: Any) {
+internal actual fun lockOn(l: Any) {
     (l as platform.Foundation.NSRecursiveLock).lock()
 }
 
-actual fun lockOff(l: Any) {
+internal actual fun lockOff(l: Any) {
     (l as platform.Foundation.NSRecursiveLock).unlock()
 }
 
@@ -58,9 +58,9 @@ private class KC(val c: ICls) : kotlin.reflect.KClass<Any> {
     override fun toString() = "class " + c.qn
 }
 
-actual fun mkClass(c: ICls): Any = KC(c)
+internal actual fun mkClass(c: ICls): Any = KC(c)
 
-actual fun badEnum(cls: String, n: String): Throwable =
+internal actual fun badEnum(cls: String, n: String): Throwable =
     IllegalArgumentException("Invalid enum value name: $n")
 
 internal actual fun runCompiled(frame: Frame): Boolean = false

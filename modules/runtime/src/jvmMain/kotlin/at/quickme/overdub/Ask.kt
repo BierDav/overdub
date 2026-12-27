@@ -36,3 +36,7 @@ internal actual fun ask(url: String, body: ByteArray?, tag: String?): Answer? =
     }
 
 private const val TIMEOUT = 60_000
+
+internal actual fun inBackground(work: () -> Unit) {
+    kotlin.concurrent.thread(isDaemon = true, name = "Overdub", block = work)
+}

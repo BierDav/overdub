@@ -28,6 +28,12 @@ Follow the [DotKt build and test instructions](../modules/dotkt/README.md). The 
 - **`ResourceFiles.kt`, or a new version of Compose:** `:overdub-gradle-plugin:test --tests '*ResourcesTest*'`, and the check by hand below.
 - **`modules/dev`, `HotReload.kt` or `DevServer.kt`:** `:overdub-compiler:test --tests '*HotReload*'`, `:overdub-cli:test :overdub-dev:jvmTest`, and on a Mac `:overdub-gradle-plugin:test --tests '*NativeAppTest*'`. Then try it in [`samples/counter`](../samples/counter) and look at the window: keep a counter above zero and check that it survives.
 
+## Startup and publishing
+
+`UpdateCommandTest` builds an app with the generated shortcuts, changes the composable that confirms startup and publishes without a list of files. It starts the app in separate processes to check downloading before composition, a cancelled confirmation and a successful one. `UpdateTest` also checks that a failed or check-only run cannot leave files selected for signing. Run both with `./gradlew :overdub-cli:test :overdub-gradle-plugin:test --tests '*UpdateCommandTest*'`.
+
+The closure classes for Kotlin/Native and JVM function references are checked in so every build, including DotKt, compiles the same source. Run `python3 scripts/generate-closures.py` and then `./gradlew :overdub-runtime:spotlessApply` to regenerate them. CI checks the result against Git. Run the full conformance suite for changes.
+
 ## Universal updates
 
 Run `./gradlew :overdub-gradle-plugin:test --tests '*UniversalTest*' :overdub-cli:test :overdub-dev:jvmTest :overdub-runtime:jvmTest`. The fixture publishes before building the other app, compares the HTTP requests of the two installs, runs them again offline and checks tampering, withdrawal and incompatible builds. It also checks a single compilation across two release manifests, one conditional request per exact update, external inventory integrity and JVM dependency content. CheckInTest covers the rollout server path. The iroh test asks for an index and an individual piece.

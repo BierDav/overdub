@@ -57,6 +57,12 @@ internal fun overdubFlags(call: Long): Int {
     return r
 }
 
+/** Public so that the compiler can emit calls from another module. */
+@RequiresOptIn("This entry point is for code emitted by the Overdub compiler plugin.")
+@Retention(AnnotationRetention.BINARY)
+annotation class OverdubCompilerApi
+
+@OverdubCompilerApi
 fun overdubCheck(id: Int): Boolean {
     overdubSeen?.set(id, true)
     val t = overdubTab

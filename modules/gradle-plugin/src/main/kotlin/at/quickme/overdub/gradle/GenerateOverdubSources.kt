@@ -36,27 +36,32 @@ abstract class GenerateOverdubSources : DefaultTask() {
         val dir = output.get().asFile.apply { mkdirs() }
         val texts = "Resources.kt" in templates.get()
         val module = module.get()
-        val host =
-            if (module.isEmpty()) appHost()
-            else
-                HOST.replace("package $APP", "package $APP.$module")
-                    .replace("object OverdubApp", "object OverdubModule")
-        if (module.isNotEmpty())
-            dir.resolve("OverdubApp.kt").writeText(HINT.replace("<module>", module))
-        dir.resolve(if (module.isEmpty()) "OverdubApp.kt" else "OverdubModule.kt")
-            .writeText(
-                if (texts) host.replace("\n}\n", TEXTS.replace(TEMPLATES, templatesOf(module)))
-                else host
+        val app = module.isEmpty()
+        if (!app) dir.resolve("OverdubApp.kt").writeText(HINT.replace("<module>", module))
+        val name = if (app) "OverdubApp" else "OverdubModule"
+        val body = buildString {
+            append(
+                HOST.replace("package $APP", if (app) "package $APP" else "package $APP.$module")
+                    .replace("object OverdubApp", "object $name")
             )
+            if (app) {
+                devServer.orNull?.let {
+                    appendLine("    override val devServer: String get() = \"$it\"")
+                }
+                append(START)
+                if ("Compose.kt" in templates.get()) append(EFFECT)
+            }
+            if (texts) append(TEXTS.replace(TEMPLATES, templatesOf(module)))
+            appendLine("}")
+            // The compiler skips host members. Keep the actual calls visible to its entry discovery
+            // so that a changed caller can still reach them from the interpreter.
+            if (app) {
+                append(START_BODY)
+                if ("Compose.kt" in templates.get()) append(EFFECT_BODY)
+            }
+        }
+        dir.resolve("$name.kt").writeText(body)
         for (name in templates.get()) dir.resolve(name).writeText(template(name, module))
-    }
-
-    private fun appHost(): String {
-        val key = devServer.orNull ?: return HOST
-        return HOST.replace(
-            "OverdubHost() {\n",
-            "OverdubHost() {\n    override val devServer: String get() = \"$key\"\n",
-        )
     }
 
     internal companion object {
@@ -106,17 +111,52 @@ abstract class GenerateOverdubSources : DefaultTask() {
                 override val uses: List<OverdubHost> get() = emptyList()
                 override fun call(id: Int, o: Array<Any?>, p: LongArray, b: Int) {}
                 override suspend fun callS(id: Int, o: Array<Any?>, p: LongArray, b: Int): Any? = null
-            }
-
             """
-                .trimIndent()
+                .trimIndent() + "\n"
+
+        private const val START =
+            """
+    /** Install before starting the UI. Only the first call checks the server. */
+    public fun start(
+        directory: String,
+        publicKey: String,
+        server: String,
+        withUi: Boolean = true,
+        groups: Set<String> = emptySet(),
+    ): Unit = startUpdates(directory, publicKey, server, withUi, groups)
+"""
+
+        private const val START_BODY =
+            """
+private fun startUpdates(directory: String, key: String, server: String, ui: Boolean, groups: Set<String>) {
+    at.quickme.overdub.Updates.start(directory, key, OverdubApp, server, ui, groups)
+}
+"""
+
+        private const val EFFECT =
+            """
+    /** Call once at the root of the UI. Leaving composition cancels confirmation. */
+    @androidx.compose.runtime.Composable
+    public fun UpdateEffect(): Unit = ConfirmStartup()
+"""
+
+        private const val EFFECT_BODY =
+            """
+@androidx.compose.runtime.Composable
+private fun ConfirmStartup() {
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        at.quickme.overdub.Updates.opened()
+        kotlinx.coroutines.delay(5000L)
+        at.quickme.overdub.Updates.worked()
+    }
+}
+"""
 
         private const val TEXTS =
             """
     override val takesTexts: Boolean get() = true
     override fun text(path: String, offset: Long, size: Long, record: ByteArray): Unit =
         at.quickme.overdub.templates.keepText(path, offset, size, record)
-}
 """
 
         fun resource(path: String): String =

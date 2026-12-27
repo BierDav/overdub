@@ -1,6 +1,9 @@
 package at.quickme.overdub.gradle
 
+import com.sun.net.httpserver.HttpServer
 import java.io.File
+import java.net.InetSocketAddress
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -27,6 +30,66 @@ class UpdateCommandTest {
         app.write("gradlew", "#!/bin/sh\nexec \"$gradle\" -p \"\$PWD\" \"\$@\"\n")
         File(dir, "gradlew").setExecutable(true)
         app.write("src/desktopMain/kotlin/Main.kt", MAIN)
+    }
+
+    @Test
+    fun `a generated host fetches before composition and confirms an updated screen`() {
+        build(coroutines = "1.10.2")
+        app.write("src/desktopMain/kotlin/Main.kt", LAUNCH)
+        fun screen(text: String) =
+            app.write(
+                "src/commonMain/kotlin/App.kt",
+                """
+            import androidx.compose.runtime.Composable
+            import at.quickme.overdub.app.OverdubApp
+            @Composable fun Screen() {
+                OverdubApp.UpdateEffect()
+                println("$text")
+            }
+        """,
+            )
+        screen("shipped")
+        app.run("overdubRelease", "classpath")
+        install("1.0")
+        screen("changed")
+        val built = update()
+        assertEquals(0, built.exit, built.output)
+        val key = app.output(cli, "keygen", "overdub.key").lines().last()
+        assertContains(app.output(cli, "publish", "--key", "overdub.key", "--to", "site"), "is now")
+        val requests = CopyOnWriteArrayList<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") {
+            requests += it.requestURI.path
+            val bytes = File(dir, "site" + it.requestURI.path).readBytes()
+            it.sendResponseHeaders(200, bytes.size.toLong())
+            it.responseBody.use { out -> out.write(bytes) }
+        }
+        server.start()
+        try {
+            fun launch(mode: String): String =
+                app.output(
+                    File(System.getProperty("java.home"), "bin/java").path,
+                    "-Djava.awt.headless=true",
+                    "-cp",
+                    File(dir, "installed/1.0").path +
+                        File.pathSeparator +
+                        File(dir, "build/classpath.txt").readText(),
+                    "MainKt",
+                    key,
+                    "http://127.0.0.1:${server.address.port}",
+                    mode,
+                )
+            assertEquals("downloaded", launch("fetch"))
+            assertEquals(1, requests.size)
+            assertEquals("changed", launch("short"))
+            val memory = File(dir, "files/overdub/memory")
+            assertContains(memory.readText(), "new 1")
+            assertEquals("changed", launch("healthy"))
+            assertContains(memory.readText(), "worked 0")
+        } finally {
+            server.stop(0)
+        }
+        app.delete()
     }
 
     @Test
@@ -404,6 +467,38 @@ class UpdateCommandTest {
         )
 
     private companion object {
+        const val LAUNCH =
+            """
+            import androidx.compose.runtime.*
+            import at.quickme.overdub.app.OverdubApp
+            import java.io.File
+            import kotlinx.coroutines.*
+
+            private object Tree : AbstractApplier<Unit>(Unit) {
+                override fun insertTopDown(index: Int, instance: Unit) {}
+                override fun insertBottomUp(index: Int, instance: Unit) {}
+                override fun remove(index: Int, count: Int) {}
+                override fun move(from: Int, to: Int, count: Int) {}
+                override fun onClear() {}
+            }
+
+            fun main(args: Array<String>) = runBlocking {
+                OverdubApp.start("files", args[0], args[1], withUi = false)
+                if (args[2] == "fetch") {
+                    withTimeout(10000) { while (!File("files/overdub/next").exists()) delay(10) }
+                    OverdubApp.start("files", args[0], args[1])
+                    delay(200)
+                    println("downloaded")
+                } else {
+                    val recomposer = Recomposer(coroutineContext)
+                    val ui = Composition(Tree, recomposer)
+                    ui.setContent { Screen() }
+                    delay(if (args[2] == "short") 100L else 5500L)
+                    ui.dispose()
+                    recomposer.cancel()
+                }
+            }
+        """
         const val COMPOSE_LIBRARIES =
             """
                     implementation("org.jetbrains.compose.components:components-resources:1.13.0")

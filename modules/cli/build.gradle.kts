@@ -17,6 +17,11 @@ tasks.distZip {
     destinationDirectory = rootProject.layout.buildDirectory.dir("release")
 }
 
+// Both linkers emit the same on-device format. No compiler dependency in the CLI.
+kotlin.sourceSets.main {
+    kotlin.srcDir("../compiler/src/main/kotlin/at/quickme/overdub/compiler/format")
+}
+
 dependencies {
     implementation(project(":overdub-runtime"))
     implementation(libs.clikt)

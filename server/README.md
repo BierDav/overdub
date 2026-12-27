@@ -54,15 +54,15 @@ The application at the provider needs the scope `identities` and refresh tokens,
 ## Use it in an app
 
 1. Connect the app in the console and paste its public key.
-2. Use the address that the console shows, `https://overdub.example.com/<app>`, in `Updates.download`.
+2. Use the address that the console shows, `https://overdub.example.com/<app>`, in `OverdubApp.start`.
 3. Publish. In GitHub Actions no token is needed, only `permissions: id-token: write`:
 
 ```sh
 overdub update    # builds them for every release and target
-overdub publish shared/build/overdub/updates/*/*.ovd --key overdub.key --server https://overdub.example.com/shop
+overdub publish --key overdub.key --server https://overdub.example.com/shop
 ```
 
-`shared` is the module with the plugin. If two computers build the updates, for example a Mac those for iOS, bring the files together and publish them with one command: that makes one rollout.
+For one app, `publish` takes the exact files from the last successful `overdub update`. If several apps share the project or two computers build different targets, pass the files for one app explicitly, for example `overdub publish desktop.ovd iosArm64.ovd --key overdub.key --server https://overdub.example.com/shop`.
 
 Taking a rollout back returns to the app as it was shipped, also without earlier updates. If you have published some, pass the last one with `--before old/update.ovd`, one for each build.
 
