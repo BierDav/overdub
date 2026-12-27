@@ -12,6 +12,7 @@ import computer.iroh.IrohException
 import computer.iroh.RelayMode
 import computer.iroh.presetMinimal
 import computer.iroh.presetN0
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -40,6 +41,7 @@ internal class DevServer(
     private val isPublic: Boolean = true,
     private val wait: Long = WAIT,
     private val known: Map<String, Lazy<BuildInventory?>> = emptyMap(),
+    private val apkFeed: File? = null,
     private val log: (String) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -132,6 +134,10 @@ internal class DevServer(
         try {
             val question = stream.recv().readToEnd(LONGEST_QUESTION).decodeToString()
             val build = question.substringBefore('\n')
+            if (build.startsWith("apk/")) {
+                sendApk(stream, build)
+                return
+            }
             val after = question.substringAfter('\n').toIntOrNull() ?: 0
             val bytes =
                 if ('/' in build) {
@@ -151,6 +157,34 @@ internal class DevServer(
         } catch (_: IrohException) {
             // as above
         }
+    }
+
+    /** The request selects a digest in one explicitly shared channel, never a path on disk. */
+    private fun sharedFile(request: String): File? {
+        val dir = apkFeed ?: return null
+        val name = request.substringAfterLast('/')
+        if (name != "latest" && !APK.matches(name)) return null
+        if (request != "apk/${dir.parentFile?.name}/${dir.name}/$name") return null
+        return dir.resolve(name).takeIf {
+            it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath())
+        }
+    }
+
+    private suspend fun sendApk(stream: BiStream, request: String) {
+        val send = stream.send()
+        try {
+            sharedFile(request)?.inputStream()?.use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    send.writeAll(if (n == buffer.size) buffer else buffer.copyOf(n))
+                }
+            }
+        } catch (e: IOException) {
+            log("Cannot read the APK feed: ${e.message}")
+        }
+        send.finish()
     }
 
     @Synchronized
@@ -180,6 +214,7 @@ internal class DevServer(
 
     companion object {
         /** Both sides have to speak the same version, see `Protocol.kt` in `overdub-dev`. */
+        private val APK = Regex("[0-9a-f]{64}[.]apk")
         const val PROTOCOL = "overdub/dev/1"
 
         /** Short, so that an app soon notices if nobody is there any more. */

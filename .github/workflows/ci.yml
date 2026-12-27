@@ -58,8 +58,12 @@ jobs:
             tasks: :overdub-gradle-plugin:test -Poverdub.pluginTests=resources
           - name: Runtime, plugin and CLI
             tasks: >-
-              :overdub-runtime:jvmTest :overdub-cli:test :overdub-dev:jvmTest :overdub-cli:installDist
+              :overdub-apk:test :overdub-runtime:jvmTest :overdub-cli:test :overdub-dev:jvmTest :overdub-cli:installDist
               :overdub-gradle-plugin:test -Poverdub.pluginTests=other
+          - name: Development APKs
+            tasks: >-
+              -Poverdub.android=true :installer:assembleRelease :apk-sample:assembleDebug
+              :apk-sample:assembleDebugAndroidTest :apk-sample:assembleRelease :overdub-gradle-plugin:test --tests at.quickme.overdub.gradle.ApkPluginTest
           - name: Sample
             directory: samples/counter
             tasks: compileKotlinDesktop overdubRelease :androidApp:assembleDebug

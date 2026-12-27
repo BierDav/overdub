@@ -65,6 +65,31 @@ class DevServerTest {
     }
 
     @Test
+    fun `only the selected APK feed is served over iroh`() {
+        val root = kotlin.io.path.createTempDirectory().toFile()
+        val feed = root.resolve("org.test.dev/staff").apply { mkdirs() }
+        val host = DevServer(key, isPublic = false, apkFeed = feed) {}
+        val apk = ByteArray(150_000) { it.toByte() }
+        val file = "a".repeat(64) + ".apk"
+        val path = "apk/org.test.dev/staff"
+        try {
+            feed.resolve("latest").writeText("metadata")
+            feed.resolve(file).writeBytes(apk)
+            feed.resolve("private").writeText("hidden")
+            host.start()
+            val app = connect(key.port)
+            assertEquals("metadata", app.ask(0, "$path/latest").decodeToString())
+            assertContentEquals(apk, app.ask(0, "$path/$file"))
+            assertTrue(app.ask(0, "$path/private").isEmpty())
+            assertTrue(app.ask(0, "$path/../staff/latest").isEmpty())
+            assertTrue(app.ask(0, "apk/org.other/staff/latest").isEmpty())
+        } finally {
+            host.stop()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `an app waits for the next update`() {
         server.start()
         val app = connect(key.port)

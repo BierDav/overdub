@@ -104,6 +104,12 @@ class Database(url: String) : AutoCloseable {
                 name TEXT NOT NULL, rollout TEXT NOT NULL REFERENCES rollouts(id) ON DELETE CASCADE,
                 build TEXT NOT NULL, label TEXT NOT NULL, is_back INTEGER NOT NULL,
                 content BLOB NOT NULL, PRIMARY KEY (rollout, build, is_back));
+            CREATE TABLE IF NOT EXISTS apks (
+                rollout TEXT PRIMARY KEY REFERENCES rollouts(id) ON DELETE CASCADE,
+                name TEXT NOT NULL, size BIGINT NOT NULL, version_code BIGINT NOT NULL, certificate TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS apk_parts (
+                rollout TEXT NOT NULL REFERENCES apks(rollout) ON DELETE CASCADE,
+                part INTEGER NOT NULL, content BLOB NOT NULL, PRIMARY KEY (rollout, part));
             CREATE TABLE IF NOT EXISTS devices (
                 app TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE, id TEXT NOT NULL,
                 build TEXT NOT NULL, platform TEXT NOT NULL, number BIGINT NOT NULL,

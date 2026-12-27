@@ -20,6 +20,7 @@ val templateFiles =
 
 dependencies {
     compileOnly(libs.kotlin.gradle.plugin)
+    compileOnly("com.android.tools.build:gradle-api:9.5.3") { isTransitive = false }
     templates(project(":overdub-compiler"))
 
     testImplementation(kotlin("test"))
@@ -27,6 +28,12 @@ dependencies {
 }
 
 gradlePlugin {
+    plugins.create("apk") {
+        id = "at.quickme.overdub.apk"
+        implementationClass = "at.quickme.overdub.gradle.ApkPlugin"
+        displayName = "Overdub APK updates"
+        description = "Install signed development builds in the Android debug variant"
+    }
     plugins.create("overdub") {
         id = "at.quickme.overdub"
         implementationClass = "at.quickme.overdub.gradle.OverdubPlugin"
@@ -62,6 +69,10 @@ tasks.test {
     dependsOn(":releaseFiles", ":overdub-cli:installDist")
     val repository = rootProject.layout.buildDirectory.dir("static-repository").get().asFile
     systemProperty("overdub.repository", repository.path)
+    systemProperty(
+        "overdub.android",
+        providers.gradleProperty("overdub.android").getOrElse("false"),
+    )
     val release = rootProject.layout.buildDirectory.dir("release").get().asFile
     systemProperty("overdub.release", release.path)
     systemProperty("overdub.version", project.version.toString())

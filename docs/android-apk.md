@@ -1,0 +1,70 @@
+# Update Android development builds
+
+Install a debug APK once. Later the app can download and install its own upgrades, including changes to native libraries and Android permissions. You can use this without the Play Store, a running development computer or an Overdub server.
+
+Use a separate application ID such as `com.example.shop.dev`, a persistent development signing keystore and a separate Overdub key. Machines usually have different default debug keystores. Keep both private keys in CI. Anyone with the APK can read the address of the feed. Keep confidential builds on a private network.
+
+## In the app
+
+Run `overdub keygen dev.key` once. In the **Android application module**, next to the Android application and Kotlin Compose plugins, add the following. Use the same version as the other Overdub modules.
+
+```kotlin
+plugins { id("at.quickme.overdub.apk") version "0.1.0-beta.4" }
+
+overdubApk {
+    server = "https://example.org/builds"
+    publicKey = "…" // the public point printed by keygen
+    channel = "development" // default
+}
+```
+
+This configures the debug build type, including its manifest and dependencies. Put the following in `src/debug`, outside the part of the UI that gets replaced. Android 8 (API 26) or newer is required.
+
+```kotlin
+import at.quickme.overdub.android.OverdubUpdateDialog
+import at.quickme.overdub.android.rememberApkUpdates
+import at.quickme.overdub.dev.OverdubDev
+
+val updates = rememberApkUpdates(safeToInstall = !hasUnsavedChanges)
+OverdubDev(OverdubApp, server = selectedLink, onStatus = updates::onStatus) { App() }
+OverdubUpdateDialog(updates)
+```
+
+To use hot reload, also declare `debugImplementation("at.quickme.overdub:overdub-dev:0.1.0-beta.4")` explicitly. Only that dependency enables the checkout key and embedded inventories. Without hot reload, omit the `OverdubDev` wrapper and call `App()` directly. The updater checks on foreground entry at most once every 15 minutes. A native incompatibility triggers an earlier check. It can only offer what was published for this channel. Keep the channel aligned with the checkout your testers use. When the OS replaces the app, open it again.
+
+The default asks before downloading. Set `automatic = true` to download automatically and request unattended installation when the app is ready. Allow installation from this source in Android settings when prompted. On Android 12 and newer, [eligible self-updates](https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionParams#setRequireUserAction(int)) can finish without another confirmation. The OS may still ask.
+
+For custom UI use `ApkUpdates.get(applicationContext)` and collect its `state`. Call `foreground(safeToInstall, groups)` on resume and when readiness changes, and `background()` on pause. Call `download()`, `approve(activity)` or `dismiss()` for the corresponding states. `checkForUpdates(manual = true)` lets a user reconsider a declined or failed version. An interrupted attempt is never silently repeated. A retry can reuse a verified download in the same process.
+
+## In CI
+
+Increment `versionCode` for every publication. Build a single, signed, debuggable APK of at most 512 MiB. Keep the same Android signer across versions.
+
+```sh
+./gradlew :androidApp:assembleDebug
+overdub publish-apk androidApp/build/outputs/apk/debug/androidApp-debug.apk \
+    --key dev.key --channel development --notes "New camera integration" --to public/
+```
+
+Serve `public/` at the configured HTTPS address. Upload the immutable `apk/<applicationId>/<channel>/<sha256>.apk` first and replace `latest` last. Allow revalidation of `latest`. It contains signed JSON inside Overdub's binary envelope. `--build-id` optionally records the Overdub host ID for your UI. The Android version code decides upgrade order.
+
+Two other ways to deliver the same build are available.
+
+- **Live host.** Use the trusted `overdub://dev/…` link of the checkout as the configured server. Run `overdub dev --apk-feed public/apk/com.example.shop.dev/development`. This shares one directory with anyone who knows the link and feed. Selecting another preview in the app leaves the installed APK settings intact.
+- **Rollouts.** Use `--server https://overdub.example.org/shop-dev` instead of `--to public/` and set the same address in the app. Follow the [server setup](../server/README.md#use-it-in-an-app) for tokens, GitHub Actions and the public key. Use separate server apps for independently active channels or patch rollouts. Pass `groups = setOf("staff")` to `rememberApkUpdates` for a staff rollout. The console counts a successful upgrade on the next foreground check. Pausing stops new offers. Repair a bad APK by publishing a higher version. Keep an install link handy if the app can no longer start.
+
+## Optional Shizuku installer
+
+Use this only on test devices you control. The separate installer holds Shizuku access. Neither the development app nor its live previews need a Shizuku grant.
+
+1. Unzip the release's `overdub-installer-unsigned-…zip`, or build `./gradlew -Poverdub.android=true :installer:assembleRelease`. Sign the resulting APK with a dedicated, persistent installer keystore using Android build tools.
+2. Install the signed companion once. Install and start [Shizuku](https://shizuku.rikka.app/guide/setup/) and authorize Overdub Installer. Shizuku started via ADB may need restarting after reboot.
+3. Set `shizuku = true` and `installerCertificate = "…"` in `overdubApk`. Use the installer signer's SHA-256 printed below. Install that client build, then select its package and channel in Overdub Installer after checking the publisher key. A change of publisher, channel or Android signer needs new approval.
+4. Publish as usual. On supported devices the companion installs the verified package for the current Android user without per-update prompts. If it is unavailable or unauthorized, the client uses the standard Android confirmation flow. Deselect an app to revoke its approval.
+
+```sh
+apksigner sign --ks installer.jks --out installer.apk installer-release-unsigned.apk
+apksigner verify --print-certs installer.apk
+```
+
+See [ADR 0017](decisions/0017-android-development-builds.md) for the trust boundaries and [testing](testing.md#android-development-apks) for the sample.
