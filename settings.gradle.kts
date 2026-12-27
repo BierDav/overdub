@@ -9,7 +9,13 @@ pluginManagement {
 
 dependencyResolutionManagement {
     repositories {
-        mavenCentral()
+        // Avoid a request to Central for every artifact that only Google Maven hosts.
+        mavenCentral {
+            content {
+                excludeModule("com.android.tools", "r8")
+                excludeGroupAndSubgroups("androidx")
+            }
+        }
         google()
     }
 }

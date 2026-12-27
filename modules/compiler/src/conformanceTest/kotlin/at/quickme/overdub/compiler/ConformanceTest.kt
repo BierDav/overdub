@@ -62,9 +62,17 @@ class ConformanceTest {
 
         val batches =
             usable.groupBy { it.hasLibrary to it.arguments }.values.flatMap { it.chunked(BATCH) }
+        // Preserve the original compilation units. A changed grouping can change which programs
+        // compile together, including the fallback that reruns a failed batch in smaller groups.
+        val shard = System.getProperty("overdub.conformance.shard")?.toInt()
+        require(shard == null || shard in 0..1)
+        val (mine, other) = batches.withIndex().partition { shard == null || it.index % 2 == shard }
+        assertTrue(mine.isNotEmpty(), "empty conformance shard")
         val pool = Executors.newFixedThreadPool(threads)
         try {
-            pool.invokeAll(batches.map { Callable { batch(it) } }).forEach { it.get() }
+            pool.invokeAll(mine.map { (_, programs) -> Callable { batch(programs) } }).forEach {
+                it.get()
+            }
         } finally {
             pool.shutdownNow()
             work.deleteRecursively()
@@ -72,8 +80,13 @@ class ConformanceTest {
 
         val failed = outcomes.filterValues { it is Outcome.Failed }.toSortedMap()
         writeReport(skipped, failed)
+        // Ignore only cases actually assigned elsewhere. A removed or unexpectedly skipped known
+        // failure must still fail the check.
+        val elsewhere = other.flatMapTo(hashSetOf()) { (_, programs) -> programs.map { it.path } }
         val expected =
-            known.readLines().filter { it.isNotBlank() && !it.startsWith("#") && selected(it) }
+            known.readLines().filter {
+                it.isNotBlank() && !it.startsWith("#") && selected(it) && it !in elsewhere
+            }
         val new = failed.filterKeys { it !in expected }
         assertEquals(
             "",

@@ -2,6 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-23
+- **Changed:** 2026-12-27. CI runs whole compilation batches in parallel jobs.
 
 ## Context
 
@@ -24,7 +25,7 @@ A mistake that a real app shows becomes a program of our own in [`programs`](../
 ## Consequences
 
 - The first run found bugs that no test of ours and no app had shown.
-- The suite takes a few minutes, so it is a task of its own and a job of its own in CI.
+- The suite takes a few minutes, so it has its own Gradle task. CI divides the batches between two jobs.
 - The first run in a checkout needs the network. The programs are not copied into this repository.
 - A new Kotlin version brings its own tests, which show what the new compiler does differently.
 - The programs cover the language, not Compose and not updates of a running app. Those have tests of their own, see [docs/testing.md](../testing.md).

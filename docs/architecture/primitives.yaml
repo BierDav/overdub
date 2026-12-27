@@ -231,8 +231,11 @@ primitives:
     name: Tests
     summary: Kotlin's own compiler tests, small apps that get updates, and whole projects on the JVM and as machine code.
     code:
+      - .github/workflows/ci.yml
+      - modules/compiler/build.gradle.kts
       - modules/compiler/src/conformanceTest/
       - modules/compiler/src/test/
+      - modules/gradle-plugin/build.gradle.kts
       - modules/gradle-plugin/src/test/
     docs:
       - docs/testing.md
