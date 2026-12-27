@@ -70,3 +70,7 @@ private class NoRedirects : NSObject(), NSURLSessionTaskDelegateProtocol {
 }
 
 private const val TIMEOUT = 60.0
+
+internal actual fun inBackground(work: () -> Unit) {
+    platform.darwin.dispatch_async(platform.darwin.dispatch_get_global_queue(0, 0u), work)
+}

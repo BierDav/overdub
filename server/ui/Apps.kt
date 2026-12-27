@@ -89,11 +89,11 @@ private fun HowTo(client: Client, app: App) {
         )
         Code(
             """
-            Updates.start(filesDir.path, "${app.publicKey}", OverdubApp)
-            thread { Updates.download("$address") }
+            OverdubApp.start(filesDir.path, "${app.publicKey}", "$address", withUi = false)
 
             // in the UI
             LaunchedEffect(Unit) {
+                Updates.opened()
                 delay(5.seconds)
                 Updates.worked()
                 withContext(Dispatchers.IO) { Updates.download("$address") }
@@ -104,9 +104,9 @@ private fun HowTo(client: Client, app: App) {
     }
     Card {
         Heading("2. Publish")
-        Soft("Pass one update for every build that should get it. They are one rollout.")
+        Soft("Publish the updates of this app together as one rollout.")
         Code(
-            "export OVERDUB_TOKEN=…   # see Settings\noverdub publish update.ovd --key overdub.key --server $address"
+            "export OVERDUB_TOKEN=…   # see Settings\noverdub update\noverdub publish --key overdub.key --server $address"
         )
     }
     val repository = app.repository?.takeIf { it.startsWith("github.com/") }?.substringAfter('/')
@@ -122,7 +122,7 @@ private fun HowTo(client: Client, app: App) {
                   - run: overdub update
                   - run: |
                       printenv OVERDUB_KEY > overdub.key
-                      overdub publish shared/build/overdub/updates/*/*.ovd --key overdub.key --server $address
+                      overdub publish --key overdub.key --server $address
                     env: { OVERDUB_KEY: "${'$'}{{ secrets.OVERDUB_KEY }}" }
                 """
                     .trimIndent()

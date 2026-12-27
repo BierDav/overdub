@@ -14,7 +14,7 @@ private interface G {
 
 private fun eq(a: G, b: Any?) = b is G && b.g0 == a.g0
 
-actual fun mkProp(name: String, arity: Int, get: Any?, set: Any?): Any =
+internal actual fun mkProp(name: String, arity: Int, get: Any?, set: Any?): Any =
     when (arity) {
         0 ->
             if (set == null)

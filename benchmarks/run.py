@@ -114,7 +114,7 @@ class Target:
 
     def build(self, *arguments: str) -> float:
         """A store build that later updates belong to."""
-        shutil.rmtree(BUILD / "releases", ignore_errors=True)
+        shutil.rmtree(ROOT / "overdub/benchmark", ignore_errors=True)
         link = [f"linkReleaseExecutable{self.suffix}"] if self.native else ["classpath"]
         return gradle(f"compileKotlin{self.suffix}", f"overdubRelease{self.suffix}", *link, *arguments)
 

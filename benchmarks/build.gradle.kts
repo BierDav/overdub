@@ -10,10 +10,7 @@ plugins {
 // Unchanged functions that an update contains anyway, to compare them with native code.
 val interpret = providers.gradleProperty("interpret")
 
-overdub {
-    release = "1.0"
-    releases = layout.buildDirectory.dir("releases")
-}
+overdub { release = "benchmark" }
 
 kotlin {
     jvm("desktop")

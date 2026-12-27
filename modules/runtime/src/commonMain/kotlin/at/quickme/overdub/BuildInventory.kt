@@ -1,5 +1,6 @@
 package at.quickme.overdub
 
+import at.quickme.overdub.op.ManifestHeader
 import at.quickme.overdub.op.Op
 import at.quickme.overdub.op.inventoryFile
 
@@ -35,28 +36,32 @@ class BuildInventory private constructor(val build: String, val data: String) {
         private fun invalid(): Nothing = throw PatchError("invalid build inventory")
 
         /**
+         * Exact reference and delivery target for discovery. This does not verify the inventory.
+         */
+        fun targetOf(lines: List<String>): Pair<String, String>? {
+            val header = ManifestHeader(lines)
+            val build = header.build ?: return null
+            return build to (header.family ?: build)
+        }
+
+        /**
          * Extracts the same inventory as the host compiler. Use only a trusted build's manifest.
          */
         fun fromManifest(lines: List<String>): BuildInventory {
-            val build = lines.firstOrNull()?.substringAfter("H\t", "") ?: invalid()
-            val header =
-                lines.getOrNull(1)?.substringAfter("universal\t", "")?.split(' ') ?: invalid()
+            val header = ManifestHeader(lines)
+            val build = header.build ?: invalid()
+            val family = header.family ?: invalid()
             if (
-                header.size != 4 ||
+                !header.complete ||
                     !Regex("[0-9a-f]{16}").matches(build) ||
-                    !Regex("u[0-9a-f]{16}").matches(header[0]) ||
-                    header[1] !in setOf("embed", "external")
+                    !Regex("u[0-9a-f]{16}").matches(family) ||
+                    header.storage !in setOf("embed", "external")
             )
                 invalid()
-            val ids =
-                header[3]
-                    .split(',')
-                    .filter { it.isNotEmpty() }
-                    .mapTo(hashSetOf()) { it.toIntOrNull() ?: invalid() }
-            val text =
-                inventoryFile(header[0], lines, ids) { digest(it.encodeToByteArray()).take(16) }
+            val ids = header.portable.mapTo(hashSetOf()) { it.toIntOrNull() ?: invalid() }
+            val text = inventoryFile(family, lines, ids) { digest(it.encodeToByteArray()).take(16) }
             return BuildInventory(build, text).also {
-                if (it.fingerprint != header[2]) invalid()
+                if (it.fingerprint != header.digest) invalid()
             }
         }
 

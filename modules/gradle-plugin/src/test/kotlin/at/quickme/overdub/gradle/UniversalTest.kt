@@ -134,7 +134,7 @@ class UniversalTest {
         val first = install("a")
         reversed("other", "b")
         app.write(fields, "class Fields { val b = 2; val a = 1 }")
-        app.run("overdubRelease", "-Poverdub.release=2", "-Poverdub.universal=true")
+        app.run("overdubRelease", "-Poverdub.release=2", "-Poverdub.embedInventory=true")
         val second = install("b")
         assertNotEquals(first, second)
         app.write(fields, plain)
@@ -342,7 +342,7 @@ class UniversalTest {
                 kotlin("multiplatform") version "2.5.0"
                 id("at.quickme.overdub") version "${app.version}"
             }
-            overdub { release = "1" }
+            overdub { release = "1"; ${if (embed) "embedInventory = true" else ""} }
             kotlin {
                 jvm("desktop")
                 sourceSets.named("desktopMain") {
@@ -355,7 +355,6 @@ class UniversalTest {
             }
         """,
         )
-        if (embed) app.write("gradle.properties", "overdub.universal=true\n")
         app.write(
             "src/desktopMain/kotlin/Main.kt",
             """

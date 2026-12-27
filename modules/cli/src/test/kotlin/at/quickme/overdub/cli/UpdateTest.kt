@@ -66,6 +66,48 @@ class UpdateTest {
             )
 
     @Test
+    fun `publish uses only unchanged outputs of a completed update`() {
+        val key = File(dir, "test.key")
+        val site = File(dir, "site")
+        overdub().test(listOf("keygen", key.path))
+        fun publish() =
+            overdub()
+                .test(
+                    listOf("publish", "--project", dir.path, "--key", key.path, "--to", site.path)
+                )
+        release("1", "desktop", "update.ovd", UPDATE)
+        val completed = run()
+        assertEquals(0, completed.statusCode)
+        assertContains(completed.stdout, "overdub publish --project '$dir'")
+        File(updates, "1/stale.ovd").writeBytes(Overdub.nothing("stale"))
+        val sent = publish()
+        assertEquals(0, sent.statusCode, sent.output)
+        assertEquals(listOf("host"), site.list()?.toList())
+        File(updates, "1/desktop.ovd").writeBytes(Overdub.nothing("other"))
+        assertTrue(publish().statusCode != 0)
+        assertFalse(File(site, "other").exists())
+
+        assertEquals(0, run("--check").statusCode)
+        assertTrue(publish().statusCode != 0)
+        assertEquals(0, run().statusCode)
+        release("2", "desktop", "refused.txt", "no entry".toByteArray())
+        assertEquals(1, run().statusCode)
+        assertTrue(publish().statusCode != 0)
+    }
+
+    @Test
+    fun `release uses the project wrapper and reports a failed build`() {
+        val wrapper = File(dir, "gradlew")
+        fun invoke() = overdub().test(listOf("release", "--project", dir.path))
+        wrapper.writeText("#!/bin/sh\necho \$@\n")
+        val result = invoke()
+        assertEquals(0, result.statusCode, result.output)
+        assertContains(result.output, "overdubRelease")
+        wrapper.appendText("exit 1\n")
+        assertTrue(invoke().statusCode != 0)
+    }
+
+    @Test
     fun `every release has a row, and only updates are collected`() {
         release("1.2.0", "desktop", "refused.txt", "App.kt:3: no entry\n".toByteArray())
         release("1.3.0", "desktop", "update.ovd", Overdub.nothing("other"))
@@ -144,15 +186,35 @@ class UpdateTest {
         )
     }
 
+    private fun archive(family: String, id: String) {
+        val source = Overdub.nothing(family)
+        val index = "OVU2 $family $id\n${hash(source)} ${source.size}\n\n".encodeToByteArray()
+        release("1", "desktop", "update.ovd", index + source)
+    }
+
+    private fun hash(bytes: ByteArray) =
+        java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
+
+    @Test
+    fun `a preview selects the archive even when the reference app has no changes`() {
+        val family = "u0123456789abcdef"
+        archive(family, "0011223344556677")
+        assertEquals(0, run().statusCode)
+        val key = File(dir, "test.key")
+        val site = File(dir, "preview")
+        overdub().test(listOf("keygen", key.path))
+        val publish = listOf("publish", "--project", dir.path, "--key", key.path, "--to", site.path)
+        assertTrue(overdub().test(publish).statusCode != 0)
+        val result = overdub().test(publish + "--preview")
+        assertEquals(0, result.statusCode, result.output)
+        assertTrue(File(site, "$family/latest").isFile)
+    }
+
     @Test
     fun `a linked app still shares a module with the one that has to compile`() {
         val family = "u0123456789abcdef"
         val id = "0011223344556677"
-        val source = Overdub.nothing(family)
-        fun hash(bytes: ByteArray) =
-            java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
-        val index = "OVU2 $family $id\n${hash(source)} ${source.size}\n\n".encodeToByteArray()
-        release("1", "desktop", "update.ovd", index + source)
+        archive(family, id)
         val digest = hash("$family\n".encodeToByteArray())
         write(
             "shared/overdub/2/desktop.manifest",

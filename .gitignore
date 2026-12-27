@@ -6,6 +6,7 @@ local.properties
 .DS_Store
 *.key
 /benchmarks/app/
+/benchmarks/overdub/benchmark/
 *.db
 *.db-*
 

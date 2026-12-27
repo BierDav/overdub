@@ -33,6 +33,9 @@ primitives:
     summary: Sets up compiler plugin, runtime and generated sources in an app, keeps releases, builds the updates of a release, and refuses those with other libraries.
     code:
       - modules/gradle-plugin/
+      - modules/gradle-plugin/src/main/kotlin/at/quickme/overdub/gradle/Dependencies.kt
+      - modules/gradle-plugin/src/main/kotlin/at/quickme/overdub/gradle/BuildTasks.kt
+      - modules/gradle-plugin/src/main/kotlin/at/quickme/overdub/gradle/GenerateOverdubSources.kt
       - samples/counter/
     docs:
       - README.md
@@ -115,6 +118,7 @@ primitives:
     summary: Loads and checks an update and interprets it, on the JVM, Android, iOS and macOS.
     code:
       - modules/runtime/
+      - scripts/generate-closures.py
     adrs:
       - docs/decisions/0001-interpret-updates-on-the-apps-heap.md
       - docs/decisions/0007-signed-static-files.md
@@ -126,6 +130,8 @@ primitives:
     code:
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/host/Inventory.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/UniversalWriter.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/format/UpdateWriter.kt
+      - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/op/ManifestHeader.kt
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/UniversalUpdate.kt
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/BuildInventory.kt
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/op/InventoryFile.kt
@@ -147,6 +153,7 @@ primitives:
     code:
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/Updates.kt
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/UpdateStore.kt
+      - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/UpdateSource.kt
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/Files.kt
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/Fetch.kt
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/Reports.kt
@@ -181,9 +188,11 @@ primitives:
   - id: cli
     group: delivery
     name: Command line
-    summary: Builds the updates for all releases, makes keys, signs and publishes updates as static files, takes them back, looks into them, and runs hot reload. Also as a check for pull requests.
+    summary: Records releases and builds their updates, makes keys, signs and publishes updates as static files, takes them back, looks into them, and runs hot reload. Also as a check for pull requests.
     code:
       - modules/cli/
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Release.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Publication.kt
       - check/action.yml
     docs:
       - README.md

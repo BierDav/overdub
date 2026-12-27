@@ -47,7 +47,7 @@ class CliTest {
         assertEquals("2.0", linked.module.label)
         val site = File(dir, "site")
         val published =
-            run("publish", update.path, "--universal", "--key", key.path, "--to", site.path)
+            run("publish", update.path, "--preview", "--key", key.path, "--to", site.path)
         assertEquals(0, published.statusCode, published.output)
         val preview = File(site, "$family/${File(site, "$family/latest").readText()}")
         val exact = UpdateFile.read(preview.toPath()).delivery()

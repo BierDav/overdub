@@ -115,6 +115,15 @@ internal class UpdateStore(
         }
     }
 
+    /** A failure on our worker must never count as a crash of the running update. */
+    fun checkForUpdates(server: String, groups: Set<String>) {
+        try {
+            download(server, groups)
+        } catch (e: Throwable) {
+            offline("update check failed: ${e.message}", null)
+        }
+    }
+
     fun download(server: String, groups: Set<String> = emptySet()): Boolean {
         if (!isReady || !isDownloading.compareAndSet(expectedValue = false, newValue = true))
             return false
@@ -130,62 +139,13 @@ internal class UpdateStore(
         }
     }
 
-    /** A prelinked static site can answer in one request. Other hosts serve the family index. */
-    private fun exact(directory: String): Boolean {
-        val key = digest(directory.encodeToByteArray()) + " "
-        val saved = folder.read(LATEST)?.decodeToString()
-        val tag = saved?.takeIf { it.startsWith(key) }?.removePrefix(key)
-        val current = ask("$directory/current.ovd", tag = tag)
-        when (current?.status) {
-            Answer.NOT_FOUND -> return false
-            Answer.UNCHANGED -> return true
-            Answer.OK -> {
-                if (check(current.body) == Answers.REFUSED) isPassing = true
-                else
-                    current.tag
-                        ?.takeIf { it.none { c -> c == '\n' || c == '\r' } }
-                        ?.let {
-                            folder.write(LATEST, (key + it).encodeToByteArray())
-                        } ?: folder.delete(LATEST)
-            }
-            else -> offline("no answer from the server", current)
-        }
-        return true
-    }
-
     private fun fetch(server: String, groups: Set<String>) {
-        val build = "$server/${host.hostId}"
-        if (host.updateTarget != host.hostId && exact(build)) return
-        var directory = "$server/${host.updateTarget}"
-        val latest = ask("$directory/$LATEST")
-        var name = latest?.text
-        if (name == Reports.CHECK_IN) {
-            directory = build
-            name = checkIn("$directory/check-in", groups)
-        } else if (latest == null || latest.status !in setOf(Answer.OK, Answer.NOT_FOUND))
-            offline("no answer from the server", latest)
-        if (name.isNullOrEmpty()) return
-        // Whatever else a server says, such as the login page of a hotel, is no name.
-        if (!NAME.matches(name)) return offline("the answer of the server is no update", null)
-        if (folder.read(LATEST)?.decodeToString() == name) return
-        val answer = ask("$directory/$name")
-        if (answer?.status != Answer.OK)
-            return offline("the update could not be downloaded", answer)
-        // A damaged one may be whole next time.
-        if (check(answer.body, directory) == Answers.REFUSED) isPassing = true
-        else folder.write(LATEST, name.encodeToByteArray())
-    }
-
-    /** The server answers with the name of the update for this installation, if there is one. */
-    private fun checkIn(address: String, groups: Set<String>): String? {
-        val current = memory.current?.takeIf { isRunning }
-        val sent = reports.checkIn(current, groups) ?: return null
-        val answer = ask(address, sent.text.encodeToByteArray())
-        val name = answer?.text
-        if (name == null) offline("the server did not take the check-in", answer)
-        // a login page is no receipt, and what the app has to tell must not get lost
-        else if (name.isEmpty() || NAME.matches(name)) reports.arrived(sent)
-        return name
+        val source =
+            UpdateSource(host, reports, { memory.current?.takeIf { isRunning } }, ::offline)
+        val update = source.fetch(server, groups, folder.read(LATEST)?.decodeToString()) ?: return
+        if (check(update.body, update.piece) == Answers.REFUSED) isPassing = true
+        else if (update.latest == null) folder.delete(LATEST)
+        else folder.write(LATEST, update.latest.encodeToByteArray())
     }
 
     fun accept(update: ByteArray): Boolean =
@@ -201,7 +161,7 @@ internal class UpdateStore(
         REFUSED,
     }
 
-    private fun check(update: ByteArray, directory: String? = null): Answers {
+    private fun check(update: ByteArray, piece: (String) -> ByteArray? = { null }): Answers {
         // Keep new pieces in memory until the whole index has verified and linked.
         val fresh = mutableMapOf<String, ByteArray>()
         try {
@@ -209,16 +169,7 @@ internal class UpdateStore(
                 val name = "$hash.part"
                 fresh[name]
                     ?: folder.read(name)?.takeIf { digest(it) == hash }
-                    ?: directory?.let {
-                        val path =
-                            if (hash == host.inventoryHash)
-                                "${it.substringBeforeLast('/')}/${host.hostId}/inventory"
-                            else "$it/$name"
-                        ask(path)
-                            ?.takeIf { response -> response.status == Answer.OK }
-                            ?.body
-                            ?.also { bytes -> fresh[name] = bytes }
-                    }
+                    ?: piece(hash)?.also { bytes -> fresh[name] = bytes }
             }
         } catch (e: PatchError) {
             report("refused an update: ${e.message}")
@@ -376,7 +327,6 @@ internal class UpdateStore(
         const val NEXT = "next"
         const val LATEST = "latest"
         const val FONT = ".font"
-        val NAME = Regex("[0-9a-f]{32}\\.ovd")
 
         /** Bad runs in a row, for an update that never worked. A crash counts as this many. */
         const val LIMIT_NEW = 2

@@ -5,7 +5,6 @@
     <ID>CyclomaticComplexMethod:Interp.kt:Interp$fun exec: Int</ID>
     <ID>LargeClass:Interp.kt:Interp</ID>
     <ID>LargeClass:KRef.kt:KRef : FunctionReference</ID>
-    <ID>LongMethod:Closures.kt:@Suppress("UNCHECKED_CAST") fun callF: Any?</ID>
     <ID>LongMethod:Interp.kt:Interp$fun exec: Int</ID>
   </CurrentIssues>
 </SmellBaseline>
