@@ -143,7 +143,7 @@ We still need to try another language or screen density and several weights in o
 
 `./gradlew :overdub-apk:test :overdub-cli:test :overdub-dev:jvmTest` covers the envelope, compatibility, bounded downloads and iroh. In `server/`, run `./gradlew :backend:test -Pconsole=off` for signed uploads, segmented downloads, groups and adoption.
 
-With the Android SDK, run `./gradlew -Poverdub.android=true :installer:assembleRelease :overdub-gradle-plugin:test --tests '*ApkPluginTest*'`. The published plugin must add the updater only to debug. The [sample](../modules/apk-sample) can test two real APKs signed with the same debug keystore. Use a fresh test device and a new working directory under `build/`.
+With the Android SDK, run `./gradlew -Poverdub.android=true :overdub-dev-shizuku:assembleRelease :overdub-gradle-plugin:test --tests '*ApkPluginTest*'`. The published plugin must add the updater only to debug. The Shizuku provider and permission require explicit opt-in. The [sample](../modules/apk-sample) can test two real APKs signed with the same debug keystore. Use a fresh test device and a new working directory under `build/`.
 
 ```sh
 ./gradlew :overdub-cli:installDist
@@ -162,6 +162,6 @@ kill "$pid"
 adb reverse --remove tcp:18872
 ```
 
-The test discovers the offer on an incompatible preview, checks the dialog, downloads and verifies the APK, defers installation while busy, remembers dismissal and retries explicitly. With unknown sources disabled it checks that the client requests approval. The test stops before changing the device's installation policy.
+The test discovers the offer on an incompatible preview, checks the dialog, downloads and verifies the APK, defers installation while busy, remembers dismissal and retries explicitly. With unknown sources disabled it checks that the client requests approval. With `-PsampleMode=SHIZUKU` on a fresh device without Shizuku, it checks the actual provider registration and Android fallback. A test installer simulates the permission response while the app is paused. The test stops before changing the device’s installation policy.
 
-For an interactive check, install build 1 again, use **Check for updates** and accept the upgrade. Reopen the app and confirm it shows 1.2. Repeat with `-PsampleMode=AUTOMATIC`. For Shizuku, use `-PsampleMode=SHIZUKU -PsampleInstaller=<lowercase SHA-256 without colons>` and the [companion setup](android-apk.md#optional-shizuku-installer). Try with approval, with approval revoked, and after stopping Shizuku. Only the approved client should install without Android's usual flow.
+For an interactive check, install build 1 again, use **Check for updates** and accept the upgrade. Reopen the app and confirm it shows 1.2. Repeat with `-PsampleMode=AUTOMATIC`. For Shizuku, use `-PsampleMode=SHIZUKU` when building both APKs and follow the [in-app authorization steps](android-apk.md#optional-shizuku-installer). Try with approval, with approval revoked, and after stopping Shizuku. Only the authorized development app should install via Shizuku. Verify that the device has no Overdub Installer app.

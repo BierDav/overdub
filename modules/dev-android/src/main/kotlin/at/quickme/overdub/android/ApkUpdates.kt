@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
+import at.quickme.overdub.android.ShizukuInstaller.Result
 import at.quickme.overdub.apk.ApkRelease
 import at.quickme.overdub.dev.DevStatus
 import java.io.File
@@ -38,6 +39,8 @@ sealed interface ApkUpdateState {
 
     data object Ready : ApkUpdateState
 
+    data object AwaitingShizuku : ApkUpdateState
+
     data object AwaitingApproval : ApkUpdateState
 
     data object Installing : ApkUpdateState
@@ -61,7 +64,6 @@ class ApkUpdates private constructor(private val context: Context) {
     val state = mutable.asStateFlow()
     private var lastCheck: Long? = null
     private var lastMismatch: Long? = null
-    private lateinit var metadata: ByteArray
     private lateinit var release: ApkRelease
     private lateinit var file: File
     @Volatile private var ready = false
@@ -99,7 +101,11 @@ class ApkUpdates private constructor(private val context: Context) {
 
     private fun readiness(safeToInstall: Boolean) {
         ready = safeToInstall
-        if (!ready && mutable.value == ApkUpdateState.AwaitingApproval)
+        if (
+            !ready &&
+                (mutable.value == ApkUpdateState.AwaitingApproval ||
+                    mutable.value == ApkUpdateState.AwaitingShizuku)
+        )
             mutable.value = ApkUpdateState.Ready
     }
 
@@ -162,14 +168,13 @@ class ApkUpdates private constructor(private val context: Context) {
                         return@withContext null
                     client.checkTarget(offered)
                     prefs.edit().putLong("highest", offered.versionCode).apply()
-                    bytes to offered
+                    offered
                 }
             if (result == null) {
                 mutable.value = ApkUpdateState.Idle
                 return@work
             }
-            metadata = result.first
-            release = result.second
+            release = result
             val blocked = prefs.getLong("blocked", -1) == release.versionCode
             if (blocked && !manual) {
                 mutable.value = ApkUpdateState.Idle
@@ -224,25 +229,15 @@ class ApkUpdates private constructor(private val context: Context) {
                 return@work
             }
             if (mode == InstallMode.SHIZUKU && !fallback) {
-                val outcome =
-                    withContext(Dispatchers.IO) {
-                        runCatching { installer.companion(file, metadata) { ready } }
-                            .getOrElse {
-                                android.util.Log.w("Overdub", "Installer unavailable", it)
-                                CompanionResult.UNAVAILABLE
-                            }
-                    }
-                when (outcome) {
-                    CompanionResult.INSTALLED -> {
-                        completed()
+                when (tryShizuku()) {
+                    Result.INSTALLED -> return@work completed()
+                    Result.DEFERRED -> return@work resumeInstallation()
+                    Result.ASK_PERMISSION -> {
+                        mutable.value =
+                            if (ready) ApkUpdateState.AwaitingShizuku else ApkUpdateState.Ready
                         return@work
                     }
-                    CompanionResult.DEFERRED -> {
-                        mutable.value = ApkUpdateState.Ready
-                        installWhenReady()
-                        return@work
-                    }
-                    CompanionResult.UNAVAILABLE -> fallback = true
+                    Result.UNAVAILABLE -> fallback = true
                 }
             }
             if (!ready) {
@@ -255,12 +250,47 @@ class ApkUpdates private constructor(private val context: Context) {
                     withContext(Dispatchers.IO) {
                         installer.install(file, release, mode == InstallMode.AUTOMATIC) { ready }
                     }
-                if (!committed) {
-                    mutable.value = ApkUpdateState.Ready
-                    installWhenReady()
-                }
+                if (!committed) resumeInstallation()
             }
         }
+    }
+
+    private fun resumeInstallation() {
+        mutable.value = ApkUpdateState.Ready
+        installWhenReady()
+    }
+
+    private suspend fun tryShizuku(): Result =
+        withContext(Dispatchers.IO) {
+            try {
+                ShizukuInstaller.instance?.install(context, file, release) { ready }
+                    ?: Result.UNAVAILABLE
+            } catch (e: Exception) {
+                android.util.Log.w("Overdub", "Shizuku installation unavailable", e)
+                Result.UNAVAILABLE
+            }
+        }
+
+    /** Only request this broad grant after the user has chosen it for this application. */
+    fun authorizeShizuku() {
+        if (!ready || mutable.value != ApkUpdateState.AwaitingShizuku) return
+        mutable.value = ApkUpdateState.Installing
+        work {
+            fallback =
+                try {
+                    ShizukuInstaller.instance?.requestPermission() != true
+                } catch (e: RuntimeException) {
+                    android.util.Log.w("Overdub", "Shizuku authorization unavailable", e)
+                    true
+                }
+            resumeInstallation()
+        }
+    }
+
+    fun useAndroidInstaller() {
+        if (mutable.value != ApkUpdateState.AwaitingShizuku) return
+        fallback = true
+        resumeInstallation()
     }
 
     fun approve(activity: Activity) {
@@ -282,6 +312,7 @@ class ApkUpdates private constructor(private val context: Context) {
     fun dismiss() {
         when (mutable.value) {
             is ApkUpdateState.Available,
+            ApkUpdateState.AwaitingShizuku,
             ApkUpdateState.AwaitingApproval,
             ApkUpdateState.Ready -> prefs.edit().putLong("blocked", release.versionCode).apply()
             is ApkUpdateState.Failed -> Unit

@@ -5,20 +5,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
-import android.net.Uri
 import android.os.Build
-import android.os.Bundle
-import android.os.ParcelFileDescriptor
 import at.quickme.overdub.apk.ApkRelease
 import java.io.File
 import java.security.DigestInputStream
 import java.security.MessageDigest
-
-internal enum class CompanionResult {
-    INSTALLED,
-    DEFERRED,
-    UNAVAILABLE,
-}
 
 internal class Installer(private val context: Context, private val client: Client) {
     private val installer = context.packageManager.packageInstaller
@@ -32,35 +23,6 @@ internal class Installer(private val context: Context, private val client: Clien
         val info = installer.getSessionInfo(id) ?: return
         if (info.installerPackageName == client.id && info.appPackageName == client.id) {
             runCatching { installer.abandonSession(id) }
-        }
-    }
-
-    /** Only send a private development build to the explicitly pinned companion. */
-    fun companion(file: File, metadata: ByteArray, safe: () -> Boolean): CompanionResult {
-        val pm = context.packageManager
-        if (pm.resolveContentProvider(AUTHORITY, 0)?.packageName != INSTALLER)
-            return CompanionResult.UNAVAILABLE
-        if (pm.getPackageInfo(INSTALLER, signingFlags).certificate != client.companionSigner)
-            return CompanionResult.UNAVAILABLE
-        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-            val extras =
-                Bundle().apply {
-                    putBinder(
-                        "readiness",
-                        object : IReadiness.Stub() {
-                            override fun ready() = safe()
-                        },
-                    )
-                    putParcelable("apk", fd)
-                    putByteArray("metadata", metadata)
-                }
-            val uri = Uri.parse("content://$AUTHORITY")
-            val result = context.contentResolver.call(uri, "install", context.packageName, extras)
-            when {
-                result?.getBoolean("installed") == true -> CompanionResult.INSTALLED
-                result?.getBoolean("deferred") == true -> CompanionResult.DEFERRED
-                else -> CompanionResult.UNAVAILABLE
-            }
         }
     }
 

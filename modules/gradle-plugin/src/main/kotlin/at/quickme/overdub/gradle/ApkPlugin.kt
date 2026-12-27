@@ -14,7 +14,6 @@ interface ApkExtension {
     val server: Property<String>
     val automatic: Property<Boolean>
     val shizuku: Property<Boolean>
-    val installerCertificate: Property<String>
 }
 
 class ApkPlugin : Plugin<Project> {
@@ -23,17 +22,18 @@ class ApkPlugin : Plugin<Project> {
         options.channel.convention("development")
         options.automatic.convention(false)
         options.shizuku.convention(false)
-        options.installerCertificate.convention("")
         target.pluginManager.withPlugin("com.android.application") {
-            target.dependencies.add(
-                "debugImplementation",
-                "at.quickme.overdub:overdub-dev-android:${OverdubPlugin.VERSION}",
-            )
             val components =
                 target.extensions.getByType(ApplicationAndroidComponentsExtension::class.java)
             components.finalizeDsl { android ->
                 val debug = android.buildTypes.getByName("debug")
                 require(debug.isDebuggable) { "APK updates require a debuggable build" }
+                val artifact =
+                    if (options.shizuku.get()) "overdub-dev-shizuku" else "overdub-dev-android"
+                target.dependencies.add(
+                    "debugImplementation",
+                    "at.quickme.overdub:$artifact:${OverdubPlugin.VERSION}",
+                )
                 debug.manifestPlaceholders.putAll(options.placeholders())
             }
         }
@@ -58,15 +58,9 @@ class ApkPlugin : Plugin<Project> {
         require(channel.get().matches(Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,62}"))) {
             "Invalid APK channel"
         }
-        val signer = installerCertificate.get().replace(":", "").lowercase()
         val mode =
             when {
-                shizuku.get() -> {
-                    require(Regex("[a-f0-9]{64}").matches(signer)) {
-                        "Pin the installerCertificate for Shizuku"
-                    }
-                    "SHIZUKU"
-                }
+                shizuku.get() -> "SHIZUKU"
                 automatic.get() -> "AUTOMATIC"
                 else -> "ASK"
             }
@@ -75,7 +69,6 @@ class ApkPlugin : Plugin<Project> {
             "overdubApkServer" to server.get(),
             "overdubApkKey" to publicKey.get(),
             "overdubApkMode" to mode,
-            "overdubApkInstaller" to signer,
         )
     }
 }
