@@ -35,13 +35,12 @@ exit 1
                     with ZipFile(archive, "w") as z:
                         z.writestr("a/maven-metadata.xml", b"")
                         z.writestr("a/release.pom", b"")
+                    env = {"PATH": f"{work}:{os.environ['PATH']}"}
+                    if version == "1.2.3":
+                        env.update(MAVEN_CENTRAL_USERNAME="test", MAVEN_CENTRAL_PASSWORD="test")
                     result = subprocess.run(
                         ["bash", HERE / "publish-to-central.sh", archive],
-                        env={
-                            "PATH": f"{work}:{os.environ['PATH']}",
-                            "MAVEN_CENTRAL_USERNAME": "test",
-                            "MAVEN_CENTRAL_PASSWORD": "test",
-                        },
+                        env=env,
                         capture_output=True,
                         text=True,
                     )

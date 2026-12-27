@@ -64,7 +64,7 @@ dependencyResolutionManagement {
 }
 ```
 
-Starting with beta.5, GitHub Releases and GitHub Container Registry (GHCR) carry the same CLI and Maven ZIPs. Only stable versions will also go to Maven Central. For a stable version you can omit the two local `maven("overdub-maven")` entries and keep `mavenCentral()` in both blocks.
+Starting with beta.5, GitHub Releases and GitHub Container Registry (GHCR) carry the same CLI and Maven ZIPs. Only stable versions will also go to Maven Central. For a stable version published on Maven Central, you can omit the two local `maven("overdub-maven")` entries and keep `mavenCentral()` in both blocks.
 
 <details>
 <summary>Download from GitHub Container Registry</summary>
