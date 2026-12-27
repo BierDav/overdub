@@ -21,6 +21,8 @@ The commands above run the full suites for your platform. To repeat one job, cop
 
 Linux runs the portable plugin tests. Mac jobs run the executables and check the Apple publications. Give each new Mac-only test one of the `apple-*` tags used in the workflow alongside `@EnabledOnOs(OS.MAC)`.
 
+The Linux test jobs use Google's Maven Central mirror because Central rate-limited the parallel builds. Gradle TestKit shares the runner's Gradle home, so the generated apps use the same mirror and cache. This setting only applies to the CI test matrix.
+
 The two conformance jobs split whole compilation batches between them. Each checks its own failures against the same list. Run without `-Poverdub.conformance.shard` for a single report covering every program. The `Verify` check requires lint and every job in the test matrix to pass.
 
 ## DotKt on .NET 10
