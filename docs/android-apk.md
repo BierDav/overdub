@@ -9,7 +9,7 @@ Use a separate application ID such as `com.example.shop.dev`, a persistent devel
 Run `overdub keygen dev.key` once. In the **Android application module**, next to the Android application and Kotlin Compose plugins, add the following. Use the same version as the other Overdub modules.
 
 ```kotlin
-plugins { id("at.quickme.overdub.apk") version "0.1.0-beta.4" }
+plugins { id("at.quickme.overdub.apk") version "0.1.0-beta.5" }
 
 overdubApk {
     server = "https://example.org/builds"
@@ -30,7 +30,7 @@ OverdubDev(OverdubApp, server = selectedLink, onStatus = updates::onStatus) { Ap
 OverdubUpdateDialog(updates)
 ```
 
-To use hot reload, also declare `debugImplementation("at.quickme.overdub:overdub-dev:0.1.0-beta.4")` explicitly. Only that dependency enables the checkout key and embedded inventories. Without hot reload, omit the `OverdubDev` wrapper and call `App()` directly. The updater checks on foreground entry at most once every 15 minutes. A native incompatibility triggers an earlier check. It can only offer what was published for this channel. Keep the channel aligned with the checkout your testers use. When the OS replaces the app, open it again.
+To use hot reload, also declare `debugImplementation("at.quickme.overdub:overdub-dev:0.1.0-beta.5")` explicitly. Only that dependency enables the checkout key and embedded inventories. Without hot reload, omit the `OverdubDev` wrapper and call `App()` directly. The updater checks on foreground entry at most once every 15 minutes. A native incompatibility triggers an earlier check. It can only offer what was published for this channel. Keep the channel aligned with the checkout your testers use. When the OS replaces the app, open it again.
 
 The default asks before downloading. Set `automatic = true` to download automatically and request unattended installation when the app is ready. Allow installation from this source in Android settings when prompted. On Android 12 and newer, [eligible self-updates](https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionParams#setRequireUserAction(int)) can finish without another confirmation. The OS may still ask.
 
@@ -55,9 +55,11 @@ Two other ways to deliver the same build are available.
 
 ## Optional Shizuku installer
 
-The in-app integration requires a version after beta.4. To try it from this checkout, include the Overdub build in the Android project and pass `-Poverdub.android=true`. With a checkout, omit the plugin version.
+Overdub 0.1.0-beta.5 includes Shizuku support in the development app. To build from a checkout, include the Overdub build in the Android project, omit the plugin version and pass `-Poverdub.android=true`.
 
 Add `shizuku = true` to the `overdubApk` block and rebuild the development app. The plugin adds the Shizuku integration only to debug builds. You need [Shizuku](https://shizuku.rikka.app/guide/setup/) running on the device. Shizuku started via ADB may need restarting after reboot.
+
+**Beta.5 test coverage.** On Android 17 we verified the signed download and fallback to Android confirmation. We simulated a Shizuku permission response while the app was paused. An end-to-end upgrade with a live, authorized Shizuku service remains unverified.
 
 **Only enable this for trusted development builds.** A Shizuku grant gives elevated privileges to the entire app, including any code it runs from a live preview. Leave this option off if you share previews with people whose code you would not run with these privileges.
 
