@@ -214,17 +214,23 @@ class HotReloadTest {
 
     @Test
     fun `an edit refreshes pure static values computed through a helper`() {
+        // The dependent property precedes the one it reads in the compiler's file order.
         fun app(word: String) =
+            source(
+                """
+                val title = "[" + welcome + "]"
+                @Composable fun App() { Text(title) }
+                """
+            ) +
+                """
+                // FILE: Z.kt
+                fun word() = "$word"
+                fun greeting() = word() + "!"
+                val welcome = greeting()
             """
-            fun word() = "$word"
-            fun greeting() = word() + "!"
-            val welcome = greeting()
-            val title = "[" + welcome + "]"
-            @Composable fun App() { Text(title) }
-        """
         assertEquals(
             listOf("[one!]", "[one!]", "[two!]", "[two!]", "[one!]", "[one!]"),
-            screens(app("one"), app("two"), app("one")),
+            screensOf(app("one"), app("two"), app("one")),
         )
     }
 
@@ -354,9 +360,11 @@ class HotReloadTest {
                 Text(label + "$count" + taps)
             }
             // MODULE: feature(core)
-            @Composable fun Title() { Text(word()) }
+            val welcome = word()
+            @Composable fun Title(suffix: String) { Text(word() + suffix) }
             // MODULE: app(feature, core)
-            @Composable fun App() { Title(); Counter("$label") }
+            val suffix = welcome
+            @Composable fun App() { Title(suffix); Counter("$label") }
             $SESSION
             """
         }
@@ -369,8 +377,8 @@ class HotReloadTest {
                 installed.update.readBytes()
             }
         assertEquals(
-            listOf("a,taps 0", "a,taps 1", "b,taps 1", "b,taps 2") +
-                listOf("b,taps: 2", "b,taps: 3", "b,clicks: 3", "b,clicks: 4"),
+            listOf("aa,taps 0", "aa,taps 1", "bb,taps 1", "bb,taps 2") +
+                listOf("bb,taps: 2", "bb,taps: 3", "bb,clicks: 3", "bb,clicks: 4"),
             screens(installed.loader(installed.host), updates),
         )
     }
