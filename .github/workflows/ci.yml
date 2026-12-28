@@ -66,6 +66,9 @@ jobs:
             tasks: >-
               -Poverdub.android=true -PsampleMode=SHIZUKU :overdub-dev-shizuku:assembleRelease :apk-sample:assembleDebug
               :apk-sample:assembleDebugAndroidTest :apk-sample:assembleRelease :overdub-gradle-plugin:test --tests at.quickme.overdub.gradle.ApkPluginTest
+          - name: Windows agent tools
+            os: windows-latest
+            tasks: :overdub-cli:installDist
           - name: Sample
             directory: samples/counter
             tasks: compileKotlinDesktop overdubRelease :androidApp:assembleDebug
@@ -74,7 +77,7 @@ jobs:
           - name: Sample for iOS
             os: macos-15
             directory: samples/counter
-            tasks: iosSimulatorApp
+            tasks: iosSimulatorApp -PagentTools=true
           # Keep the two Compose executables on one Mac so they share compiled libraries.
           # Three Macs including the sample can start together even with two runners busy.
           - name: Native resources
@@ -130,13 +133,18 @@ jobs:
       - name: Test
         working-directory: ${{ matrix.directory || '.' }}
         run: ./gradlew ${{ matrix.tasks }} --continue --console=plain
+      - name: Check paired diagnostics and parallel agent scenes
+        if: matrix.name == 'Sample' || matrix.name == 'Windows agent tools'
+        shell: bash
+        run: |
+          ./gradlew :overdub-cli:installDist --console=plain
+          python scripts/test-agent.py
       # The sample has a release now. Change it, like a pull request of an app would.
       - name: Change the sample
         if: matrix.name == 'Sample'
         run: |
           sed -i 's/Not a single tap/Nobody has tapped/' samples/counter/src/commonMain/kotlin/App.kt
           git diff --exit-code --quiet samples/counter && exit 1
-          ./gradlew :overdub-cli:installDist --console=plain
       - name: Check the change
         if: matrix.name == 'Sample'
         uses: ./check

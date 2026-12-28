@@ -41,13 +41,18 @@ internal class DevServer(
     private val isPublic: Boolean = true,
     private val wait: Long = WAIT,
     private val known: Map<String, Lazy<BuildInventory?>> = emptyMap(),
+    private val phones: Phones? = null,
     private val apkFeed: File? = null,
     private val log: (String) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** One cache per save. Only builds the owner knows can allocate a cache entry. */
-    private inner class Published(val index: ByteArray, val archive: UniversalUpdate?) {
+    private inner class Published(
+        val index: ByteArray,
+        val archive: UniversalUpdate?,
+        val revision: String?,
+    ) {
         val files = archive?.files.orEmpty()
         private val linked = ConcurrentHashMap<String, ByteArray>()
 
@@ -83,7 +88,11 @@ internal class DevServer(
                 preset = if (isPublic) presetN0() else presetMinimal(),
                 bindAddr = "0.0.0.0:${key.port}",
                 secretKey = key.secret,
-                alpns = listOf(PROTOCOL.encodeToByteArray()),
+                alpns =
+                    listOfNotNull(
+                        PROTOCOL.encodeToByteArray(),
+                        phones?.let { "overdub/tools/1".encodeToByteArray() },
+                    ),
                 relayMode = if (isPublic) null else RelayMode.disabled(),
             )
         val endpoint =
@@ -107,7 +116,7 @@ internal class DevServer(
         runBlocking { withTimeoutOrNull(GOODBYE) { endpoint?.shutdown() } }
     }
 
-    fun offer(build: String, update: ByteArray) {
+    fun offer(build: String, update: ByteArray, revision: String? = null) {
         val archive = UniversalUpdate.of(update)
         val index = archive?.index ?: update
         synchronized(this) {
@@ -115,15 +124,16 @@ internal class DevServer(
             if (index.contentEquals(updates.value[build]?.index)) return
             waiting[build] = System.nanoTime()
         }
-        updates.update { it + (build to Published(index, archive)) }
+        updates.update { it + (build to Published(index, archive, revision)) }
     }
 
     private suspend fun serve(app: Incoming) {
         try {
             val connection: Connection = app.accept().connect()
+            val diagnostics = connection.alpn().decodeToString() == "overdub/tools/1"
             while (true) {
                 val stream = connection.acceptBi()
-                scope.launch { answer(stream) }
+                scope.launch { if (diagnostics) phones?.serve(stream) else answer(stream) }
             }
         } catch (_: IrohException) {
             // the app is gone, it connects again after its next start
@@ -138,7 +148,8 @@ internal class DevServer(
                 sendApk(stream, build)
                 return
             }
-            val after = question.substringAfter('\n').toIntOrNull() ?: 0
+            val after = question.substringAfter('\n').substringBefore('\n').toIntOrNull() ?: 0
+            val tagged = question.endsWith("\ntools/1")
             val bytes =
                 if ('/' in build) {
                     val current = updates.value[build.substringBefore('/')]
@@ -148,7 +159,7 @@ internal class DevServer(
                     val id = build.substringAfter(':', "")
                     val current = updates.value[family]?.payload(id)
                     seen(family, after, current)
-                    next(family, id, after)
+                    next(family, id, after, tagged)
                 }
             stream.send().run {
                 writeAll(bytes)
@@ -204,9 +215,12 @@ internal class DevServer(
             }
     }
 
-    private suspend fun next(build: String, id: String, after: Int): ByteArray =
+    private suspend fun next(build: String, id: String, after: Int, tagged: Boolean): ByteArray =
         withTimeoutOrNull(wait) {
-            updates.mapNotNull { it[build]?.payload(id) }.first { it.contentHashCode() != after }
+            val current =
+                updates.mapNotNull { it[build] }.first { it.payload(id).contentHashCode() != after }
+            val bytes = current.payload(id)
+            if (tagged) "revision ${current.revision?:"-"}\n".encodeToByteArray() + bytes else bytes
         }
             ?: if (build.startsWith("u") && build !in updates.value && !isCurrent(build))
                 NEEDS_BUILD

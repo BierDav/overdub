@@ -4,6 +4,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+- [Agent tools](docs/agent-tools.md) in `overdub dev --tools` let agents inspect paired development processes and drive parallel windowless Compose scenes. The JSON CLI reports build failures, installation and drawing separately.
 - GitHub Releases and GHCR carry the CLI and Maven repository. Only stable versions will go to Maven Central. [Get beta.5](README.md#use-it-in-an-app) from GitHub Releases or `ghcr.io/bierdav/overdub:0.1.0-beta.5`. The server image is tagged `ghcr.io/bierdav/overdub-server:0.1.0-beta.5`.
 
 ## 0.1.0-beta.5 (2026-12-27)

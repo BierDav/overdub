@@ -27,6 +27,7 @@ dependencies {
     implementation(project(":overdub-apk"))
     implementation("com.android.tools.build:apksig:9.5.3")
     implementation(libs.clikt)
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation(libs.coroutines.core)
     implementation(libs.iroh)
 

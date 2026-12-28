@@ -1,7 +1,6 @@
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import at.quickme.overdub.app.OverdubApp
-import at.quickme.overdub.dev.OverdubDev
 
 /**
  * Without arguments it waits for `overdub dev`. With the address of a folder that `overdub publish`
@@ -15,7 +14,7 @@ fun main(arguments: Array<String>) {
     }
     application {
         Window(onCloseRequest = ::exitApplication, title = "Counter") {
-            if (!isReleased) OverdubDev(OverdubApp) { App() }
+            if (!isReleased) Preview("desktop")
             else {
                 App()
                 OverdubApp.UpdateEffect()

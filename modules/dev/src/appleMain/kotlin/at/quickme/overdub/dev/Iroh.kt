@@ -30,10 +30,10 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 internal actual class Iroh {
     private var endpoint: SwiftObject? = null
 
-    actual suspend fun connect(key: String, address: String): Connected {
+    actual suspend fun connect(key: String, address: String, protocol: String): Connected {
         val endpoint = endpoint ?: call(::overdub_iroh_bind).kept().also { endpoint = it }
         val connection = call { context, done ->
-            overdub_iroh_connect(endpoint.pointer, key, address, PROTOCOL, context, done)
+            overdub_iroh_connect(endpoint.pointer, key, address, protocol, context, done)
         }
         return Connected(connection.kept())
     }
