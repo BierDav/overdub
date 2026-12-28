@@ -108,11 +108,14 @@ internal fun Transaction.storeApk(app: String, id: String, release: ApkRelease, 
                 it.getLong(1) to it.getString(2)
             }
             .firstOrNull()
-    if (
-        previous != null &&
-            (previous.first >= release.versionCode || previous.second != release.certificate)
-    )
-        throw Refused("The APK needs a higher versionCode and the same signer.")
+    if (previous != null && previous.second != release.certificate)
+        throw Refused("The APK needs the same signer as the one before.")
+    if (release.switchable) {
+        // with a higher one, whoever has it could not return to any other track
+        if (previous != null && previous.first != release.versionCode)
+            throw Refused("Release builds with tracks keep the versionCode ${previous.first}.")
+    } else if (previous != null && previous.first >= release.versionCode)
+        throw Refused("The APK needs a higher versionCode.")
     run(
         "INSERT INTO apks (rollout, name, size, version_code, certificate) VALUES (?, ?, ?, ?, ?)",
         id,

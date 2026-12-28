@@ -7,6 +7,7 @@ import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertTrue
 
 class ApkReleaseTest {
     private val keys =
@@ -58,6 +59,35 @@ class ApkReleaseTest {
         assertFails { check(sdk = 25) }
         assertFails { check(abi = "x86") }
         assertFails { apkFeed(release.applicationId, "..") }
+    }
+
+    @Test
+    fun `release builds of one app replace each other in both directions`() {
+        val main = release.copy(switchable = true, migrations = setOf("0123456789abcdef"))
+        fun check(apk: ApkRelease, installed: Long) =
+            apk.checkTarget(
+                apk.applicationId,
+                apk.channel,
+                installed,
+                apk.certificate,
+                37,
+                listOf("arm64-v8a"),
+            )
+        check(main, 42)
+        check(main, 41)
+        assertFails { check(main, 43) }
+        // clients of beta.5 refuse fields that they do not know, so nobody else gets them
+        val old = release.payload().decodeToString()
+        assertTrue(listOf("switchable", "migrations", "commit").none { it in old })
+        assertFails { release.copy(migrations = setOf("no hash")) }
+    }
+
+    @Test
+    fun `every branch has a track of its own`() {
+        assertEquals("fix-login", trackOf("fix-login"))
+        val names = listOf("a/b", "a-b", "a.b", "/", "ä", "x".repeat(200)).map(::trackOf)
+        assertEquals(names.size, names.toSet().size)
+        for (name in names) assertEquals("apk/org.test/$name", apkFeed("org.test", name))
     }
 
     @Test

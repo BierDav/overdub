@@ -1,8 +1,10 @@
 package at.quickme.overdub.server
 
+import at.quickme.overdub.apk.MAIN_TRACK
 import at.quickme.overdub.apk.apkFeed
 import at.quickme.overdub.console.AppSettings
 import at.quickme.overdub.console.Name
+import at.quickme.overdub.console.NewToken
 import at.quickme.overdub.console.Plan
 import at.quickme.overdub.console.Problem
 import at.quickme.overdub.console.Seen
@@ -67,13 +69,15 @@ private const val MAX_JSON = 64L * 1024
 private const val PIECE = 64 * 1024
 private const val MAX_FILES = 1_000
 private const val UPLOADS = 2
-private val UPLOAD_TIME = 10.minutes
+internal val UPLOAD_TIME = 10.minutes
 
 fun Application.overdub(
     settings: Settings,
     auth: Auth,
     apps: Apps,
     rollouts: Rollouts,
+    tracks: Tracks,
+    signing: Signing,
     actions: GitHubActions,
 ) {
     val uploads = Semaphore(UPLOADS)
@@ -106,7 +110,7 @@ fun Application.overdub(
         route("/api") {
             install(RequestBodyLimit) { bodyLimit { MAX_JSON } }
             session(settings, auth)
-            console(auth, apps, rollouts)
+            console(auth, apps, rollouts, tracks)
         }
         route("/{app}/{build}") { devices(rollouts) { part("build").takeIf(Git.BUILD::matches) } }
         route("/{app}/apk/{package}/{channel}") {
@@ -114,15 +118,13 @@ fun Application.overdub(
                 runCatching { apkFeed(part("package"), part("channel")) }.getOrNull()
             }
         }
-        suspend fun RoutingContext.publisher(): String {
-            val token =
-                call.request.header(HttpHeaders.Authorization)?.removePrefix("Bearer ")?.trim()
-            return apps.publisher(
-                part("app"),
-                token ?: throw Refused("A token is missing.", 401),
-                actions,
-            )
+        route("/{app}/track/{track}/{build}") {
+            devices(rollouts, { part("track") }) { part("build").takeIf(Git.BUILD::matches) }
         }
+        suspend fun RoutingContext.publisher(right: Apps.Right = Apps.Right.PUBLISH): String =
+            apps.publisher(part("app"), token(), actions, right)
+        tracks(settings, tracks, signing, uploads) { publisher(it) }
+        links(tracks, rollouts)
         post("/{app}/apk") {
             val who = publisher()
             val rollout = uploads.withPermit {
@@ -158,8 +160,16 @@ fun Application.overdub(
     }
 }
 
+internal fun RoutingContext.token(): String =
+    call.request.header(HttpHeaders.Authorization)?.removePrefix("Bearer ")?.trim()
+        ?: throw Refused("A token is missing.", 401)
+
 /** The same paths as in a folder of `overdub publish`, see `Updates.download`. */
-private fun Route.devices(rollouts: Rollouts, target: RoutingContext.() -> String?) {
+private fun Route.devices(
+    rollouts: Rollouts,
+    track: RoutingContext.() -> String = { MAIN_TRACK },
+    target: RoutingContext.() -> String?,
+) {
     get("latest") { call.respondText(Report.ASK) }
     post("check-in") {
         val body = call.receiveChannel().readRemaining(Report.MAX_SIZE + 1L).readByteArray()
@@ -167,7 +177,7 @@ private fun Route.devices(rollouts: Rollouts, target: RoutingContext.() -> Strin
         val build = target()
         if (report == null || build == null) throw Refused("That is no check-in.")
         call.respondText(
-            rollouts.checkIn(part("app"), build, report)
+            rollouts.checkIn(part("app"), build, report, track())
                 ?: throw Refused("There is no app ${part("app")}.", 404)
         )
     }
@@ -177,18 +187,7 @@ private fun Route.devices(rollouts: Rollouts, target: RoutingContext.() -> Strin
             val (id, size) =
                 rollouts.apks.find(part("app"), build, part("file"))
                     ?: throw Refused("Unknown APK.", 404)
-            call.suppressCompression()
-            rollouts.apks.download {
-                call.respondBytesWriter(ContentType.Application.OctetStream, contentLength = size) {
-                    var sent = 0L
-                    var index = 0
-                    while (sent < size) {
-                        val bytes = rollouts.apks.chunk(id, index++)
-                        writeFully(bytes)
-                        sent += bytes.size
-                    }
-                }
-            }
+            sendApk(rollouts, id, size)
             return@get
         }
         val isThere =
@@ -216,6 +215,26 @@ private fun Route.devices(rollouts: Rollouts, target: RoutingContext.() -> Strin
                 sent?.await()
             }
         if (!isThere) call.respond(HttpStatusCode.NotFound)
+    }
+}
+
+internal suspend fun RoutingContext.sendApk(
+    rollouts: Rollouts,
+    id: String,
+    size: Long,
+    type: ContentType = ContentType.Application.OctetStream,
+) {
+    call.suppressCompression()
+    rollouts.apks.download {
+        call.respondBytesWriter(type, contentLength = size) {
+            var sent = 0L
+            var index = 0
+            while (sent < size) {
+                val bytes = rollouts.apks.chunk(id, index++)
+                writeFully(bytes)
+                sent += bytes.size
+            }
+        }
     }
 }
 
@@ -281,7 +300,7 @@ private fun Route.session(settings: Settings, auth: Auth) {
     }
 }
 
-private fun Route.console(auth: Auth, apps: Apps, rollouts: Rollouts) {
+private fun Route.console(auth: Auth, apps: Apps, rollouts: Rollouts, tracks: Tracks) {
     get("/repositories") {
         val user = user(auth)
         val connected = apps.all(user, call.cookie()).associate { it.repository to it.id }
@@ -313,9 +332,23 @@ private fun Route.console(auth: Auth, apps: Apps, rollouts: Rollouts) {
             call.respond(HttpStatusCode.NoContent)
         }
         post("/tokens") {
+            val wish = call.receive<NewToken>()
             call.respond(
-                Name(apps.token(user(auth), call.cookie(), part("app"), call.receive<Name>().name))
+                Name(
+                    apps.token(
+                        user(auth),
+                        call.cookie(),
+                        part("app"),
+                        wish.name,
+                        wish.tracksOnly,
+                    )
+                )
             )
+        }
+        delete("/tracks/{track}") {
+            apps.check(user(auth), call.cookie(), part("app"))
+            tracks.end(part("app"), part("track"))
+            call.respond(HttpStatusCode.NoContent)
         }
         delete("/tokens/{token}") {
             apps.revoke(user(auth), call.cookie(), part("app"), part("token"))
@@ -353,13 +386,13 @@ private fun ApplicationCall.cookie(): String? =
 private suspend fun RoutingContext.user(auth: Auth): User =
     auth.user(call.cookie()) ?: throw Refused("Sign in first.", 401)
 
-private fun RoutingContext.part(name: String): String = call.parameters[name].orEmpty()
+internal fun RoutingContext.part(name: String): String = call.parameters[name].orEmpty()
 
 /**
  * The number of files, then each with its size before it, see `DeploymentServer` in the command
  * line tool. Without the number, an upload that ends between two files would look complete.
  */
-private suspend fun files(body: ByteReadChannel): List<ByteArray> =
+internal suspend fun files(body: ByteReadChannel): List<ByteArray> =
     try {
         val number = body.readInt()
         if (number !in 1..MAX_FILES) throw Refused("The upload is damaged.")

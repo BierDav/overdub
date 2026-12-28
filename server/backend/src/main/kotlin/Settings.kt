@@ -52,6 +52,11 @@ class Settings(private val environment: Map<String, String> = System.getenv()) {
             ?: provider?.secret
             ?: error("Set OVERDUB_ADMIN_TOKEN, or OAUTH_CLIENT_ID and OAUTH_SESSION_SECRET.")
 
+    /**
+     * Encrypts the keys that this server signs tracks with. Without it, the server signs nothing.
+     */
+    val signingSecret = get("OVERDUB_SIGNING_SECRET")
+
     class Provider(
         val name: String,
         val issuer: String,

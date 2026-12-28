@@ -45,6 +45,7 @@ class Database(url: String) : AutoCloseable {
 
     init {
         pool.connection.use { connection ->
+            connection.migrate()
             for (table in SCHEMA.split(";").map(String::trim).filter(String::isNotEmpty)) {
                 connection.createStatement().use {
                     it.execute(if (isSqlite) table else table.replace("BLOB", "BYTEA"))
@@ -52,6 +53,37 @@ class Database(url: String) : AutoCloseable {
             }
             connection.commit()
         }
+    }
+
+    /**
+     * Tables from before there were tracks. The way back to an older server needs a backup: it
+     * wants its index on [ONE_AT_A_TIME] again, and that fails as soon as two tracks are active.
+     */
+    private fun Connection.migrate() {
+        fun has(table: String, column: String) =
+            metaData.getColumns(null, schema, table, column).use { it.next() }
+        fun execute(sql: String) = createStatement().use { it.execute(sql) }
+        if (!has("rollouts", "id")) return
+        if (!has("rollouts", "track")) {
+            execute("ALTER TABLE rollouts ADD COLUMN track TEXT NOT NULL DEFAULT 'main'")
+            execute("ALTER TABLE rollouts ADD COLUMN feed TEXT NOT NULL DEFAULT ''")
+            val feeds =
+                Transaction(this).query(
+                    "SELECT a.rollout, f.build FROM apks a JOIN files f ON f.rollout = a.rollout"
+                ) {
+                    it.getString(1) to it.getString(2)
+                }
+            for ((rollout, feed) in feeds) Transaction(this)
+                .run(
+                    "UPDATE rollouts SET track = ?, feed = ? WHERE id = ?",
+                    feed.substringAfterLast('/'),
+                    feed,
+                    rollout,
+                )
+        }
+        if (!has("tokens", "tracks_only"))
+            execute("ALTER TABLE tokens ADD COLUMN tracks_only INTEGER NOT NULL DEFAULT 0")
+        execute("DROP INDEX IF EXISTS $ONE_AT_A_TIME")
     }
 
     /**
@@ -88,6 +120,7 @@ class Database(url: String) : AutoCloseable {
     override fun close() = pool.close()
 
     private companion object {
+        const val ONE_AT_A_TIME = "one_rollout_at_a_time"
         const val SCHEMA =
             """
             CREATE TABLE IF NOT EXISTS apps (
@@ -97,9 +130,20 @@ class Database(url: String) : AutoCloseable {
                 id TEXT PRIMARY KEY, app TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
                 title TEXT NOT NULL, number BIGINT NOT NULL, state TEXT NOT NULL, step INTEGER NOT NULL,
                 step_since BIGINT NOT NULL, plan TEXT NOT NULL, reason TEXT,
-                created_by TEXT NOT NULL, created_at BIGINT NOT NULL, UNIQUE (app, number));
-            CREATE UNIQUE INDEX IF NOT EXISTS one_rollout_at_a_time ON rollouts (app)
+                created_by TEXT NOT NULL, created_at BIGINT NOT NULL,
+                track TEXT NOT NULL DEFAULT 'main', feed TEXT NOT NULL DEFAULT '',
+                UNIQUE (app, number));
+            CREATE UNIQUE INDEX IF NOT EXISTS one_rollout_per_track ON rollouts (app, track, feed)
                 WHERE state IN ('RUNNING', 'WAITING', 'PAUSED');
+            CREATE TABLE IF NOT EXISTS tracks (
+                app TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE, name TEXT NOT NULL,
+                branch TEXT NOT NULL, title TEXT NOT NULL, pull INTEGER, commit_id TEXT NOT NULL,
+                changes INTEGER NOT NULL, machine TEXT NOT NULL, updated_at BIGINT NOT NULL,
+                ended_at BIGINT, PRIMARY KEY (app, name));
+            CREATE TABLE IF NOT EXISTS signing (
+                app TEXT PRIMARY KEY REFERENCES apps(id) ON DELETE CASCADE, package TEXT NOT NULL,
+                version_code BIGINT NOT NULL, certificate TEXT NOT NULL, public_key TEXT NOT NULL,
+                secret TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS files (
                 name TEXT NOT NULL, rollout TEXT NOT NULL REFERENCES rollouts(id) ON DELETE CASCADE,
                 build TEXT NOT NULL, label TEXT NOT NULL, is_back INTEGER NOT NULL,
@@ -135,7 +179,8 @@ class Database(url: String) : AutoCloseable {
             CREATE TABLE IF NOT EXISTS tokens (
                 hash TEXT PRIMARY KEY, id TEXT NOT NULL,
                 app TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE, name TEXT NOT NULL,
-                created_at BIGINT NOT NULL, used_at BIGINT);
+                created_at BIGINT NOT NULL, used_at BIGINT,
+                tracks_only INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS hooks (
                 app TEXT PRIMARY KEY REFERENCES apps(id) ON DELETE CASCADE, address TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS messages (

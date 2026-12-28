@@ -2,6 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-24
+- **Changed:** 2026-12-28. A server can have a key of its own for the tracks of branches ([ADR 0019](0019-tracks-for-branches.md)). It never gets the key of Main.
 
 ## Context
 
@@ -11,7 +12,7 @@ A folder of static files gives an update to everybody at once ([ADR 0007](0007-s
 
 **The server is optional, and the app does not know which of both it talks to.** The same address works for a folder and for the server. The app only says something about itself after the server has asked.
 
-**The server never gets the key.** It chooses among files that `overdub publish` has signed. To take an update back it needs a file with a higher number, so `publish` signs that one, too. Its number has a mark: an app that takes it forgets the update before it, so it cannot return to what was taken back.
+**The server never gets the key of Main.** It chooses among files that `overdub publish` has signed. To take an update back it needs a file with a higher number, so `publish` signs that one, too. Its number has a mark: an app that takes it forgets the update before it, so it cannot return to what was taken back.
 
 **A rollout pauses by itself, but only people take it back.** Reports come from devices that nobody has checked. False ones can pause a rollout, and many healthy ones can hide that it crashes. They can never take an update away, nor bring one.
 
@@ -26,4 +27,4 @@ A folder of static files gives an update to everybody at once ([ADR 0007](0007-s
 - Somebody can make up devices. They pause a rollout, or make its numbers look better than they are. The proxy in front of the server should limit check-ins. Devices that were away for half a year are forgotten, and a rollout keeps at most 1,000 crash reports.
 - Taking back an update brings the shipped app back, unless the one before was passed with `--before`. The server has no key to sign another way back later, so `publish` says so.
 - The server sends messages to an address that somebody has entered who can push to a repository. So it only calls public addresses with `https`, checks them again when it connects, and follows no redirect. Its owner can allow single addresses of their own network. The addresses are not encrypted in the database: if the secret for that changed, nobody would hear any more that a rollout has stopped.
-- One process runs the steps. Several at the same time do no harm, because every change of state is conditional, and the database allows one unfinished rollout per app.
+- One process runs the steps. Several at the same time do no harm, because every change of state is conditional, and the database allows one unfinished rollout of updates and one of each APK channel per app.

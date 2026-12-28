@@ -4,6 +4,7 @@ import at.quickme.overdub.console.App
 import at.quickme.overdub.console.AppSettings
 import at.quickme.overdub.console.Release
 import at.quickme.overdub.console.Token
+import at.quickme.overdub.console.Track
 import java.text.Normalizer
 import java.util.Base64
 import java.util.UUID
@@ -97,11 +98,12 @@ class Apps(
             devices = devices.values.sum(),
             rollouts = rollouts.all(id),
             hook = db.use { hook(id) },
+            tracks = tracks(id),
             releases = (known + others).sortedByDescending { it.devices },
             tokens =
                 db.use {
                     query(
-                        "SELECT id, name, created_at, used_at FROM tokens WHERE app = ? ORDER BY created_at DESC",
+                        "SELECT id, name, created_at, used_at, tracks_only FROM tokens WHERE app = ? ORDER BY created_at DESC",
                         id,
                     ) {
                         Token(
@@ -109,10 +111,29 @@ class Apps(
                             it.getString(2),
                             it.getLong(3),
                             it.longOrNull("used_at"),
+                            it.getInt("tracks_only") == 1,
                         )
                     }
                 },
         )
+    }
+
+    private suspend fun tracks(app: String): List<Track> = db.use {
+        query(
+            "SELECT * FROM tracks WHERE app = ? AND ended_at IS NULL ORDER BY updated_at DESC LIMIT 100",
+            app,
+        ) {
+            Track(
+                branch = it.getString("branch"),
+                name = it.getString("name"),
+                title = it.getString("title"),
+                pull = it.longOrNull("pull")?.toInt(),
+                commit = it.getString("commit_id"),
+                changes = it.getInt("changes") == 1,
+                machine = it.getString("machine"),
+                updatedAt = it.getLong("updated_at"),
+            )
+        }
     }
 
     private suspend fun devices(app: String): Map<String, Int> = db.use {
@@ -228,17 +249,25 @@ class Apps(
 
     // ---- tokens that can only publish
 
-    suspend fun token(user: User, cookie: String?, id: String, name: String): String {
+    /** @param tracksOnly for a computer that builds branches. It can publish nothing to Main. */
+    suspend fun token(
+        user: User,
+        cookie: String?,
+        id: String,
+        name: String,
+        tracksOnly: Boolean = false,
+    ): String {
         check(user, cookie, id)
         val token = PREFIX + Secrets.random()
         db.use {
             run(
-                "INSERT INTO tokens (hash, id, app, name, created_at) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO tokens (hash, id, app, name, created_at, tracks_only) VALUES (?, ?, ?, ?, ?, ?)",
                 Auth.hash(token),
                 UUID.randomUUID().toString(),
                 id,
                 name.trim().take(MAX_NAME).ifEmpty { "Token" },
                 now(),
+                if (tracksOnly) 1 else 0,
             )
         }
         return token
@@ -249,22 +278,57 @@ class Apps(
         db.use { run("DELETE FROM tokens WHERE app = ? AND id = ?", id, token) }
     }
 
+    /** What somebody wants to do with a token. */
+    enum class Right {
+        /** To Main, with updates that are signed with its key. */
+        PUBLISH,
+        /**
+         * The server signs it, so a job of a pull request is not enough: anybody could write it.
+         */
+        PUBLISH_TRACK,
+        /** Give a track the number of its pull request, or end it. */
+        NAME_TRACK,
+    }
+
     /** @return who publishes, for the log */
-    suspend fun publisher(id: String, token: String, actions: GitHubActions): String {
+    suspend fun publisher(
+        id: String,
+        token: String,
+        actions: GitHubActions,
+        right: Right = Right.PUBLISH,
+    ): String {
         if (token.startsWith(PREFIX)) {
             val hash = Auth.hash(token)
-            val name = db.use {
-                run("UPDATE tokens SET used_at = ? WHERE hash = ? AND app = ?", now(), hash, id)
-                query("SELECT name FROM tokens WHERE hash = ? AND app = ?", hash, id) {
-                    it.getString(1)
-                }
-            }
-            return name.firstOrNull() ?: throw Refused("The token is not one of $id.", UNAUTHORIZED)
+            val (name, tracksOnly) =
+                db.use {
+                        run(
+                            "UPDATE tokens SET used_at = ? WHERE hash = ? AND app = ?",
+                            now(),
+                            hash,
+                            id,
+                        )
+                        query(
+                            "SELECT name, tracks_only FROM tokens WHERE hash = ? AND app = ?",
+                            hash,
+                            id,
+                        ) {
+                            it.getString(1) to (it.getInt(2) == 1)
+                        }
+                    }
+                    .firstOrNull() ?: throw Refused("The token is not one of $id.", UNAUTHORIZED)
+            if (tracksOnly && right == Right.PUBLISH)
+                throw Refused("This token can only publish tracks.", FORBIDDEN)
+            return name
         }
         val repository =
             actions.repository(token) ?: throw Refused("The token is not right.", UNAUTHORIZED)
         if (!repository.equals(rows(id).firstOrNull()?.app?.repository, ignoreCase = true))
             throw Refused("$repository is not the repository of $id.", FORBIDDEN)
+        if (right == Right.PUBLISH_TRACK)
+            throw Refused(
+                "Publish tracks with a token of the app, not from GitHub Actions.",
+                FORBIDDEN,
+            )
         return "GitHub Actions"
     }
 

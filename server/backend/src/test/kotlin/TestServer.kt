@@ -5,6 +5,7 @@ import at.quickme.overdub.SignedUpdate
 import at.quickme.overdub.console.App
 import at.quickme.overdub.console.AppSettings
 import at.quickme.overdub.console.Name
+import at.quickme.overdub.console.NewToken
 import at.quickme.overdub.console.Plan
 import at.quickme.overdub.console.Rollout
 import at.quickme.overdub.console.Seen
@@ -75,6 +76,7 @@ internal abstract class TestServer {
                 "OAUTH_CLIENT_SECRET" to "secret",
                 "OVERDUB_INTERNAL_HOOKS" to hook.origin,
                 "GITEA_URL" to "https://git.test",
+                "OVERDUB_SIGNING_SECRET" to "signing-secret",
             )
         )
     val url =
@@ -90,6 +92,9 @@ internal abstract class TestServer {
             }
         }
     val rollouts = Rollouts(db) { time++ }
+
+    val signing = Signing(db, settings)
+    val tracks = Tracks(db, rollouts, signing) { time++ }
 
     /** What the names of others lead to. Numbers and localhost are what they are. */
     val names = mutableMapOf<String, () -> String>()
@@ -214,7 +219,7 @@ internal abstract class TestServer {
         }
 
     fun test(action: suspend Server.() -> Unit) = testApplication {
-        application { overdub(settings, auth, apps, rollouts, actions) }
+        application { overdub(settings, auth, apps, rollouts, tracks, signing, actions) }
         try {
             Server(this).action()
         } finally {
@@ -292,8 +297,13 @@ internal abstract class TestServer {
                 token,
             )
 
-        suspend fun token(): String =
-            ask<Name>("POST", "/apps/shop/tokens", Json.encodeToString(Name("CI"))).name
+        suspend fun token(tracksOnly: Boolean = false): String =
+            ask<Name>(
+                    "POST",
+                    "/apps/shop/tokens",
+                    Json.encodeToString(NewToken("CI", tracksOnly)),
+                )
+                .name
 
         /** @param body bytes, or a channel for one that takes its time */
         suspend fun upload(body: Any, token: String? = null, encoding: String? = null) =
@@ -349,6 +359,13 @@ internal abstract class TestServer {
         suspend fun get(path: String) = test.client.get(path)
 
         suspend fun head(path: String) = test.client.head(path)
+
+        suspend fun put(path: String, body: Any, vararg headers: Pair<String, String>) =
+            test.client.request(path) {
+                method = HttpMethod.Put
+                for ((name, value) in headers) header(name, value)
+                setBody(body)
+            }
 
         suspend fun post(path: String, body: Any, vararg headers: Pair<String, String?>) =
             test.client.post(path) {

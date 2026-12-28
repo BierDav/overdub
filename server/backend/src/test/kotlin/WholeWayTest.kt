@@ -59,7 +59,12 @@ object App {
 class WholeWayTest {
     private val folder = createTempDirectory("overdub-whole-way").toFile()
 
-    private fun java(main: String, vararg args: String, token: String = ""): String {
+    private fun java(
+        main: String,
+        vararg args: String,
+        token: String = "",
+        environment: Map<String, String> = emptyMap(),
+    ): String {
         val process =
             ProcessBuilder(
                     File(System.getProperty("java.home"), "bin/java").path,
@@ -69,9 +74,126 @@ class WholeWayTest {
                     *args,
                 )
                 .redirectErrorStream(true)
-                .apply { environment()["OVERDUB_TOKEN"] = token }
+                .apply {
+                    environment()["OVERDUB_TOKEN"] = token
+                    environment() += environment
+                }
                 .start()
         return process.inputStream.bufferedReader().readText().also { process.waitFor() }
+    }
+
+    @Test
+    fun `a branch gets a track from a checkout, and the app follows it`() = runBlocking {
+        val settings =
+            Settings(
+                mapOf(
+                    "OVERDUB_ADMIN_TOKEN" to "admin",
+                    "OVERDUB_URL" to "https://overdub.test",
+                    "OVERDUB_SIGNING_SECRET" to "secret",
+                )
+            )
+        val db = Database("jdbc:sqlite:$folder/server.db")
+        val rollouts = Rollouts(db)
+        val auth = Auth(settings, db, HttpClient(Java))
+        val apps = Apps(db, Git(auth, HttpClient(Java)), rollouts, Messages(settings, db))
+        val signing = Signing(db, settings)
+        val tracks = Tracks(db, rollouts, signing)
+        val server =
+            embeddedServer(Netty, port = 0, host = "127.0.0.1") {
+                    overdub(settings, auth, apps, rollouts, tracks, signing, GitHubActions(""))
+                }
+                .start()
+        try {
+            val cli = "at.quickme.overdub.cli.MainKt"
+            val key = File(folder, "overdub.key").path
+            val mainKey = java(cli, "keygen", key).trim().lines().last()
+            val admin = User("admin", "Administrator", isAdmin = true)
+            apps.connect(admin, null, AppSettings("Shop", mainKey, Plan.DEFAULT))
+            val address =
+                "http://127.0.0.1:${server.engine.resolvedConnectors().single().port}/shop"
+            val home = File(folder, "home")
+            // where the command line looks for it without OVERDUB_TOKEN
+            File(home, ".config/overdub/tokens/127.0.0.1/shop").apply {
+                parentFile.mkdirs()
+                writeText(apps.token(admin, null, "shop", "laptop", tracksOnly = true) + "\n")
+            }
+            fun track(action: String, vararg args: String) =
+                java(
+                        cli,
+                        "track",
+                        action,
+                        *args,
+                        "--server",
+                        address,
+                        environment = mapOf("HOME" to home.path),
+                    )
+                    .trim()
+
+            val keystore = File(folder, "app.p12").apply { writeBytes(testKeystore) }
+            val setup =
+                "track setup --application-id at.quickme.shop --version-code 2000000000 --alias app"
+            val answer =
+                java(
+                    cli,
+                    *setup.split(' ').toTypedArray(),
+                    "--keystore",
+                    keystore.path,
+                    "--server",
+                    address,
+                    environment =
+                        mapOf(
+                            "OVERDUB_ADMIN_TOKEN" to "admin",
+                            "OVERDUB_KEYSTORE_PASSWORD" to "password",
+                        ),
+                )
+            val trackKey = answer.substringAfter("\"publicKey\":\"").substringBefore('"')
+
+            val code = File(folder, "code").apply { mkdirs() }
+            fun git(vararg words: String) {
+                val command = listOf("git", "-c", "user.name=J", "-c", "user.email=j@test", *words)
+                assertEquals(0, ProcessBuilder(command).directory(code).start().waitFor())
+            }
+            git("init", "--quiet", "--initial-branch", "jane/camera")
+            git("commit", "--quiet", "--allow-empty", "--message", "Camera")
+
+            val apk = File(folder, "app.apk")
+            apk.writeBytes(testApk("good", mainKey, trackKey))
+            val name = at.quickme.overdub.apk.trackOf("jane/camera")
+            val link = "https://overdub.test/shop/track/$name"
+            assertEquals(
+                link,
+                track("publish", "--apk", apk.path, "--project", code.path, "--title", "Camera"),
+            )
+            assertEquals(link, track("name", "7", "--branch", "jane/camera"))
+            val info = tracks.all("shop", name = name).single()
+            assertEquals("PR #7", info.label)
+            assertEquals("laptop", info.machine)
+            assertEquals(40, info.commit.length)
+            assertTrue(info.changes, "nothing of it is pushed")
+            assertTrue(info.apk != null)
+
+            val update = File(folder, "update.ovd").apply { writeBytes(UPDATE.hexToByteArray()) }
+            assertEquals(link, track("publish", update.path, "--branch", "jane/camera"))
+            val data = File(folder, "app").apply { mkdirs() }
+            fun start(key: String, address: String) =
+                java("at.quickme.overdub.server.App", data.path, key, address, "work")
+            assertEquals("runs as shipped\nwaiting false\n", start(mainKey, address))
+            assertEquals(
+                "runs as shipped\nwaiting true\n",
+                start(trackKey, "$address/track/$name"),
+            )
+            assertEquals(
+                "runs 1.4.0\nwaiting false\n",
+                start(trackKey, "$address/track/$name"),
+            )
+
+            assertEquals("The track has ended.", track("end", "--branch", "jane/camera"))
+            assertTrue(tracks.all("shop").none { it.name == name })
+        } finally {
+            server.stop(0, 0)
+            db.close()
+            folder.deleteRecursively()
+        }
     }
 
     @Test
@@ -84,7 +206,9 @@ class WholeWayTest {
         val apps = Apps(db, Git(auth, HttpClient(Java)), rollouts, Messages(settings, db))
         val server =
             embeddedServer(Netty, port = 0, host = "127.0.0.1") {
-                    overdub(settings, auth, apps, rollouts, GitHubActions(""))
+                    val signing = Signing(db, settings)
+                    val tracks = Tracks(db, rollouts, signing)
+                    overdub(settings, auth, apps, rollouts, tracks, signing, GitHubActions(""))
                 }
                 .start()
         try {
