@@ -15,6 +15,14 @@ internal class Tree(owners: Collection<SemanticsOwner>) {
     val nodes: JsonArray
 
     init {
+        // A parent may clear child semantics while leaving a password visible in the image.
+        var inspected = 0
+        fun checkCapture(node: SemanticsNode, depth: Int) {
+            if (depth > 100 || ++inspected > 2000) throw Unreadable("incomplete_tree")
+            if (SemanticsProperties.Password in node.config) throw Unreadable("sensitive")
+            for (child in node.children) checkCapture(child, depth + 1)
+        }
+        for (owner in owners) checkCapture(owner.unmergedRootSemanticsNode, 0)
         for (owner in owners) visit(owner.rootSemanticsNode, null, 0)
         if (handles.isEmpty()) throw Unreadable("incomplete_tree")
         nodes = JsonArray(records)
@@ -23,7 +31,6 @@ internal class Tree(owners: Collection<SemanticsOwner>) {
     private fun visit(node: SemanticsNode, parent: Int?, depth: Int) {
         if (depth > 100 || handles.size >= 2000) throw Unreadable("incomplete_tree")
         val c = node.config
-        if (SemanticsProperties.Password in c) throw Unreadable("sensitive")
         val id = handles.size
         handles.add(node)
         val label =

@@ -126,7 +126,7 @@ fun OverdubDev(
                         update == null -> DevStatus.DISCONNECTED
                         update.contentEquals(NEEDS_BUILD) -> {
                             // A known build can get a cached refusal. Wait for the next save.
-                            last = update.contentHashCode()
+                            last = computer.acknowledge(update)
                             tools?.refused("requires_build")
                             result = DevStatus.REQUIRES_NEW_BUILD
                             result
@@ -151,7 +151,7 @@ fun OverdubDev(
                                 )
                                 println("[overdub] ${e.message}")
                             }
-                            last = update.contentHashCode()
+                            last = computer.acknowledge(update)
                             result
                         }
                     }

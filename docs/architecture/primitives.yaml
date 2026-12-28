@@ -203,6 +203,7 @@ primitives:
       - samples/counter/src/agent/
       - samples/counter/src/paired/
       - scripts/test-agent.py
+      - scripts/AgentFixtures.kt
     docs:
       - docs/agent-tools.md
       - docs/testing.md

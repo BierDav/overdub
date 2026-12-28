@@ -61,7 +61,7 @@ internal class Revision(
 /** Revisions belong to this checkout and base. A scene holds its revision past history eviction. */
 internal class Revisions(private val key: String, apps: List<InstalledApp>, directory: File) {
     val events = Events()
-    private var attempt = 1L
+    private var attempt = 0L
     private val bases = apps.mapNotNull { app ->
         app.host?.let { host ->
             Revision(
@@ -77,8 +77,8 @@ internal class Revisions(private val key: String, apps: List<InstalledApp>, dire
     }
     private val retained = linkedMapOf<String, Revision>()
 
-    init {
-        events.add("building", obj("attempt" to attempt))
+    fun begin() {
+        events.add("building", obj("attempt" to ++attempt))
     }
 
     private fun id(app: InstalledApp, host: String, bytes: ByteArray?): String {
@@ -90,10 +90,7 @@ internal class Revisions(private val key: String, apps: List<InstalledApp>, dire
     fun line(line: String) {
         val type =
             when {
-                line.contains("Change detected, executing build") -> {
-                    attempt++
-                    "building"
-                }
+                line.contains("Change detected, executing build") -> return begin()
                 line.startsWith("e: ") -> "compile_error"
                 line.startsWith("BUILD FAILED") -> "build_failed"
                 line.startsWith("BUILD SUCCESSFUL") -> "built"
@@ -121,7 +118,10 @@ internal class Revisions(private val key: String, apps: List<InstalledApp>, dire
         retained.remove(id)
         retained[id] = Revision(id, app, host, bytes, attempt, names.take(100), scene)
         while (retained.size > 32) retained.remove(retained.keys.first())
-        events.add("published", obj("attempt" to attempt, "revision" to id, "target" to app.name))
+        events.add(
+            if (attempt == 0L) "cached" else "published",
+            obj("attempt" to attempt, "revision" to id, "target" to app.name),
+        )
         return id
     }
 

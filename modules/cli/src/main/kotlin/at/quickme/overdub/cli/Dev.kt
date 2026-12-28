@@ -56,6 +56,14 @@ internal class Dev : CliktCommand(name = "dev") {
         val agents = if (tools) AgentHost(root, key.public, apps) else null
         val server = serverFor(root, key, apps, agents)
         echo("overdub://dev/${key.public}")
+        fun publishUpdates() {
+            apps.forEach { app -> app.poll()?.let { show(app, it, server, agents) } }
+        }
+        // Associate any previous output with attempt zero before Gradle can write a new one.
+        if (agents != null) {
+            publishUpdates()
+            agents.revisions.begin()
+        }
         echo("waiting for changes of ${apps.joinToString { it.name }}")
         val gradle = continuousBuild(root, apps)
         val log = GradleLog(verbose) { echo(it) }
@@ -66,7 +74,7 @@ internal class Dev : CliktCommand(name = "dev") {
             }
         }
         while (gradle.isAlive) {
-            apps.forEach { app -> app.poll()?.let { show(app, it, server, agents) } }
+            publishUpdates()
             Thread.sleep(POLL)
         }
         throw PrintMessage("Gradle has stopped", gradle.exitValue(), true)

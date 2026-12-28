@@ -143,13 +143,16 @@ internal class DevServer(
     private suspend fun answer(stream: BiStream) {
         try {
             val question = stream.recv().readToEnd(LONGEST_QUESTION).decodeToString()
-            val build = question.substringBefore('\n')
+            val lines = question.split('\n', limit = 4)
+            val build = lines.first()
             if (build.startsWith("apk/")) {
                 sendApk(stream, build)
                 return
             }
-            val after = question.substringAfter('\n').substringBefore('\n').toIntOrNull() ?: 0
-            val tagged = question.endsWith("\ntools/1")
+            val after = lines.getOrNull(1)?.toIntOrNull() ?: 0
+            // An empty acknowledgement requests a tag but only knows the payload hash.
+            val acknowledged =
+                if (lines.getOrNull(2) == "tools/1") lines.getOrNull(3).orEmpty() else null
             val bytes =
                 if ('/' in build) {
                     val current = updates.value[build.substringBefore('/')]
@@ -159,7 +162,7 @@ internal class DevServer(
                     val id = build.substringAfter(':', "")
                     val current = updates.value[family]?.payload(id)
                     seen(family, after, current)
-                    next(family, id, after, tagged)
+                    next(family, id, after, acknowledged)
                 }
             stream.send().run {
                 writeAll(bytes)
@@ -215,16 +218,32 @@ internal class DevServer(
             }
     }
 
-    private suspend fun next(build: String, id: String, after: Int, tagged: Boolean): ByteArray =
-        withTimeoutOrNull(wait) {
-            val current =
-                updates.mapNotNull { it[build] }.first { it.payload(id).contentHashCode() != after }
-            val bytes = current.payload(id)
-            if (tagged) "revision ${current.revision?:"-"}\n".encodeToByteArray() + bytes else bytes
-        }
-            ?: if (build.startsWith("u") && build !in updates.value && !isCurrent(build))
-                NEEDS_BUILD
-            else ByteArray(0)
+    private suspend fun next(
+        build: String,
+        id: String,
+        after: Int,
+        acknowledged: String?,
+    ): ByteArray {
+        val current =
+            withTimeoutOrNull(wait) {
+                updates
+                    .mapNotNull { it[build] }
+                    .first {
+                        // Incompatible revisions can produce identical refusal bytes.
+                        it.payload(id).contentHashCode() != after ||
+                            (!acknowledged.isNullOrEmpty() &&
+                                it.revision != null &&
+                                it.revision != acknowledged)
+                    }
+            }
+        val bytes =
+            current?.payload(id)
+                ?: if (build.startsWith("u") && build !in updates.value && !isCurrent(build))
+                    NEEDS_BUILD
+                else return ByteArray(0)
+        return if (acknowledged == null) bytes
+        else "revision ${current?.revision ?: "-"}\n".encodeToByteArray() + bytes
+    }
 
     companion object {
         /** Both sides have to speak the same version, see `Protocol.kt` in `overdub-dev`. */

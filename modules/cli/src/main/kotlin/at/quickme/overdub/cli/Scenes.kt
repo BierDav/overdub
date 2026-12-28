@@ -2,6 +2,8 @@ package at.quickme.overdub.cli
 
 import java.io.*
 import java.util.concurrent.*
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.io.path.deleteRecursively
 import kotlinx.serialization.json.*
 
@@ -77,7 +79,7 @@ internal class Scenes(private val revisions: Revisions, private val directory: F
     override fun close() = sessions.values.toList().forEach(::remove)
 }
 
-/** All writes and lease changes pass through the same monitor. Readers never rotate a lease. */
+/** All writes and lease changes pass through the same lock. Readers never rotate a lease. */
 internal class Control(private var owner: String, private val clock: () -> Long = ::now) {
     private var until = clock() + LEASE
     private val spent = mutableMapOf<String, String>()
@@ -132,6 +134,7 @@ private class Scene(
     private val home: File,
     private val process: Process,
 ) : AutoCloseable {
+    private val lock = ReentrantLock()
     private val control = Control(lease)
     val events = Events()
     private val output = DataOutputStream(process.outputStream)
@@ -143,8 +146,7 @@ private class Scene(
     private var closed = false
     private var capabilities = obj()
 
-    @Synchronized
-    fun status() =
+    fun status() = lock.withLock {
         obj(
             "session" to id,
             "kind" to "scene",
@@ -159,61 +161,68 @@ private class Scene(
             "cursor" to events.cursor,
             "capabilities" to capabilities,
         )
+    }
 
     fun ready(): JsonObject = exchange(null).also { capabilities = it }
 
     fun start() = apply(revision)
 
-    @Synchronized
-    fun expired() = !process.isAlive || (control.remaining() == 0L && now() - used > 600_000)
-
-    fun command(op: String, request: JsonObject, revisions: Revisions): JsonObject {
-        if (op == "wait") return await(request)
-        return dispatch(op, request, revisions, now() + request.timeoutMs())
+    fun expired() = lock.withLock {
+        !process.isAlive || (control.remaining() == 0L && now() - used > 600_000)
     }
 
-    @Synchronized
-    private fun dispatch(
-        op: String,
-        request: JsonObject,
-        revisions: Revisions,
-        deadline: Long,
-    ): JsonObject {
-        if (closed || !process.isAlive) failAgent("offline")
-        if (now() >= deadline) failAgent("timeout")
-        used = now()
-        if (op == "status") return status()
-        val clean = JsonObject(request - "lease")
-        if (op == "snapshot" || op == "query") return observe(clean)
-        return control.run(request) {
-            when (op) {
-                "scene stop" -> {
-                    closed = true
-                    obj("stopped" to id)
+    private inline fun locked(deadline: Long, action: () -> JsonObject): JsonObject {
+        if (!lock.tryLock(deadline - now(), TimeUnit.MILLISECONDS)) failAgent("timeout")
+        try {
+            if (now() >= deadline) failAgent("timeout")
+            if (closed || !process.isAlive) failAgent("offline")
+            used = now()
+            return action()
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    fun command(op: String, request: JsonObject, revisions: Revisions): JsonObject {
+        val deadline = now() + request.timeoutMs()
+        if (op == "wait") return await(request, deadline)
+        return locked(deadline) {
+            if (op == "status") return@locked status()
+            val clean = JsonObject(request - "lease")
+            if (op == "snapshot" || op == "query") return@locked stamp(exchange(clean))
+            control.run(request) {
+                when (op) {
+                    "scene stop" -> {
+                        closed = true
+                        obj("stopped" to id)
+                    }
+                    "scene apply" -> {
+                        val next =
+                            revisions.find(request.need("revision")) ?: failAgent("no_revision")
+                        if (next.scene !== revision.scene || next.host != revision.host)
+                            failAgent("incompatible_revision")
+                        apply(next)
+                    }
+                    "press",
+                    "set-text",
+                    "scroll",
+                    "invoke" -> {
+                        val result =
+                            exchange(
+                                clean.plusFields("timeout" to (deadline - now()).coerceAtLeast(1))
+                            )
+                        events.add(
+                            op,
+                            obj(
+                                "revision" to revision.id,
+                                "error" to result.str("error"),
+                                "dispatched" to result["dispatched"],
+                            ),
+                        )
+                        stamp(result)
+                    }
+                    else -> failure("unsupported")
                 }
-                "scene apply" -> {
-                    val next = revisions.find(request.need("revision")) ?: failAgent("no_revision")
-                    if (next.scene !== revision.scene || next.host != revision.host)
-                        failAgent("incompatible_revision")
-                    apply(next)
-                }
-                "press",
-                "set-text",
-                "scroll",
-                "invoke" -> {
-                    val result =
-                        exchange(clean.plusFields("timeout" to (deadline - now()).coerceAtLeast(1)))
-                    events.add(
-                        op,
-                        obj(
-                            "revision" to revision.id,
-                            "error" to result.str("error"),
-                            "dispatched" to result["dispatched"],
-                        ),
-                    )
-                    stamp(result)
-                }
-                else -> failure("unsupported")
             }
         }
     }
@@ -239,35 +248,30 @@ private class Scene(
             "live" to process.isAlive,
         )
 
-    private fun observe(request: JsonObject) = stamp(exchange(request))
-
-    private fun await(request: JsonObject): JsonObject {
-        val deadline = now() + request.timeoutMs()
+    private fun await(request: JsonObject, deadline: Long): JsonObject {
         val text = request.str("text")
         val target = request.str("revision")
         require(text != null || target != null)
         require(request.str("phase") in listOf(null, "installed", "rendered"))
         do {
             val last =
-                synchronized(this) {
-                    if (closed || !process.isAlive) failAgent("offline")
-                    if (text == null) status() else observe(obj("op" to "snapshot"))
+                locked(deadline) {
+                    if (text == null) status()
+                    else stamp(exchange(obj("op" to "snapshot"), deadline))
                 }
             if ("error" in last) return last
-            if (target == null || target == (last.str("revision") ?: last.str("rendered"))) {
-                if (
-                    text == null ||
-                        last.getValue("nodes").jsonArray.any { it.jsonObject.str("label") == text }
-                )
-                    return last
-            }
+            val matches =
+                (target == null || target == (last.str("revision") ?: last.str("rendered"))) &&
+                    (text == null ||
+                        last.getValue("nodes").jsonArray.any { it.jsonObject.str("label") == text })
             if (now() >= deadline) return last.plusFields("error" to "timeout")
-            Thread.sleep(40)
+            if (matches) return last
+            Thread.sleep((deadline - now()).coerceIn(0, 40))
         } while (true)
     }
 
     /** A failed or hung worker can't retain control or answer a future request out of order. */
-    private fun exchange(message: JsonObject?): JsonObject {
+    private fun exchange(message: JsonObject?, readDeadline: Long? = null): JsonObject {
         val future =
             io.submit(
                 Callable {
@@ -276,24 +280,33 @@ private class Scene(
                 }
             )
         return try {
-            future.get((message?.timeoutMs() ?: 10000) + 5000, TimeUnit.MILLISECONDS)
-        } catch (_: Exception) {
+            val budget =
+                if (readDeadline != null) readDeadline - now()
+                else (message?.timeoutMs() ?: 10000) + 5000
+            future.get(budget, TimeUnit.MILLISECONDS)
+        } catch (e: Exception) {
+            if (readDeadline != null && e is TimeoutException) {
+                // Skip a queued read. If already sent, the serial I/O thread drains its reply.
+                future.cancel(false)
+                return failure("timeout")
+            }
             process.destroyForcibly()
             failAgent(if (message == null) "scene_failed" else "unknown_outcome")
         }
     }
 
-    @Synchronized
     override fun close() {
-        closed = true
-        io.shutdownNow()
-        try {
-            process.outputStream.close()
-            if (!process.waitFor(1, TimeUnit.SECONDS)) process.destroyForcibly().waitFor()
-        } catch (_: IOException) {
-            process.destroyForcibly().waitFor()
-        } finally {
-            removeSessionFiles(home)
+        lock.withLock {
+            closed = true
+            io.shutdownNow()
+            try {
+                process.outputStream.close()
+                if (!process.waitFor(1, TimeUnit.SECONDS)) process.destroyForcibly().waitFor()
+            } catch (_: IOException) {
+                process.destroyForcibly().waitFor()
+            } finally {
+                removeSessionFiles(home)
+            }
         }
     }
 }
