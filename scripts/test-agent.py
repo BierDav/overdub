@@ -163,7 +163,7 @@ def check(folder):
         source.write_text(original + "\nfun invalidSyntax( {\n")
         until(lambda: any(e["type"] == "compile_error" for e in agent("events")["events"]))
         previous = {r["id"] for r in agent("revisions")["revisions"]}
-        source.write_text(original.replace("One tap", "Tapped once"))
+        source.write_text(original.replace("One tap", "Tapped once").replace("0xFFFFF1DD", "0xFFE0F8E8"))
         revision = until(lambda: next((r["id"] for r in agent("revisions")["revisions"]
                                        if r["id"] not in previous), None))
         until(lambda: session(phone, "status").get("installed") == revision)
@@ -175,6 +175,10 @@ def check(folder):
         session(phone, "wait", "--revision", revision, "--phase", "rendered", "--timeout", "10s")
         fresh = start("startup", folder / "fresh", revision=revision)
         assert "Tapped once" in labels(session(fresh, "snapshot"))
+        assert session(fresh, "query paper")["value"] & 0xFFFFFFFF == 0xFFE0F8E8
+        session(fresh, "scene apply", "--revision", base, "--control", folder / "fresh")
+        restored = session(fresh, "query paper")["value"] & 0xFFFFFFFF
+        assert restored == 0xFFFFF1DD, hex(restored)
         session(fresh, "scene stop", "--control", folder / "fresh")
         session(a, "scene apply", "--revision", revision, "--control", three)
         image = session(a, "snapshot", "--png", folder / "updated.png")
