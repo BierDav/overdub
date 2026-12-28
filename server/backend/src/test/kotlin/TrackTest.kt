@@ -40,9 +40,10 @@ internal class TrackTest : TestServer() {
     private suspend fun Server.setUp(
         token: String = "admin-token",
         code: Long = CODE,
+        id: String = SHOP,
     ): HttpResponse {
         val keystore = java.util.Base64.getEncoder().encodeToString(testKeystore)
-        val setup = SigningSetup(SHOP, code, keystore, "password", "app")
+        val setup = SigningSetup(id, code, keystore, "password", "app")
         val answer =
             put("/shop/signing", Json.encodeToString(setup), "Authorization" to "Bearer $token")
         if (answer.status == HttpStatusCode.OK) {
@@ -295,6 +296,7 @@ internal class TrackTest : TestServer() {
         val other = setUp(code = CODE + 1)
         assertEquals(HttpStatusCode.BadRequest, other.status)
         assertContains(other.bodyAsText(), "Main has the versionCode $CODE")
+        assertContains(setUp(id = "at.quickme.other").bodyAsText(), "are for $SHOP")
         assertEquals(HttpStatusCode.OK, setUp().status)
     }
 
