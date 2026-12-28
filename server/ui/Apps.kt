@@ -61,6 +61,7 @@ fun AppScreen(client: Client, id: String, tab: String) = Page {
 
 @Composable
 private fun Overview(client: Client, app: App) {
+    if (app.tracks.isNotEmpty()) Tracks(client, app)
     if (app.rollouts.isEmpty()) return HowTo(client, app)
     for (rollout in app.rollouts) Card(
         onClick = { client.platform.path = "/rollouts/${rollout.id}" }
@@ -75,6 +76,43 @@ private fun Overview(client: Client, app: App) {
                 "${count(rollout.devices, "device")} ran it, ${rollout.failed} went back",
                 small = true,
             )
+    }
+}
+
+@Composable
+private fun Tracks(client: Client, app: App) = Card {
+    val doing = rememberDoing()
+    Heading("Tracks")
+    Soft("Builds of branches. Only devices that choose one get it.")
+    doing.failure?.let { Trouble(it) }
+    for (track in app.tracks) Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                listOfNotNull(
+                        track.pull?.let { "PR #$it" },
+                        track.title.ifEmpty { track.branch },
+                    )
+                    .joinToString(" · ")
+            )
+            Soft(
+                listOfNotNull(
+                        track.commit.take(8).ifEmpty { null },
+                        "changes that are not pushed".takeIf { track.changes },
+                        track.machine,
+                        ago(track.updatedAt),
+                    )
+                    .joinToString(", "),
+                small = true,
+            )
+        }
+        TextButton({
+            client.platform.open("${client.platform.address}/${app.id}/track/${track.name}")
+        }) {
+            Text("Open", color = colors.ink)
+        }
+        TextButton({ doing { client.endTrack(app.id, track.name) } }) {
+            Text("End", color = colors.redInk)
+        }
     }
 }
 
@@ -130,12 +168,14 @@ private fun HowTo(client: Client, app: App) {
         }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Settings(client: Client, app: App) {
     val doing = rememberDoing()
     var name by remember(app.id) { mutableStateOf(app.name) }
     var key by remember(app.id) { mutableStateOf(app.publicKey) }
     var token by remember { mutableStateOf<String?>(null) }
+    var tokenName by remember { mutableStateOf("") }
     var isRemoving by remember { mutableStateOf(false) }
     doing.failure?.let { Trouble(it) }
     Card {
@@ -164,10 +204,12 @@ private fun Settings(client: Client, app: App) {
     Messages(client, app)
     Card {
         Heading("Tokens to publish")
-        Soft("A token can only publish to this app, and every update still needs your key.")
+        Soft(
+            "A token can only publish to this app, and every update for everybody still needs your key. One for tracks is for a computer that builds branches: the server signs those, and Main is out of its reach."
+        )
         for (t in app.tokens) Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(t.name)
+                Text(if (t.tracksOnly) "${t.name}, only tracks" else t.name)
                 Soft(
                     "Made ${ago(t.createdAt)}, " +
                         (t.usedAt?.let { "used ${ago(it)}" } ?: "never used"),
@@ -178,8 +220,24 @@ private fun Settings(client: Client, app: App) {
                 Text("Revoke", color = colors.redInk)
             }
         }
-        Action("New token", Glyph.PLUS, enabled = !doing.isBusy) {
-            doing { token = client.token(app.id, "Token ${app.tokens.size + 1}") }
+        OutlinedTextField(
+            tokenName,
+            { tokenName = it },
+            Modifier.fillMaxWidth(),
+            label = { Text("Name, such as the computer") },
+            singleLine = true,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            fun make(tracksOnly: Boolean) = doing {
+                val name = tokenName.ifBlank { "Token ${app.tokens.size + 1}" }
+                token = client.token(app.id, name, tracksOnly)
+                tokenName = ""
+            }
+            Action("New token", Glyph.PLUS, enabled = !doing.isBusy) { make(false) }
+            Action("New token for tracks", Glyph.PLUS, enabled = !doing.isBusy) { make(true) }
         }
     }
     Card {

@@ -10,7 +10,22 @@ import kotlinx.serialization.json.Json
 private val appId = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
 private val track = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,62}")
 private val hash = Regex("[0-9a-f]{64}")
+private val migration = Regex("[0-9a-f]{16}")
 private const val FORMAT = "Overdub APK 1\n"
+
+/** The track that everybody is on. */
+const val MAIN_TRACK = "main"
+
+/**
+ * The name of the track for a Git branch. What a name cannot contain becomes `-`, and then a hash
+ * keeps `a/b` and `a-b` apart.
+ */
+fun trackOf(branch: String): String {
+    if (track.matches(branch)) return branch
+    val words = branch.replace(Regex("[^A-Za-z0-9_]+"), "-").trim('-', '_')
+    val digest = MessageDigest.getInstance("SHA-256").digest(branch.encodeToByteArray())
+    return "${words.take(48).ifEmpty { "track" }}-${digest.toHexString().take(8)}"
+}
 
 fun apkFeed(applicationId: String, channel: String): String {
     require(applicationId.length <= 255 && appId.matches(applicationId)) {
@@ -20,7 +35,15 @@ fun apkFeed(applicationId: String, channel: String): String {
     return "apk/$applicationId/$channel"
 }
 
-/** Signed metadata for one standalone APK. No URL or installation options come from a preview. */
+/**
+ * Signed metadata for one standalone APK. No URL or installation options come from a preview.
+ *
+ * Fields that keep their default are not written, so older clients still read what is for them.
+ *
+ * @property switchable a release build that shares one [versionCode] with all others on the tracks
+ *   of the app. Android takes an equal one, so [publishedAt] decides which is newer.
+ * @property migrations hashes of the database migrations that this build knows
+ */
 @Serializable
 data class ApkRelease(
     val applicationId: String,
@@ -35,6 +58,9 @@ data class ApkRelease(
     val notes: String = "",
     val buildId: String = "",
     val abis: Set<String> = emptySet(),
+    val switchable: Boolean = false,
+    val migrations: Set<String> = emptySet(),
+    val commit: String = "",
 ) {
     init {
         apkFeed(applicationId, channel)
@@ -42,6 +68,7 @@ data class ApkRelease(
         require(sha256.matches(hash) && certificate.matches(hash))
         require(publishedAt in 1 until SignedUpdate.BACK)
         require(notes.length <= 4096 && versionName.length <= 256 && buildId.length <= 128)
+        require(commit.length <= 64 && migrations.all { it.matches(migration) })
     }
 
     val feed
@@ -70,7 +97,10 @@ data class ApkRelease(
     ) {
         require(applicationId == id && channel == track) { "Different APK feed" }
         require(certificate == signer) { "Different APK signing certificate" }
-        require(versionCode > installed) { "APK is not an upgrade" }
+        // an equal one is another build of the same app, see [switchable]
+        require(versionCode > installed || switchable && versionCode == installed) {
+            "APK is not an upgrade"
+        }
         require(sdk >= minSdk && (abis.isEmpty() || supported.any { it in abis })) {
             "Incompatible device"
         }

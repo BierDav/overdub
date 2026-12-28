@@ -24,6 +24,7 @@ rootProject.name = "overdub"
 
 include(
     ":overdub-apk",
+    ":overdub-apk-tools",
     ":overdub-cli",
     ":overdub-compiler",
     ":overdub-dev",

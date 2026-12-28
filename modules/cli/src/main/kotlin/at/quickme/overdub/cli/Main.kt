@@ -16,6 +16,7 @@ internal fun overdub(): CliktCommand =
             Keygen(),
             Publish(),
             PublishApk(),
+            track(),
             Inventory(),
             Withdraw(),
             Inspect(),

@@ -34,15 +34,26 @@ internal class Row(r: ResultSet) {
     val reason: String? = r.getString("reason")
     val createdBy: String = r.getString("created_by")
     val createdAt = r.getLong("created_at")
+    val track: String = r.getString("track")
+
+    /** Of an APK, see `apkFeed`. Empty for updates, which go to a track next to its APK. */
+    val feed: String = r.getString("feed")
     val current: Step
         get() = plan.steps[step]
 }
 
-internal fun Transaction.newest(app: String): String? =
-    query("SELECT id FROM rollouts WHERE app = ? ORDER BY number DESC LIMIT 1", app) {
-            it.getString(1)
-        }
+/** Only the one of the same track: others go on next to it. */
+internal fun Transaction.newest(app: String, track: String, feed: String): Row? =
+    query(
+            "SELECT * FROM rollouts WHERE app = ? AND track = ? AND feed = ? ORDER BY number DESC LIMIT 1",
+            app,
+            track,
+            feed,
+            row = ::Row,
+        )
         .firstOrNull()
+
+internal fun Transaction.isNewest(row: Row) = newest(row.app, row.track, row.feed)?.id == row.id
 
 internal fun Transaction.eligible(rollout: Row, time: Long) =
     count(
@@ -115,6 +126,7 @@ internal fun Transaction.summary(row: Row, time: Long) =
         createdAt = row.createdAt,
         createdBy = row.createdBy,
         reason = row.reason,
+        track = row.track,
         eligible = eligible(row, time),
         devices = devices(row),
         worked =
@@ -135,7 +147,7 @@ internal fun Transaction.summary(row: Row, time: Long) =
                     it.getString(1)
                 }
                 .takeIf {
-                    it.isNotEmpty() && newest(row.app) == row.id && row.state != State.UNDONE
+                    it.isNotEmpty() && isNewest(row) && row.state != State.UNDONE
                 }
                 ?.joinToString(),
     )
