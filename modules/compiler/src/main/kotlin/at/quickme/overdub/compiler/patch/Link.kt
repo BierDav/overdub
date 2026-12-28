@@ -394,7 +394,12 @@ internal class Link(
         for (x in k) v(x)
         v(parts.sumOf { it.reinit.size })
         var offset = 0
-        for (p in parts) for ((a, b, c) in p.reinit) {
+        // Each manifest lists all transitive dependencies, so a dependency always has fewer
+        // entries than the module that reads its fields. Keep the assigned part numbers.
+        val initOrder =
+            if (parts.any { it.reload.isNotEmpty() }) parts.sortedBy { it.installed.uses.size }
+            else parts
+        for (p in initOrder) for ((a, b, c) in p.reinit) {
             universal?.native(-1, offset + 1, p.at(b))
             if (c >= 0) universal?.native(-1, offset + 2, p.at(c))
             offset += 3

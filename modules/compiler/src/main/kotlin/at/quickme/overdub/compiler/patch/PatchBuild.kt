@@ -487,7 +487,13 @@ internal fun OverdubExtension.patch(
     // static values computed from a changed one, so that they follow in a running app; at a
     // start they are computed again anyway
     val edited = changed.mapNotNullTo(HashSet()) { it.owner as? IrFunction }
-    fun changedCall(f: IrFunction) = f in edited || (g.isOther(f) && !others.isUnchanged(f))
+    fun changedCall(f: IrFunction): Boolean {
+        if (!g.isOther(f)) return f in edited
+        if (f.isInline) return !others.isUnchanged(f)
+        val owner = others.moduleOf(f)
+        val part = others.parts.firstOrNull { it.exports.name == owner } ?: return false
+        return part.isPatched(Keys.inside(Keys.fn(f)), f)
+    }
     val fresher = HashSet<IrProperty>(np)
     changed.forEach { i -> staticProp(i)?.let { fresher.add(it) } }
     var more = true
@@ -591,10 +597,11 @@ internal fun OverdubExtension.patch(
         for (p in np) if (p.getter?.movedLambda() != null) part.stateless += "prop:" + Keys.prop(p)
         for (c in interp) if (c.holdsMovedLambdas()) part.stateless += "obj:" + Keys.cls(c)
     }
-    for (i in changed) if (
+    val initializers = changed.filter { i ->
         i.kind == "init" &&
             (i.params.isEmpty() || i.owner.parentClassOrNull?.kind == ClassKind.OBJECT)
-    ) {
+    }
+    for (i in if (reload == null) initializers else orderedInitializers(initializers, t)) {
         val f = i.owner as IrField
         val sf = ids["sf:" + Keys.fld(f)]
         if (i.reinit() && sf != null)
@@ -714,6 +721,23 @@ private fun OverdubExtension.refuse(installed: Manifest, reasons: Collection<Str
             "[overdub] patch refused:\n" + reasons.joinToString("\n"),
         )
     else File(file).writeText(reasons.joinToString("") { it.lines().joinToString(" ") + "\n" })
+}
+
+/** In a running app every field already has a value. Refresh its dependencies before reading it. */
+private fun orderedInitializers(items: List<Item>, safety: Safety): List<Item> {
+    val fields =
+        items
+            .filter { it.reinit() }
+            .associateBy { (it.owner as IrField).correspondingPropertySymbol!!.owner }
+    val seen = HashSet<Item>()
+    val ordered = ArrayList<Item>()
+    fun visit(item: Item) {
+        if (!seen.add(item)) return
+        if (item.reinit()) for (read in safety.effect(item.e!!).reads) fields[read]?.let(::visit)
+        ordered.add(item)
+    }
+    items.forEach(::visit)
+    return ordered
 }
 
 /**
