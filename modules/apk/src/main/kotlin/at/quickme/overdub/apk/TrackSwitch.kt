@@ -1,0 +1,52 @@
+package at.quickme.overdub.apk
+
+/** @property publishedAt 0 if it came another way, such as by hand */
+data class InstalledApk(val track: String, val publishedAt: Long, val sha256: String)
+
+/** How the installed app gets to a track. */
+sealed interface TrackSwitch {
+    /** The installed APK is the right one, only without the updates of another track. */
+    data object Restart : TrackSwitch
+
+    /** The installed APK stays, and the updates of the track make the difference. */
+    data object Update : TrackSwitch
+
+    /** @property isOneWay Main does not know its database, so there is no way back for now */
+    data class Install(val release: ApkRelease, val isOneWay: Boolean) : TrackSwitch
+
+    /** The database on the phone is newer than the target knows. It would crash or lose data. */
+    data class Blocked(val release: ApkRelease) : TrackSwitch
+
+    /** Nothing on the track is for this app. */
+    data object Nothing : TrackSwitch
+
+    companion object {
+        /**
+         * @param offered the signed APK of the [target], if it has one
+         * @param main that of Main, null if nobody knows it
+         * @param migrations all that have ever run on the data of this phone
+         */
+        fun plan(
+            target: TrackInfo,
+            offered: ApkRelease?,
+            main: ApkRelease?,
+            installed: InstalledApk,
+            migrations: Set<String>,
+        ): TrackSwitch {
+            val patch = target.patch
+            return when {
+                // what is newer on Main comes as a normal update afterwards
+                target.isMain && installed.track == MAIN_TRACK -> Restart
+                patch != null && patch >= (offered?.publishedAt ?: 0) -> Update
+                offered == null -> Nothing
+                offered.sha256 == installed.sha256 -> Restart
+                !offered.migrations.containsAll(migrations) -> Blocked(offered)
+                else -> {
+                    val after = migrations + offered.migrations
+                    val home = if (target.isMain) offered else main
+                    Install(offered, home != null && !home.migrations.containsAll(after))
+                }
+            }
+        }
+    }
+}

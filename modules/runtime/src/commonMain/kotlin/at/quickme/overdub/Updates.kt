@@ -57,6 +57,24 @@ object Updates {
         return new
     }
 
+    /**
+     * Fetches the update for a start with another [directory], for apps that let people choose
+     * between tracks. Takes as long as the network does, and changes nothing in this process.
+     *
+     * @return whether the next [start] with [directory] runs an update
+     */
+    fun prepare(
+        directory: String,
+        publicKey: String,
+        host: OverdubHost,
+        server: String,
+        groups: Set<String> = emptySet(),
+    ): Boolean {
+        val other = UpdateStore(Folder("$directory/overdub"), publicKey, host)
+        other.prepare()
+        return other.download(server, groups) || other.hasUpdate
+    }
+
     /** From now on this start has to come as far as [worked]. Only needed without `withUi`. */
     fun opened() {
         store?.opened()

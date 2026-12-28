@@ -13,6 +13,7 @@ import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.GeneralSecurityException
 import java.security.KeyFactory
+import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.PrivateKey
 import java.security.PublicKey
@@ -35,10 +36,7 @@ internal class Keygen : CliktCommand(name = "keygen") {
     override fun run() {
         if (file.exists())
             throw UsageError("$file exists. Updates of released apps need their key.")
-        val pair =
-            KeyPairGenerator.getInstance("EC")
-                .apply { initialize(ECGenParameterSpec("secp256r1")) }
-                .generateKeyPair()
+        val pair = newKeyPair()
         writePrivately(file, SigningKey.toPem(pair.private))
         echo("The private key is in $file. Keep it secret and never lose it: an app takes only")
         echo("updates that are signed with the key it was built with. Do not commit it.")
@@ -46,21 +44,25 @@ internal class Keygen : CliktCommand(name = "keygen") {
         echo("The public key for Updates.start():")
         echo(SigningKey.point(pair.public))
     }
+}
 
-    private fun writePrivately(file: Path, text: String) {
-        val folder = file.toAbsolutePath().parent
-        val posix = folder.fileStore().supportsFileAttributeView("posix")
-        val attributes =
-            if (!posix) emptyArray()
-            else
-                arrayOf(
-                    PosixFilePermissions.asFileAttribute(
-                        PosixFilePermissions.fromString("rw-------")
-                    )
-                )
-        java.nio.file.Files.newByteChannel(file, setOf(CREATE_NEW, WRITE), *attributes).use {
-            it.write(java.nio.ByteBuffer.wrap(text.toByteArray()))
-        }
+internal fun newKeyPair(): KeyPair =
+    KeyPairGenerator.getInstance("EC")
+        .apply { initialize(ECGenParameterSpec("secp256r1")) }
+        .generateKeyPair()
+
+/** Only its owner can read it. */
+internal fun writePrivately(file: Path, text: String) {
+    val folder = file.toAbsolutePath().parent
+    val posix = folder.fileStore().supportsFileAttributeView("posix")
+    val attributes =
+        if (!posix) emptyArray()
+        else
+            arrayOf(
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
+            )
+    java.nio.file.Files.newByteChannel(file, setOf(CREATE_NEW, WRITE), *attributes).use {
+        it.write(java.nio.ByteBuffer.wrap(text.toByteArray()))
     }
 }
 

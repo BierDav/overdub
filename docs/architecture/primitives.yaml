@@ -300,8 +300,10 @@ primitives:
   - id: tracks
     group: delivery
     name: Tracks for branches
-    summary: The server signs builds of branches with keys of its own, keeps each one next to Main, and deletes what nobody needs any more.
+    summary: The server signs builds of branches with keys of its own and keeps each one next to Main. The installed release app switches between them, also from a link, and never opens data that a build cannot read.
     code:
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Computer.kt
+      - modules/dev-android/src/main/kotlin/at/quickme/overdub/android/Tracks.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Track.kt
       - server/backend/src/main/kotlin/Signing.kt
       - server/backend/src/main/kotlin/TrackRoutes.kt

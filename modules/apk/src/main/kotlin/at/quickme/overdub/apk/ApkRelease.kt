@@ -16,6 +16,8 @@ private const val FORMAT = "Overdub APK 1\n"
 /** The track that everybody is on. */
 const val MAIN_TRACK = "main"
 
+internal fun isTrack(name: String) = track.matches(name)
+
 /**
  * The name of the track for a Git branch. What a name cannot contain becomes `-`, and then a hash
  * keeps `a/b` and `a-b` apart.

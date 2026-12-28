@@ -2,6 +2,7 @@ package at.quickme.overdub.cli
 
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.SignedUpdate
+import at.quickme.overdub.apk.OverdubLink
 import com.github.ajalt.clikt.testing.test
 import java.io.File
 import java.net.URLClassLoader
@@ -152,6 +153,20 @@ class CliTest {
         val before = key.readText()
         assertEquals(1, run("keygen", key.path).statusCode)
         assertEquals(before, key.readText())
+    }
+
+    @Test
+    fun `all checkouts of a computer have one identity`() {
+        val home = File(dir, "home").toPath()
+        val first = Computer.link("a".repeat(64), home)
+        val second = Computer.link("b".repeat(64), home)
+        assertTrue(first.isGenuine && second.isGenuine)
+        assertEquals(first.computer, second.computer)
+        val mode = Files.getPosixFilePermissions(home.resolve("computer.key"))
+        assertEquals(setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE), mode)
+        val app = "org.test"
+        val server = "https://overdub.test/shop"
+        assertEquals(first, OverdubLink.parse("$server/dev#$first", app, server))
     }
 
     @Test

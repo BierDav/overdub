@@ -73,4 +73,60 @@ class ApkPluginTest {
         assertFalse("shizuku" in manifest("release").lowercase())
         app.delete()
     }
+
+    @Test
+    fun `a release build gets tracks only with a key for them, and never goes to a store`() {
+        val app = TestApp()
+        val main = "B" + "A".repeat(86) + "="
+        val tracks = "BB" + "A".repeat(85) + "="
+        fun build(options: String) =
+            app.write(
+                "build.gradle.kts",
+                """
+                plugins {
+                    id("com.android.application") version "9.5.3"
+                    id("at.quickme.overdub.apk") version "${app.version}"
+                }
+                android {
+                    namespace = "org.example.shop"
+                    compileSdk { version = release(37) { minorApiLevel = 1 } }
+                    defaultConfig { minSdk = 26 }
+                }
+                overdubApk {
+                    buildTypes = setOf("release")
+                    server = "https://example.org/shop"
+                    publicKey = "$main"
+                    $options
+                }
+                """
+                    .trimIndent(),
+            )
+        app.write("src/main/AndroidManifest.xml", "<manifest><application /></manifest>")
+        app.write("db/1.sqm", "CREATE TABLE a (b TEXT);")
+        app.write("db/2.sqm", "CREATE TABLE c (d TEXT);")
+        fun refused(options: String, why: String, task: String = "processReleaseMainManifest") {
+            build(options)
+            assertContains(app.runner(task).buildAndFail().output, why)
+        }
+        refused("", "needs a trackKey")
+        refused("trackKey = \"$main\"", "another one than publicKey")
+        refused("trackKey = \"$tracks\"; shizuku = true", "Shizuku")
+        val right = "trackKey = \"$tracks\"; migrations.from(fileTree(\"db\"))"
+        refused(right, "Leave it out of overdubApk for Google Play", ":bundleRelease")
+
+        app.run("processReleaseMainManifest", "processDebugMainManifest")
+        fun manifest(variant: String) =
+            app.dir
+                .resolve("build/intermediates/merged_manifest/$variant")
+                .walk()
+                .single { it.name == "AndroidManifest.xml" }
+                .readText()
+        val release = manifest("release")
+        assertContains(release, "value:$tracks")
+        assertContains(release, Regex("value:[0-9a-f]{16},[0-9a-f]{16}\""))
+        assertContains(release, "android:pathPrefix=\"/shop/track/\"")
+        assertContains(release, "android:host=\"org.example.shop\"")
+        assertFalse("at.quickme.overdub" in manifest("debug"))
+        app.delete()
+    }
 }
