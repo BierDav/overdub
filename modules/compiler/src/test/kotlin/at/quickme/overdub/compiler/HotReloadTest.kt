@@ -356,6 +356,7 @@ class HotReloadTest {
             var tap: () -> Unit = {}
             fun word() = "$word"
             fun greeting() = word()
+            fun defaultText(text: String = word()) = text
             val original = word()
             @Composable fun Counter(label: String) {
                 var taps by remember { mutableStateOf(0) }
@@ -364,10 +365,14 @@ class HotReloadTest {
             }
             // MODULE: badge(only core)
             val welcome = greeting()
+            val fromDefault = defaultText()
             val copied = original
             @Composable fun Title(suffix: String) { Text(word() + suffix) }
-            // MODULE: app(badge, core)
-            val suffix = welcome + copied
+            fun bridge() = word()
+            // MODULE: feature(badge)
+            val indirect = bridge()
+            // MODULE: app(feature, badge, core)
+            val suffix = welcome + fromDefault + copied + indirect
             @Composable fun App() { Title(suffix); Counter("$label") }
             $SESSION
             """
@@ -381,8 +386,8 @@ class HotReloadTest {
                 installed.update.readBytes()
             }
         assertEquals(
-            listOf("aaa,taps 0", "aaa,taps 1", "bbb,taps 1", "bbb,taps 2") +
-                listOf("bbb,taps: 2", "bbb,taps: 3", "bbb,clicks: 3", "bbb,clicks: 4"),
+            listOf("aaaaa,taps 0", "aaaaa,taps 1", "bbbbb,taps 1", "bbbbb,taps 2") +
+                listOf("bbbbb,taps: 2", "bbbbb,taps: 3", "bbbbb,clicks: 3", "bbbbb,clicks: 4"),
             screens(installed.loader(installed.host), updates),
         )
     }

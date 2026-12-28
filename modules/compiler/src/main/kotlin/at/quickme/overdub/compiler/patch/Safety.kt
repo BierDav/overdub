@@ -224,6 +224,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
 
         /** Functions evaluated while computing this value, including calls inside helpers. */
         val calls = HashSet<IrFunction>()
+        val defaultsOfOthers = HashSet<String>()
 
         /** The same for properties of other modules, by name. */
         val readsOfOthers = LinkedHashSet<String>()
@@ -300,7 +301,10 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             other(f.name, g.others.find(f))
             for (i in f.parameters.indices) if (arguments.getOrNull(i) == null) {
                 val owner = g.defaultOwner(f, i) ?: continue
-                if (g.isOther(owner)) other(f.name, g.others.default(owner, i))
+                if (g.isOther(owner)) {
+                    r.defaultsOfOthers.add("default:${Keys.fn(owner)}#$i")
+                    other(f.name, g.others.default(owner, i))
+                }
             }
         }
 

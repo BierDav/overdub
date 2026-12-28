@@ -304,6 +304,7 @@ internal class ReloadItem(
         fun affectedNames(parts: List<Part>): Set<String> {
             val callers = HashMap<String, MutableList<ReloadItem>>()
             val open = ArrayDeque<String>()
+            parts.flatMapTo(open) { it.affectedUses }
             for (p in parts) for (item in p.reload) {
                 if (item.reason != null) open.addAll(item.names)
                 for (name in item.uses) callers.getOrPut(name) { ArrayList() }.add(item)
