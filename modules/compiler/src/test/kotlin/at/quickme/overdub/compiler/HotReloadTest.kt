@@ -213,6 +213,22 @@ class HotReloadTest {
     }
 
     @Test
+    fun `an edit refreshes pure static values computed through a helper`() {
+        fun app(word: String) =
+            """
+            fun word() = "$word"
+            fun greeting() = word() + "!"
+            val welcome = greeting()
+            val title = "[" + welcome + "]"
+            @Composable fun App() { Text(title) }
+        """
+        assertEquals(
+            listOf("[one!]", "[one!]", "[two!]", "[two!]", "[one!]", "[one!]"),
+            screens(app("one"), app("two"), app("one")),
+        )
+    }
+
+    @Test
     fun `state behind an edit further up in the function`() {
         val app = { top: String ->
             """

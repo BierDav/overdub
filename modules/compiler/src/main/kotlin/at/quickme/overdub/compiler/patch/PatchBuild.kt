@@ -486,6 +486,8 @@ internal fun OverdubExtension.patch(
     for (l in looks) if (named.values.any(l::sees)) add(its.first { it.key == l.key })
     // static values computed from a changed one, so that they follow in a running app; at a
     // start they are computed again anyway
+    val edited = changed.mapNotNullTo(HashSet()) { it.owner as? IrFunction }
+    fun changedCall(f: IrFunction) = f in edited || (g.isOther(f) && !others.isUnchanged(f))
     val fresher = HashSet<IrProperty>(np)
     changed.forEach { i -> staticProp(i)?.let { fresher.add(it) } }
     var more = true
@@ -495,7 +497,11 @@ internal fun OverdubExtension.patch(
             val p = staticProp(i) ?: continue
             if (p in fresher || !i.reinit()) continue
             val e = t.effect(i.e!!)
-            if (e.reads.any { it in fresher } || e.readsOfOthers.any { it in others.fresher }) {
+            if (
+                e.reads.any { it in fresher } ||
+                    e.readsOfOthers.any { it in others.fresher } ||
+                    (reload != null && e.calls.any(::changedCall))
+            ) {
                 if (e.impure != null) {
                     notes.add(
                         "${p.name} was computed from a changed value and keeps its old value in a running app (${e.impure})"
