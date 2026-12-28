@@ -90,6 +90,22 @@ class DevServerTest {
     }
 
     @Test
+    fun `tagged polls identify the exact offered revision without changing old clients`() {
+        server.start()
+        val app = connect(key.port)
+        val bytes = "update".encodeToByteArray()
+        server.offer("host", bytes)
+        assertContentEquals(bytes, app.ask(0))
+        val response = runBlocking {
+            val stream = app.openBi()
+            stream.send().writeAll("host\n0\ntools/1".encodeToByteArray())
+            stream.send().finish()
+            withTimeout(10_000) { stream.recv().readToEnd(10_000u) }
+        }
+        assertEquals("revision -\nupdate", response.decodeToString())
+    }
+
+    @Test
     fun `an app waits for the next update`() {
         server.start()
         val app = connect(key.port)

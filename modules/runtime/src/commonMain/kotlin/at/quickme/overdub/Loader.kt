@@ -13,6 +13,9 @@ object Overdub {
     private const val MAGIC = "OVD1"
     private const val OWN = Op.REPLACES or Op.HAS_OWN
 
+    /** Exception type, interpreted functions and call sites. Omits messages and arguments. */
+    fun describeFailure(exception: Throwable): String = CrashTrace.describe(exception)
+
     /** The update that is installed, null if the app runs as it was shipped. */
     var active: Module? = null
         private set

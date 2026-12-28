@@ -72,6 +72,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(project(":overdub-runtime"))
+            api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
             implementation(libs.compose.runtime)
             implementation(libs.coroutines.core)
         }

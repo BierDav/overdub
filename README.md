@@ -30,7 +30,8 @@ There is no JavaScript engine, no second heap and no downloaded native code. If 
 | [`overdub-compiler`](modules/compiler) | Kotlin compiler plugin: instruments the store build, writes updates |
 | [`overdub-runtime`](modules/runtime) | Interpreter, loader and stored updates for JVM, Android, iOS and macOS |
 | [`overdub-cli`](modules/cli) | Command line tool: building updates, keys, publishing, inspecting, hot reload |
-| [`overdub-dev`](modules/dev) | Hot reload in debug builds of an app |
+| [`overdub-dev`](modules/dev) | Hot reload and optional process diagnostics in debug builds |
+| [`overdub-scene`](modules/scene) | Isolated desktop Compose fixtures for agents |
 
 [`samples/counter`](samples/counter) is a small app for the desktop, Android and iOS with all of it. [`docs`](docs/decisions/index.md) explains why things are the way they are, and [`benchmarks`](docs/benchmarks.md) shows how fast and how large they are.
 
@@ -286,6 +287,10 @@ OverdubDev(OverdubApp, server = selectedLink, onStatus = { status = it }) {
 Choose another link to switch sources. Set `selectedLink` to `null` to end the preview and restart the UI with the original code. Preview code stays in memory. It shares the app's files, database and backend, so use test data. While a host is offline the last preview stays on screen. `DevStatus.REQUIRES_NEW_BUILD` means the selected host cannot serve this app's native interface.
 
 Start the app, then run `overdub dev` next to it (this needs Java 21). The app finds your computer over a cable, in the same Wi-Fi and from any other network, and goes on when you unplug the phone. With the small sample a change takes 1 to 3 seconds, also on a real iPhone. [The proposal](docs/proposals/hot-reload.md) says how it works, what is missing, and which other tools there are.
+
+### Agent tools
+
+[Inspect a paired development app or run parallel Compose scenes](docs/agent-tools.md) with `overdub dev --tools` and `overdub agent`. An agent can check which revision actually drew, inspect recent lifecycle events and query app-defined state while the OS lets the process run. For interactive checks each scene gets its own JVM, pinned code and control file. No virtual display or device permission is required for a scene.
 
 ## Compiler options
 

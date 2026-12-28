@@ -27,6 +27,7 @@ include(
     ":overdub-cli",
     ":overdub-compiler",
     ":overdub-dev",
+    ":overdub-scene",
     ":overdub-gradle-plugin",
     ":overdub-runtime",
 )

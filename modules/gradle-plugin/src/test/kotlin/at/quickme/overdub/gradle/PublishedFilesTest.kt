@@ -31,6 +31,7 @@ class PublishedFilesTest {
                 "overdub-gradle-plugin",
                 "overdub-runtime",
                 "overdub-runtime-jvm",
+                "overdub-scene",
             )) assertContains(names, name)
     }
 

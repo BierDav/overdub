@@ -21,20 +21,37 @@ internal class Computer(private val key: String) {
      * The next update for [build] after the one with the hash [after]. Empty if there is none for a
      * while, null without the computer.
      */
-    suspend fun updateAfter(build: String, after: Int): ByteArray? =
+    suspend fun updateAfter(build: String, after: Int, tools: DevTools? = null): ByteArray? =
         try {
             val computer = connected ?: connect()
-            val reply = withTimeout(SILENCE) { computer.ask("$build\n$after".encodeToByteArray()) }
+            val suffix = if (tools != null && tagged) "\ntools/1" else ""
+            val reply =
+                withTimeout(SILENCE) { computer.ask("$build\n$after$suffix".encodeToByteArray()) }
             val pieces = ArrayList<ByteArray>()
             // A large update may take long on a slow way. Only silence means that nobody is there.
             while (true) pieces +=
                 withTimeout(SILENCE) { reply.read() }.takeIf { it.isNotEmpty() } ?: break
-            joined(pieces)
+            val bytes = joined(pieces)
+            if (tools == null || bytes.isEmpty()) bytes else untag(bytes, tools)
         } catch (_: Gone) {
             forget()
         } catch (_: TimeoutCancellationException) {
             forget()
         }
+
+    private var tagged = true
+
+    private fun untag(bytes: ByteArray, tools: DevTools): ByteArray {
+        val end = bytes.indexOf(10)
+        if (end in 1..64 && bytes.decodeToString(0, end).startsWith("revision ")) {
+            tools.offered(bytes.decodeToString(9, end))
+            return bytes.copyOfRange(end + 1, bytes.size)
+        }
+        // An older host has no revision metadata. Keep ordinary polling working.
+        tagged = false
+        tools.offered("-")
+        return bytes
+    }
 
     private val cache = HashMap<String, ByteArray>()
 

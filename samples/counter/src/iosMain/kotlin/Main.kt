@@ -1,6 +1,4 @@
 import androidx.compose.ui.window.ComposeUIViewController
-import at.quickme.overdub.app.OverdubApp
-import at.quickme.overdub.dev.OverdubDev
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCObjectBase.OverrideInit
@@ -61,7 +59,7 @@ class SceneDelegate @OverrideInit constructor() : UIResponder(), UIWindowSceneDe
     ) {
         screen =
             UIWindow(windowScene = scene as UIWindowScene).apply {
-                rootViewController = ComposeUIViewController { OverdubDev(OverdubApp) { App() } }
+                rootViewController = ComposeUIViewController { Preview("ios") }
                 makeKeyAndVisible()
             }
     }

@@ -13,10 +13,10 @@ import kotlinx.coroutines.awaitCancellation
 internal actual class Iroh {
     private var endpoint: Endpoint? = null
 
-    actual suspend fun connect(key: String, address: String): Connected = orGone {
+    actual suspend fun connect(key: String, address: String, protocol: String): Connected = orGone {
         val endpoint = endpoint ?: bind().also { endpoint = it }
         val computer = EndpointAddr(EndpointId.fromString(key), null, listOf(address))
-        Connected(endpoint.connect(computer, PROTOCOL.encodeToByteArray()))
+        Connected(endpoint.connect(computer, protocol.encodeToByteArray()))
     }
 
     private suspend fun bind() =
