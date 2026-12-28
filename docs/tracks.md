@@ -37,7 +37,7 @@ if (tracks != null) OverdubTrackDialog(tracks)
 // in the settings: OverdubTrackList(tracks)
 ```
 
-For your own UI, collect `tracks.state` and call `open(name)`, `confirm()` and `cancel()`.
+For your own UI, collect `tracks.state` and call `open(name)`, `confirm(step)` and `cancel()`.
 
 If the app also takes [updates](../README.md#bring-it-to-the-app), ask the track where they come from:
 
@@ -55,7 +55,7 @@ Publish Main with `overdub publish-apk app-release.apk --key overdub.key --serve
 3. The app installs the build and closes. After they open it again, a bar shows the track.
 4. From the list, they go to another track or back to Main, with their data.
 
-When the pull request is closed, the bar says so. The app never leaves a track by itself. If a build crashes as soon as it starts, **Install Main** on the page of any link repairs that.
+When the pull request is closed, the bar says so. The app never leaves a track by itself. If a build crashes as soon as it starts, **Install Main** on the page of any link repairs that. If the build had changed the database, Main cannot read the data: it does not start, says so and opens the settings of Android, where people can delete the data. Or they wait for a build of Main that has the change.
 
 A build of a branch can do everything that the app can. Only people whose code you would run should have a token for tracks.
 

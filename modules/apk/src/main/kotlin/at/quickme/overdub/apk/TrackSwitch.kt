@@ -33,7 +33,8 @@ sealed interface TrackSwitch {
             installed: InstalledApk,
             migrations: Set<String>,
         ): TrackSwitch {
-            val patch = target.patch
+            // made for the APK of Main or of its own track, and could also fit to that of another
+            val patch = target.patch?.takeIf { installed.track in setOf(MAIN_TRACK, target.name) }
             return when {
                 // what is newer on Main comes as a normal update afterwards
                 target.isMain && installed.track == MAIN_TRACK -> Restart

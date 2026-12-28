@@ -180,8 +180,9 @@ Build Main and some branches with other names. One of them gets `-PsampleMigrati
 
 1. Main, a new branch, an older one, and Main again. The number of starts goes on.
 2. The branch with a migration warns before, and Main says afterwards that it does not know the data. **Delete everything** installs Main without the data.
-3. The build that crashes is repaired by installing Main over it.
-4. A track that has ended says so, and the app stays on it.
+3. The build that crashes is repaired by installing Main over it. Over the branch with a migration, Main refuses to start and opens the settings of Android, and the data is still there for that branch.
+4. Cancel **Delete everything** at the question of Android, then install the same APK by hand: the data stays. Confirm it for a branch: the app begins at 1 and knows its track.
+5. A track that has ended says so, and the app stays on it.
 
 ## Agent tools
 

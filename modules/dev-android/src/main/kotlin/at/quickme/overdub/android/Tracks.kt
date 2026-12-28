@@ -3,6 +3,9 @@ package at.quickme.overdub.android
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.widget.Toast
 import at.quickme.overdub.OverdubHost
 import at.quickme.overdub.Updates
 import at.quickme.overdub.apk.ApkRelease
@@ -71,10 +74,11 @@ data class TrackState(
  * main thread. See docs/tracks.md.
  */
 class Tracks private constructor(private val context: Context, private val client: Client) {
-    private val prefs = context.getSharedPreferences("overdub-tracks", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var job: Job? = null
     private var accept: (() -> Unit)? = null
+
     /** Which updates fit, see `OverdubHost`. Empty if the app takes only APKs. */
     private var host: OverdubHost? = null
     private var base = context.filesDir.path
@@ -125,20 +129,57 @@ class Tracks private constructor(private val context: Context, private val clien
                 for (key in listOf("apkTrack", "track", "apkNumber", "info")) edit.remove(key)
             }
             for (key in NEXT) edit.remove(key)
-            edit.commit()
-        }
+            check(edit.commit()) { "The storage is full" }
+        } else keepData()
         val known = prefs.getStringSet("migrations", null).orEmpty()
+        if (!client.migrations.containsAll(known)) refuse()
         if (!known.containsAll(client.migrations))
-            prefs.edit().putStringSet("migrations", known + client.migrations).commit()
+            check(prefs.edit().putStringSet("migrations", client.migrations).commit()) {
+                "The storage is full"
+            }
     }
 
-    /** The user has agreed. Runs before anything of the app can open the old database. */
+    /**
+     * The user has agreed. Runs before anything of the app can open the old files. Android could
+     * also delete them, but together with what this class knows.
+     */
     private fun startEmpty() {
-        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        if (manager.clearApplicationUserData()) {
-            Thread.sleep(10_000) // Android ends the process
-            Runtime.getRuntime().exit(0)
+        val own = File(context.dataDir, "shared_prefs/$PREFS.xml")
+        val folders =
+            listOf(context.dataDir, context.createDeviceProtectedStorageContext().dataDir) +
+                context.getExternalFilesDirs(null) +
+                context.externalCacheDirs
+        for (folder in folders.filterNotNull()) for (file in folder.listFiles().orEmpty()) when {
+            file.name == "lib" -> Unit
+            file == own.parentFile ->
+                file.listFiles()?.filter { it != own }?.forEach { it.delete() }
+            else -> file.deleteRecursively()
         }
+        prefs.edit().remove("migrations").commit()
+    }
+
+    /** What the user has agreed to was one installation. It must not count for a later one. */
+    internal fun keepData() {
+        if (prefs.contains("nextIsEmpty")) prefs.edit().remove("nextIsEmpty").commit()
+    }
+
+    /**
+     * Somebody has installed a build by hand that does not know the database, for example Main
+     * after a branch that crashed. It would crash as well or damage the data, so it does not start.
+     */
+    private fun refuse() {
+        val process = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(process)
+        // not for a message that has woken the app up
+        if (process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) {
+            Toast.makeText(context, REFUSED, Toast.LENGTH_LONG).show()
+            val uri = Uri.fromParts("package", client.id, null)
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+        Runtime.getRuntime().exit(0)
     }
 
     /**
@@ -172,8 +213,7 @@ class Tracks private constructor(private val context: Context, private val clien
             try {
                 val all = withContext(Dispatchers.IO) { ask() }
                 val mine =
-                    all.find { it.name == current }
-                        ?: withContext(Dispatchers.IO) { ask(current) }.firstOrNull()
+                    all.find { it.name == current } ?: withContext(Dispatchers.IO) { askCurrent() }
                 if (mine != null && current != MAIN_TRACK) remember("info", mine)
                 mutable.update {
                     it.copy(
@@ -213,7 +253,7 @@ class Tracks private constructor(private val context: Context, private val clien
     }
 
     /** What the server says about the track that is on, for the check for updates. */
-    internal fun askCurrent(): TrackInfo? = ask(current).firstOrNull()
+    internal fun askCurrent(): TrackInfo? = ask(current).find { it.name == current }
 
     // ---- links
 
@@ -267,12 +307,16 @@ class Tracks private constructor(private val context: Context, private val clien
     }
 
     private suspend fun plan(name: String): Pair<TrackInfo, TrackSwitch> {
-        val info = checkNotNull(ask(name).firstOrNull()) { "There is no track $name." }
+        val info = checkNotNull(ask(name).find { it.name == name }) { "There is no track $name." }
         check(info.endedAt == null) { "${info.label} has ended." }
         val updates = ApkUpdates.get(context)
         val offered = updates.offered(name)
         val main = if (name == MAIN_TRACK) offered else updates.offered(MAIN_TRACK)
-        return info to TrackSwitch.plan(info, offered, main, installed, migrations)
+        val plan = TrackSwitch.plan(info, offered, main, installed, migrations)
+        // What people agree to is what is signed. There may already be a newer one than in the
+        // list.
+        val isApk = plan is TrackSwitch.Install || plan is TrackSwitch.Blocked
+        return (if (isApk) info.copy(commit = offered?.commit.orEmpty()) else info) to plan
     }
 
     private fun propose(info: TrackInfo, plan: TrackSwitch) =
@@ -335,6 +379,9 @@ class Tracks private constructor(private val context: Context, private val clien
                         host != null && Updates.prepare(to.directory, to.publicKey, host, to.server)
                 }
             if (!isReady) return@launch step(TrackStep.Failed("The update could not be loaded."))
+            // the app may be in the background by now, or in a call
+            if (!ApkUpdates.get(context).ready)
+                return@launch step(TrackStep.Open(info, 0, false)) { restartOn(info, false) }
             remember("info", info)
             prefs.edit().putString("track", info.name).commit()
             val start = context.packageManager.getLaunchIntentForPackage(client.id)?.component
@@ -343,9 +390,13 @@ class Tracks private constructor(private val context: Context, private val clien
         }
     }
 
-    /** What the user has confirmed: the track, the computer, or losing the data. */
-    fun confirm() {
-        val action = accept ?: return
+    /**
+     * What the user has confirmed: the track, the computer, or losing the data.
+     *
+     * @param shown the question that they have answered. A link may have brought another one since.
+     */
+    fun confirm(shown: TrackStep) {
+        val action = accept?.takeIf { state.value.step === shown } ?: return
         step(TrackStep.None)
         action()
     }
@@ -361,6 +412,9 @@ class Tracks private constructor(private val context: Context, private val clien
     }
 
     companion object {
+        private const val PREFS = "overdub-tracks"
+        private const val REFUSED =
+            "Your data is too new for this build. Wait for the next one, or delete it under Storage."
         private val NEXT = listOf("nextHash", "nextTrack", "nextNumber", "nextInfo", "nextIsEmpty")
         private var instance: Tracks? = null
 
