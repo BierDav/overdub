@@ -121,6 +121,7 @@ internal object PartFile {
             o.many(part.stateless) { o.text(it) }
             o.many(listOfNotNull(part.resources)) { it.write(o) }
             o.many(part.reload) { it.write(o) }
+            o.many(part.affectedUses) { o.text(it) }
         }
         val all = w.finish()
         file.absoluteFile.parentFile.mkdirs()
@@ -208,6 +209,7 @@ internal object PartFile {
             part.stateless = i.many { i.text() }.toSet()
             part.resources = i.many { ModuleFiles.read(i) }.firstOrNull()
             part.reload = i.many { ReloadItem.read(i) }
+            part.affectedUses = i.many { i.text() }.toSet()
             part
         }
 

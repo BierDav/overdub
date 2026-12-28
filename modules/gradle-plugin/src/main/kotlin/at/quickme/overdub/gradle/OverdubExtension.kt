@@ -13,6 +13,9 @@ interface OverdubExtension {
      */
     val release: Property<String>
 
+    /** Desktop main class for the optional overdubScene<Target> development task. */
+    val sceneMain: Property<String>
+
     /**
      * More library API that updates may use: packages such as `kotlin.io`, or single classes and
      * functions such as `kotlin.io/println`. The store build already offers Compose, coroutines,

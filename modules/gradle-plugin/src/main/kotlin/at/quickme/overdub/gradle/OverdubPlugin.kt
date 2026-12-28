@@ -283,6 +283,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             )
         }
 
+        registerScene(kotlinCompilation, overdub, manifest)
         if (isUpdate && isApp) registerUpdate(kotlinCompilation, manifest, output)
         if (mode == OverdubMode.HOST && isApp)
             registerRelease(kotlinCompilation, project.keptReleases, release) {
@@ -297,6 +298,36 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 SubpluginOption("resources", resources.get().values.joinToString(pathSeparator)) +
                 SubpluginOption("manifest", manifest.get().asFile.path) +
                 SubpluginOption("contents", contents.get().asFile.path)
+        }
+    }
+
+    private fun registerScene(
+        kotlinCompilation: KotlinCompilation<*>,
+        overdub: OverdubExtension,
+        manifest: Provider<RegularFile>,
+    ) {
+        val target = kotlinCompilation.target
+        val project = target.project
+        if (
+            project.overdubMode.get() != OverdubMode.HOST ||
+                !overdub.release.isPresent ||
+                !overdub.sceneMain.isPresent
+        )
+            return
+        val suffix = target.name.replaceFirstChar(Char::uppercase)
+        val build = project.layout.buildDirectory
+        if (target.platformType == KotlinPlatformType.jvm) {
+            val classes = kotlinCompilation.output.allOutputs
+            val dependencies = kotlinCompilation.runtimeDependencyFiles
+            project.tasks.register("overdubScene$suffix", PrepareScene::class.java) {
+                group = "overdub"
+                description = "Prepare a desktop fixture for overdub dev --tools"
+                entry.set(overdub.sceneMain)
+                this.manifest.set(manifest)
+                runtime.from(classes, dependencies)
+                descriptor.set(build.file("overdub/installed/${target.name}.scene"))
+                outputs.upToDateWhen { false }
+            }
         }
     }
 

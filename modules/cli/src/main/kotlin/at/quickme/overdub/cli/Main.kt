@@ -21,6 +21,7 @@ internal fun overdub(): CliktCommand =
             Inspect(),
             Verify(),
             Dev(),
+            Agent(),
         )
 
 private class Main : NoOpCliktCommand(name = "overdub") {

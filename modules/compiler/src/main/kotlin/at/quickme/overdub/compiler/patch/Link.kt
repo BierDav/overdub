@@ -394,7 +394,13 @@ internal class Link(
         for (x in k) v(x)
         v(parts.sumOf { it.reinit.size })
         var offset = 0
-        for (p in parts) for ((a, b, c) in p.reinit) {
+        // A compile-only dependency may be supplied by another linked part. Its values
+        // must be ready too, without changing any assigned part numbers.
+        val initOrder =
+            if (parts.any { it.reload.isNotEmpty() })
+                dependencyOrder(parts) { p -> parts.filter { p.installed.knows(it.exports.name) } }
+            else parts
+        for (p in initOrder) for ((a, b, c) in p.reinit) {
             universal?.native(-1, offset + 1, p.at(b))
             if (c >= 0) universal?.native(-1, offset + 2, p.at(c))
             offset += 3

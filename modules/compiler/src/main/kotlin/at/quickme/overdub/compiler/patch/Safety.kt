@@ -222,6 +222,10 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         var acts = false
         val reads = LinkedHashSet<IrProperty>()
 
+        /** Functions evaluated while computing this value, including calls inside helpers. */
+        val calls = HashSet<IrFunction>()
+        val defaultsOfOthers = HashSet<String>()
+
         /** The same for properties of other modules, by name. */
         val readsOfOthers = LinkedHashSet<String>()
 
@@ -274,6 +278,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         fun run(e: IrElement) = e.acceptVoid(this)
 
         fun entered(f: IrFunction) {
+            r.calls.add(f)
             val p = (f as? IrSimpleFunction)?.correspondingPropertySymbol?.owner
             if (p != null && p.isStat() && !p.isDelegated) read(p)
             else if (p?.isVar == true) r.varies("reads the variable ${p.name}")
@@ -292,10 +297,14 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         }
 
         private fun other(f: IrFunction, arguments: List<IrExpression?>) {
+            r.calls.add(f)
             other(f.name, g.others.find(f))
             for (i in f.parameters.indices) if (arguments.getOrNull(i) == null) {
                 val owner = g.defaultOwner(f, i) ?: continue
-                if (g.isOther(owner)) other(f.name, g.others.default(owner, i))
+                if (g.isOther(owner)) {
+                    r.defaultsOfOthers.add("default:${Keys.fn(owner)}#$i")
+                    other(f.name, g.others.default(owner, i))
+                }
             }
         }
 
@@ -402,6 +411,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             val k = e.symbol.owner as IrConstructor
             val c = k.parentAsClass
             if (g.isApp(k)) {
+                r.calls.add(k)
                 if (!seen.add(k)) return
                 val a =
                     k.parameters.mapIndexed { i, p ->
@@ -438,6 +448,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             if ((g.isApp(f) || g.isOther(f)) && expression.superQualifierSymbol == null)
                 for (v in reach.versions[f].orEmpty()) if (seen.add(v)) entered(v)
             if (g.isApp(f)) {
+                r.calls.add(f)
                 if (p != null && p.isStat()) {
                     read(p)
                     if (p.isDelegated) r.bad("reads the delegated ${p.name}")

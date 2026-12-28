@@ -56,13 +56,39 @@ fun OverdubDev(
     onStatus: (DevStatus) -> Unit,
     content: @Composable () -> Unit,
 ) {
+    OverdubDev(host, server, onStatus, null, content)
+}
+
+/** Observe one explicitly selected development process. The application owns the tools lifetime. */
+@Composable
+fun OverdubDev(
+    tools: DevTools,
+    onStatus: (DevStatus) -> Unit = {},
+    content: @Composable () -> Unit,
+) {
+    OverdubDev(tools.host, tools.key, onStatus, tools, content)
+}
+
+@Composable
+fun OverdubDev(
+    host: OverdubHost,
+    server: String?,
+    onStatus: (DevStatus) -> Unit,
+    tools: DevTools?,
+    content: @Composable () -> Unit,
+) {
+    require(
+        tools == null ||
+            (tools.host === host && tools.key == server?.removePrefix("overdub://dev/"))
+    )
     val status by rememberUpdatedState(onStatus)
+    val observer by rememberUpdatedState(tools)
     var start by remember { mutableIntStateOf(0) }
     val reloader = rememberHotReloader(host) { start++ }
     val preview = remember(host) { Preview() }
     val rendered = Overdub.active
-    DisposableEffect(preview) { onDispose { preview.restore() } }
-    LaunchedEffect(reloader, server) {
+    DisposableEffect(preview) { onDispose { if (preview.restore()) observer?.restored() } }
+    LaunchedEffect(reloader, server, tools) {
         if (server == null) {
             // The previous wrapper can have been disposed after this one composed.
             if (preview.restore() || rendered !== Overdub.active) start++
@@ -92,7 +118,7 @@ fun OverdubDev(
             while (isActive) {
                 val update =
                     withContext(Dispatchers.Default) {
-                        computer.updateAfter(target, last)
+                        computer.updateAfter(target, last, tools)
                     }
                 // Losing the host or its build temporarily does not revoke the installed revision.
                 val current =
@@ -100,7 +126,8 @@ fun OverdubDev(
                         update == null -> DevStatus.DISCONNECTED
                         update.contentEquals(NEEDS_BUILD) -> {
                             // A known build can get a cached refusal. Wait for the next save.
-                            last = update.contentHashCode()
+                            last = computer.acknowledge(update)
+                            tools?.refused("requires_build")
                             result = DevStatus.REQUIRES_NEW_BUILD
                             result
                         }
@@ -113,15 +140,18 @@ fun OverdubDev(
                                     delay(RETRY)
                                     continue
                                 }
-                                preview.show(reloader, module)
+                                preview.show(reloader, module, tools)
                                 result = DevStatus.ACTIVE
                             } catch (e: PatchError) {
                                 result =
                                     if (e is RequiresNewBuild) DevStatus.REQUIRES_NEW_BUILD
                                     else DevStatus.REFUSED
+                                tools?.refused(
+                                    if (e is RequiresNewBuild) "requires_build" else "refused"
+                                )
                                 println("[overdub] ${e.message}")
                             }
-                            last = update.contentHashCode()
+                            last = computer.acknowledge(update)
                             result
                         }
                     }
@@ -144,10 +174,10 @@ private class Preview {
     private var original: Module? = null
     private var showing: Module? = null
 
-    suspend fun show(reloader: HotReloader, module: Module) {
+    suspend fun show(reloader: HotReloader, module: Module, tools: DevTools?) {
         if (showing == null) original = Overdub.active
         showing = module
-        reloader.show(module)
+        reloader.show(module) { restart -> tools?.installed(restart) }
     }
 
     fun restore(): Boolean {
