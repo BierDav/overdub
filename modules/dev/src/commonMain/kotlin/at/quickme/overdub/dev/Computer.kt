@@ -24,7 +24,7 @@ internal class Computer(private val key: String) {
     suspend fun updateAfter(build: String, after: Int, tools: DevTools? = null): ByteArray? =
         try {
             val computer = connected ?: connect()
-            val suffix = if (tools != null && tagged) "\ntools/1" else ""
+            val suffix = if (tools != null && tagged) "\ntools/1\n$acknowledged" else ""
             val reply =
                 withTimeout(SILENCE) { computer.ask("$build\n$after$suffix".encodeToByteArray()) }
             val pieces = ArrayList<ByteArray>()
@@ -40,11 +40,20 @@ internal class Computer(private val key: String) {
         }
 
     private var tagged = true
+    private var offered = "-"
+    private var acknowledged = "-"
+
+    /** Only advance after installation or refusal, never on a partial transfer. */
+    fun acknowledge(update: ByteArray): Int {
+        acknowledged = offered
+        return update.contentHashCode()
+    }
 
     private fun untag(bytes: ByteArray, tools: DevTools): ByteArray {
         val end = bytes.indexOf(10)
         if (end in 1..64 && bytes.decodeToString(0, end).startsWith("revision ")) {
-            tools.offered(bytes.decodeToString(9, end))
+            offered = bytes.decodeToString(9, end)
+            tools.offered(offered)
             return bytes.copyOfRange(end + 1, bytes.size)
         }
         // An older host has no revision metadata. Keep ordinary polling working.

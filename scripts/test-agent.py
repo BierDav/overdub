@@ -22,12 +22,18 @@ def check(folder):
     app = folder / "counter"
     shutil.copytree(ROOT / "samples/counter", app, ignore=shutil.ignore_patterns(
         ".gradle", ".kotlin", "build", "overdub", "local.properties"))
+    fixtures = app / "src/agent/kotlin/Fixtures.kt"
+    shutil.copy(ROOT / "scripts/AgentFixtures.kt", fixtures.parent)
+    fixtures.write_text(fixtures.read_text().replace("args, OverdubApp,",
+                                                      "args, OverdubApp, *testFixtures(),"))
     settings = app / "settings.gradle.kts"
     settings.write_text(settings.read_text().replace('includeBuild("../..")',
                                                       f'includeBuild("{ROOT.as_posix()}")'))
     env = dict(os.environ, ORG_GRADLE_PROJECT_agentTools="true", ANDROID_SERIAL="none")
     wrapper = app / ("gradlew.bat" if os.name == "nt" else "gradlew")
     subprocess.run([wrapper, "overdubSceneDesktop"], cwd=app, env=env, check=True)
+    # Leave a matching artifact from a previous build before starting the host.
+    subprocess.run([wrapper, "overdubUpdateDesktop", "-Poverdub.mode=dev"], cwd=app, env=env, check=True)
     host = subprocess.Popen([*CLI, "dev", "--target", "desktop", "--tools"], cwd=app, env=env,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True)
@@ -56,10 +62,13 @@ def check(folder):
         assert agent("list")["sessions"] == []
         base = next(r["id"] for r in agent("revisions")["revisions"] if r["base"])
         print("Base revision", base)
+        events = agent("events")["events"]
+        assert events[0]["type"] == "cached" and events[0]["attempt"] == 0, events
+        assert events[1]["type"] == "building" and events[1]["attempt"] == 1, events
 
-        def start(fixture, lease, error=None):
+        def start(fixture, lease, error=None, revision=base):
             return agent("scene", "start", "--fixture", fixture, "--control", lease,
-                         "--revision", base, error=error).get("session")
+                         "--revision", revision, error=error).get("session")
 
         def labels(snapshot):
             return [n["label"] for n in snapshot["nodes"]]
@@ -106,6 +115,14 @@ def check(folder):
         failed = session(form, "invoke fail", "--control", folder / "form", "--settle")
         assert "Request failed" in labels(failed)
         session(form, "scene stop", "--control", folder / "form")
+        sensitive = start("sensitive", folder / "sensitive")
+        session(sensitive, "snapshot", "--png", folder / "secret.png", error="sensitive")
+        assert not (folder / "secret.png").exists()
+        session(sensitive, "scene stop", "--control", folder / "sensitive")
+        slow = start("slow", folder / "slow")
+        session(slow, "wait", "--text", "Ready", "--timeout", "50ms", error="timeout")
+        assert "Ready" in labels(session(slow, "snapshot"))
+        session(slow, "scene stop", "--control", folder / "slow")
         print("Controls, snapshots and fixture actions passed", flush=True)
 
         def until(read, seconds=60):
@@ -156,6 +173,9 @@ def check(folder):
         assert session(phone, "query active")["value"] is False
         send("resume")
         session(phone, "wait", "--revision", revision, "--phase", "rendered", "--timeout", "10s")
+        fresh = start("startup", folder / "fresh", revision=revision)
+        assert "Tapped once" in labels(session(fresh, "snapshot"))
+        session(fresh, "scene stop", "--control", folder / "fresh")
         session(a, "scene apply", "--revision", revision, "--control", three)
         image = session(a, "snapshot", "--png", folder / "updated.png")
         assert image["revision"] == revision and "Tapped once" in labels(image)

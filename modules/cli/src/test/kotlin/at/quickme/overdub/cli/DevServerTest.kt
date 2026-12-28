@@ -57,12 +57,13 @@ class DevServerTest {
         withTimeout(10_000) { iroh.connect(address, name) }
     }
 
-    private fun Connection.ask(after: Int, build: String = "host"): ByteArray = runBlocking {
-        val stream = openBi()
-        stream.send().writeAll("$build\n$after".encodeToByteArray())
-        stream.send().finish()
-        withTimeout(10_000) { stream.recv().readToEnd(1_000_000u) }
-    }
+    private fun Connection.ask(after: Int, build: String = "host", suffix: String = ""): ByteArray =
+        runBlocking {
+            val stream = openBi()
+            stream.send().writeAll("$build\n$after$suffix".encodeToByteArray())
+            stream.send().finish()
+            withTimeout(10_000) { stream.recv().readToEnd(1_000_000u) }
+        }
 
     @Test
     fun `only the selected APK feed is served over iroh`() {
@@ -96,13 +97,36 @@ class DevServerTest {
         val bytes = "update".encodeToByteArray()
         server.offer("host", bytes)
         assertContentEquals(bytes, app.ask(0))
-        val response = runBlocking {
-            val stream = app.openBi()
-            stream.send().writeAll("host\n0\ntools/1".encodeToByteArray())
-            stream.send().finish()
-            withTimeout(10_000) { stream.recv().readToEnd(10_000u) }
-        }
+        val response = app.ask(0, suffix = "\ntools/1")
         assertEquals("revision -\nupdate", response.decodeToString())
+    }
+
+    @Test
+    fun `a tagged app sees each refusal even if the body is unchanged`() {
+        server.start()
+        val app = connect(key.port)
+        val family = "u1234567890abcdef"
+        fun publish(name: String) {
+            val file = name.encodeToByteArray()
+            val hash = java.security.MessageDigest.getInstance("SHA-256").digest(file).toHexString()
+            val index = "OVU2 $family 0123456789abcdef\n$hash ${file.size}\n\n"
+            server.offer(family, index.encodeToByteArray() + file, name)
+        }
+        val refusal = "!requires-new-build"
+        val after = refusal.encodeToByteArray().contentHashCode()
+        publish("one")
+        assertEquals(
+            "revision one\n$refusal",
+            app.ask(0, "$family:old", "\ntools/1").decodeToString(),
+        )
+        assertTrue(app.ask(after, "$family:old", "\ntools/1").isEmpty())
+        publish("two")
+        assertTrue(app.ask(after, "$family:old").isEmpty())
+        assertEquals(
+            "revision two\n$refusal",
+            app.ask(after, "$family:old", "\ntools/1\none").decodeToString(),
+        )
+        assertTrue(app.ask(after, "$family:old", "\ntools/1\ntwo").isEmpty())
     }
 
     @Test

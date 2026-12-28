@@ -56,10 +56,19 @@ fun runScene(args: Array<String>, host: OverdubHost, vararg fixtures: SceneFixtu
     )
     // Wait for the host to reserve any exclusive resource before composing the app.
     val first = input.request() ?: return
+    // Install before ImageComposeScene can run any initializers or startup effects.
+    if (first.str("update") == "true") {
+        try {
+            Overdub.install(parseUpdate(host), live = true, force = true)
+        } catch (_: PatchError) {
+            output.reply(problem("incompatible_revision"))
+            return
+        }
+    }
     runBlocking {
         val scene = Runner(host, fixture, this)
         try {
-            output.reply(scene.process(first))
+            output.reply(scene.rendered(false))
             val messages = Channel<JsonObject>(1)
             launch(Dispatchers.IO) {
                 try {
@@ -85,6 +94,8 @@ fun runScene(args: Array<String>, host: OverdubHost, vararg fixtures: SceneFixtu
         }
     }
 }
+
+private fun parseUpdate(host: OverdubHost) = Overdub.parse(File("update.ovd").readBytes(), host)
 
 private fun DataInputStream.request(): JsonObject? {
     val n =
@@ -196,12 +207,10 @@ private class Runner(
     }
 
     private suspend fun apply(request: JsonObject): JsonObject {
-        val bytes =
-            if (request.str("update") == "true") File("update.ovd").readBytes()
-            else Overdub.nothing(host.hostId)
         val module =
             try {
-                Overdub.parse(bytes, host)
+                if (request.str("update") == "true") parseUpdate(host)
+                else Overdub.parse(Overdub.nothing(host.hostId), host)
             } catch (_: PatchError) {
                 return problem("incompatible_revision")
             }
@@ -214,10 +223,14 @@ private class Runner(
         }
         job.await()
         generation = UUID.randomUUID().toString()
+        return rendered(before != restart)
+    }
+
+    fun rendered(restarted: Boolean): JsonObject {
         draw()
         return buildJsonObject {
             put("frame", frame)
-            put("restart", before != restart)
+            put("restart", restarted)
         }
     }
 
