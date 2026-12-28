@@ -42,7 +42,9 @@ fun OverdubUpdateDialog(updates: ApkUpdates) {
                         "${(r.size+1048575)/1048576} MiB",
                     )
                     .filter { it.isNotEmpty() }
-                    .joinToString(" · ") + "\n${r.notes}\nUpdating closes the app.",
+                    .joinToString(" · ") +
+                    "\n${r.notes}\nUpdating closes the app." +
+                    if (shown.isOneWay) "\n\n$ONE_WAY" else "",
                 "Download and install",
                 updates::download,
                 updates::dismiss,
@@ -79,7 +81,7 @@ fun OverdubUpdateDialog(updates: ApkUpdates) {
                 "Could not update",
                 shown.message,
                 "Retry",
-                { updates.checkForUpdates(manual = true) },
+                updates::retry,
                 updates::dismiss,
             )
         is ApkUpdateState.Downloading -> LinearProgressIndicator(progress = { shown.progress })

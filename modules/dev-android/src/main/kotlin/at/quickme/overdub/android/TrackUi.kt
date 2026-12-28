@@ -20,6 +20,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import at.quickme.overdub.apk.TrackInfo
 
+internal const val ONE_WAY =
+    "It changes the database. You can only return to Main when Main has this change as well, or without your data."
+
 /** Null if the app is not set up for tracks. */
 @Composable
 fun rememberTracks(): Tracks? {
@@ -47,7 +50,7 @@ fun OverdubTrackDialog(tracks: Tracks) {
     val state by tracks.state.collectAsState()
     when (val step = state.step) {
         TrackStep.None -> Unit
-        TrackStep.Looking -> Question("One moment…", "", null, tracks)
+        TrackStep.Looking -> Question("One moment…", "", null, step, tracks)
         is TrackStep.Open ->
             Question(
                 "Switch to ${step.track.label}?",
@@ -57,11 +60,11 @@ fun OverdubTrackDialog(tracks: Tracks) {
                             "${megabytes(step.size)} MB. The app closes, open it again."
                         else "The app starts again.",
                         "It runs with your account and your data.".takeIf { !step.track.isMain },
-                        "It changes the database. You can only return to Main when Main has this change as well, or without your data."
-                            .takeIf { step.isOneWay },
+                        ONE_WAY.takeIf { step.isOneWay },
                     )
                     .joinToString("\n\n"),
                 "Switch",
+                step,
                 tracks,
             )
         is TrackStep.Blocked ->
@@ -69,6 +72,7 @@ fun OverdubTrackDialog(tracks: Tracks) {
                 "${step.track.label} does not know your data",
                 "A build on this phone has changed the database, and ${step.track.label} cannot read it yet. Wait for a build that can, or delete everything in this app and sign in again.",
                 "Delete everything",
+                step,
                 tracks,
             )
         is TrackStep.Preview ->
@@ -77,6 +81,7 @@ fun OverdubTrackDialog(tracks: Tracks) {
                     "Show the code of this computer?",
                     "${step.fingerprint}\n\nIt runs with your account and your data, until you close the app.",
                     "Show",
+                    step,
                     tracks,
                 )
             else
@@ -84,9 +89,10 @@ fun OverdubTrackDialog(tracks: Tracks) {
                     "Trust a new computer?",
                     "Whoever controls it can run any code in this app, read your data and use your account. Only continue if `overdub dev` shows the same code on a computer of yours:\n\n${step.fingerprint}",
                     "Trust it",
+                    step,
                     tracks,
                 )
-        is TrackStep.Failed -> Question("That did not work", step.message, null, tracks)
+        is TrackStep.Failed -> Question("That did not work", step.message, null, step, tracks)
     }
 }
 
@@ -137,13 +143,13 @@ fun OverdubTrackList(tracks: Tracks, modifier: Modifier = Modifier) {
 private fun megabytes(size: Long) = (size + 1_048_575) / 1_048_576
 
 @Composable
-private fun Question(title: String, text: String, yes: String?, tracks: Tracks) =
+private fun Question(title: String, text: String, yes: String?, step: TrackStep, tracks: Tracks) =
     AlertDialog(
         onDismissRequest = tracks::cancel,
         title = { Text(title) },
         text = { Text(text) },
         confirmButton = {
-            if (yes != null) TextButton(onClick = tracks::confirm) { Text(yes) }
+            if (yes != null) TextButton(onClick = { tracks.confirm(step) }) { Text(yes) }
         },
         dismissButton = {
             TextButton(onClick = tracks::cancel) { Text(if (yes == null) "Close" else "Cancel") }

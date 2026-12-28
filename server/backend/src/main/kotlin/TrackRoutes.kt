@@ -219,7 +219,7 @@ a.main { background: var(--ink); color: var(--paper); border-color: var(--ink) }
 </style></head><body><main><h1>${text(title)}</h1>
 ${lines.joinToString("\n") { "<p>${text(it)}</p>" }}
 <nav>${buttons.joinToString("\n")}</nav>
-${if (hasMain) "<p>Does a build crash as soon as it starts? Install Main over it. Your data stays.</p>" else ""}
+${if (hasMain) "<p>Does a build crash as soon as it starts? Install Main over it. Your data stays, but Main can only read it if this build has not changed the database.</p>" else ""}
 </main>${script?.let { "<script src=\"$it\"></script>" }.orEmpty()}</body></html>""",
         ContentType.Text.Html,
     )

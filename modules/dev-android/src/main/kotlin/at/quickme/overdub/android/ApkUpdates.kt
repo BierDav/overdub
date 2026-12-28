@@ -3,11 +3,14 @@ package at.quickme.overdub.android
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
 import at.quickme.overdub.android.ShizukuInstaller.Result
 import at.quickme.overdub.apk.ApkRelease
+import at.quickme.overdub.apk.MAIN_TRACK
+import at.quickme.overdub.apk.TrackSwitch
 import at.quickme.overdub.dev.DevStatus
 import java.io.File
 import java.util.UUID
@@ -34,7 +37,8 @@ sealed interface ApkUpdateState {
 
     data object Checking : ApkUpdateState
 
-    data class Available(val release: ApkRelease) : ApkUpdateState
+    /** @property isOneWay its database is one that Main does not know yet */
+    data class Available(val release: ApkRelease, val isOneWay: Boolean = false) : ApkUpdateState
 
     data class Downloading(val progress: Float) : ApkUpdateState
 
@@ -61,31 +65,41 @@ class ApkUpdates private constructor(private val context: Context) {
     private val tracks = Tracks.get(context)
 
     /** A track with what this phone knows about it. */
-    private inner class Channel(val name: String) {
+    private class Channel(val name: String, client: Client, context: Context) {
         val feed = Feed(client, name)
-        val prefs = context.getSharedPreferences("overdub-apk-$name", Context.MODE_PRIVATE)
+        val prefs: SharedPreferences =
+            context.getSharedPreferences("overdub-apk-$name", Context.MODE_PRIVATE)
     }
 
-    private val home = Channel(tracks?.current ?: client.channel)
+    private fun channel(name: String) = Channel(name, client, context)
 
-    /** Another one than [home] only while the user goes there. */
-    private var channel = home
+    /** @property expect notes where the app is after the installation */
+    private class Attempt(
+        val channel: Channel,
+        val release: ApkRelease,
+        val isOneWay: Boolean = false,
+        val expect: () -> Boolean = { true },
+    )
+
+    private val home = channel(tracks?.current ?: client.channel)
 
     /** What decides which one is newer. Switchable builds all have the same versionCode. */
     private val ApkRelease.order
         get() = if (switchable) publishedAt else versionCode
 
-    /** Notes where the app is after the installation. */
-    private var expect: () -> Unit = {}
     private val folder = File(context.noBackupFilesDir, "overdub-apk")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutable = MutableStateFlow<ApkUpdateState>(ApkUpdateState.Idle)
     val state = mutable.asStateFlow()
     private var lastCheck: Long? = null
     private var lastMismatch: Long? = null
-    private lateinit var release: ApkRelease
+    /** What is offered, loaded or installed. On another channel than [home] only for a switch. */
+    private lateinit var attempt: Attempt
     private lateinit var file: File
-    @Volatile private var ready = false
+    @Volatile
+    internal var ready = false
+        private set
+
     private var approval: Intent? = null
     private var settings = false
     private var recovered = false
@@ -166,8 +180,6 @@ class ApkUpdates private constructor(private val context: Context) {
         if (mutable.value != ApkUpdateState.Idle && mutable.value !is ApkUpdateState.Failed) return
         lastCheck = SystemClock.elapsedRealtime()
         mutable.value = ApkUpdateState.Checking
-        channel = home
-        expect = {}
         tracks?.refresh()
         work {
             val result =
@@ -181,25 +193,21 @@ class ApkUpdates private constructor(private val context: Context) {
                             android.util.Log.i("Overdub", "APK check unavailable", e)
                             null
                         } ?: return@withContext null
-                    if (tracks == null) {
-                        if (offered.versionCode <= client.installed.version) return@withContext null
-                    } else if (!tracks.wants(offered)) return@withContext null
-                    client.checkTarget(offered, home.name)
-                    offered
+                    if (tracks == null) Attempt(home, offered) else tracks.wanted(offered)
                 }
             if (result == null) {
                 mutable.value = ApkUpdateState.Idle
                 return@work
             }
-            release = result
-            val blocked = home.prefs.getLong("blocked", -1) == release.order
+            attempt = result
+            val blocked = home.prefs.getLong("blocked", -1) == result.release.order
             if (blocked && !manual) {
                 mutable.value = ApkUpdateState.Idle
                 return@work
             }
             fallback = false
-            mutable.value = ApkUpdateState.Available(release)
-            if (mode != InstallMode.ASK && !blocked) download()
+            mutable.value = ApkUpdateState.Available(result.release, result.isOneWay)
+            if (mode != InstallMode.ASK && !blocked && !result.isOneWay) download()
         }
     }
 
@@ -211,46 +219,51 @@ class ApkUpdates private constructor(private val context: Context) {
         recovered = true
     }
 
-    /** The newest APK of a track, if it is not older than one that this phone has seen there. */
+    /**
+     * The newest APK of a track that can be installed, if it is not older than one that this phone
+     * has seen there.
+     */
     private suspend fun offered(channel: Channel): ApkRelease? {
         val bytes = channel.feed.latest { channel.report() } ?: return null
         val release = client.verify(bytes, channel.name)
         if (release.order < channel.prefs.getLong("highest", 0)) return null
+        if (!release.switchable && release.versionCode <= client.installed.version) return null
+        client.checkTarget(release, channel.name)
         channel.prefs.edit().putLong("highest", release.order).apply()
         return release
     }
 
-    internal suspend fun offered(track: String): ApkRelease? = offered(Channel(track))
+    internal suspend fun offered(track: String): ApkRelease? = offered(channel(track))
 
-    /** Whether the APK is newer than what is on now, and can take its data. */
-    private fun Tracks.wants(offered: ApkRelease): Boolean {
+    /** Null unless the APK is newer than what is on now, and can take its data. */
+    private suspend fun Tracks.wanted(offered: ApkRelease): Attempt? {
         if (offered.sha256 == installed.sha256) {
             if (installed.publishedAt != offered.publishedAt) adopt(offered)
-            return false
+            return null
         }
-        if (installed.track == current && offered.publishedAt <= installed.publishedAt) return false
+        if (installed.track == current && offered.publishedAt <= installed.publishedAt) return null
         if (!offered.migrations.containsAll(migrations)) {
             android.util.Log.i("Overdub", "The APK does not know the database of this phone")
-            return false
+            return null
         }
-        val info = askCurrent() ?: return false
+        val info = askCurrent() ?: return null
         // an update for the installed build is newer, or the user has gone back to Main
-        if ((info.patch ?: 0) >= offered.publishedAt) return false
-        expect = { expect(info, offered) }
-        return true
+        if ((info.patch ?: 0) >= offered.publishedAt) return null
+        val main = if (info.isMain) offered else offered(MAIN_TRACK)
+        val plan = TrackSwitch.plan(info, offered, main, installed, migrations)
+        val isOneWay = plan is TrackSwitch.Install && plan.isOneWay
+        return Attempt(home, offered, isOneWay) { expect(info, offered) }
     }
 
     /** The user has confirmed it, so it does not ask again before the download. */
-    internal fun switchTo(target: ApkRelease, expect: () -> Unit) {
+    internal fun switchTo(target: ApkRelease, expect: () -> Boolean) {
         // a check or a download that still goes on must not have the last word
         job?.cancel()
         if (approval != null) installer.recover()
         approval = null
         settings = false
         fallback = false
-        channel = Channel(target.channel)
-        release = target
-        this.expect = expect
+        attempt = Attempt(channel(target.channel), target, expect = expect)
         mutable.value = ApkUpdateState.Available(target)
         download()
     }
@@ -258,6 +271,8 @@ class ApkUpdates private constructor(private val context: Context) {
     fun download() {
         if (mutable.value !is ApkUpdateState.Available) return
         mutable.value = ApkUpdateState.Downloading(0f)
+        val channel = attempt.channel
+        val release = attempt.release
         work {
             file =
                 withContext(Dispatchers.IO) {
@@ -271,6 +286,7 @@ class ApkUpdates private constructor(private val context: Context) {
                             mutable.value =
                                 ApkUpdateState.Downloading(bytes.toFloat() / release.size)
                         }
+                    job.ensureActive()
                     mutable.value = ApkUpdateState.Verifying
                     client.verifyArchive(release, apk)
                     apk
@@ -287,11 +303,14 @@ class ApkUpdates private constructor(private val context: Context) {
             return
         }
         mutable.value = ApkUpdateState.Installing
+        val attempt = attempt
+        val release = attempt.release
         work {
             withContext(Dispatchers.IO) {
-                expect()
+                // Without it, the next start would not know what it is.
+                check(attempt.expect()) { "The storage is full" }
                 check(
-                    channel.prefs
+                    attempt.channel.prefs
                         .edit()
                         .putLong("pending", release.versionCode)
                         .putLong("number", release.publishedAt)
@@ -303,7 +322,7 @@ class ApkUpdates private constructor(private val context: Context) {
                 return@work
             }
             if (mode == InstallMode.SHIZUKU && !fallback) {
-                when (tryShizuku()) {
+                when (tryShizuku(release)) {
                     Result.INSTALLED -> return@work completed()
                     Result.DEFERRED -> return@work resumeInstallation()
                     Result.ASK_PERMISSION -> {
@@ -322,7 +341,10 @@ class ApkUpdates private constructor(private val context: Context) {
             } else {
                 val committed =
                     withContext(Dispatchers.IO) {
-                        installer.install(file, release, mode == InstallMode.AUTOMATIC) { ready }
+                        val job = coroutineContext.job
+                        installer.install(file, release, mode == InstallMode.AUTOMATIC) {
+                            ready && job.isActive
+                        }
                     }
                 if (!committed) resumeInstallation()
             }
@@ -334,7 +356,7 @@ class ApkUpdates private constructor(private val context: Context) {
         installWhenReady()
     }
 
-    private suspend fun tryShizuku(): Result =
+    private suspend fun tryShizuku(release: ApkRelease): Result =
         withContext(Dispatchers.IO) {
             try {
                 ShizukuInstaller.instance?.install(context, file, release) { ready }
@@ -388,14 +410,25 @@ class ApkUpdates private constructor(private val context: Context) {
             is ApkUpdateState.Available,
             ApkUpdateState.AwaitingShizuku,
             ApkUpdateState.AwaitingApproval,
-            ApkUpdateState.Ready -> channel.prefs.edit().putLong("blocked", release.order).apply()
+            ApkUpdateState.Ready ->
+                attempt.channel.prefs.edit().putLong("blocked", attempt.release.order).apply()
             is ApkUpdateState.Failed -> Unit
             else -> return
         }
         if (approval != null) installer.recover()
         settings = false
         approval = null
+        tracks?.keepData()
         mutable.value = ApkUpdateState.Idle
+    }
+
+    /** After a failure: tries the same track again, also if the app was on its way to it. */
+    fun retry() {
+        if (mutable.value !is ApkUpdateState.Failed) return
+        val target = if (::attempt.isInitialized) attempt.channel.name else home.name
+        if (target == home.name) return checkForUpdates(manual = true)
+        dismiss()
+        tracks?.open(target)
     }
 
     internal fun requestApproval(intent: Intent) {
@@ -406,6 +439,7 @@ class ApkUpdates private constructor(private val context: Context) {
     internal fun failed(message: String) {
         approval = null
         settings = false
+        tracks?.keepData()
         mutable.value = ApkUpdateState.Failed(message)
     }
 

@@ -59,6 +59,10 @@ class TrackSwitchTest {
         assertEquals(TrackSwitch.Install(branch, isOneWay = false), plan(branch, main, patch = 29))
         assertEquals(TrackSwitch.Restart, plan(main, old))
         assertEquals(TrackSwitch.Restart, plan(main, old, patch = 31), "it updates itself")
+        // an APK of another branch would stay below the update
+        assertEquals(TrackSwitch.Install(main, isOneWay = false), plan(main, branch, patch = 31))
+        val other = apk("other", 25, "1", "2")
+        assertEquals(TrackSwitch.Install(branch, isOneWay = false), plan(branch, other, patch = 31))
         val none = TrackInfo("pr")
         val from = InstalledApk(main)
         assertEquals(

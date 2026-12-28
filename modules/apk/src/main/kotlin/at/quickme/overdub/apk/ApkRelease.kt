@@ -99,8 +99,8 @@ data class ApkRelease(
     ) {
         require(applicationId == id && channel == track) { "Different APK feed" }
         require(certificate == signer) { "Different APK signing certificate" }
-        // an equal one is another build of the same app, see [switchable]
-        require(versionCode > installed || switchable && versionCode == installed) {
+        // with a higher one there would be no way back to the other tracks, see [switchable]
+        require(if (switchable) versionCode == installed else versionCode > installed) {
             "APK is not an upgrade"
         }
         require(sdk >= minSdk && (abis.isEmpty() || supported.any { it in abis })) {
