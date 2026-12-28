@@ -143,8 +143,9 @@ jobs:
       - name: Change the sample
         if: matrix.name == 'Sample'
         run: |
-          sed -i 's/Not a single tap/Nobody has tapped/' samples/counter/src/commonMain/kotlin/App.kt
-          git diff --exit-code --quiet samples/counter && exit 1
+          app=samples/counter/src/commonMain/kotlin/App.kt
+          sed -i 's/Not a single tap/Nobody has tapped/' "$app"
+          git diff -- "$app" | grep -q '^+.*"Nobody has tapped"'
       - name: Check the change
         if: matrix.name == 'Sample'
         uses: ./check
