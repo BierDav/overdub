@@ -25,10 +25,12 @@ internal class PublishApk : CliktCommand(name = "publish-apk") {
     private val key by option("--key", help = "private key from overdub keygen").path().required()
     private val to by option("--to", help = "root of the static site").path()
     private val server by option("--server", help = "address of the app on the deployment server")
-    private val channel by option("--channel").default("development")
+    private val channel by
+        option("--channel", help = "by default main for a build with tracks, or else development")
     private val notes by option("--notes").default("")
     private val buildId by option("--build-id", help = "Overdub host ID of this APK").default("")
-    private val commit by option("--commit", help = "of the code in this APK").default("")
+    private val commit by
+        option("--commit", help = "of the code, for a build with tracks").default("")
 
     override fun run() {
         if ((to == null) == (server == null)) throw UsageError("Pass either --to or --server")
@@ -62,7 +64,7 @@ internal class PublishApk : CliktCommand(name = "publish-apk") {
             "A release build needs a trackKey in overdubApk, or its users could not leave a track"
         }
         val now = System.currentTimeMillis()
-        return info.release(file, certificate, channel, now, notes, buildId, commit)
+        return info.release(file, certificate, channel ?: info.channel, now, notes, buildId, commit)
     }
 
     private fun publish(root: Path, release: ApkRelease, signed: ByteArray, file: Path) {
