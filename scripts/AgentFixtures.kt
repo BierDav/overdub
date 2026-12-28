@@ -12,6 +12,7 @@ import at.quickme.overdub.scene.SceneFixture
 import greeting
 import kotlinx.serialization.json.JsonPrimitive
 import paper
+import welcome
 
 /** Injected only into the integration test's copy of the counter. */
 fun testFixtures() = arrayOf(
@@ -20,7 +21,10 @@ fun testFixtures() = arrayOf(
         allowCapture = { true },
         queries = mapOf("paper" to { JsonPrimitive(paper.toArgb()) }),
     ) {
-        BasicText(remember { greeting(1) })
+        Column {
+            BasicText(remember { greeting(1) })
+            BasicText("Welcome: $welcome")
+        }
     },
     SceneFixture("sensitive", allowCapture = { true }) {
         Column(Modifier.clearAndSetSemantics {}) {

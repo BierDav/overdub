@@ -22,6 +22,8 @@ def check(folder):
     app = folder / "counter"
     shutil.copytree(ROOT / "samples/counter", app, ignore=shutil.ignore_patterns(
         ".gradle", ".kotlin", "build", "overdub", "local.properties"))
+    source = app / "src/commonMain/kotlin/App.kt"
+    source.write_text(source.read_text() + "\nval welcome = greeting(1)\n")
     fixtures = app / "src/agent/kotlin/Fixtures.kt"
     shutil.copy(ROOT / "scripts/AgentFixtures.kt", fixtures.parent)
     fixtures.write_text(fixtures.read_text().replace("args, OverdubApp,",
@@ -158,7 +160,6 @@ def check(folder):
         send("pause")
         until(lambda: session(phone, "status")["lifecycle"] == "hidden")
         assert session(phone, "query active")["value"] is False
-        source = app / "src/commonMain/kotlin/App.kt"
         original = source.read_text()
         source.write_text(original + "\nfun invalidSyntax( {\n")
         until(lambda: any(e["type"] == "compile_error" for e in agent("events")["events"]))
@@ -174,7 +175,9 @@ def check(folder):
         send("resume")
         session(phone, "wait", "--revision", revision, "--phase", "rendered", "--timeout", "10s")
         fresh = start("startup", folder / "fresh", revision=revision)
-        assert "Tapped once" in labels(session(fresh, "snapshot"))
+        startup = labels(session(fresh, "snapshot"))
+        assert "Tapped once" in startup
+        assert "Welcome: Tapped once" in startup, startup
         assert session(fresh, "query paper")["value"] & 0xFFFFFFFF == 0xFFE0F8E8
         session(fresh, "scene apply", "--revision", base, "--control", folder / "fresh")
         restored = session(fresh, "query paper")["value"] & 0xFFFFFFFF
