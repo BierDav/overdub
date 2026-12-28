@@ -487,12 +487,10 @@ internal fun OverdubExtension.patch(
     // static values computed from a changed one, so that they follow in a running app; at a
     // start they are computed again anyway
     val edited = changed.mapNotNullTo(HashSet()) { it.owner as? IrFunction }
+    val affected by lazy { ReloadItem.affectedNames(others.parts) }
     fun changedCall(f: IrFunction): Boolean {
         if (!g.isOther(f)) return f in edited
-        if (f.isInline) return !others.isUnchanged(f)
-        val owner = others.moduleOf(f)
-        val part = others.parts.firstOrNull { it.exports.name == owner } ?: return false
-        return part.isPatched(Keys.inside(Keys.fn(f)), f)
+        return (f.isInline && !others.isUnchanged(f)) || "fn:" + Keys.fn(f) in affected
     }
     val fresher = HashSet<IrProperty>(np)
     changed.forEach { i -> staticProp(i)?.let { fresher.add(it) } }
@@ -601,7 +599,7 @@ internal fun OverdubExtension.patch(
         i.kind == "init" &&
             (i.params.isEmpty() || i.owner.parentClassOrNull?.kind == ClassKind.OBJECT)
     }
-    for (i in if (reload == null) initializers else orderedInitializers(initializers, t)) {
+    for (i in if (reload == null) initializers else orderedInitializers(initializers, np, t)) {
         val f = i.owner as IrField
         val sf = ids["sf:" + Keys.fld(f)]
         if (i.reinit() && sf != null)
@@ -724,20 +722,24 @@ private fun OverdubExtension.refuse(installed: Manifest, reasons: Collection<Str
 }
 
 /** In a running app every field already has a value. Refresh its dependencies before reading it. */
-private fun orderedInitializers(items: List<Item>, safety: Safety): List<Item> {
+private fun orderedInitializers(
+    items: List<Item>,
+    newProperties: Set<IrProperty>,
+    safety: Safety,
+): List<Item> {
     val fields =
         items
             .filter { it.reinit() }
             .associateBy { (it.owner as IrField).correspondingPropertySymbol!!.owner }
-    val seen = HashSet<Item>()
-    val ordered = ArrayList<Item>()
-    fun visit(item: Item) {
-        if (!seen.add(item)) return
-        if (item.reinit()) for (read in safety.effect(item.e!!).reads) fields[read]?.let(::visit)
-        ordered.add(item)
-    }
-    items.forEach(::visit)
-    return ordered
+    // A new property computes its value on first use. Follow its reads, but only existing
+    // fields have a setter in the installed app.
+    val order =
+        dependencyOrder(fields.keys) { property ->
+            val init = property.backingField?.initializer?.expression
+            if (init == null) emptyList()
+            else safety.effect(init).reads.filter { it in fields || it in newProperties }
+        }
+    return order.mapNotNull(fields::get) + items.filterNot { it.reinit() }
 }
 
 /**

@@ -300,6 +300,23 @@ internal class ReloadItem(
             return ReloadItem(names, uses, reason, group)
         }
 
+        /** An unchanged helper in a dependency can still call an edited function. */
+        fun affectedNames(parts: List<Part>): Set<String> {
+            val callers = HashMap<String, MutableList<ReloadItem>>()
+            val open = ArrayDeque<String>()
+            for (p in parts) for (item in p.reload) {
+                if (item.reason != null) open.addAll(item.names)
+                for (name in item.uses) callers.getOrPut(name) { ArrayList() }.add(item)
+            }
+            val affected = HashSet<String>()
+            while (open.isNotEmpty()) {
+                val name = open.removeFirst()
+                if (affected.add(name))
+                    for (caller in callers[name].orEmpty()) open.addAll(caller.names)
+            }
+            return affected
+        }
+
         /**
          * The composable functions for which something that changed matters, with a hash of all of
          * that. Two updates with the same hash for a function look the same there.
@@ -439,4 +456,17 @@ internal class HotReload(
         code?.let(::function)
         return found
     }
+}
+
+/** Visit prerequisites before their consumers, preserving input order for independent values. */
+internal fun <T> dependencyOrder(roots: Collection<T>, reads: (T) -> Iterable<T>): List<T> {
+    val seen = HashSet<T>()
+    val ordered = ArrayList<T>()
+    fun visit(item: T) {
+        if (!seen.add(item)) return
+        reads(item).forEach(::visit)
+        ordered.add(item)
+    }
+    roots.forEach(::visit)
+    return ordered
 }

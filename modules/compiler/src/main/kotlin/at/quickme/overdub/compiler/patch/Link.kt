@@ -394,10 +394,11 @@ internal class Link(
         for (x in k) v(x)
         v(parts.sumOf { it.reinit.size })
         var offset = 0
-        // Each manifest lists all transitive dependencies, so a dependency always has fewer
-        // entries than the module that reads its fields. Keep the assigned part numbers.
+        // A compile-only dependency may be supplied by another linked part. Its values
+        // must be ready too, without changing any assigned part numbers.
         val initOrder =
-            if (parts.any { it.reload.isNotEmpty() }) parts.sortedBy { it.installed.uses.size }
+            if (parts.any { it.reload.isNotEmpty() })
+                dependencyOrder(parts) { p -> parts.filter { p.installed.knows(it.exports.name) } }
             else parts
         for (p in initOrder) for ((a, b, c) in p.reinit) {
             universal?.native(-1, offset + 1, p.at(b))
