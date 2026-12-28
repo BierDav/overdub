@@ -11,6 +11,7 @@ import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
 import io.netty.channel.ChannelOption
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -27,13 +28,24 @@ fun main() {
     val auth = Auth(settings, db, http)
     val rollouts = Rollouts(db)
     val messages = Messages(settings, db)
+    val signing = Signing(db, settings)
+    val tracks = Tracks(db, rollouts, signing)
     val apps = Apps(db, Git(auth, http), rollouts, messages)
     embeddedServer(
             Netty,
             configure = { listen(settings.host, settings.port) },
         ) {
-            overdub(settings, auth, apps, rollouts, GitHubActions(settings.address))
+            overdub(
+                settings,
+                auth,
+                apps,
+                rollouts,
+                tracks,
+                signing,
+                GitHubActions(settings.address),
+            )
             every(20.seconds, "look at the rollouts") { rollouts.tick() }
+            every(1.minutes, "clean up the tracks") { tracks.cleanUp() }
             every(5.seconds, "send the messages") { messages.send() }
         }
         .start(wait = true)

@@ -3,6 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-12-27
 - **Changed:** 2026-12-27. The development app can request Shizuku access itself.
+- **Changed:** 2026-12-28. Release builds can use the feed as well, with one common version code ([ADR 0019](0019-tracks-for-branches.md)).
 
 ## Context
 
@@ -14,7 +15,7 @@ An optional Android application plugin adds an updater only to the debug build t
 
 Each package and channel has its own `latest`. One ordinary Overdub signature covers the publication number and a versioned APK descriptor with the hash, size, signer and device requirements. Static hosting and iroh serve the same bytes. The rollout server offers the same descriptor through its existing steps and groups. It records adoption after the replacement starts. A separate device ID keeps APK reports independent from patch reports.
 
-The client checks the installed package, the signed descriptor and the downloaded archive. Android enforces its own update rules. Only a higher version code and the same signing certificate qualify. One complete APK is supported. A change to the signing key or a split installation needs separate distribution.
+The client checks the installed package, the signed descriptor and the downloaded archive. Android enforces its own update rules. Only a higher version code and the same signing certificate qualify, or an equal one for the release builds of ADR 0019. One complete APK is supported. A change to the signing key or a split installation needs separate distribution.
 
 An optional Android library adds a Shizuku provider and a user service to the development APK. The application asks for permission after the user chooses Shizuku. A running service with an existing grant can install a verified upgrade directly. The user service receives a read-only file descriptor and runs a fixed package installation command. Before handing over the APK, the app checks that it is still safe to stop. If Shizuku is unavailable the app uses the normal Android installation flow.
 

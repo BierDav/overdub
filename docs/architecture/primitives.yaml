@@ -297,12 +297,28 @@ primitives:
     adrs:
       - docs/decisions/0005-ktfmt-and-detekt.md
 
+  - id: tracks
+    group: delivery
+    name: Tracks for branches
+    summary: The server signs builds of branches with keys of its own, keeps each one next to Main, and deletes what nobody needs any more.
+    code:
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Track.kt
+      - server/backend/src/main/kotlin/Signing.kt
+      - server/backend/src/main/kotlin/TrackRoutes.kt
+      - server/backend/src/main/kotlin/Tracks.kt
+    docs:
+      - docs/tracks.md
+      - server/README.md
+    adrs:
+      - docs/decisions/0019-tracks-for-branches.md
+
   - id: android-apk
     group: delivery
     name: Android development builds
     summary: Publishes a signed APK feed, delivers it through static hosting, iroh or rollouts, and installs an authorized upgrade.
     code:
       - modules/apk/
+      - modules/apk-tools/
       - modules/dev-android/
       - modules/dev-shizuku/
       - modules/apk-sample/

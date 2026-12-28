@@ -2,6 +2,8 @@ package at.quickme.overdub.server
 
 import at.quickme.overdub.PatchError
 import at.quickme.overdub.apk.ApkRelease
+import at.quickme.overdub.apk.MAIN_TRACK
+import at.quickme.overdub.apk.apkFeed
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.exhausted
 import io.ktor.utils.io.readFully
@@ -97,22 +99,45 @@ internal class Apks(private val db: Database) {
     }
 }
 
-internal fun Transaction.storeApk(app: String, id: String, release: ApkRelease, file: File) {
-    val previous =
-        query(
-                """SELECT a.version_code, a.certificate FROM apks a JOIN rollouts r ON r.id=a.rollout
-        JOIN files f ON f.rollout=r.id WHERE r.app=? AND f.build=? ORDER BY r.number DESC LIMIT 1""",
-                app,
-                release.feed,
-            ) {
-                it.getLong(1) to it.getString(2)
+/** The versionCode and the certificate. */
+internal fun Transaction.newestApk(app: String, feed: String): Pair<Long, String>? =
+    query(
+            """SELECT a.version_code, a.certificate FROM apks a JOIN rollouts r ON r.id=a.rollout
+        WHERE r.app=? AND r.feed=? ORDER BY r.number DESC LIMIT 1""",
+            app,
+            feed,
+        ) {
+            it.getLong(1) to it.getString(2)
+        }
+        .firstOrNull()
+
+/** Main and the tracks have to stay builds of one app, or Android refuses the way between them. */
+private fun Transaction.checkTracks(app: String, release: ApkRelease) {
+    val (id, code, certificate) =
+        query("SELECT package, version_code, certificate FROM signing WHERE app = ?", app) {
+                Triple(it.getString(1), it.getLong(2), it.getString(3))
             }
-            .firstOrNull()
-    if (
-        previous != null &&
-            (previous.first >= release.versionCode || previous.second != release.certificate)
-    )
-        throw Refused("The APK needs a higher versionCode and the same signer.")
+            .firstOrNull() ?: return
+    if (!release.switchable && release.feed != apkFeed(id, MAIN_TRACK)) return
+    if (!release.switchable) throw Refused("Main needs a release build with the trackKey.")
+    if (release.applicationId != id) throw Refused("The tracks of $app are for $id.")
+    if (release.versionCode != code)
+        throw Refused("Release builds with tracks keep the versionCode $code.")
+    if (release.certificate != certificate)
+        throw Refused("The APK needs the signer that the tracks have, see `overdub track setup`.")
+}
+
+internal fun Transaction.storeApk(app: String, id: String, release: ApkRelease, file: File) {
+    checkTracks(app, release)
+    val previous = newestApk(app, release.feed)
+    if (previous != null && previous.second != release.certificate)
+        throw Refused("The APK needs the same signer as the one before.")
+    if (release.switchable) {
+        // with a higher one, whoever has it could not return to any other track
+        if (previous != null && previous.first != release.versionCode)
+            throw Refused("Release builds with tracks keep the versionCode ${previous.first}.")
+    } else if (previous != null && previous.first >= release.versionCode)
+        throw Refused("The APK needs a higher versionCode.")
     run(
         "INSERT INTO apks (rollout, name, size, version_code, certificate) VALUES (?, ?, ?, ?, ?)",
         id,

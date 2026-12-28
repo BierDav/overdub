@@ -24,8 +24,7 @@ kotlin.sourceSets.main {
 
 dependencies {
     implementation(project(":overdub-runtime"))
-    implementation(project(":overdub-apk"))
-    implementation("com.android.tools.build:apksig:9.5.3")
+    implementation(project(":overdub-apk-tools"))
     implementation(libs.clikt)
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation(libs.coroutines.core)

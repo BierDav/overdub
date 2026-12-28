@@ -112,6 +112,26 @@ data class App(
     val rollouts: List<Rollout> = emptyList(),
     val releases: List<Release> = emptyList(),
     val tokens: List<Token> = emptyList(),
+    /** Those of branches that go on. */
+    val tracks: List<Track> = emptyList(),
+)
+
+/**
+ * Builds of a branch next to Main, for whoever chooses them.
+ *
+ * @property changes the computer had some that are not in [commit], or has not pushed it
+ * @property machine the token that published it
+ */
+@Serializable
+data class Track(
+    val branch: String,
+    val name: String,
+    val title: String = "",
+    val pull: Int? = null,
+    val commit: String = "",
+    val changes: Boolean = false,
+    val machine: String = "",
+    val updatedAt: Long = 0,
 )
 
 /** A build of the app that is in use, or whose manifest is in the repository. */
@@ -124,7 +144,16 @@ data class Release(
 )
 
 @Serializable
-data class Token(val id: String, val name: String, val createdAt: Long, val usedAt: Long?)
+data class Token(
+    val id: String,
+    val name: String,
+    val createdAt: Long,
+    val usedAt: Long?,
+    val tracksOnly: Boolean = false,
+)
+
+/** @property tracksOnly for a computer that builds branches. It can publish nothing to Main. */
+@Serializable data class NewToken(val name: String, val tracksOnly: Boolean = false)
 
 @Serializable
 data class Rollout(
@@ -139,6 +168,7 @@ data class Rollout(
     val createdBy: String,
     /** Why it paused, or what it waits for. */
     val reason: String? = null,
+    val track: String = "main",
     /** On builds that it is for, seen in the last 30 days. */
     val eligible: Int = 0,
     /** Have run it. */

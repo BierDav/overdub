@@ -79,12 +79,13 @@ class Client(val platform: Platform) {
 
     suspend fun remove(app: String) = change { send(HttpMethod.Delete, "/apps/$app") }
 
-    suspend fun token(app: String, name: String): String = change {
-        json
-            .decodeFromString<Name>(
-                send(HttpMethod.Post, "/apps/$app/tokens", Json.encodeToString(Name(name)))
-            )
-            .name
+    suspend fun token(app: String, name: String, tracksOnly: Boolean): String = change {
+        val wish = Json.encodeToString(NewToken(name, tracksOnly))
+        json.decodeFromString<Name>(send(HttpMethod.Post, "/apps/$app/tokens", wish)).name
+    }
+
+    suspend fun endTrack(app: String, track: String) = change {
+        send(HttpMethod.Delete, "/apps/$app/tracks/$track")
     }
 
     /** Sends a test message to the address in the settings. */
