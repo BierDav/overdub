@@ -36,6 +36,11 @@ private constructor(
     val migrations: Set<String>
         get() = setting(MIGRATIONS).split(',').filter { it.isNotEmpty() }.toSortedSet()
 
+    /** Where a build goes if nobody says it. */
+    val channel: String
+        get() = if (isSwitchable) MAIN_TRACK else "development"
+
+    /** Apps from before tracks refuse fields that they do not know, so only others get these. */
     fun release(
         file: File,
         certificate: String,
@@ -59,8 +64,8 @@ private constructor(
             buildId,
             abis,
             isSwitchable,
-            migrations,
-            commit,
+            if (isSwitchable) migrations else emptySet(),
+            if (isSwitchable) commit else "",
         )
 
     companion object {

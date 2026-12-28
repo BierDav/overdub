@@ -56,11 +56,16 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     ): String? = db.use {
         if (count("SELECT count(*) FROM apps WHERE id = ?", app) == 0) return@use null
         val time = now()
-        if (track != MAIN_TRACK) {
+        val isApk = build.startsWith("apk/")
+        val ended = ended(app, if (isApk) build.substringAfterLast('/') else track)
+        if (track != MAIN_TRACK || ended != null) {
             // It counts for no plan. As a device of the same build it would only change the numbers
             // of a rollout on Main.
             note(app, report, time)
-            return@use offer(offered(app, track, build), build, report, time)
+            val files = offered(app, if (isApk) null else track, build)
+            // after the end, only whoever runs the last one still hears of it
+            val open = files.filter { ended == false || it.rollout.number == report.running }
+            return@use offer(open, build, report, time)
         }
         val before =
             query(
@@ -88,7 +93,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             if (goesOn) before.since else time,
         )
         note(app, report, time)
-        val rollouts = offered(app, if (build.startsWith("apk/")) null else MAIN_TRACK, build)
+        val rollouts = offered(app, if (isApk) null else MAIN_TRACK, build)
         // It has to go back before it gets anything newer: a later update may crash, and then the
         // app returns to this one, and refuses the way back because its number is too small.
         // Asked after the others, so that nothing newer can be among them if this comes too late.
@@ -127,12 +132,15 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         report: Report,
         time: Long,
     ): String {
+        val lane = rollouts.firstOrNull()?.rollout ?: return ""
         val offers =
             query(
                     """SELECT o.rollout, r.number, o.failed_at FROM offers o JOIN rollouts r ON r.id = o.rollout
-                WHERE o.device = ? AND o.build = ?""",
+                WHERE o.device = ? AND o.build = ? AND r.app = ? AND r.track = ?""",
                     report.device,
                     build,
+                    lane.app,
+                    lane.track,
                 ) {
                     it.getString("rollout") to
                         Offer(it.getLong("number"), it.longOrNull("failed_at") != null)

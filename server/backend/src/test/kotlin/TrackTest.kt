@@ -14,6 +14,7 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.security.interfaces.RSAPrivateKey
@@ -34,14 +35,21 @@ private const val CODE = 2_000_000_000L
 
 internal class TrackTest : TestServer() {
     private lateinit var trackKey: String
+    private lateinit var certificate: String
 
-    private suspend fun Server.setUp(token: String = "admin-token"): HttpResponse {
+    private suspend fun Server.setUp(
+        token: String = "admin-token",
+        code: Long = CODE,
+    ): HttpResponse {
         val keystore = java.util.Base64.getEncoder().encodeToString(testKeystore)
-        val setup = SigningSetup(SHOP, CODE, keystore, "password", "app")
+        val setup = SigningSetup(SHOP, code, keystore, "password", "app")
         val answer =
             put("/shop/signing", Json.encodeToString(setup), "Authorization" to "Bearer $token")
-        if (answer.status == HttpStatusCode.OK)
-            trackKey = Json.decodeFromString<SigningAnswer>(answer.bodyAsText()).publicKey
+        if (answer.status == HttpStatusCode.OK) {
+            val keys = Json.decodeFromString<SigningAnswer>(answer.bodyAsText())
+            trackKey = keys.publicKey
+            certificate = keys.certificate
+        }
         return answer
     }
 
@@ -75,12 +83,20 @@ internal class TrackTest : TestServer() {
         return if (name.isEmpty()) null else get("/shop/$feed/$name").bodyAsBytes()
     }
 
-    private suspend fun Server.publishMain(channel: String = "main"): ApkRelease {
-        number += 10
+    private fun info(name: String): Pair<File, ApkInfo> {
         val file = Files.createTempFile("main", ".apk").toFile()
-        file.writeBytes(apk("good"))
-        val release =
-            ApkInfo.of(file).release(file, "b".repeat(64), channel, number, commit = "abcdef0")
+        file.writeBytes(apk(name))
+        return file to ApkInfo.of(file)
+    }
+
+    private suspend fun Server.publishMain(
+        channel: String = "main",
+        name: String = "good",
+        signer: String = certificate,
+    ): ApkRelease {
+        number += 10
+        val (file, info) = info(name)
+        val release = info.release(file, signer, channel, number, commit = "abcdef0")
         val metadata = signed(BUILD, number, release.payload())
         val body =
             ByteBuffer.allocate(4).putInt(metadata.size).array() + metadata + file.readBytes()
@@ -232,6 +248,92 @@ internal class TrackTest : TestServer() {
         assertNull(tracks("?build=$OTHER&name=other").single().patch)
         val app = ask<App>("GET", "/apps/shop")
         assertEquals(1, app.devices, "a device on a track is none of Main")
+    }
+
+    @Test
+    fun `whoever leaves a track gets what Main has`() = test {
+        begin()
+        val main = publish()
+        val file = Overdub.nothing(BUILD)
+        val body = ByteBuffer.allocate(8).putInt(1).putInt(file.size).array() + file
+        val token = "Authorization" to "Bearer ${token(tracksOnly = true)}"
+        assertEquals(
+            HttpStatusCode.OK,
+            post("/shop/tracks/updates?branch=other", body, token).status,
+        )
+        val report = "check-in 1\nid ${"1".padStart(32, '0')}\nplatform android"
+        val newer = post("/shop/track/other/$BUILD/check-in", report).bodyAsText()
+        assertTrue(newer.isNotEmpty())
+        assertEquals(main, device(1), "the newer update of the track is none of Main")
+        assertEquals(main, tracks("?build=$BUILD").first().patch, "everybody gets it already")
+    }
+
+    @Test
+    fun `an ended track takes nobody new, and its devices are none of Main`() = test {
+        begin()
+        uploadApk(apk("good"))
+        val number = ApkRelease.verify(checkNotNull(offered(TRACK)), trackKey).publishedAt
+        assertEquals(0, ask<App>("GET", "/apps/shop").devices)
+        tracks.end("shop", BRANCH)
+        assertNull(offered(TRACK, 2))
+        val feed = "apk/$SHOP/$TRACK"
+        assertEquals(number, device(1, "running $number", build = feed), "it already has it")
+    }
+
+    @Test
+    fun `Main stays an app that a track can return to`() = test {
+        begin()
+        suspend fun refused(why: String, name: String = "good", signer: String = certificate) {
+            val error = runCatching { publishMain(name = name, signer = signer) }.exceptionOrNull()
+            assertContains(error?.message.orEmpty(), why)
+        }
+        refused("keep the versionCode $CODE", "higher")
+        refused("are for $SHOP", "package")
+        refused("needs a release build", "debuggable")
+        refused("needs the signer that the tracks have", signer = "b".repeat(64))
+        publishMain()
+        val other = setUp(code = CODE + 1)
+        assertEquals(HttpStatusCode.BadRequest, other.status)
+        assertContains(other.bodyAsText(), "Main has the versionCode $CODE")
+        assertEquals(HttpStatusCode.OK, setUp().status)
+    }
+
+    @Test
+    fun `an app from before tracks can read what is for it`() = test {
+        begin()
+        val (file, debug) = info("debuggable")
+        val old = debug.release(file, certificate, debug.channel, 1, commit = "abcdef0")
+        assertEquals("development", old.channel)
+        val text = old.payload().decodeToString()
+        assertTrue(listOf("switchable", "migrations", "commit").none { it in text }, text)
+        assertEquals("main", info("good").second.channel)
+    }
+
+    @Test
+    fun `the last finished APK of Main stays for whoever needs it`() = test {
+        begin()
+        val first = publishMain()
+        val later = List(22) { publishMain() }
+        suspend fun set(state: State, of: List<ApkRelease>) = db.use {
+            for (release in of) run(
+                "UPDATE rollouts SET state = ? WHERE number = ?",
+                state.name,
+                release.publishedAt,
+            )
+        }
+        set(State.DONE, listOf(first))
+        set(State.REPLACED, later.dropLast(1))
+        set(State.PAUSED, later.takeLast(1))
+        assertEquals(HttpStatusCode.OK, get("/shop/main.apk").status)
+        pass(2)
+        tracks.cleanUp()
+        val left = db.use {
+            query("SELECT r.number FROM rollouts r JOIN apks a ON a.rollout = r.id") {
+                it.getLong(1)
+            }
+        }
+        assertEquals((later.takeLast(2) + first).map { it.publishedAt }.toSet(), left.toSet())
+        assertEquals(HttpStatusCode.OK, get("/shop/main.apk").status)
     }
 
     @Test

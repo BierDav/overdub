@@ -220,17 +220,16 @@ class Tracks(
                 apk = apk,
                 patch =
                     query(
-                            """SELECT max(r.number) AS newest FROM rollouts r JOIN files f ON f.rollout = r.id
-                                WHERE r.app = ? AND r.track = ? AND r.feed = '' AND r.state = ?
-                                AND f.build = ? AND f.is_back = 0""",
+                            """SELECT r.* FROM rollouts r JOIN files f ON f.rollout = r.id
+                                WHERE r.app = ? AND r.track = ? AND r.feed = '' AND r.state IN ($OPEN)
+                                AND f.build = ? AND f.is_back = 0 ORDER BY r.number DESC LIMIT 2""",
                             app,
                             track.name,
-                            State.DONE.name,
                             build,
-                        ) {
-                            it.longOrNull("newest")
-                        }
-                        .firstOrNull(),
+                            row = ::Row,
+                        )
+                        .firstOrNull { it.isForAll }
+                        ?.number,
             )
         }
     }
@@ -261,21 +260,19 @@ class Tracks(
         }
     }
 
-    /** The newest APK that everybody gets. On Main, one may be on its way to more devices. */
+    /** The newest APK that everybody gets. Only one can be on its way to more devices. */
     private fun Transaction.current(app: String, feed: String): Pair<String, TrackInfo.Apk>? =
         query(
                 """SELECT r.*, a.size AS size, f.label AS label FROM rollouts r
                 JOIN apks a ON a.rollout = r.id JOIN files f ON f.rollout = r.id
-                WHERE r.app = ? AND r.feed = ? ORDER BY r.number DESC LIMIT 20""",
+                WHERE r.app = ? AND r.feed = ? AND r.state IN ($OPEN)
+                ORDER BY r.number DESC LIMIT 2""",
                 app,
                 feed,
             ) {
                 val rollout = Row(it)
-                val isForAll =
-                    rollout.state == State.DONE ||
-                        rollout.state == State.RUNNING && rollout.current.percent == Plan.EVERYBODY
                 val apk = TrackInfo.Apk(rollout.number, it.getLong("size"), it.getString("label"))
-                (rollout.id to apk).takeIf { isForAll }
+                (rollout.id to apk).takeIf { rollout.isForAll }
             }
             .firstNotNullOfOrNull { it }
 
@@ -312,8 +309,8 @@ class Tracks(
     }
 
     /**
-     * All but the last two of each channel. Until a rollout is done, devices that are not yet in it
-     * get the last one that was, so that one also stays.
+     * All but the last two of each channel, and the last one that is done: until the next one is,
+     * whoever is not in it yet gets that one, also from the page that installs Main.
      */
     private fun Transaction.oldMainApks(): List<String> =
         query(
@@ -325,8 +322,8 @@ class Tracks(
             }
             .groupBy { it.second }
             .flatMap { (_, apks) ->
-                val done = apks.indexOfFirst { it.third == State.DONE.name }
-                if (done < 0) emptyList() else apks.drop(maxOf(2, done + 1)).map { it.first }
+                val done = apks.find { it.third == State.DONE.name }
+                (apks.drop(2) - setOfNotNull(done)).map { it.first }
             }
 
     private suspend fun mainKey(app: String): String =
@@ -384,6 +381,7 @@ class Tracks(
         const val NOT_FOUND = 404
         const val MAX_TEXT = 120
         const val PIECE = 64 * 1024
+        val OPEN = "'${State.DONE}', '${State.RUNNING}'"
         val REPLACED = 1.hours.inWholeMilliseconds
         val ENDED = 24.hours.inWholeMilliseconds
         val FORGOTTEN = 14.days.inWholeMilliseconds
@@ -391,6 +389,13 @@ class Tracks(
         val AT_ONCE = Json.encodeToString(Plan(listOf(Step(Plan.EVERYBODY, hours = 0))))
     }
 }
+
+/** Null if there is no such track of a branch. */
+internal fun Transaction.ended(app: String, name: String): Boolean? =
+    query("SELECT ended_at FROM tracks WHERE app = ? AND name = ?", app, name) {
+            it.longOrNull("ended_at") != null
+        }
+        .firstOrNull()
 
 internal fun Transaction.track(app: String, name: String): String? =
     query("SELECT name FROM tracks WHERE app = ? AND name = ?", app, name) { it.getString(1) }

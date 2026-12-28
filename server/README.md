@@ -80,7 +80,7 @@ An update and an APK go out next to each other, and each channel has its own rol
 
 A track is a build of a branch that people choose in the installed app, for example to try a pull request before it is merged. The server signs these builds itself, so a computer needs only a token to publish one. [Tracks](../docs/tracks.md) explains how an app gets them.
 
-1. Set `OVERDUB_SIGNING_SECRET`, for example to the output of `openssl rand -hex 32`. It encrypts the keys in the database. Keep a copy: without it, the server signs nothing until you run the setup again, and the backup of the database is of no use for them.
+1. Set `OVERDUB_SIGNING_SECRET`, for example to the output of `openssl rand -hex 32`. It encrypts the keys in the database. Keep a copy of it: with another one, the server neither signs nor accepts a new setup. A new key would lock out all installed apps.
 2. Give the server the key that Android knows the app by. Only the admin token may do that:
 
 ```sh
@@ -89,6 +89,7 @@ overdub track setup --server https://overdub.example.com/shop --application-id c
   --version-code 2000000000 --keystore app.p12 --alias app
 ```
 
+   From then on, an APK of Main needs the same `versionCode` and signer as well.
 3. It prints the `publicKey` for `trackKey` in the app. The private one never leaves the server. If you run the setup again, the key stays the same.
 4. Make a *token for tracks* in the settings of the app, one for each computer.
 

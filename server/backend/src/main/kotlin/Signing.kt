@@ -3,6 +3,7 @@ package at.quickme.overdub.server
 import at.quickme.overdub.SignedUpdate
 import at.quickme.overdub.apk.ApkInfo
 import at.quickme.overdub.apk.ApkSigning
+import at.quickme.overdub.apk.MAIN_TRACK
 import at.quickme.overdub.apk.apkFeed
 import java.io.IOException
 import java.security.GeneralSecurityException
@@ -68,7 +69,7 @@ class Signing(private val db: Database, settings: Settings) {
         val secrets = secrets ?: throw Refused(OFF)
         val apk =
             try {
-                apkFeed(setup.applicationId, "main")
+                apkFeed(setup.applicationId, MAIN_TRACK)
                 require(setup.versionCode > 0) { "The versionCode has to be positive" }
                 setup.open()
             } catch (e: GeneralSecurityException) {
@@ -79,8 +80,15 @@ class Signing(private val db: Database, settings: Settings) {
                 throw Refused(e.message.orEmpty(), cause = e)
             }
         return db.use {
-            if (count("SELECT count(*) FROM apps WHERE id = ?", app) == 0)
+            // a second one waits here, or each would make a key
+            if (run("UPDATE apps SET id = id WHERE id = ?", app) == 0)
                 throw Refused("There is no app $app.", 404)
+            val main = newestApk(app, apkFeed(setup.applicationId, MAIN_TRACK))
+            if (main != null && main != setup.versionCode to apk.certificate)
+                throw Refused(
+                    "Main has the versionCode ${main.first} and the certificate ${main.second}. " +
+                        "The tracks need the same, or nobody could go back to it."
+                )
             // apps in use know this key, so it stays
             val before = stored(app, secrets)
             val (point, trackKey) = before?.let { it.first to it.second.trackKey } ?: newKey()

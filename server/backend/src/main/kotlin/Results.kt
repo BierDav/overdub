@@ -40,6 +40,10 @@ internal class Row(r: ResultSet) {
     val feed: String = r.getString("feed")
     val current: Step
         get() = plan.steps[step]
+
+    /** Also while it is still on its way to the last of them. */
+    val isForAll: Boolean
+        get() = state == State.DONE || state == State.RUNNING && current.percent == Plan.EVERYBODY
 }
 
 /** Only the one of the same track: others go on next to it. */
