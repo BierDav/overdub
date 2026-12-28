@@ -91,6 +91,9 @@ class Signing(private val db: Database, settings: Settings) {
                 )
             // apps in use know this key, so it stays
             val before = stored(app, secrets)
+            val id = before?.second?.setup?.applicationId ?: setup.applicationId
+            if (id != setup.applicationId)
+                throw Refused("The tracks of $app are for $id. Add another app for this one.")
             val (point, trackKey) = before?.let { it.first to it.second.trackKey } ?: newKey()
             run(
                 """INSERT INTO signing (app, package, version_code, certificate, public_key, secret)
