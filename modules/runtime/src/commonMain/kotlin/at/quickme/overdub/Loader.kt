@@ -13,6 +13,9 @@ object Overdub {
     private const val MAGIC = "OVD1"
     private const val OWN = Op.REPLACES or Op.HAS_OWN
 
+    /** Exception type, interpreted functions and call sites. Omits messages and arguments. */
+    fun describeFailure(exception: Throwable): String = CrashTrace.describe(exception)
+
     /** The update that is installed, null if the app runs as it was shipped. */
     var active: Module? = null
         private set
@@ -288,8 +291,9 @@ object Overdub {
         // Compose keeps the texts of all modules in one place, so any of them can add one.
         val reader = parts.firstOrNull { it.takesTexts } ?: m.host
         for (x in m.texts) reader.text(x.path, x.offset, x.size, x.record)
-        UpdateResources.show(m.files)
         restore()
+        if (live) saveOriginals(m)
+        UpdateResources.show(m.files)
         active = m
         overdubTabs = t
         overdubTab = t[0]
@@ -316,7 +320,10 @@ object Overdub {
     // values of the installed app that a patch has overwritten: field setter to value
     private val saved = LinkedHashMap<Int, Pair<Any?, Long>>()
 
-    private fun reinit(m: Module) {
+    // A getter can initialize its whole file on first access. Read all originals while the
+    // incoming patch is still inactive, even when starting a scene directly at an update.
+    private fun saveOriginals(m: Module) {
+        if (m.reinit.isEmpty()) return
         val o = arrayOfNulls<Any?>(1)
         val p = LongArray(1)
         for (i in m.reinit.indices step 3) {
@@ -328,6 +335,14 @@ object Overdub {
                 m.host.call(get, o, p, 0)
                 saved[set] = Pair(o[0], p[0])
             }
+        }
+    }
+
+    private fun reinit(m: Module) {
+        val o = arrayOfNulls<Any?>(1)
+        val p = LongArray(1)
+        for (i in m.reinit.indices step 3) {
+            val set = m.reinit[i + 1]
             val fn = m.reinit[i]
             val v = Interp.invoke(overdubTabs!![fn ushr Op.PART][fn and Op.IN_PART]!!)
             o[0] = v

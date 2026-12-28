@@ -46,16 +46,20 @@ internal constructor(
     }
 
     /** On the UI thread, with a frame clock. The [update] has to come from the mode `dev`. */
-    suspend fun show(update: Module) {
+    suspend fun show(update: Module) = show(update) {}
+
+    internal suspend fun show(update: Module, installed: (Boolean) -> Unit) {
         val before = Overdub.active?.groups.orEmpty().associateBy { it.key }
         try {
             Overdub.install(update, live = true)
         } catch (_: NeedsRestart) {
             // objects of the old classes may be alive, but none in the new UI
             Overdub.install(update, live = true, force = true)
+            installed(true)
             restart()
             return
         }
+        installed(false)
         val after = update.groups.associateBy { it.key }
         val inUpdate = update.entries.filterIndexed { i, _ -> i % 2 == 0 }.toSet()
         val (light, full) =

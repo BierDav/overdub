@@ -213,6 +213,29 @@ class HotReloadTest {
     }
 
     @Test
+    fun `an edit refreshes pure static values computed through a helper`() {
+        // The dependent property precedes the one it reads in the compiler's file order.
+        fun app(word: String) =
+            source(
+                """
+                val title = "[" + ${if (word == "two") "label" else "welcome"} + "]"
+                @Composable fun App() { Text(title) }
+                """
+            ) +
+                """
+                // FILE: Z.kt
+                fun word() = "$word"
+                fun greeting() = word() + "!"
+                val welcome = greeting()
+                ${if (word == "two") "val label = welcome" else ""}
+            """
+        assertEquals(
+            listOf("[one!]", "[one!]", "[two!]", "[two!]", "[one!]", "[one!]"),
+            screensOf(app("one"), app("two"), app("one")),
+        )
+    }
+
+    @Test
     fun `state behind an edit further up in the function`() {
         val app = { top: String ->
             """
@@ -332,15 +355,25 @@ class HotReloadTest {
             $NODES
             var tap: () -> Unit = {}
             fun word() = "$word"
+            fun greeting() = word()
+            fun defaultText(text: String = word()) = text
+            val original = word()
             @Composable fun Counter(label: String) {
                 var taps by remember { mutableStateOf(0) }
                 tap = { taps++ }
                 Text(label + "$count" + taps)
             }
-            // MODULE: feature(core)
-            @Composable fun Title() { Text(word()) }
-            // MODULE: app(feature, core)
-            @Composable fun App() { Title(); Counter("$label") }
+            // MODULE: badge(only core)
+            val welcome = greeting()
+            val fromDefault = defaultText()
+            val copied = original
+            @Composable fun Title(suffix: String) { Text(word() + suffix) }
+            fun bridge() = word()
+            // MODULE: feature(badge)
+            val indirect = bridge()
+            // MODULE: app(feature, badge, core)
+            val suffix = welcome + fromDefault + copied + indirect
+            @Composable fun App() { Title(suffix); Counter("$label") }
             $SESSION
             """
         }
@@ -353,8 +386,8 @@ class HotReloadTest {
                 installed.update.readBytes()
             }
         assertEquals(
-            listOf("a,taps 0", "a,taps 1", "b,taps 1", "b,taps 2") +
-                listOf("b,taps: 2", "b,taps: 3", "b,clicks: 3", "b,clicks: 4"),
+            listOf("aaaaa,taps 0", "aaaaa,taps 1", "bbbbb,taps 1", "bbbbb,taps 2") +
+                listOf("bbbbb,taps: 2", "bbbbb,taps: 3", "bbbbb,clicks: 3", "bbbbb,clicks: 4"),
             screens(installed.loader(installed.host), updates),
         )
     }

@@ -181,9 +181,34 @@ primitives:
       - modules/gradle-plugin/src/main/kotlin/at/quickme/overdub/gradle/DevKeySource.kt
     docs:
       - docs/proposals/hot-reload.md
+      - docs/agent-tools.md
     adrs:
       - docs/decisions/0008-hot-reload-sends-updates.md
       - docs/decisions/0013-hot-reload-over-iroh.md
+
+  - id: agent-tools
+    group: device
+    name: Agent diagnostics and Compose scenes
+    summary: Pairs a read-only process observer and drives isolated desktop scenes with retained revisions and a single writer.
+    code:
+      - modules/scene/
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Agent.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/AgentHost.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/AgentSocket.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Phones.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Scenes.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/SceneBase.kt
+      - modules/dev/src/commonMain/kotlin/at/quickme/overdub/dev/DevTools.kt
+      - modules/gradle-plugin/src/main/kotlin/at/quickme/overdub/gradle/PrepareScene.kt
+      - samples/counter/src/agent/
+      - samples/counter/src/paired/
+      - scripts/test-agent.py
+      - scripts/AgentFixtures.kt
+    docs:
+      - docs/agent-tools.md
+      - docs/testing.md
+    adrs:
+      - docs/decisions/0018-agent-sessions.md
 
   - id: cli
     group: delivery
@@ -196,6 +221,7 @@ primitives:
       - check/action.yml
     docs:
       - README.md
+      - docs/agent-tools.md
     adrs:
       - docs/decisions/0007-signed-static-files.md
 

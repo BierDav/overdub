@@ -486,6 +486,12 @@ internal fun OverdubExtension.patch(
     for (l in looks) if (named.values.any(l::sees)) add(its.first { it.key == l.key })
     // static values computed from a changed one, so that they follow in a running app; at a
     // start they are computed again anyway
+    val edited = changed.mapNotNullTo(HashSet()) { it.owner as? IrFunction }
+    val affected by lazy { ReloadItem.affectedNames(others.parts) }
+    fun changedCall(f: IrFunction): Boolean {
+        if (!g.isOther(f)) return f in edited
+        return (f.isInline && !others.isUnchanged(f)) || "fn:" + Keys.fn(f) in affected
+    }
     val fresher = HashSet<IrProperty>(np)
     changed.forEach { i -> staticProp(i)?.let { fresher.add(it) } }
     var more = true
@@ -495,7 +501,12 @@ internal fun OverdubExtension.patch(
             val p = staticProp(i) ?: continue
             if (p in fresher || !i.reinit()) continue
             val e = t.effect(i.e!!)
-            if (e.reads.any { it in fresher } || e.readsOfOthers.any { it in others.fresher }) {
+            if (
+                e.reads.any { it in fresher } ||
+                    e.readsOfOthers.any { it in others.fresher } ||
+                    (reload != null &&
+                        (e.calls.any(::changedCall) || e.defaultsOfOthers.any { it in affected }))
+            ) {
                 if (e.impure != null) {
                     notes.add(
                         "${p.name} was computed from a changed value and keeps its old value in a running app (${e.impure})"
@@ -585,10 +596,11 @@ internal fun OverdubExtension.patch(
         for (p in np) if (p.getter?.movedLambda() != null) part.stateless += "prop:" + Keys.prop(p)
         for (c in interp) if (c.holdsMovedLambdas()) part.stateless += "obj:" + Keys.cls(c)
     }
-    for (i in changed) if (
+    val initializers = changed.filter { i ->
         i.kind == "init" &&
             (i.params.isEmpty() || i.owner.parentClassOrNull?.kind == ClassKind.OBJECT)
-    ) {
+    }
+    for (i in if (reload == null) initializers else orderedInitializers(initializers, np, t)) {
         val f = i.owner as IrField
         val sf = ids["sf:" + Keys.fld(f)]
         if (i.reinit() && sf != null)
@@ -627,6 +639,8 @@ internal fun OverdubExtension.patch(
                 { fns[it.key]?.first ?: -1 },
                 code.mapNotNull { (k, f) -> (f as? GFn)?.let { k to it } }.toMap(),
             )
+        if (others.name.isNotEmpty() && others.parts.any { it.isCompileOnly })
+            part.affectedUses = part.reload.flatMapTo(linkedSetOf()) { it.uses }.intersect(affected)
     }
     val rep =
         StringBuilder(
@@ -708,6 +722,27 @@ private fun OverdubExtension.refuse(installed: Manifest, reasons: Collection<Str
             "[overdub] patch refused:\n" + reasons.joinToString("\n"),
         )
     else File(file).writeText(reasons.joinToString("") { it.lines().joinToString(" ") + "\n" })
+}
+
+/** In a running app every field already has a value. Refresh its dependencies before reading it. */
+private fun orderedInitializers(
+    items: List<Item>,
+    newProperties: Set<IrProperty>,
+    safety: Safety,
+): List<Item> {
+    val fields =
+        items
+            .filter { it.reinit() }
+            .associateBy { (it.owner as IrField).correspondingPropertySymbol!!.owner }
+    // A new property computes its value on first use. Follow its reads, but only existing
+    // fields have a setter in the installed app.
+    val order =
+        dependencyOrder(fields.keys) { property ->
+            val init = property.backingField?.initializer?.expression
+            if (init == null) emptyList()
+            else safety.effect(init).reads.filter { it in fields || it in newProperties }
+        }
+    return order.mapNotNull(fields::get) + items.filterNot { it.reinit() }
 }
 
 /**
