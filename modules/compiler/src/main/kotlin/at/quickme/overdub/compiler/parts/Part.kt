@@ -123,6 +123,9 @@ internal class Part(
     var stateless: Set<String> = emptySet()
     var reload: List<ReloadItem> = emptyList()
 
+    /** Edits used here from compile-only modules that downstream compilers may not see. */
+    var affectedUses: Set<String> = emptySet()
+
     /** Classes that exist only in the update, with the names of all that is above them. */
     var classes: Map<String, Set<String>> = emptyMap()
 

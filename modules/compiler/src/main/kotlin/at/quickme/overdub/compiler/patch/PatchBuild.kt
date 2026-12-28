@@ -504,7 +504,8 @@ internal fun OverdubExtension.patch(
             if (
                 e.reads.any { it in fresher } ||
                     e.readsOfOthers.any { it in others.fresher } ||
-                    (reload != null && e.calls.any(::changedCall))
+                    (reload != null &&
+                        (e.calls.any(::changedCall) || e.defaultsOfOthers.any { it in affected }))
             ) {
                 if (e.impure != null) {
                     notes.add(
@@ -638,6 +639,8 @@ internal fun OverdubExtension.patch(
                 { fns[it.key]?.first ?: -1 },
                 code.mapNotNull { (k, f) -> (f as? GFn)?.let { k to it } }.toMap(),
             )
+        if (others.name.isNotEmpty() && others.parts.any { it.isCompileOnly })
+            part.affectedUses = part.reload.flatMapTo(linkedSetOf()) { it.uses }.intersect(affected)
     }
     val rep =
         StringBuilder(
