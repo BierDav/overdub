@@ -6,6 +6,7 @@ Optional. Overdub works with a [folder of plain files](../README.md#bring-it-to-
 - **It pauses by itself** if too many devices go back from the update, or if a signal of your app gets worse with it.
 - **It tells you** in Slack, Mattermost, Discord or Matrix when it has paused by itself, or waits for your approval.
 - **Take back** with one click. The server does not have your key and does not need it for that.
+- **Try a branch** in the installed app, and go back to Main ([tracks](#tracks-for-branches)).
 - **See** who runs what, and where an update crashes, down to its functions.
 - **No setup of rights:** whoever can push to the repository of an app manages its rollouts.
 
@@ -34,6 +35,7 @@ The image is for amd64 and arm64. Without Docker, `./gradlew :backend:installDis
 | `OVERDUB_URL` | where browsers and apps find the server |
 | `OVERDUB_ADMIN_TOKEN` | signs in without a provider, also when that is down, and may do everything |
 | `DATABASE_URL` | `postgres://user:password@host/name`, or `jdbc:sqlite:/data/overdub.db` |
+| `OVERDUB_SIGNING_SECRET` | encrypts the keys for [tracks](#tracks-for-branches). Without it, the server signs nothing |
 | `HOST`, `PORT` | `127.0.0.1` and `3000`; the image listens on `0.0.0.0` |
 | `OVERDUB_INTERNAL_HOOKS` | where [messages](#messages) may go in your own network, such as `http://hookshot:9000`. Several with commas |
 
@@ -71,6 +73,41 @@ Call `Updates.download` once more after `Updates.worked()`. Then the server know
 ## Android development APKs
 
 Use [publish-apk](../docs/android-apk.md) with `--server`. A package and channel share a rollout across installed versions. APKs use the same groups, steps, pause and reporting as patches. An Android package replacement cannot be undone. Each upload needs temporary disk space up to 512 MiB in the JVM temporary directory. Give a read-only container a writable temporary mount for APK uploads. The database holds the APK in chunks.
+
+An update and an APK go out next to each other, and each channel has its own rollout.
+
+## Tracks for branches
+
+A track is a build of a branch that people choose in the installed app, for example to try a pull request before it is merged. The server signs these builds itself, so a computer needs only a token to publish one. [Tracks](../docs/tracks.md) explains how an app gets them.
+
+1. Set `OVERDUB_SIGNING_SECRET`, for example to the output of `openssl rand -hex 32`. It encrypts the keys in the database. Keep a copy of it: with another one, the server neither signs nor accepts a new setup. A new key would lock out all installed apps.
+2. Give the server the key that Android knows the app by. Only the admin token may do that:
+
+```sh
+export OVERDUB_ADMIN_TOKEN=… OVERDUB_KEYSTORE_PASSWORD=…
+overdub track setup --server https://overdub.example.com/shop --application-id com.example.shop \
+  --version-code 2000000000 --keystore app.p12 --alias app
+```
+
+   From then on, an APK of Main needs the same `versionCode` and signer as well.
+3. It prints the `publicKey` for `trackKey` in the app. The private one never leaves the server. If you run the setup again, the key stays the same.
+4. Make a *token for tracks* in the settings of the app, one for each computer.
+
+Whoever takes over a server with these keys can build an APK that Android takes for your app. They still cannot publish to Main, because the server does not have that key.
+
+| | |
+| --- | --- |
+| `GET /<app>/track/<track>` | the page behind a link |
+| `GET /<app>/tracks` | all tracks as JSON, for the app |
+| `GET /<app>/main.apk` | the last APK of Main |
+| `POST /<app>/tracks/pull?branch=…&number=42&title=…` | shows the track as PR #42. With a token or from GitHub Actions |
+| `POST /<app>/tracks/end?branch=…` | ends it. With a token or from GitHub Actions |
+
+The pages and the list are public like the files: whoever knows the address of an app sees the names of its branches.
+
+A replaced APK is deleted after an hour, and that of an ended track after a day. A track ends by itself if nothing was published to it for 14 days. Of Main, the server keeps the last two APKs of each channel. The console still shows what happened.
+
+**Upgrading from beta.5** changes the database at the first start. Make a backup before: the older server does not start with it any more.
 
 ## Messages
 

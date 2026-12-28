@@ -201,7 +201,7 @@ internal class ServerTest : TestServer() {
                         responseWriteTimeoutSeconds = 5
                     },
                 ) {
-                    overdub(settings, auth, apps, rollouts, actions)
+                    overdub(settings, auth, apps, rollouts, tracks, signing, actions)
                 }
                 .start()
         try {

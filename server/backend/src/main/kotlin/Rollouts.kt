@@ -3,6 +3,8 @@ package at.quickme.overdub.server
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.PatchError
 import at.quickme.overdub.SignedUpdate
+import at.quickme.overdub.apk.ApkRelease
+import at.quickme.overdub.apk.MAIN_TRACK
 import at.quickme.overdub.console.Plan
 import at.quickme.overdub.console.Rollout
 import at.quickme.overdub.console.Seen
@@ -23,8 +25,9 @@ class Refused(message: String, val status: Int = 400, cause: Throwable? = null) 
 /**
  * Decides which device gets which update, and when a rollout goes on or stops.
  *
- * An app has at most one rollout that is not finished. Devices that are not yet in it keep getting
- * the one before.
+ * A track of an app has at most one rollout of updates and one of its APK that are not finished.
+ * Devices that are not yet in it keep getting the one before. Everybody is on the track `main`. For
+ * the others see [Tracks]: they have no steps, so their rollouts are done from the beginning.
  */
 class Rollouts(private val db: Database, private val now: () -> Long = System::currentTimeMillis) {
     private class Offer(val number: Long, val failed: Boolean)
@@ -41,10 +44,29 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
 
     // ---- devices
 
-    /** @return the name of the file for this device, or nothing. Null if there is no such app. */
-    suspend fun checkIn(app: String, build: String, report: Report): String? = db.use {
+    /**
+     * @param track where updates for [build] come from. The feed of an APK already contains it.
+     * @return the name of the file for this device, or nothing. Null if there is no such app.
+     */
+    suspend fun checkIn(
+        app: String,
+        build: String,
+        report: Report,
+        track: String = MAIN_TRACK,
+    ): String? = db.use {
         if (count("SELECT count(*) FROM apps WHERE id = ?", app) == 0) return@use null
         val time = now()
+        val isApk = build.startsWith("apk/")
+        val ended = ended(app, if (isApk) build.substringAfterLast('/') else track)
+        if (track != MAIN_TRACK || ended != null) {
+            // It counts for no plan. As a device of the same build it would only change the numbers
+            // of a rollout on Main.
+            note(app, report, time)
+            val files = offered(app, if (isApk) null else track, build)
+            // after the end, only whoever runs the last one still hears of it
+            val open = files.filter { ended == false || it.rollout.number == report.running }
+            return@use offer(open, build, report, time)
+        }
         val before =
             query(
                     "SELECT number, measured_at FROM devices WHERE app = ? AND id = ? AND build = ?",
@@ -71,15 +93,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             if (goesOn) before.since else time,
         )
         note(app, report, time)
-        val rollouts =
-            query(
-                """SELECT r.*, f.name AS file FROM rollouts r JOIN files f ON f.rollout = r.id
-                WHERE r.app = ? AND f.build = ? AND f.is_back = 0 ORDER BY r.number DESC LIMIT 20""",
-                app,
-                build,
-            ) {
-                File(it.getString("file"), Row(it))
-            }
+        val rollouts = offered(app, if (isApk) null else MAIN_TRACK, build)
         // It has to go back before it gets anything newer: a later update may crash, and then the
         // app returns to this one, and refuses the way back because its number is too small.
         // Asked after the others, so that nothing newer can be among them if this comes too late.
@@ -98,18 +112,35 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         offer(rollouts, build, report, time)
     }
 
+    /** The newest first. */
+    private fun Transaction.offered(app: String, track: String?, build: String): List<File> =
+        query(
+            """SELECT r.*, f.name AS file FROM rollouts r JOIN files f ON f.rollout = r.id
+            WHERE r.app = ? AND f.build = ? AND f.is_back = 0 AND (r.track = ? OR ? = '')
+            ORDER BY r.number DESC LIMIT 20""",
+            app,
+            build,
+            track.orEmpty(),
+            track.orEmpty(),
+        ) {
+            File(it.getString("file"), Row(it))
+        }
+
     private fun Transaction.offer(
         rollouts: List<File>,
         build: String,
         report: Report,
         time: Long,
     ): String {
+        val lane = rollouts.firstOrNull()?.rollout ?: return ""
         val offers =
             query(
                     """SELECT o.rollout, r.number, o.failed_at FROM offers o JOIN rollouts r ON r.id = o.rollout
-                WHERE o.device = ? AND o.build = ?""",
+                WHERE o.device = ? AND o.build = ? AND r.app = ? AND r.track = ?""",
                     report.device,
                     build,
+                    lane.app,
+                    lane.track,
                 ) {
                     it.getString("rollout") to
                         Offer(it.getLong("number"), it.longOrNull("failed_at") != null)
@@ -300,17 +331,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             val release = apk?.let { verifiedApk(files.single(), key) }
             val signed =
                 if (release == null) files.map { checked(it, key) }
-                else
-                    listOf(
-                        Checked(
-                            files.single(),
-                            release.publishedAt,
-                            release.publishedAt,
-                            false,
-                            release.feed,
-                            "${release.versionName} (${release.versionCode})",
-                        )
-                    )
+                else listOf(checked(files.single(), release))
             val (backs, updates) = signed.partition { it.isBack }
             val number =
                 updates.map { it.number }.distinct().singleOrNull()
@@ -323,16 +344,24 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             // none at all is --no-undo
             if (backs.isNotEmpty() && backs.map { it.build }.sorted() != builds.sorted())
                 throw Refused("Every update needs one file to go back, or none of them has one.")
-            val newest =
+            val feed = release?.feed.orEmpty()
+            val track = release?.channel ?: MAIN_TRACK
+            if (track(app, track) != null)
+                throw Refused("The track $track belongs to a branch. Use another channel.")
+            val newest = newest(app, track, feed)
+            // the number is also how a device says what it runs, so no other track may have it
+            val taken =
                 count(
-                    "SELECT count(*) FROM rollouts WHERE app = ? AND number + 1 >= ?",
+                    "SELECT count(*) FROM rollouts WHERE app = ? AND number BETWEEN ? AND ?",
                     app,
-                    number,
+                    number - 1,
+                    number + 1,
                 )
-            if (newest > 0)
+            if (taken > 0 || newest != null && newest.number >= number)
                 throw Refused("There is a newer rollout already. Sign the update again.")
             val before =
-                active(app)
+                newest
+                    ?.takeIf { it.state.isActive }
                     ?.let {
                         // it may have to stop since the last look, and is not done then
                         check(locked(it.id))
@@ -349,27 +378,10 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
                 log(before.id, who, if (isDone) "done" else "replaced by “$title”")
                 untell(before.id)
             }
-            run(
-                """INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan, created_by, created_at)
-                VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)""",
-                id,
-                app,
-                title.trim().take(MAX_TITLE).ifEmpty { "Update" },
-                number,
-                State.RUNNING.name,
+            add(
+                New(id, app, track, feed, title, number, State.RUNNING, plan, who),
                 time,
-                plan,
-                who,
-                time,
-            )
-            for (file in signed) run(
-                "INSERT INTO files (name, rollout, build, label, is_back, content) VALUES (?, ?, ?, ?, ?, ?)",
-                nameOf(file.content),
-                id,
-                file.build,
-                file.label,
-                if (file.isBack) 1 else 0,
-                file.content,
+                signed,
             )
             if (release != null) storeApk(app, id, release, checkNotNull(apk))
             log(id, who, "published")
@@ -384,12 +396,52 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         return checkNotNull(rollout(id))
     }
 
+    /** What is needed to begin a rollout, see [Row] for what it becomes. */
+    internal class New(
+        val id: String,
+        val app: String,
+        val track: String,
+        val feed: String,
+        val title: String,
+        val number: Long,
+        val state: State,
+        val plan: String,
+        val who: String,
+    )
+
+    internal fun Transaction.add(rollout: New, time: Long, files: List<Checked>) {
+        run(
+            """INSERT INTO rollouts (id, app, track, feed, title, number, state, step, step_since, plan, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)""",
+            rollout.id,
+            rollout.app,
+            rollout.track,
+            rollout.feed,
+            rollout.title.trim().take(MAX_TITLE).ifEmpty { "Update" },
+            rollout.number,
+            rollout.state.name,
+            time,
+            rollout.plan,
+            rollout.who,
+            time,
+        )
+        for (file in files) run(
+            "INSERT INTO files (name, rollout, build, label, is_back, content) VALUES (?, ?, ?, ?, ?, ?)",
+            nameOf(file.content),
+            rollout.id,
+            file.build,
+            file.label,
+            if (file.isBack) 1 else 0,
+            file.content,
+        )
+    }
+
     /**
      * What is needed of a [SignedUpdate], which has a copy of nearly all of [content].
      *
      * @property label empty for the app as it was shipped
      */
-    private class Checked(
+    internal class Checked(
         val content: ByteArray,
         val number: Long,
         val order: Long,
@@ -398,7 +450,17 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         val label: String,
     )
 
-    private fun checked(file: ByteArray, key: String): Checked =
+    internal fun checked(file: ByteArray, release: ApkRelease) =
+        Checked(
+            file,
+            release.publishedAt,
+            release.publishedAt,
+            false,
+            release.feed,
+            "${release.versionName} (${release.versionCode})",
+        )
+
+    internal fun checked(file: ByteArray, key: String): Checked =
         try {
             if (key.isBlank())
                 throw Refused("Enter the public key of the app first, in its settings.")
@@ -575,7 +637,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
                 }
                 "undo" -> {
                     must(State.RUNNING, State.WAITING, State.PAUSED, State.DONE)
-                    if (newest(rollout.app) != id)
+                    if (!isNewest(rollout))
                         throw Refused("Only the newest rollout can be taken back.", CONFLICT)
                     if (
                         count("SELECT count(*) FROM files WHERE rollout = ? AND is_back = 1", id) ==
@@ -620,11 +682,6 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         query("SELECT * FROM rollouts WHERE id = ?", id, row = ::Row).firstOrNull()
             ?: throw Refused("There is no such rollout.", NOT_FOUND)
 
-    private fun Transaction.active(app: String) =
-        query("SELECT * FROM rollouts WHERE app = ? ORDER BY number DESC LIMIT 1", app, row = ::Row)
-            .firstOrNull()
-            ?.takeIf { it.state.isActive }
-
     /** Only from the state that was read: two servers or two people may do it at the same time. */
     private fun Transaction.move(rollout: Row, to: State, reason: String?): Boolean =
         run(
@@ -635,7 +692,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             rollout.state.name,
         ) > 0
 
-    private fun Transaction.log(rollout: String, who: String?, what: String) =
+    internal fun Transaction.log(rollout: String, who: String?, what: String) =
         run(
             "INSERT INTO events (rollout, happened_at, who, what) VALUES (?, ?, ?, ?)",
             rollout,
@@ -650,9 +707,12 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         }
     }
 
+    /** Without those of the [Tracks] of branches. */
     suspend fun all(app: String): List<Rollout> = db.use {
         query(
-                "SELECT * FROM rollouts WHERE app = ? ORDER BY number DESC LIMIT 50",
+                """SELECT * FROM rollouts WHERE app = ? AND track NOT IN (SELECT name FROM tracks WHERE app = ?)
+                ORDER BY number DESC LIMIT 50""",
+                app,
                 app,
                 row = ::Row,
             )

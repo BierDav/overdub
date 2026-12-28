@@ -3,6 +3,7 @@ package at.quickme.overdub.cli
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.SignedUpdate
 import com.github.ajalt.clikt.core.PrintMessage
+import java.io.File
 import java.io.IOException
 import java.net.URI
 import java.net.URLEncoder
@@ -10,6 +11,9 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpRequest.BodyPublishers
 import java.net.http.HttpResponse.BodyHandlers
+import java.util.Base64
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /** An app on a deployment server, at an [address] such as `https://overdub.example.com/shop`. */
 internal class DeploymentServer(
@@ -64,6 +68,59 @@ internal class DeploymentServer(
                 )
         )
 
+    /** @return the link to the track */
+    fun uploadTrack(change: List<Pair<String, String>>, apk: java.nio.file.Path): String =
+        track("apk", change, BodyPublishers.ofFile(apk))
+
+    /** @param payloads without a signature, which only the server can make */
+    fun uploadTrack(change: List<Pair<String, String>>, payloads: List<ByteArray>): String =
+        track(
+            "updates",
+            change,
+            BodyPublishers.ofByteArrays(
+                listOf(bytesOf(payloads.size)) + payloads.flatMap { listOf(bytesOf(it.size), it) }
+            ),
+        )
+
+    fun track(
+        action: String,
+        parameters: List<Pair<String, String>>,
+        body: HttpRequest.BodyPublisher = BodyPublishers.noBody(),
+    ): String {
+        val query =
+            parameters.joinToString("&") { (name, value) ->
+                "$name=" + URLEncoder.encode(value, Charsets.UTF_8)
+            }
+        return send(
+            HttpRequest.newBuilder(URI("$address/tracks/$action?$query"))
+                .header("Authorization", "Bearer ${token()}")
+                .POST(body)
+        )
+    }
+
+    fun setUpTracks(
+        applicationId: String,
+        versionCode: Long,
+        keystore: ByteArray,
+        alias: String,
+        password: String,
+        keyPassword: String,
+    ): String {
+        val setup = buildJsonObject {
+            put("applicationId", applicationId)
+            put("versionCode", versionCode)
+            put("keystore", Base64.getEncoder().encodeToString(keystore))
+            put("alias", alias)
+            put("password", password)
+            put("keyPassword", keyPassword)
+        }
+        return send(
+            HttpRequest.newBuilder(URI("$address/signing"))
+                .header("Authorization", "Bearer ${token()}")
+                .PUT(BodyPublishers.ofString(setup.toString()))
+        )
+    }
+
     private fun send(request: HttpRequest.Builder): String =
         try {
             val answer = client.send(request.build(), BodyHandlers.ofString())
@@ -85,11 +142,14 @@ internal class DeploymentServer(
             ?.let {
                 return it
             }
+        stored()?.let {
+            return it
+        }
         val url = environment["ACTIONS_ID_TOKEN_REQUEST_URL"]
         val pass = environment["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
         if (url == null || pass == null)
             throw PrintMessage(
-                "set OVERDUB_TOKEN to a token of the app. In GitHub Actions, `permissions: id-token: write` is enough.",
+                "set OVERDUB_TOKEN to a token of the app, or put one into ~/.config/overdub/tokens/${URI(address).host}${URI(address).path}. In GitHub Actions, `permissions: id-token: write` is enough.",
                 1,
                 true,
             )
@@ -102,6 +162,14 @@ internal class DeploymentServer(
                     .header("Authorization", "Bearer $pass")
             )
         return answer.substringAfter("\"value\"").substringAfter('"').substringBefore('"')
+    }
+
+    /** For computers that publish often: `~/.config/overdub/tokens/<host>/<app>`. */
+    private fun stored(): String? {
+        val home = environment["HOME"] ?: return null
+        val url = URI(address)
+        val file = File(home, ".config/overdub/tokens/${url.host}${url.path}")
+        return file.takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     private fun bytesOf(number: Int): ByteArray =

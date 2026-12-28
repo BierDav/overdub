@@ -22,3 +22,4 @@ Durable decisions that shape Overdub, each with its reasons. When you add or sup
 | [0016](0016-link-for-the-installed-build.md) | Link for the installed build | accepted | 2026-12-26 |
 | [0017](0017-android-development-builds.md) | Development apps can replace their Android package | accepted | 2026-12-27 |
 | [0018](0018-agent-sessions.md) | Agents observe the app and drive separate scenes | accepted | 2026-12-28 |
+| [0019](0019-tracks-for-branches.md) | Branches are tracks in the release app | accepted | 2026-12-28 |
