@@ -54,6 +54,8 @@ internal class Dev : CliktCommand(name = "dev") {
     @Volatile private var apps = emptyList<InstalledApp>()
 
     override fun run() {
+        if (Runtime.version().feature() < JAVA)
+            fail("hot reload needs Java $JAVA or newer, this is ${Runtime.version()}")
         val root = project.toFile().canonicalFile
         val candidates = candidatesIn(root)
         if (candidates.isEmpty())
@@ -125,11 +127,11 @@ internal class Dev : CliktCommand(name = "dev") {
             .wanted()
     }
 
-    /** Whether nothing is left to ask the running app. */
+    /** Whether nothing is left to ask the running app. Gradle compiles for one app at a time. */
     private fun isClear(candidates: List<InstalledApp>) =
         candidates.size == 1 ||
             candidates.all { it.release == null } ||
-            release != null && targets.isNotEmpty()
+            release != null && targets.isNotEmpty() && candidates.distinctBy { it.path }.size == 1
 
     /** Compiles only for the app that runs, not for every target and release that was kept. */
     private fun running(candidates: List<InstalledApp>, server: DevServer): List<InstalledApp> {
@@ -146,8 +148,6 @@ internal class Dev : CliktCommand(name = "dev") {
         key: DevKey,
         agents: AgentHost?,
     ): DevServer {
-        if (Runtime.version().feature() < JAVA)
-            fail("hot reload needs Java $JAVA or newer, this is ${Runtime.version()}")
         val isCurrent = { build: String -> apps.any { it.build == build } }
         val kept = keptApps(root)
         val releases = kept.associate { it.manifest.manifestTarget()?.first to it.release }

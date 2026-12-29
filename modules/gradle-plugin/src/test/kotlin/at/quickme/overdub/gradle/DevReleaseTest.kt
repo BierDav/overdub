@@ -47,6 +47,12 @@ class DevReleaseTest {
             dev.waitFor("libraries changed since the store build")
             assertContains(dev.waitFor("coroutines-core-jvm"), "1.10.2 -> 1.11.0")
         }
+
+        // Gradle compiles for one app at a time, so the target alone is not enough
+        File(dir, "overdub/1.1").copyRecursively(File(dir, "other/overdub/1.1"))
+        Dev("--release", "1.1", "--target", "desktop").use { dev ->
+            assertContains(dev.waitFor("waiting for"), "to see which build it is")
+        }
         assertContains(
             app.output(System.getProperty("overdub.cli"), "dev", "--release", "2.0"),
             "there is no release 2.0, only 1.0, 1.1",

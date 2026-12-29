@@ -12,11 +12,9 @@ Compose Hot Reload from JetBrains exchanges classes in the running app, on the d
 
 Hot reload is an update like any other, made and delivered faster:
 
-- The mode `dev` compares the source with the **last normal build on this computer** instead of a release.
+- The mode `dev` compares the source with the **last normal build on this computer**. Without one, or with `--release`, it compares with a [kept release](0006-releases-are-kept-on-purpose.md), so an app that was built elsewhere needs no second build here. The app names its build with every question, so `overdub dev` can wait for the first one and compile only for that. The last build here goes first, because then nobody has to open the app before Gradle starts.
 - `overdub dev` runs Gradle continuously and offers every new update to the running apps. They ask over iroh since [ADR 0013](0013-hot-reload-over-iroh.md), before that over HTTP.
 - `OverdubDev { … }` from `overdub-dev` waits for updates in the app, installs them and lets Compose run the changed functions again. State stays where it can.
-
-- An app that was built elsewhere needs no second build here. Without a last build, or with `--release`, the source is compared with a [kept release](0006-releases-are-kept-on-purpose.md). The app names its build with every question, so `overdub dev` can wait for the first one and compile only for that. The last build here goes first if there is one, because then nobody has to open the app before Gradle starts.
 
 There is no second mechanism. Whatever hot reload shows is what users will get, and every bug that it finds is one less in updates.
 
