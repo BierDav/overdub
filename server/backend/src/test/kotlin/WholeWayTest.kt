@@ -161,10 +161,10 @@ class WholeWayTest {
             apk.writeBytes(testApk("good", mainKey, trackKey))
             val name = at.quickme.overdub.apk.trackOf("jane/camera")
             val link = "https://overdub.test/shop/track/$name"
-            assertEquals(
-                link,
-                track("publish", "--apk", apk.path, "--project", code.path, "--title", "Camera"),
-            )
+            val publish = arrayOf("--apk", apk.path, "--project", code.path, "--title", "Camera")
+            repeat(2) { // the second time only what is new
+                assertEquals(link, track("publish", *publish).lines().last())
+            }
             assertEquals(link, track("name", "7", "--branch", "jane/camera"))
             val info = tracks.all("shop", name = name).single()
             assertEquals("PR #7", info.label)
