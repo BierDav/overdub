@@ -73,6 +73,21 @@ class ApkDeltaTest {
     }
 
     @Test
+    fun `a list of files that fills the memory is not read`() {
+        val file = File(dir, "a")
+        val size = 17 * 1024 * 1024
+        val end = java.nio.ByteBuffer.allocate(22).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        end.putInt(0x06054b50).putInt(0).putShort(0).putShort(0).putInt(size).putInt(0)
+        // without a limit, the first entry would be read, and it is a right one
+        val apk = zip("b", "lib/x.so" to library).readBytes()
+        val start = apk.size - 22 - 54
+        val entry = apk.copyOfRange(start, apk.size - 22)
+        end.putShort(10, 1).putInt(16, apk.size)
+        file.writeBytes(apk + entry + ByteArray(size - entry.size) + end.array())
+        assertEquals(emptyList(), ApkDelta.parts(file))
+    }
+
+    @Test
     fun `nothing but the right APK comes out`() {
         val base = zip("a", "lib/x.so" to library)
         val apk = zip("b", "lib/x.so" to library, "classes.dex" to code)
