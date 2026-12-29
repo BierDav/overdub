@@ -33,11 +33,13 @@ import kotlinx.coroutines.withTimeoutOrNull
  * update, and gets an answer as soon as there is another one, or an empty one after a while.
  *
  * @param isCurrent whether an app of this build gets the updates, or is an older one
+ * @param releaseOf which kept release has exactly this build
  * @param isPublic whether apps in other networks find it, with the help of the servers of iroh
  */
 internal class DevServer(
     private val key: DevKey,
     private val isCurrent: (String) -> Boolean = { true },
+    private val releaseOf: (String) -> String? = { null },
     private val isPublic: Boolean = true,
     private val wait: Long = WAIT,
     private val known: Map<String, Lazy<BuildInventory?>> = emptyMap(),
@@ -73,6 +75,9 @@ internal class DevServer(
 
     private val updates = MutableStateFlow(emptyMap<String, Published>())
     private val greeted = HashSet<String>()
+
+    /** The exact builds of all apps that asked, also of those that get nothing. */
+    private val running = MutableStateFlow(emptySet<String>())
 
     /** When an update was ready that no app has shown yet, by build. */
     private val waiting = HashMap<String, Long>()
@@ -114,6 +119,11 @@ internal class DevServer(
     fun stop() {
         scope.cancel()
         runBlocking { withTimeoutOrNull(GOODBYE) { endpoint?.shutdown() } }
+    }
+
+    /** Waits until an app of one of these [builds] asks, and says which. */
+    fun awaitApp(builds: Set<String>): String = runBlocking {
+        running.mapNotNull { all -> all.firstOrNull { it in builds } }.first()
     }
 
     fun offer(build: String, update: ByteArray, revision: String? = null) {
@@ -161,7 +171,8 @@ internal class DevServer(
                     val family = build.substringBefore(':')
                     val id = build.substringAfter(':', "")
                     val current = updates.value[family]?.payload(id)
-                    seen(family, after, current)
+                    running.update { it + id.ifEmpty { family } }
+                    seen(family, id.ifEmpty { family }, after, current)
                     next(family, id, after, acknowledged)
                 }
             stream.send().run {
@@ -202,12 +213,17 @@ internal class DevServer(
     }
 
     @Synchronized
-    private fun seen(build: String, after: Int, current: ByteArray?) {
-        if (greeted.add(build))
+    private fun seen(build: String, exact: String, after: Int, current: ByteArray?) {
+        if (greeted.add(build)) {
+            val release = releaseOf(exact)
             log(
                 if (isCurrent(build)) "an app is connected"
+                else if (release != null)
+                    "an app of the release $release is connected. Run " +
+                        "`overdub dev --release $release` to see changes in it."
                 else "an app of another build is connected. Start the newest one to see changes."
             )
+        }
         // an app that has just started did not wait for what is already there
         if (after == 0) waiting.remove(build)
         // an app asks for the next update as soon as it shows the last one

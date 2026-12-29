@@ -42,6 +42,16 @@ internal val Project.overdubMode: Provider<OverdubMode>
             .map { OverdubMode.valueOf(it.uppercase()) }
             .orElse(OverdubMode.HOST)
 
+/** The kept release that a running app was built as, if hot reload has no build of its own. */
+internal val Project.devRelease: String?
+    get() =
+        if (overdubMode.get() != OverdubMode.DEV) null
+        else providers.gradleProperty("overdub.dev.release").orNull
+
+/** Whether the source is compared with a kept release and not with the last normal build here. */
+internal val Project.isForRelease
+    get() = overdubMode.get() == OverdubMode.PATCH || devRelease != null
+
 internal val Project.keptReleases
     get() = layout.projectDirectory.dir("overdub")
 
@@ -52,7 +62,10 @@ internal enum class OverdubMode {
     HOST,
     /** An update for the app that is in the store as [OverdubExtension.release]. */
     PATCH,
-    /** An update for the last normal build on this machine, for hot reload with `overdub dev`. */
+    /**
+     * An update for hot reload with `overdub dev`: for the last normal build on this machine, or
+     * for the kept release that `-Poverdub.dev.release` names.
+     */
     DEV,
     /**
      * A normal build plus an update with every unchanged function, to compare interpreter and

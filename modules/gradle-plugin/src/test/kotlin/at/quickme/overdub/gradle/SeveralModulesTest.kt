@@ -62,6 +62,30 @@ class SeveralModulesTest {
         app.delete()
     }
 
+    /** The app was built somewhere else, for example in CI. */
+    @Test
+    fun `hot reload compares with a kept release without a build of its own`() {
+        project("jvm(\"desktop\")")
+        app.write("app/src/desktopMain/kotlin/Main.kt", MAIN)
+        app.append("app/build.gradle.kts", CLASSPATH)
+        write(old = true)
+        app.run("overdubRelease", ":app:classpath")
+        installAt("installed")
+        val classpath = File(app.dir, "app/build/classpath.txt").readText()
+        for (module in listOf("app", "core", "design", "feature/home")) File(
+                app.dir,
+                "$module/build",
+            )
+            .deleteRecursively()
+        app.write("app/build/classpath.txt", classpath)
+
+        write(old = false)
+        app.run("overdubUpdateDesktop", "-Poverdub.mode=dev", "-Poverdub.dev.release=1.0")
+        assertEquals(NEW, start("app/build/overdub/dev/desktop/update.ovd"))
+        assertFalse(File(app.dir, "app/build/overdub/installed").exists(), "nothing else is built")
+        app.delete()
+    }
+
     @Test
     fun `what cannot be right is refused with the name of the module`() {
         project("jvm(\"desktop\")")
