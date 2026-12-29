@@ -74,10 +74,11 @@ internal constructor(
                 it.getLong(1)
             }
         }
-        var left = size.firstOrNull() ?: throw Refused("The other APK was deleted. Try again.", 409)
+        val all = size.firstOrNull() ?: throw Refused("The other APK was deleted. Try again.", 409)
         val load: suspend (File) -> Unit = { file ->
             file.outputStream().use { out ->
                 var index = 0
+                var left = all
                 while (left > 0) {
                     val bytes = rollouts.apks.chunk(id, index++)
                     out.write(bytes)
@@ -85,7 +86,7 @@ internal constructor(
                 }
             }
         }
-        return recent.use(id, load, use)
+        return recent.use(id, all, load, use)
     }
 
     /**

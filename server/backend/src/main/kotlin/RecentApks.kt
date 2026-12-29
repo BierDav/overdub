@@ -27,26 +27,31 @@ internal class RecentApks(
         directory.mkdirs()
     }
 
-    /** @param load writes the APK to a file, if it is not here */
-    suspend fun <T> use(id: String, load: suspend (File) -> Unit, action: (File) -> T): T =
-        mutex.withLock {
-            try {
-                val file =
-                    files[id]?.takeIf { it.exists() }
-                        ?: File(directory, id).also {
-                            files[id] = it
-                            try {
-                                load(it)
-                            } catch (e: Throwable) {
-                                remove(id)
-                                throw e
-                            }
+    /** @param load writes the APK of [size] bytes to a file, if it is not here */
+    suspend fun <T> use(
+        id: String,
+        size: Long,
+        load: suspend (File) -> Unit,
+        action: (File) -> T,
+    ): T = mutex.withLock {
+        try {
+            val file =
+                files[id]?.takeIf { it.exists() }
+                    ?: File(directory, id).also {
+                        trim(size)
+                        files[id] = it
+                        try {
+                            load(it)
+                        } catch (e: Throwable) {
+                            remove(id)
+                            throw e
                         }
-                action(file)
-            } finally {
-                trim()
-            }
+                    }
+            action(file)
+        } finally {
+            trim()
         }
+    }
 
     /** Moves [file], so that the next upload finds it here. */
     suspend fun add(id: String, file: File) = mutex.withLock {
@@ -66,7 +71,10 @@ internal class RecentApks(
         files.remove(id)?.delete()
     }
 
-    private fun trim() {
-        while (files.values.sumOf { it.length() } > limit) remove(files.keys.first())
+    /** @param more that will come */
+    private fun trim(more: Long = 0) {
+        while (files.isNotEmpty() && files.values.sumOf { it.length() } + more > limit) remove(
+            files.keys.first()
+        )
     }
 }

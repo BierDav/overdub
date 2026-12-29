@@ -6,6 +6,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 
 class RecentApksTest {
@@ -20,7 +21,10 @@ class RecentApksTest {
     private suspend fun RecentApks.size(id: String, size: Int = 40) =
         use(
             id,
+            size.toLong(),
             { file ->
+                val others = directory.listFiles().orEmpty().sumOf { it.length() }
+                assertTrue(others == 0L || others + size <= 100, "there is room before it comes")
                 loaded += id
                 file.writeBytes(ByteArray(size))
             },
@@ -51,6 +55,7 @@ class RecentApksTest {
         assertFails {
             recent.use(
                 "a",
+                3,
                 {
                     it.writeBytes(ByteArray(3))
                     error("The connection was lost")
