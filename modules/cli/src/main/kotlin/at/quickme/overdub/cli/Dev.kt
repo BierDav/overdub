@@ -5,6 +5,7 @@ import at.quickme.overdub.PatchError
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.PrintMessage
+import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
@@ -29,6 +30,12 @@ internal class Dev : CliktCommand(name = "dev") {
                 help = "such as desktop or iosSimulatorArm64; without it, all that you built",
             )
             .multiple()
+    private val release by
+        option(
+            "--release",
+            help =
+                "compare with this kept release, such as 1.4.0, and not with the last build here; without a build, the running app decides",
+        )
     private val manifests by
         option("--manifest", help = "additional trusted build manifest, may be repeated")
             .path(mustExist = true, canBeDir = false)
@@ -43,19 +50,31 @@ internal class Dev : CliktCommand(name = "dev") {
         option("--tools", help = "Enable the local agent CLI and opt-in app pairing").flag()
     private val verbose by option(help = "show everything that Gradle prints").flag()
 
+    /** What changes are compiled for. Until the running app has said its build, all that fit. */
+    @Volatile private var apps = emptyList<InstalledApp>()
+
     override fun run() {
         val root = project.toFile().canonicalFile
-        val apps = installedApps(root).filter { targets.isEmpty() || it.target in targets }
-        if (apps.isEmpty()) fail("found no app. Build and start it first, then run this command.")
+        val candidates = candidatesIn(root)
+        if (candidates.isEmpty())
+            fail(
+                "found no app. Build and start it first, or keep the files of the release that " +
+                    "runs in the folder `overdub`. Then run this command."
+            )
+        val fromRelease = candidates.any { it.release != null }
         val key =
             DevKey.of(root)
-                ?: fail(
-                    "the app has no hot reload. Add overdub-dev to its debug build, then build and " +
-                        "start it again."
-                )
-        val agents = if (tools) AgentHost(root, key.public, apps) else null
-        val server = serverFor(root, key, apps, agents)
+                ?: if (fromRelease) DevKey.create(root)
+                else
+                    fail(
+                        "the app has no hot reload. Add overdub-dev to its debug build, then build " +
+                            "and start it again."
+                    )
+        val agents = if (tools) AgentHost(root, key.public, candidates) else null
+        apps = candidates
+        val server = serverFor(root, key, agents)
         echo("overdub://dev/${key.public}")
+        if (!isClear(candidates)) apps = running(candidates, server)
         fun publishUpdates() {
             apps.forEach { app -> app.poll()?.let { show(app, it, server, agents) } }
         }
@@ -66,7 +85,7 @@ internal class Dev : CliktCommand(name = "dev") {
         }
         echo("waiting for changes of ${apps.joinToString { it.name }}")
         val gradle = continuousBuild(root, apps)
-        val log = GradleLog(verbose) { echo(it) }
+        val log = GradleLog(verbose, reasons = true) { echo(it) }
         thread(isDaemon = true) {
             gradle.inputStream.bufferedReader().forEachLine {
                 agents?.revisions?.line(it)
@@ -80,17 +99,60 @@ internal class Dev : CliktCommand(name = "dev") {
         throw PrintMessage("Gradle has stopped", gradle.exitValue(), true)
     }
 
+    /**
+     * What the changes can be compared with: the last build on this computer, or else the kept
+     * releases. Nobody has to build an app again that runs already.
+     */
+    private fun candidatesIn(root: File): List<InstalledApp> {
+        fun List<InstalledApp>.wanted() = filter { targets.isEmpty() || it.target in targets }
+        if (release == null)
+            installedApps(root)
+                .wanted()
+                .ifEmpty { null }
+                ?.let {
+                    return it
+                }
+        val kept = keptApps(root)
+        val known = kept.map { it.release }.distinct()
+        if (release != null && release !in known)
+            throw UsageError(
+                "there is no release $release, " +
+                    if (known.isEmpty()) "none is kept in $root" else "only ${known.joinToString()}"
+            )
+        return kept
+            .filter { release == null || it.release == release }
+            .map { InstalledApp(root, it.module, it.target, it.release) }
+            .wanted()
+    }
+
+    /** Whether nothing is left to ask the running app. */
+    private fun isClear(candidates: List<InstalledApp>) =
+        candidates.size == 1 ||
+            candidates.all { it.release == null } ||
+            release != null && targets.isNotEmpty()
+
+    /** Compiles only for the app that runs, not for every target and release that was kept. */
+    private fun running(candidates: List<InstalledApp>, server: DevServer): List<InstalledApp> {
+        echo(
+            "waiting for the app, to see which build it is: " +
+                candidates.joinToString(limit = NAMES) { it.name }
+        )
+        val build = server.awaitApp(candidates.mapNotNullTo(HashSet()) { it.host })
+        return listOf(candidates.last { it.host == build })
+    }
+
     private fun serverFor(
         root: File,
         key: DevKey,
-        apps: List<InstalledApp>,
         agents: AgentHost?,
     ): DevServer {
         if (Runtime.version().feature() < JAVA)
             fail("hot reload needs Java $JAVA or newer, this is ${Runtime.version()}")
         val isCurrent = { build: String -> apps.any { it.build == build } }
+        val kept = keptApps(root)
+        val releases = kept.associate { it.manifest.manifestTarget()?.first to it.release }
         val known =
-            (keptApps(root).map { it.manifest } + manifests.map { it.toFile() }).associate { file ->
+            (kept.map { it.manifest } + manifests.map { it.toFile() }).associate { file ->
                 val id = file.manifestTarget()?.first ?: fail("invalid manifest: $file")
                 id to
                     lazy {
@@ -105,6 +167,7 @@ internal class Dev : CliktCommand(name = "dev") {
             DevServer(
                 key,
                 isCurrent,
+                releaseOf = { build -> releases[build] },
                 known = known,
                 phones = agents?.phones,
                 apkFeed = apkFeed?.toFile()?.canonicalFile,
@@ -159,14 +222,22 @@ internal class Dev : CliktCommand(name = "dev") {
         echo("${app.name}: $text")
     }
 
-    private fun continuousBuild(root: File, apps: List<InstalledApp>): Process =
+    private fun continuousBuild(root: File, apps: List<InstalledApp>): Process {
+        val release = apps.firstNotNullOfOrNull { it.release }
+        // Another app can have a release of the same name, with other data of a shared module.
+        val app = apps.map { it.path }.distinct().singleOrNull()
         // its input stays open, because Gradle stops when it ends
-        startGradle(
+        return startGradle(
             root,
             listOf("--continuous", "--console=plain", "-Poverdub.mode=dev") +
                 "-Dorg.gradle.continuous.quietperiod=$QUIET" +
+                listOfNotNull(
+                    release?.let { "-Poverdub.dev.release=$it" },
+                    app?.takeIf { release != null }?.let { "-Poverdub.app=:$it" },
+                ) +
                 apps.map { it.task },
         )
+    }
 
     private companion object {
         /** What the library of iroh is compiled for. */
@@ -181,9 +252,22 @@ internal class Dev : CliktCommand(name = "dev") {
     }
 }
 
-/** A target of a module that was built, so an app of it may be running. */
-internal class InstalledApp(root: File, private val module: File, val target: String) {
-    private val manifest = File(module, "build/overdub/installed/$target.manifest")
+/**
+ * A target of a module that was built, so an app of it may be running.
+ *
+ * @property release null for the last build on this computer
+ */
+internal class InstalledApp(
+    root: File,
+    private val module: File,
+    val target: String,
+    val release: String? = null,
+) {
+    private val manifest =
+        File(
+            module,
+            "${release?.let { "overdub/$it" } ?: "build/overdub/installed"}/$target.manifest",
+        )
 
     val sceneFile = File(manifest.parentFile, "$target.scene")
     val host: String?
@@ -203,8 +287,8 @@ internal class InstalledApp(root: File, private val module: File, val target: St
             null
         }
 
-    private val path = pathOf(module, root)
-    val name = listOf(path, target).filter { it.isNotEmpty() }.joinToString(" ")
+    val path = pathOf(module, root)
+    val name = listOfNotNull(path, target, release).filter { it.isNotEmpty() }.joinToString(" ")
     val task = taskOf(path, "overdubUpdate" + target.replaceFirstChar(Char::uppercase))
     private val update = File(module, "build/overdub/dev/$target/update.ovd")
     private var last = 0L to 0L
