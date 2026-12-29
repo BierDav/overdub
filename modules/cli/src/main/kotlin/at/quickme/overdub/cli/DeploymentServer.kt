@@ -105,14 +105,7 @@ internal class DeploymentServer(
         val request =
             HttpRequest.newBuilder(URI("$address/tracks/base?${queryOf(listOf(branch))}"))
                 .header("Authorization", "Bearer ${token()}")
-        val answer =
-            try {
-                client.send(request.build(), BodyHandlers.ofString())
-            } catch (e: IOException) {
-                throw PrintMessage("$address does not answer: $e", 1, true)
-            }
-        // whatever is wrong otherwise, the upload says it better
-        return if (answer.statusCode() in SUCCESS) ApkBase.of(answer.body()) else null
+        return send(request, isOptional = true)?.let(ApkBase::of)
     }
 
     /** @param payloads without a signature, which only the server can make */
@@ -176,15 +169,22 @@ internal class DeploymentServer(
     }
 
     private fun send(request: HttpRequest.Builder): String =
+        checkNotNull(send(request, isOptional = false))
+
+    /** Null if there is nothing, and that [isOptional]. */
+    private fun send(request: HttpRequest.Builder, isOptional: Boolean): String? =
         try {
             val answer = client.send(request.build(), BodyHandlers.ofString())
-            if (answer.statusCode() !in SUCCESS)
-                throw PrintMessage(
-                    "$address: ${answer.body().ifBlank { "error ${answer.statusCode()}" }}",
-                    1,
-                    true,
-                )
-            answer.body()
+            when {
+                answer.statusCode() in SUCCESS -> answer.body()
+                isOptional && answer.statusCode() == NOT_FOUND -> null
+                else ->
+                    throw PrintMessage(
+                        "$address: ${answer.body().ifBlank { "error ${answer.statusCode()}" }}",
+                        1,
+                        true,
+                    )
+            }
         } catch (e: IOException) {
             throw PrintMessage("$address does not answer: $e", 1, true)
         }
@@ -231,6 +231,7 @@ internal class DeploymentServer(
 
     private companion object {
         val SUCCESS = 200..299
+        const val NOT_FOUND = 404
     }
 }
 

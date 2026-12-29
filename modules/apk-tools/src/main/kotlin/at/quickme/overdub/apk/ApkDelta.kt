@@ -45,6 +45,8 @@ object ApkDelta {
     private const val COPY = 1
     /** Smaller ones would not be worth a line in the list. */
     private const val MIN_SIZE = 256
+    /** Of all files. Element X has 0.2 MB, and it has to fit into the memory of a server. */
+    private const val MAX_LIST = 16 * 1024 * 1024
     private const val END = 0x06054b50
     private const val END_SIZE = 22
     private const val ENTRY = 0x02014b50
@@ -52,7 +54,10 @@ object ApkDelta {
     private const val HEADER = 0x04034b50
     private const val HEADER_SIZE = 30
 
-    /** Empty if [apk] is none that this can read. Then all of it counts as new. */
+    /**
+     * All but the smallest. Empty if [apk] is none that this can read. Then all of it counts as
+     * new.
+     */
     fun parts(apk: File): List<ApkPart> =
         RandomAccessFile(apk, "r").use { file ->
             val found = file.entries().sortedBy { it.first }
@@ -78,7 +83,7 @@ object ApkDelta {
         val count = tail.getShort(end + 10).toInt() and 0xffff
         val size = tail.getInt(end + 12)
         val start = tail.getInt(end + 16).toLong() and 0xffffffffL
-        if (size < 0 || start + size > length()) return emptyList()
+        if (size !in 0..MAX_LIST || start + size > length()) return emptyList()
         val list = read(start, size)
         var at = 0
         return List(count) {
@@ -108,7 +113,7 @@ object ApkDelta {
 
     private fun RandomAccessFile.pieces(offset: Long, size: Long, use: (ByteArray, Int) -> Unit) {
         seek(offset)
-        val buffer = ByteArray(64 * 1024)
+        val buffer = ByteArray(minOf(size, 64 * 1024).toInt())
         var left = size
         while (left > 0) {
             val n = read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
@@ -184,7 +189,7 @@ object ApkDelta {
     }
 
     private fun InputStream.copy(size: Int, out: OutputStream): Int {
-        val buffer = ByteArray(64 * 1024)
+        val buffer = ByteArray(minOf(size, 64 * 1024))
         var left = size
         while (left > 0) {
             val n = read(buffer, 0, minOf(left, buffer.size))

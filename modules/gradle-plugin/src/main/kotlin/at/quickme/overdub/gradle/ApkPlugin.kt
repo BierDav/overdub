@@ -56,7 +56,6 @@ class ApkPlugin : Plugin<Project> {
             val components =
                 target.extensions.getByType(ApplicationAndroidComponentsExtension::class.java)
             components.finalizeDsl { android ->
-                android.packaging.resources.excludes += DESKTOP
                 for (name in options.buildTypes.get()) {
                     val type = android.buildTypes.getByName(name)
                     val artifact =
@@ -71,8 +70,9 @@ class ApkPlugin : Plugin<Project> {
                 }
             }
             components.onVariants { variant ->
-                val isRelease = !variant.debuggable && variant.buildType in options.buildTypes.get()
-                if (isRelease) refuseBundle(target, variant.name)
+                if (variant.buildType !in options.buildTypes.get()) return@onVariants
+                variant.packaging.resources.excludes.addAll(DESKTOP)
+                if (!variant.debuggable) refuseBundle(target, variant.name)
             }
         }
     }
