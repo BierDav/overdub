@@ -40,6 +40,9 @@ interface ApkExtension {
     val dataVersions: MapProperty<String, Long>
 }
 
+/** `ApkRelease` takes 18 digits. */
+private const val MAX_VERSION = 999_999_999_999_999_999
+
 class ApkPlugin : Plugin<Project> {
     override fun apply(target: Project) {
         val options = target.extensions.create("overdubApk", ApkExtension::class.java)
@@ -142,7 +145,7 @@ class ApkPlugin : Plugin<Project> {
     private fun ApkExtension.known(): String {
         val versions =
             dataVersions.get().map { (name, version) ->
-                require(name.matches(Regex("[a-z][a-z0-9-]{0,39}")) && version >= 0) {
+                require(name.matches(Regex("[a-z][a-z0-9-]{0,39}")) && version in 0..MAX_VERSION) {
                     "\"$name\" cannot be in dataVersions with $version"
                 }
                 "$name=$version"

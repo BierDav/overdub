@@ -293,7 +293,12 @@ class Tracks private constructor(private val context: Context, private val clien
         step(TrackStep.Preview(link, isKnown)) {
             if (!isKnown) prefs.edit().putStringSet("computers", computers + link.computer).apply()
             mutable.update { it.copy(preview = link) }
-            save(listOf(link) + state.value.previews.filter { it.key != link.key })
+            // a new checkout of the same branch has another key, but nobody wants to see both
+            val others =
+                state.value.previews.filter {
+                    it.key != link.key && (it.name != link.name || it.computer != link.computer)
+                }
+            save(listOf(link) + others)
         }
     }
 
@@ -320,6 +325,7 @@ class Tracks private constructor(private val context: Context, private val clien
 
     /** Every computer has to be confirmed as an unknown one again. */
     fun forgetComputers() {
+        cancel() // a question can be about one that was known until now
         prefs.edit().remove("computers").apply()
         save(emptyList())
         stopPreview()

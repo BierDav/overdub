@@ -60,12 +60,16 @@ class TrackSwitchTest {
     fun `a later version of the data can only be read by builds that have it`() {
         val before = apk("main", 1, "1", "sdk=9")
         val later = apk("pr", 2, "1", "sdk=10")
-        assertEquals(TrackSwitch.Install(later, isOneWay = true), plan(later, before))
+        assertEquals(
+            TrackSwitch.Install(later, isOneWay = true),
+            plan(later, before, main = before),
+        )
         assertEquals(TrackSwitch.Blocked(before), plan(before, later))
         val without = apk("main", 3, "1")
         assertEquals(TrackSwitch.Blocked(without), plan(without, later))
         val main = apk("main", 4, "1", "sdk=11")
         assertEquals(TrackSwitch.Install(main, isOneWay = false), plan(main, later))
+        assertEquals(TrackSwitch.Install(later, isOneWay = false), plan(later, before, main = main))
         val both = before.migrations + later.migrations
         assertEquals(TrackSwitch.Install(main, isOneWay = false), plan(main, later, ran = both))
     }
