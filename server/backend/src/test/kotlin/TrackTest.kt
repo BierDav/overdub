@@ -169,6 +169,8 @@ internal class TrackTest : TestServer() {
 
         val next = Files.createTempFile("next", ".apk").toFile()
         next.writeBytes(apk("good"))
+        // the database needs long for a large APK, so the server keeps a copy
+        db.use { run("UPDATE apk_parts SET content = ?", ByteArray(1)) }
         val known = ApkBase.of(base(token).bodyAsText())
         assertTrue(
             known.parts.isNotEmpty(),

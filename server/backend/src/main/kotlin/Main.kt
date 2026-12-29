@@ -10,6 +10,7 @@ import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
 import io.netty.channel.ChannelOption
+import java.io.File
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -29,7 +30,8 @@ fun main() {
     val rollouts = Rollouts(db)
     val messages = Messages(settings, db)
     val signing = Signing(db, settings)
-    val tracks = Tracks(db, rollouts, signing)
+    val recent = RecentApks(File(System.getProperty("java.io.tmpdir"), "overdub-recent"))
+    val tracks = Tracks(db, rollouts, signing, recent)
     val apps = Apps(db, Git(auth, http), rollouts, messages)
     embeddedServer(
             Netty,
