@@ -297,7 +297,7 @@ overdub dev                                    # nothing built here: asks the ru
 overdub dev --release 1.4.0 --target android   # or say it, also next to a build of your own
 ```
 
-The files are `overdub/<release>/` in the module that starts the app. If CI builds your releases, download its files to there. The app needs `overdub-dev` and has to choose the printed `overdub://dev/…` link, because it was built with the key of another computer. Libraries, and modules without the plugin, have to be the same as in the release. Otherwise `overdub dev` says what differs.
+The files are `overdub/<release>/` in the module that starts the app. If CI builds your releases, download its files to there. With a deployment server, [`overdub share --live`](docs/tracks.md#live-previews-by-link) does that by itself. The app needs `overdub-dev` and has to choose the printed `overdub://dev/…` link, because it was built with the key of another computer. Libraries, and modules without the plugin, have to be the same as in the release. Otherwise `overdub dev` says what differs.
 
 This saves the build of the app. Every change still compiles the modules with the plugin. Gradle also runs whatever these depend on: keep slow steps that only the package needs, such as native libraries, out of the inputs of the Kotlin compile task.
 

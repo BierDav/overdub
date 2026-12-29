@@ -38,6 +38,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     private class File(val name: String, val rollout: Row)
 
     internal val apks = Apks(db)
+    internal val releases = KeptReleases(db, now)
     internal val downloads = Downloads()
 
     suspend fun isHealthy(): Boolean = db.answers()

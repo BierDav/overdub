@@ -54,11 +54,60 @@ internal class Checkout(private val folder: File) {
                 git("branch", "--remotes", "--contains", "HEAD").isEmpty())
     }
 
-    /** Empty if there is no Git, or no answer. */
-    private fun git(vararg words: String): String {
+    /** Of the last commit that only this branch has. Main's would say nothing about it. */
+    val subject: String
+        get() {
+            val main = git("rev-parse", "--abbrev-ref", "origin/HEAD")
+            val own = if (main.isEmpty()) emptyArray() else arrayOf("--not", main)
+            return git("log", "-1", "--no-merges", "--format=%s", "HEAD", *own)
+        }
+
+    fun change(branch: String, title: String) =
+        listOf(
+            "branch" to branch,
+            "title" to title,
+            "commit" to commit,
+            "changes" to hasMore.toString(),
+        )
+
+    class Pull(val number: Int, val title: String)
+
+    /** The open pull request of a [branch] in the repository `origin`, if `gh` knows one. */
+    fun pull(branch: String): Pull? {
+        val origin =
+            git("remote", "get-url", "origin").ifEmpty {
+                return null
+            }
+        val format = """.[0] // empty | "\(.number) \(.title)""""
+        val answer =
+            say(
+                "gh",
+                "pr",
+                "list",
+                "--repo",
+                origin,
+                "--head",
+                branch,
+                "--state",
+                "open",
+                "--limit",
+                "1",
+                "--json",
+                "number,title",
+                "--jq",
+                format,
+            )
+        val number = answer.substringBefore(' ').toIntOrNull() ?: return null
+        return Pull(number, answer.substringAfter(' '))
+    }
+
+    private fun git(vararg words: String) = say("git", *words)
+
+    /** Empty if there is no such program, or no answer. */
+    private fun say(vararg words: String): String {
         val process =
             try {
-                ProcessBuilder("git", *words)
+                ProcessBuilder(*words)
                     .directory(folder)
                     .redirectError(ProcessBuilder.Redirect.DISCARD)
                     .start()
@@ -94,23 +143,11 @@ private class PublishTrack : CliktCommand(name = "publish") {
             throw UsageError("Pass either --apk or updates. A track can have both, one by one")
         val root = project.toFile().canonicalFile
         val checkout = Checkout(root)
-        val query =
-            listOf(
-                "branch" to (branch ?: checkout.branch()),
-                "title" to title,
-                "commit" to checkout.commit,
-                "changes" to checkout.hasMore.toString(),
-            )
+        val query = checkout.change(branch ?: checkout.branch(), title)
         val shop = DeploymentServer(server)
         val file = apk
         val link =
-            if (file != null)
-                shop.uploadTrack(query, file) { size ->
-                    echo(
-                        "sends ${megabytes(size)} of ${megabytes(Files.size(file))} MB",
-                        err = true,
-                    )
-                }
+            if (file != null) send(shop, query, file)
             else {
                 val files =
                     if (updates.isEmpty()) Publication(root).files(preview = false, rollout = true)
@@ -120,6 +157,16 @@ private class PublishTrack : CliktCommand(name = "publish") {
         echo(link)
     }
 }
+
+/** @return the link */
+internal fun CliktCommand.send(
+    shop: DeploymentServer,
+    change: List<Pair<String, String>>,
+    apk: Path,
+) =
+    shop.uploadTrack(change, apk) { size ->
+        echo("sends ${megabytes(size)} of ${megabytes(Files.size(apk))} MB", err = true)
+    }
 
 private fun megabytes(size: Long) = (size + MB - 1) / MB
 

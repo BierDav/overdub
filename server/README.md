@@ -110,6 +110,8 @@ Whoever takes over a server with these keys can build an APK that Android takes 
 | `GET /<app>/tracks/base?branch=…` | which files the server has already from the build before. With a token |
 | `POST /<app>/tracks/pull?branch=…&number=42&title=…` | shows the track as PR #42. With a token or from GitHub Actions |
 | `POST /<app>/tracks/end?branch=…` | ends it. With a token or from GitHub Actions |
+| `PUT /<app>/releases/<release>` | keeps the files of a release of Main for live previews, as a ZIP. With a token of the app or from GitHub Actions |
+| `GET /<app>/releases`, `/<release>` | the last ten, only with a token |
 
 The pages and the list are public like the files: whoever knows the address of an app sees the names of its branches.
 

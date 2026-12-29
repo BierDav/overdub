@@ -305,10 +305,14 @@ primitives:
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Computer.kt
       - modules/dev-android/src/main/kotlin/at/quickme/overdub/android/Tracks.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Track.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Share.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/ReleaseFiles.kt
+      - modules/gradle-plugin/src/main/kotlin/at/quickme/overdub/gradle/ShareApp.kt
       - server/backend/src/main/kotlin/Signing.kt
       - server/backend/src/main/kotlin/TrackRoutes.kt
       - server/backend/src/main/kotlin/Tracks.kt
       - server/backend/src/main/kotlin/RecentApks.kt
+      - server/backend/src/main/kotlin/KeptReleases.kt
     docs:
       - docs/tracks.md
       - server/README.md

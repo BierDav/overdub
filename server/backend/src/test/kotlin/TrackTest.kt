@@ -269,6 +269,30 @@ internal class TrackTest : TestServer() {
     }
 
     @Test
+    fun `computers get the files of the last releases, and only the owner brings them`() = test {
+        begin()
+        val device = device().bodyAsText()
+        suspend fun keep(name: String, content: String, token: String = owner) =
+            put("/shop/releases/$name", content, "Authorization" to "Bearer $token").status
+        suspend fun read(path: String, token: String = device) =
+            get("/shop/releases$path", "Authorization" to "Bearer $token")
+        assertEquals("", read("").bodyAsText())
+        assertEquals(HttpStatusCode.Forbidden, keep("1.0", "files", device))
+        assertEquals(HttpStatusCode.Unauthorized, get("/shop/releases").status)
+        assertEquals(HttpStatusCode.Unauthorized, get("/shop/releases/1.0").status)
+        for (i in 1..11) assertEquals(HttpStatusCode.OK, keep("1.$i", "files $i"))
+        assertEquals(HttpStatusCode.OK, keep("1.2", "other files"))
+        assertEquals(
+            listOf("1.2") + (11 downTo 3).map { "1.$it" },
+            read("").bodyAsText().lines(),
+        )
+        assertEquals("other files", read("/1.2").bodyAsText())
+        assertEquals(HttpStatusCode.NotFound, read("/1.1").status)
+        assertEquals(HttpStatusCode.BadRequest, keep(".hidden", "files"))
+        assertEquals(HttpStatusCode.BadRequest, keep("1.0", ""))
+    }
+
+    @Test
     fun `Main and two branches go on next to each other`() = test {
         begin()
         val update = publish()
