@@ -4,13 +4,15 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+## 0.1.0-beta.6 (2026-12-29)
+
 - **[Tracks for branches](docs/tracks.md) on the deployment server.** `overdub track publish` uploads an unsigned release APK or an update of a branch and prints a link that works at once. The server signs it with keys of its own, never with the key of Main, and deletes it after the pull request is closed. Updates, APKs and channels no longer end each other. **Make a backup of the database before you upgrade the server:** beta.5 does not start with it afterwards. The app that switches between tracks follows.
 - `overdub publish-apk` also takes release APKs with a `trackKey`. They all keep one `versionCode`, and the time of publication decides which one is newer. Their channel is `main` unless you name another.
 - **Hot reload for an app that runs already.** In a checkout without a build, `overdub dev` compares with a release kept in `overdub/`. If several fit, the running app decides which one, and only that target is compiled. `overdub dev --release 1.4.0` picks one also next to a local build. See [Hot reload](README.md#preview-in-a-release-that-runs-already).
 - `overdub dev` says why Gradle failed if the code was not the reason, for example because of a changed library.
 - [Agent tools](docs/agent-tools.md) in `overdub dev --tools` let agents inspect paired development processes and drive parallel windowless Compose scenes. The JSON CLI reports build failures, installation and drawing separately.
 - Hot reload refreshes top-level values computed by changed functions when the initializer is safe to repeat. Switching back to the base restores the original values even if the scene started with an update.
-- GitHub Releases and GHCR carry the CLI and Maven repository. Only stable versions will go to Maven Central. [Get beta.5](README.md#use-it-in-an-app) from GitHub Releases or `ghcr.io/bierdav/overdub:0.1.0-beta.5`. The server image is tagged `ghcr.io/bierdav/overdub-server:0.1.0-beta.5`.
+- GitHub Releases and GHCR carry the CLI and Maven repository. Only stable versions will go to Maven Central. [Get beta.6](README.md#use-it-in-an-app) from GitHub Releases or `ghcr.io/bierdav/overdub:0.1.0-beta.6`. The server image is tagged `ghcr.io/bierdav/overdub-server:0.1.0-beta.6`.
 
 ## 0.1.0-beta.5 (2026-12-27)
 
