@@ -111,6 +111,14 @@ class DevTools(
         state.update { it.copy(refused = it.offered).event(reason, it.offered) }
     }
 
+    /** The installed revision, not a newer one that was offered meanwhile, crashed and is gone. */
+    internal fun crashed(exception: Throwable) {
+        failure(exception)
+        val crashed = state.value.installed
+        restored()
+        state.update { it.copy(refused = crashed).event("refused", crashed) }
+    }
+
     internal fun restored() {
         state.update {
             it.copy(installed = if (Overdub.active == null) "base" else null).event("restored")

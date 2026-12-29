@@ -467,6 +467,135 @@ class HotReloadTest {
         )
     }
 
+    @Test
+    fun `a screen that crashed is drawn again once an edit repairs it`() {
+        assertEquals(
+            listOf("home", "page", "page", "home", "repaired", "page"),
+            screens(
+                pages("""Text("home")"""),
+                pages("""error("broken")"""),
+                pages("""Text("repaired")"""),
+            ),
+        )
+    }
+
+    @Test
+    fun `a screen that crashed is drawn again if the repair remembers something else`() {
+        assertEquals(
+            listOf("home", "page", "page", "home", "repaired", "page"),
+            screens(
+                pages("""Text("home")"""),
+                pages("""error("broken")"""),
+                pages("""Text(remember { "repaired" })"""),
+            ),
+        )
+    }
+
+    @Test
+    fun `an edit that crashes at once leaves the version before it`() {
+        val app = { body: String ->
+            """
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Part()
+                Text("taps ${'$'}taps")
+            }
+            @Composable fun Part() { $body }
+            """
+        }
+        assertEquals(
+            listOf("a,taps 0", "a,taps 1", "a,taps 1", "a,taps 2", "b,taps 2", "b,taps 3"),
+            screens(app("""Text("a")"""), app("""error("broken")"""), app("""Text("b")""")),
+        )
+    }
+
+    @Test
+    fun `a crash after a refused edit or after two edits with the same mistake`() {
+        val app = { name: String, broken: Int ->
+            """
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Text(if (taps == $broken) error("broken") else "$name ${'$'}taps")
+            }
+            """
+        }
+        assertEquals(
+            listOf("a 0", "a 1", "b 1", "b 2", "b 2", "a 3"),
+            screens(app("a", -1), app("b", 3), app("c", 2)),
+        )
+        assertEquals(
+            listOf("a 0", "a 1", "b 1", "b 2", "c 2", "a 3", "d 3", "d 4"),
+            screens(app("a", -1), app("b", 3), app("c", 3), app("d", -1)),
+        )
+    }
+
+    @Test
+    fun `a mistake in every version, in content that the layout composes`() {
+        val app = { name: String ->
+            """
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Late { Part(taps) }
+            }
+            @Composable fun Part(taps: Int) = Text(if (taps == 2) error("broken") else $name + " ${'$'}taps")
+            """
+        }
+        assertEquals(
+            listOf("a 0", "a 1", "b 1", "a 0", "c 0", "c 1"),
+            screens(app("\"a\""), app("\"b\""), app("""remember { "c" }""")),
+        )
+    }
+
+    @Test
+    fun `more saved values in a function`() {
+        val app = { more: String ->
+            pages(
+                """
+                val nav = androidx.compose.runtime.saveable.rememberSaveable(saver = androidx.compose.runtime.saveable.listSaver<Nav, String>({ listOf(it.at) }, { Nav(it[0]) })) { Nav("start") }
+                $more
+                Text(nav.at)
+                """
+            )
+        }
+        val more =
+            """
+            val isOpen = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+            val inner = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+            Text(if (isOpen.value) "open" else "new")
+            """
+        assertEquals(
+            listOf("start", "page", "page", "new,start", "new,start", "page", "page", "new,start"),
+            screens(app(""), app(more), app(more), app(more)),
+        )
+        // The version without them takes the first saved value and leaves the others, which then
+        // come back in the wrong places.
+        assertEquals(
+            listOf("start", "page", "page", "new,start", "new,start", "page", "page", "start") +
+                listOf("new,start", "page"),
+            screens(app(""), app(more), app(more), app(""), app(more)),
+        )
+    }
+
+    /** A page over the main screen, which is disposed meanwhile and keeps its saved values. */
+    private fun pages(home: String) =
+        """
+        class Nav(val at: String)
+        @Composable fun App() {
+            var isPage by remember { mutableStateOf(false) }
+            tap = { isPage = !isPage }
+            val screens = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+            if (isPage) Text("page") else screens.SaveableStateProvider("home") { Home() }
+        }
+        @Composable fun Home() {
+            $home
+        }
+        // An update can only call what the installed app calls somewhere.
+        @Composable fun Unused() = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+        """
+
     /** What every version shows at first and after one tap, all in the same process. */
     internal fun screens(vararg versions: String): List<String> =
         screensOf(*versions.map(::source).toTypedArray())
@@ -506,6 +635,16 @@ class HotReloadTest {
                 val inner = remember { Composition(NodeApplier(node), context).also { it.setContent { content() } } }
                 DisposableEffect(Unit) { onDispose { inner.dispose() } }
             }
+            val layouts = LinkedHashMap<Any, () -> Unit>()
+            // Like SubcomposeLayout, and with that Scaffold and LazyColumn.
+            @Composable fun Late(content: @Composable () -> Unit) {
+                val context = rememberCompositionContext()
+                val node = remember { Node() }
+                ComposeNode<Node, NodeApplier>({ node }) { set(Unit) { text = "nested" } }
+                val inner = remember { Composition(NodeApplier(node), context) }
+                SideEffect { layouts[inner] = { inner.setContent(content) } }
+                DisposableEffect(Unit) { onDispose { layouts.remove(inner); inner.dispose() } }
+            }
             fun Node.texts(): List<String> = (if (text in setOf("root", "nested")) emptyList() else listOf(text)) + children.flatMap { it.texts() }
 
             fun screens(updates: List<ByteArray>): List<String> = runBlocking {
@@ -521,10 +660,15 @@ class HotReloadTest {
                     key(start) { App() }
                 }
                 var time = 0L
-                suspend fun frames() = repeat(4) {
+                // Going back after a crash takes a few more than a change.
+                suspend fun frames() = repeat(16) {
                     Snapshot.sendApplyNotifications()
                     yield()
                     clock.sendFrame(++time)
+                    yield()
+                    val now = layouts.values.toList()
+                    layouts.clear()
+                    now.forEach { it() }
                     yield()
                 }
                 val screens = ArrayList<String>()
@@ -535,12 +679,18 @@ class HotReloadTest {
                     frames()
                     screens += root.texts().joinToString(",")
                 }
+                val watching = launch(clock) { reloader.watch {} }
                 look()
                 for (update in updates) {
-                    val showing = launch(clock) { reloader.show(at.quickme.overdub.Overdub.parse(update, Host)) }
-                    while (!showing.isCompleted) frames()
+                    val showing = launch(clock) {
+                        try { reloader.show(at.quickme.overdub.Overdub.parse(update, Host)) }
+                        catch (_: at.quickme.overdub.dev.CrashedChange) {}
+                    }
+                    var waited = 0
+                    while (!showing.isCompleted) { frames(); check(++waited < 50) { "the update never finished after ${'$'}screens" } }
                     look()
                 }
+                watching.cancel()
                 outer.dispose()
                 recomposer.cancel()
                 job.join()
