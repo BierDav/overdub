@@ -81,11 +81,9 @@ class DevReleaseTest {
         }
         app.write("settings.gradle.kts", "rootProject.name = \"all\"")
         app.useGradleOfThisBuild()
-        File(dir, "gradlew").copyTo(File(part, "gradlew"))
-        File(part, "gradlew").run {
-            writeText(readText().replace("'$dir'", "'$part'"))
-            setExecutable(true)
-        }
+        // a real one starts the build in the folder where it is called
+        File(dir, "gradlew").run { writeText(readText().replace("'$dir'", "\"\$PWD\"")) }
+        app.output("git", "init", "--quiet")
 
         TrackServer(File(dir, "server"), files).use { server ->
             // what the plugin for Android does, see ApkPluginTest

@@ -11,6 +11,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class ReleaseFilesTest {
     private val dir = kotlin.io.path.createTempDirectory("overdub-release").toFile().canonicalFile
@@ -52,6 +53,7 @@ class ReleaseFilesTest {
             setOf(".gitignore", "android.libraries", "android.manifest", "core/android.manifest"),
             found.toSet(),
         )
+        assertTrue(keptApps(to).all { it.isDownloaded })
         assertEquals("H\ttwo\n", File(release, "core/android.manifest").readText())
         assertEquals(listOf("1.4.0"), release.parentFile.list()?.toList())
         assertEquals(listOf("1.4.0"), keptApps(to).map { it.release }.distinct())

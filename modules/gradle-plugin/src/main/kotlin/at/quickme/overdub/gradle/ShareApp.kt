@@ -70,9 +70,14 @@ internal val Project.shareMode: ShareMode?
 
 /** R8 takes most of the time of a build, and somebody waits for the link. */
 internal fun ApplicationExtension.buildQuickly(type: ApplicationBuildType) {
+    // Either of them is enough to start it.
     type.isMinifyEnabled = false
+    type.optimization.enable = false
     type.isShrinkResources = false
+    // A build type without one takes that of its flavor.
     type.signingConfig = null
+    defaultConfig.signingConfig = null
+    productFlavors.forEach { it.signingConfig = null }
     splits.abi.isEnable = false
 }
 
