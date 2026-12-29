@@ -61,7 +61,10 @@ internal class ReleaseFiles(private val root: File) {
                 file.writeBytes(content)
             }
             File(new, MARK).writeText("*\n")
-            if (!new.renameTo(target) && !target.isDirectory) fail("cannot write $target")
+            // Git deletes what it has when it goes to an older branch, but not the mark.
+            if (target.list()?.toList() == listOf(MARK)) target.deleteRecursively()
+            if (!new.renameTo(target) && target.walk().none { it.name.endsWith(".manifest") })
+                fail("cannot write $target")
         } finally {
             new.deleteRecursively()
         }
