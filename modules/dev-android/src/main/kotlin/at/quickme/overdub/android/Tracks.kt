@@ -191,7 +191,7 @@ class Tracks private constructor(private val context: Context, private val clien
         ActivityManager.getMyMemoryState(process)
         // not for a message that has woken the app up
         if (process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) {
-            Toast.makeText(context, REFUSED, Toast.LENGTH_LONG).show()
+            Toast.makeText(context, R.string.overdub_too_new, Toast.LENGTH_LONG).show()
             val uri = Uri.fromParts("package", client.id, null)
             context.startActivity(
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri)
@@ -288,7 +288,8 @@ class Tracks private constructor(private val context: Context, private val clien
     /** Asks whether to show this checkout, one of [TrackState.previews] or from a link. */
     fun preview(link: OverdubLink.Dev) {
         cancel()
-        if (!link.isGenuine) return step(TrackStep.Failed("This link is damaged or forged."))
+        if (!link.isGenuine)
+            return step(TrackStep.Failed(context.getString(R.string.overdub_bad_link)))
         val isKnown = link.computer in computers
         step(TrackStep.Preview(link, isKnown)) {
             if (!isKnown) prefs.edit().putStringSet("computers", computers + link.computer).apply()
@@ -348,14 +349,17 @@ class Tracks private constructor(private val context: Context, private val clien
                 throw e
             } catch (e: Exception) {
                 ensureActive()
-                step(TrackStep.Failed(e.message ?: "The track cannot be opened."))
+                step(TrackStep.Failed(e.message ?: context.getString(R.string.overdub_not_opened)))
             }
         }
     }
 
     private suspend fun plan(name: String): Pair<TrackInfo, TrackSwitch> {
-        val info = checkNotNull(ask(name).find { it.name == name }) { "There is no track $name." }
-        check(info.endedAt == null) { "${info.label} has ended." }
+        val info =
+            checkNotNull(ask(name).find { it.name == name }) {
+                context.getString(R.string.overdub_missing, name)
+            }
+        check(info.endedAt == null) { context.getString(R.string.overdub_has_ended, info.label) }
         val updates = ApkUpdates.get(context)
         val offered = updates.offered(name)
         val main = if (name == MAIN_TRACK) offered else updates.offered(MAIN_TRACK)
@@ -370,7 +374,12 @@ class Tracks private constructor(private val context: Context, private val clien
         when (plan) {
             TrackSwitch.Restart,
             TrackSwitch.Update ->
-                if (info.name == current) step(TrackStep.Failed("${info.label} is already open."))
+                if (info.name == current)
+                    step(
+                        TrackStep.Failed(
+                            context.getString(R.string.overdub_already_open, info.label)
+                        )
+                    )
                 else
                     step(TrackStep.Open(info, 0, false)) {
                         restartOn(info, plan == TrackSwitch.Update)
@@ -385,8 +394,8 @@ class Tracks private constructor(private val context: Context, private val clien
                 step(
                     TrackStep.Failed(
                         if (installed.track == MAIN_TRACK)
-                            "${info.label} has no build for this app."
-                        else "${info.label} is an update of Main. Open Main first."
+                            context.getString(R.string.overdub_no_build, info.label)
+                        else context.getString(R.string.overdub_main_first, info.label)
                     )
                 )
         }
@@ -425,7 +434,8 @@ class Tracks private constructor(private val context: Context, private val clien
                     !needsUpdate ||
                         host != null && Updates.prepare(to.directory, to.publicKey, host, to.server)
                 }
-            if (!isReady) return@launch step(TrackStep.Failed("The update could not be loaded."))
+            if (!isReady)
+                return@launch step(TrackStep.Failed(context.getString(R.string.overdub_not_loaded)))
             // the app may be in the background by now, or in a call
             if (!ApkUpdates.get(context).ready)
                 return@launch step(TrackStep.Open(info, 0, false)) { restartOn(info, false) }
@@ -462,8 +472,6 @@ class Tracks private constructor(private val context: Context, private val clien
     companion object {
         private const val PREFS = "overdub-tracks"
         private const val MAX_PREVIEWS = 5
-        private const val REFUSED =
-            "Your data is too new for this build. Wait for the next one, or delete it under Storage."
         private val NEXT = listOf("nextHash", "nextTrack", "nextNumber", "nextInfo", "nextIsEmpty")
         private var instance: Tracks? = null
 

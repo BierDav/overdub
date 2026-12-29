@@ -148,7 +148,7 @@ internal class TrackTest : TestServer() {
 
         val track = tracks().single { it.name == TRACK }
         assertEquals("New camera", track.title)
-        assertEquals(TRACK, track.label)
+        assertEquals("New camera", track.label, "there is no pull request yet")
         assertEquals("CI", track.machine)
         assertTrue(track.changes)
         assertEquals(release.publishedAt, track.apk?.publishedAt)
