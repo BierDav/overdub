@@ -72,7 +72,7 @@ internal class Dev : CliktCommand(name = "dev") {
         val fromRelease = candidates.any { it.release != null }
         val key =
             DevKey.of(root)
-                ?: if (fromRelease) DevKey.create(root)
+                ?: if (fromRelease || link != null) DevKey.create(root)
                 else
                     fail(
                         "the app has no hot reload. Add overdub-dev to its debug build, then build " +
@@ -83,7 +83,7 @@ internal class Dev : CliktCommand(name = "dev") {
         val server = serverFor(root, key, agents)
         echo("overdub://dev/${key.public}")
         link?.let {
-            val dev = Computer.link(key.public)
+            val dev = Computer.link(key.public, Checkout(root).name)
             echo("${it.trimEnd('/')}/dev#$dev")
             echo("this computer is ${dev.fingerprint}")
         }

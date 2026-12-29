@@ -15,11 +15,13 @@ overdubApk {
     publicKey = "…"  // of `overdub keygen`, for Main
     trackKey = "…"   // of `overdub track setup`, for branches
     migrations.from(fileTree("src/main/sqldelight") { include("**/*.sqm") })
+    dataVersions.put("photo-library", 12L) // if a library has a database of its own
 }
 ```
 
 - **One `versionCode` for ever.** All release builds of the app share it, so that Android allows every switch. Choose a high one such as `2000000000`: whoever has it can never install a lower one without losing their data.
-- **`migrations`** are the files that change the database. With their hashes, the app never opens a build that cannot read its data. A build that brings a new one says so before it is installed. What a library changes in its own database is not covered.
+- **`migrations`** are the files that change the database. With their hashes, the app never opens a build that cannot read its data. A build that brings a new one says so before it is installed. Only list files that never change again: if somebody edits one, even the next Main does not start any more, because it lacks the old one.
+- **`dataVersions`** are for data without such files: a name, and a number that only goes up, such as the version of a library that changes its own database. A build opens data of the same or a lower version.
 - **Not for Google Play.** It does not allow apps that install themselves from elsewhere, so the plugin refuses to build a bundle of such a build type. Shizuku is refused as well: every branch would get its rights.
 - Android 8 (API 26) or newer.
 
@@ -37,7 +39,7 @@ if (tracks != null) OverdubTrackDialog(tracks)
 // in the settings: OverdubTrackList(tracks)
 ```
 
-For your own UI, collect `tracks.state` and call `open(name)`, `confirm(step)` and `cancel()`.
+For your own UI, collect `tracks.state` and call `open(name)`, `preview(link)`, `confirm(step)` and `cancel()`.
 
 If the app also takes [updates](../README.md#bring-it-to-the-app), ask the track where they come from:
 
@@ -82,7 +84,7 @@ A change that `overdub dev` can show needs no upload at all:
 ```sh
 overdub dev --link https://overdub.example.com/shop
 # overdub://dev/8f3c…
-# https://overdub.example.com/shop/dev#8f3c….BKd….MEU…
+# https://overdub.example.com/shop/dev#8f3c….BKd….MEU….dDMv…
 # this computer is 1a2b-3c4d-5e6f
 ```
 
@@ -93,7 +95,7 @@ val state by tracks.state.collectAsState()
 OverdubDev(OverdubApp, server = state.devServer) { App() }
 ```
 
-The app refuses a computer that it does not know until somebody trusts it. After that, all checkouts of this computer need only the normal confirmation. **Delete everything** forgets the computers as well. Its key is in `~/.config/overdub/computer.key`. A preview ends with the app, or with `stopPreview()`.
+The app refuses a computer that it does not know until somebody trusts it. After that, all checkouts of this computer need only the normal confirmation. **Delete everything** forgets the computers as well. Its key is in `~/.config/overdub/computer.key`. A preview ends with the app, or with `stopPreview()`. The list keeps the last five by the name of their branch, so people can show them again without the link.
 
 **Use `https` links in chats.** Many of them drop `overdub://`. The page has a button for browsers that do not open the app by themselves.
 

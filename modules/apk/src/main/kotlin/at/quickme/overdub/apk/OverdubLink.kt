@@ -17,14 +17,20 @@ sealed interface OverdubLink {
      *
      * @property key the public key of the checkout, see `OverdubDev`
      * @property computer the public key of the computer, which stays the same for all checkouts
+     * @property name what people know the checkout by, such as its branch
      */
-    data class Dev(val key: String, val computer: String, val signature: String) : OverdubLink {
+    data class Dev(
+        val key: String,
+        val computer: String,
+        val signature: String,
+        val name: String,
+    ) : OverdubLink {
         /** Whether this checkout is on this computer. Nobody else could sign that. */
         val isGenuine: Boolean
             get() =
                 try {
                     val point = Base64.getEncoder().encodeToString(decoder.decode(computer))
-                    SignedUpdate(decoder.decode(signature), 0, statement(key)).isFrom(point)
+                    SignedUpdate(decoder.decode(signature), 0, statement(key, name)).isFrom(point)
                 } catch (_: PatchError) {
                     false
                 } catch (_: IllegalArgumentException) {
@@ -35,15 +41,20 @@ sealed interface OverdubLink {
         val fingerprint: String
             get() = fingerprint(computer)
 
-        override fun toString() = "$key.$computer.$signature"
+        override fun toString() =
+            "$key.$computer.$signature.${encoder.encodeToString(name.encodeToByteArray())}"
     }
 
     companion object {
         private val decoder = Base64.getUrlDecoder()
         private val encoder = Base64.getUrlEncoder().withoutPadding()
-        private val dev = Regex("([0-9a-f]{64})\\.([A-Za-z0-9_-]{87})\\.([A-Za-z0-9_-]{80,100})")
+        private val dev =
+            Regex(
+                "([0-9a-f]{64})\\.([A-Za-z0-9_-]{87})\\.([A-Za-z0-9_-]{80,100})\\.([A-Za-z0-9_-]{1,400})"
+            )
 
-        private fun statement(key: String) = "overdub dev $key".encodeToByteArray()
+        private fun statement(key: String, name: String) =
+            "overdub dev $key $name".encodeToByteArray()
 
         fun fingerprint(computer: String): String =
             MessageDigest.getInstance("SHA-256")
@@ -55,15 +66,26 @@ sealed interface OverdubLink {
 
         /**
          * @param key of the checkout
+         * @param name of the checkout, see [Dev.name]
          * @param point the public key of the computer, uncompressed
          * @param sign with its private key
          */
-        fun dev(key: String, point: ByteArray, sign: (ByteArray) -> ByteArray): Dev =
+        fun dev(key: String, name: String, point: ByteArray, sign: (ByteArray) -> ByteArray): Dev =
             Dev(
                 key,
                 encoder.encodeToString(point),
-                encoder.encodeToString(sign(SignedUpdate.signedPart(0, statement(key)))),
+                encoder.encodeToString(sign(SignedUpdate.signedPart(0, statement(key, name)))),
+                name,
             )
+
+        private fun nameOf(text: String): String? =
+            try {
+                decoder.decode(text).decodeToString().takeIf { name ->
+                    name.none(Char::isISOControl)
+                }
+            } catch (_: IllegalArgumentException) {
+                null
+            }
 
         /**
          * Null if it is none of this app.
@@ -85,8 +107,8 @@ sealed interface OverdubLink {
                 "track" ->
                     value.substringBefore('?').substringBefore('#').takeIf(::isTrack)?.let(::Track)
                 "dev" ->
-                    dev.matchEntire(value)?.destructured?.let { (key, computer, signature) ->
-                        Dev(key, computer, signature)
+                    dev.matchEntire(value)?.destructured?.let { (key, computer, signature, name) ->
+                        Dev(key, computer, signature, nameOf(name) ?: return null)
                     }
                 else -> null
             }

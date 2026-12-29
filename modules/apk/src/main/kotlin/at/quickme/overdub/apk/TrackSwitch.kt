@@ -44,13 +44,13 @@ sealed interface TrackSwitch {
                 patch != null && patch >= (offered?.publishedAt ?: 0) -> Update
                 offered == null -> Nothing
                 offered.sha256 == installed.sha256 -> Restart
-                !offered.migrations.containsAll(migrations) -> Blocked(offered)
+                !offered.migrations.canRead(migrations) -> Blocked(offered)
                 else -> {
                     val home = if (target.isMain) offered else main
                     val isOneWay =
                         // without Main, everything that is new here could be new there as well
-                        if (home == null) !migrations.containsAll(offered.migrations)
-                        else !home.migrations.containsAll(migrations + offered.migrations)
+                        if (home == null) !migrations.canRead(offered.migrations)
+                        else !home.migrations.canRead(migrations + offered.migrations)
                     Install(offered, isOneWay)
                 }
             }

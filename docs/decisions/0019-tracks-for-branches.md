@@ -24,7 +24,7 @@ A pull request should be tried on a phone before it is merged, in the app that i
 
 **A link names a track or a checkout, and nothing else.** Server, keys and certificate come from the installed app, and nothing happens before the user agrees. The link to a checkout is signed by its computer. The app asks once whether to trust the computer, and refuses everything from others.
 
-**No build opens data that it cannot read.** Each one lists the hashes of its database migrations, and the phone remembers all that have ever run. If the target lacks one, the app offers to wait or to begin without data. A build that somebody installs by hand does not start in that case. We do not restore an old copy: that can break the encryption of a messenger.
+**No build opens data that it cannot read.** Each one lists the hashes of its database migrations, or a version where there are no such files, and the phone remembers all that have ever run. If the target lacks one, the app offers to wait or to begin without data. A build that somebody installs by hand does not start in that case. We do not restore an old copy: that can break the encryption of a messenger.
 
 **The app never leaves a track by itself**, also not when it has ended.
 
