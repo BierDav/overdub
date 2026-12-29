@@ -31,13 +31,13 @@ data class TrackInfo(
     val isMain: Boolean
         get() = name == MAIN_TRACK
 
-    /** Such as “PR #42”. */
+    /** Such as “PR #42”, or what the computer has said as long as there is none. */
     val label: String
         get() =
             when {
                 isMain -> "Main"
                 pull != null -> "PR #$pull"
-                else -> name
+                else -> title.ifEmpty { name }
             }
 
     companion object {

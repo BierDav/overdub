@@ -16,12 +16,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import at.quickme.overdub.apk.TrackInfo
-
-internal const val ONE_WAY =
-    "It changes the database. You can only return to Main when Main has this change as well, or without your data."
 
 /** Null if the app is not set up for tracks. */
 @Composable
@@ -32,13 +30,16 @@ fun rememberTracks(): Tracks? {
 
 /** What people should know before they open a build. */
 val TrackInfo.details: String
+    @Composable
     get() =
         listOfNotNull(
                 title.takeIf { it.isNotEmpty() && it != label && it != name },
-                "Branch $name".takeIf { !isMain && name != label },
-                "Commit ${commit.take(8)}".takeIf { commit.isNotEmpty() },
-                "with changes that are not pushed".takeIf { changes },
-                "from $machine".takeIf { machine.isNotEmpty() },
+                stringResource(R.string.overdub_branch, name).takeIf { !isMain && name != label },
+                stringResource(R.string.overdub_commit, commit.take(8)).takeIf {
+                    commit.isNotEmpty()
+                },
+                stringResource(R.string.overdub_changes).takeIf { changes },
+                stringResource(R.string.overdub_machine, machine).takeIf { machine.isNotEmpty() },
             )
             .joinToString(", ")
 
@@ -51,53 +52,54 @@ fun OverdubTrackDialog(tracks: Tracks) {
     val state by tracks.state.collectAsState()
     when (val step = state.step) {
         TrackStep.None -> Unit
-        TrackStep.Looking -> Question("One moment…", "", null, step, tracks)
+        TrackStep.Looking -> Question(stringResource(R.string.overdub_wait), "", null, step, tracks)
         is TrackStep.Open ->
             Question(
-                "Switch to ${step.track.label}?",
+                stringResource(R.string.overdub_open_title, step.track.label),
                 listOfNotNull(
                         step.track.details.ifEmpty { null },
                         if (step.size > 0)
-                            "${megabytes(step.size)} MB. The app closes, open it again."
-                        else "The app starts again.",
-                        "It runs with your account and your data.".takeIf { !step.track.isMain },
-                        ONE_WAY.takeIf { step.isOneWay },
+                            stringResource(R.string.overdub_open_download, megabytes(step.size))
+                        else stringResource(R.string.overdub_open_restart),
+                        stringResource(R.string.overdub_open_data).takeIf { !step.track.isMain },
+                        stringResource(R.string.overdub_one_way).takeIf { step.isOneWay },
                     )
                     .joinToString("\n\n"),
-                "Switch",
+                stringResource(R.string.overdub_open),
                 step,
                 tracks,
             )
         is TrackStep.Blocked ->
             Question(
-                "${step.track.label} does not know your data",
+                stringResource(R.string.overdub_blocked_title, step.track.label),
                 listOfNotNull(
                         step.track.details.ifEmpty { null },
-                        "A build on this phone has changed the database, and ${step.track.label} cannot read it yet. Wait for a build that can, or delete everything in this app and sign in again.",
+                        stringResource(R.string.overdub_blocked_text, step.track.label),
                     )
                     .joinToString("\n\n"),
-                "Delete everything",
+                stringResource(R.string.overdub_delete),
                 step,
                 tracks,
             )
         is TrackStep.Preview ->
             if (step.isKnown)
                 Question(
-                    "Show ${step.link.name}?",
-                    "This is the code on your computer ${step.link.fingerprint}. It runs with your account and your data, until you close the app.",
-                    "Show",
+                    stringResource(R.string.overdub_preview_title, step.link.name),
+                    stringResource(R.string.overdub_preview_text, step.link.fingerprint),
+                    stringResource(R.string.overdub_preview),
                     step,
                     tracks,
                 )
             else
                 Question(
-                    "Trust a new computer?",
-                    "Whoever controls it can run any code in this app, read your data and use your account. Only continue if `overdub dev` shows the same code on a computer of yours:\n\n${step.link.fingerprint}",
-                    "Trust it",
+                    stringResource(R.string.overdub_trust_title),
+                    stringResource(R.string.overdub_trust_text, step.link.fingerprint),
+                    stringResource(R.string.overdub_trust),
                     step,
                     tracks,
                 )
-        is TrackStep.Failed -> Question("That did not work", step.message, null, step, tracks)
+        is TrackStep.Failed ->
+            Question(stringResource(R.string.overdub_failed), step.message, null, step, tracks)
     }
 }
 
@@ -106,15 +108,16 @@ fun OverdubTrackDialog(tracks: Tracks) {
 fun OverdubTrackBar(tracks: Tracks, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val state by tracks.state.collectAsState()
     val track = state.current
-    if (track.isMain && state.preview == null) return
+    val preview = state.preview
+    if (track.isMain && preview == null) return
     Surface(
         modifier.fillMaxWidth().clickable(onClick = onClick),
         color = MaterialTheme.colorScheme.secondaryContainer,
     ) {
         Text(
             when {
-                state.preview != null -> "Live preview of ${state.preview?.name}"
-                state.hasEnded -> "${track.label} has ended"
+                preview != null -> stringResource(R.string.overdub_live, preview.name)
+                state.hasEnded -> stringResource(R.string.overdub_ended, track.label)
                 else -> "${track.label} ${track.title.takeIf { it != track.label }.orEmpty()}"
             },
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -131,7 +134,9 @@ fun OverdubTrackList(tracks: Tracks, modifier: Modifier = Modifier) {
     LaunchedEffect(tracks) { tracks.refresh() }
     Column(modifier) {
         if (state.preview != null)
-            TextButton(onClick = tracks::stopPreview) { Text("Stop the live preview") }
+            TextButton(onClick = tracks::stopPreview) {
+                Text(stringResource(R.string.overdub_stop))
+            }
         for (track in state.all) Column(
             Modifier.fillMaxWidth()
                 .clickable(enabled = track.name != state.current.name) { tracks.open(track.name) }
@@ -143,7 +148,7 @@ fun OverdubTrackList(tracks: Tracks, modifier: Modifier = Modifier) {
                 Text(track.details, style = MaterialTheme.typography.bodyMedium)
         }
         for (preview in state.previews) Text(
-            "Live preview of ${preview.name}",
+            stringResource(R.string.overdub_live, preview.name),
             Modifier.fillMaxWidth()
                 .clickable(enabled = preview.key != state.devServer) { tracks.preview(preview) }
                 .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -164,6 +169,12 @@ private fun Question(title: String, text: String, yes: String?, step: TrackStep,
             if (yes != null) TextButton(onClick = { tracks.confirm(step) }) { Text(yes) }
         },
         dismissButton = {
-            TextButton(onClick = tracks::cancel) { Text(if (yes == null) "Close" else "Cancel") }
+            TextButton(onClick = tracks::cancel) {
+                Text(
+                    stringResource(
+                        if (yes == null) R.string.overdub_close else R.string.overdub_cancel
+                    )
+                )
+            }
         },
     )
