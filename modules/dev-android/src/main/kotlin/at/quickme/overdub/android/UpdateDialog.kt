@@ -10,6 +10,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
 /** Keep this outside the part of the UI that a live preview can replace. */
@@ -35,17 +36,18 @@ fun OverdubUpdateDialog(updates: ApkUpdates) {
         is ApkUpdateState.Available -> {
             val r = shown.release
             Prompt(
-                if (r.switchable) "Update to ${r.versionName}"
-                else "Development build ${r.versionName}",
+                if (r.switchable) stringResource(R.string.overdub_update_title, r.versionName)
+                else stringResource(R.string.overdub_update_dev_title, r.versionName),
                 listOf(
                         if (r.switchable) r.commit.take(8) else r.versionCode.toString(),
                         "${(r.size+1048575)/1048576} MiB",
                     )
                     .filter { it.isNotEmpty() }
                     .joinToString(" · ") +
-                    "\n${r.notes}\nUpdating closes the app." +
-                    if (shown.isOneWay) "\n\n$ONE_WAY" else "",
-                "Download and install",
+                    "\n${r.notes}\n" +
+                    stringResource(R.string.overdub_update_closes) +
+                    if (shown.isOneWay) "\n\n" + stringResource(R.string.overdub_one_way) else "",
+                stringResource(R.string.overdub_update),
                 updates::download,
                 updates::dismiss,
             )
@@ -53,34 +55,34 @@ fun OverdubUpdateDialog(updates: ApkUpdates) {
         ApkUpdateState.AwaitingShizuku ->
             AlertDialog(
                 onDismissRequest = updates::dismiss,
-                title = { Text("Use Shizuku for updates?") },
+                title = { Text(stringResource(R.string.overdub_shizuku_title)) },
                 text = {
-                    Text(
-                        "Shizuku gives this entire development app, including live preview code, elevated access. Only authorize it if you trust every preview source. Future updates can install without asking."
-                    )
+                    Text(stringResource(R.string.overdub_shizuku_text))
                 },
                 confirmButton = {
-                    TextButton(onClick = updates::authorizeShizuku) { Text("Authorize") }
+                    TextButton(onClick = updates::authorizeShizuku) {
+                        Text(stringResource(R.string.overdub_shizuku))
+                    }
                 },
                 dismissButton = {
                     TextButton(onClick = updates::useAndroidInstaller) {
-                        Text("Use Android installer")
+                        Text(stringResource(R.string.overdub_android_installer))
                     }
                 },
             )
         ApkUpdateState.AwaitingApproval ->
             Prompt(
-                "Confirm installation",
-                "Android needs your approval to install this build.",
-                "Continue",
+                stringResource(R.string.overdub_confirm_title),
+                stringResource(R.string.overdub_confirm_text),
+                stringResource(R.string.overdub_continue),
                 { updates.approve(activity) },
                 updates::dismiss,
             )
         is ApkUpdateState.Failed ->
             Prompt(
-                "Could not update",
+                stringResource(R.string.overdub_update_failed),
                 shown.message,
-                "Retry",
+                stringResource(R.string.overdub_retry),
                 updates::retry,
                 updates::dismiss,
             )
@@ -104,6 +106,8 @@ private fun Prompt(
         title = { Text(title) },
         text = { Text(message) },
         confirmButton = { TextButton(onClick = accept) { Text(action) } },
-        dismissButton = { TextButton(onClick = dismiss) { Text("Later") } },
+        dismissButton = {
+            TextButton(onClick = dismiss) { Text(stringResource(R.string.overdub_later)) }
+        },
     )
 }
