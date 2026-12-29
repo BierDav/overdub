@@ -40,12 +40,12 @@ There is no JavaScript engine, no second heap and no downloaded native code. If 
 Apply the plugin to the module with your shared code, next to the Kotlin Multiplatform and Compose plugins:
 
 ```kotlin
-plugins { id("at.quickme.overdub") version "0.1.0-beta.6" }
+plugins { id("at.quickme.overdub") version "0.1.0-beta.7" }
 
 overdub { release = "1.4.0" } // the version in the store
 ```
 
-For beta.6, download [the Maven repository](https://github.com/BierDav/overdub/releases/download/v0.1.0-beta.6/overdub-maven-0.1.0-beta.6.zip) from [GitHub Releases](https://github.com/BierDav/overdub/releases) and unzip it into `overdub-maven/` next to `settings.gradle.kts`. Add that folder to both lists of repositories in `settings.gradle.kts`. Keep your other repositories for dependencies.
+For beta.7, download [the Maven repository](https://github.com/BierDav/overdub/releases/download/v0.1.0-beta.7/overdub-maven-0.1.0-beta.7.zip) from [GitHub Releases](https://github.com/BierDav/overdub/releases) and unzip it into `overdub-maven/` next to `settings.gradle.kts`. Add that folder to both lists of repositories in `settings.gradle.kts`. Keep your other repositories for dependencies.
 
 ```kotlin
 pluginManagement {
@@ -70,10 +70,10 @@ Starting with beta.5, GitHub Releases and GitHub Container Registry (GHCR) carry
 <details>
 <summary>Download from GitHub Container Registry</summary>
 
-`ghcr.io/bierdav/overdub:0.1.0-beta.6` is an OCI artifact with two named ZIP files. If GitHub requires authentication, use an account with package read access. With [crane](https://github.com/google/go-containerregistry/tree/main/cmd/crane) and jq, download and extract the Maven repository like this.
+`ghcr.io/bierdav/overdub:0.1.0-beta.7` is an OCI artifact with two named ZIP files. If GitHub requires authentication, use an account with package read access. With [crane](https://github.com/google/go-containerregistry/tree/main/cmd/crane) and jq, download and extract the Maven repository like this.
 
 ```sh
-version=0.1.0-beta.6
+version=0.1.0-beta.7
 repo=ghcr.io/bierdav/overdub
 file=overdub-maven-$version.zip
 digest=$(crane manifest "$repo:$version" | jq -er --arg file "$file" \
@@ -82,7 +82,7 @@ crane blob "$repo@$digest" > "$file"
 unzip "$file" -d overdub-maven
 ```
 
-Use `overdub-cli-$version.zip` for the CLI. The [deployment server](server/README.md) has its own runnable image at `ghcr.io/bierdav/overdub-server:0.1.0-beta.6`.
+Use `overdub-cli-$version.zip` for the CLI. The [deployment server](server/README.md) has its own runnable image at `ghcr.io/bierdav/overdub-server:0.1.0-beta.7`.
 
 </details>
 
@@ -143,7 +143,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 21 }
-      - uses: BierDav/overdub/check@v0.1.0-beta.6
+      - uses: BierDav/overdub/check@v0.1.0-beta.7
 ```
 
 The answer is on the page of the run. The check fails if the code does not compile, but not because a change needs a store release. It needs no secret, so it also works for forks. If your Gradle project is in a folder, add `with: { project: app }`. Everywhere else, `overdub update --check` does the same.
@@ -178,7 +178,7 @@ OverdubApp.UpdateEffect()
 
 `start` installs the stored update synchronously and checks the server in the background, once per process. Pass a persistent directory, such as Application Support on iOS. Omit `withUi = false` for apps that always start with a UI. The effect calls `Updates.opened()` and confirms startup with `Updates.worked()` after five seconds in composition. Leaving earlier cancels confirmation. For a different health check, call these functions yourself instead of using the effect.
 
-If this code is in another module than your shared code, such as `androidApp`, that module needs the runtime, too: `implementation("at.quickme.overdub:overdub-runtime:0.1.0-beta.6")`.
+If this code is in another module than your shared code, such as `androidApp`, that module needs the runtime, too: `implementation("at.quickme.overdub:overdub-runtime:0.1.0-beta.7")`.
 
 A downloaded update is used from the next start on. An app takes only updates that are signed with your key, made for exactly this build, and newer than all it had before.
 
