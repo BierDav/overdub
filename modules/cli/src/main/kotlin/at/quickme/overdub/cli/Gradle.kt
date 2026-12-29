@@ -50,14 +50,33 @@ internal fun File.manifestTarget() = useLines { BuildInventory.targetOf(it.take(
 private const val MODULE_DEPTH = 8
 private const val HEAD = 3
 
-/** Leaves only what is wrong with the code. */
-internal class GradleLog(private val verbose: Boolean, private val out: (String) -> Unit) {
+/**
+ * Leaves only what is wrong with the code.
+ *
+ * @param reasons also says why Gradle failed if the code was not the reason. Without it, the caller
+ *   does.
+ */
+internal class GradleLog(
+    private val verbose: Boolean,
+    private val reasons: Boolean = false,
+    private val out: (String) -> Unit,
+) {
     private var inError = false
+    private var inReason = false
+    private var codeIsWrong = false
 
     fun line(line: String) {
-        if (line.startsWith("e: ")) inError = true
-        else if (line.isBlank() || line.startsWith("> Task") || line.startsWith("FAILURE"))
+        if (line.startsWith("e: ")) {
+            inError = true
+            codeIsWrong = true
+        } else if (line.isBlank() || line.startsWith("> Task") || line.startsWith("FAILURE"))
             inError = false
-        if (verbose || inError) out(line)
+        if (line.startsWith("* ")) inReason = line == "* What went wrong:"
+        else if (line.startsWith("BUILD ")) {
+            inReason = false
+            codeIsWrong = false
+        }
+        val isReason = reasons && inReason && !codeIsWrong
+        if (verbose || inError || isReason && line.isNotBlank() && !line.startsWith("* ")) out(line)
     }
 }

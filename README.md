@@ -288,6 +288,19 @@ Choose another link to switch sources. Set `selectedLink` to `null` to end the p
 
 Start the app, then run `overdub dev` next to it (this needs Java 21). The app finds your computer over a cable, in the same Wi-Fi and from any other network, and goes on when you unplug the phone. With the small sample a change takes 1 to 3 seconds, also on a real iPhone. [The proposal](docs/proposals/hot-reload.md) says how it works, what is missing, and which other tools there are.
 
+### Preview in a release that runs already
+
+A new checkout need not build the app again. If the device runs a build whose files `overdub release` has kept, `overdub dev` compares your changes with those:
+
+```sh
+overdub dev                                    # nothing built here: asks the running app which release it is
+overdub dev --release 1.4.0 --target android   # or say it, also next to a build of your own
+```
+
+The files are `overdub/<release>/` in the module that starts the app. If CI builds your releases, download its files to there. The app needs `overdub-dev` and has to choose the printed `overdub://dev/…` link, because it was built with the key of another computer. Libraries, and modules without the plugin, have to be the same as in the release. Otherwise `overdub dev` says what differs.
+
+This saves the build of the app. Every change still compiles the modules with the plugin. Gradle also runs whatever these depend on: keep slow steps that only the package needs, such as native libraries, out of the inputs of the Kotlin compile task.
+
 ### Agent tools
 
 [Inspect a paired development app or run parallel Compose scenes](docs/agent-tools.md) with `overdub dev --tools` and `overdub agent`. An agent can check which revision actually drew, inspect recent lifecycle events and query app-defined state while the OS lets the process run. For interactive checks each scene gets its own JVM, pinned code and control file. No virtual display or device permission is required for a scene.

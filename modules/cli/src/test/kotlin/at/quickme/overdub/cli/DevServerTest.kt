@@ -38,6 +38,7 @@ class DevServerTest {
         DevServer(
             key,
             { it == "host" },
+            releaseOf = { build -> "1.3.0".takeIf { build == "kept" } },
             isPublic = false,
             wait = 300,
             known = mapOf("old" to lazy { null }),
@@ -127,6 +128,24 @@ class DevServerTest {
             app.ask(after, "$family:old", "\ntools/1\none").decodeToString(),
         )
         assertTrue(app.ask(after, "$family:old", "\ntools/1\ntwo").isEmpty())
+    }
+
+    @Test
+    fun `the running app says which build it is before anything is compiled`() {
+        server.start()
+        val app = connect(key.port)
+        app.ask(0, "u1234567890abcdef:unknown")
+        app.ask(0, "u1234567890abcdef:0123456789abcdef")
+        assertEquals("0123456789abcdef", server.awaitApp(setOf("0123456789abcdef", "other")))
+        app.ask(0, "plain")
+        assertEquals("plain", server.awaitApp(setOf("plain")), "a build without a family")
+    }
+
+    @Test
+    fun `an app of another kept release is told how to get changes`() {
+        server.start()
+        connect(key.port).ask(0, "u1234567890abcdef:kept")
+        assertContains(said.single(), "overdub dev --release 1.3.0")
     }
 
     @Test
