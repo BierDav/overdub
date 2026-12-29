@@ -1,14 +1,13 @@
-# AGENTS.md
+# Overdub
 
-Entry point for agents that work on **Overdub**. Keep it short, details belong into the linked files.
+Overdub ships updates for Compose Multiplatform apps. When changing how
+patches are produced or interpreted, check both sides of the format.
 
-## Maps
-
-- **Principles:** [docs/principles/index.md](docs/principles/index.md)
-- **Parts and their code:** [docs/architecture/primitives.yaml](docs/architecture/primitives.yaml)
-- **Decisions (ADRs):** [docs/decisions/index.md](docs/decisions/index.md)
-- **Tests, and which one to run:** [docs/testing.md](docs/testing.md)
-- **Setup, commands and pull requests:** [CONTRIBUTING.md](CONTRIBUTING.md)
+- Find the owner in the [component map](docs/architecture/primitives.yaml).
+  Consult the relevant [principles](docs/principles/index.md) and
+  [decisions](docs/decisions/index.md) before changing contracts.
+- Choose checks from [testing](docs/testing.md). Follow
+  [contributing](CONTRIBUTING.md) for setup, PRs and releases.
 
 ## Agreements
 
