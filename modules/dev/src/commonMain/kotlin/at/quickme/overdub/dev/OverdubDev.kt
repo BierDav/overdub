@@ -9,7 +9,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import at.quickme.overdub.Module
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.OverdubHost
 import at.quickme.overdub.PatchError
@@ -17,6 +16,7 @@ import at.quickme.overdub.RequiresNewBuild
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -85,13 +85,13 @@ fun OverdubDev(
     val observer by rememberUpdatedState(tools)
     var start by remember { mutableIntStateOf(0) }
     val reloader = rememberHotReloader(host) { start++ }
-    val preview = remember(host) { Preview() }
     val rendered = Overdub.active
-    DisposableEffect(preview) { onDispose { if (preview.restore()) observer?.restored() } }
+    // An update belongs to the composition that started it, including across source switches.
+    DisposableEffect(reloader) { onDispose { if (reloader.restore()) observer?.restored() } }
     LaunchedEffect(reloader, server, tools) {
         if (server == null) {
             // The previous wrapper can have been disposed after this one composed.
-            if (preview.restore() || rendered !== Overdub.active) start++
+            if (reloader.restore() || rendered !== Overdub.active) start++
             status(DevStatus.STOPPED)
             return@LaunchedEffect
         }
@@ -111,10 +111,26 @@ fun OverdubDev(
         val target =
             if (host.updateTarget == host.hostId) host.hostId
             else "${host.updateTarget}:${host.hostId}"
+        var result = DevStatus.CONNECTING
+        var reported = result
+        fun refuse(e: CrashedChange) {
+            result = DevStatus.REFUSED
+            tools?.crashed(e.cause ?: e)
+            println(
+                "[overdub] ${e.message}" + if (e.isBack) ". An earlier version is back." else ""
+            )
+            e.cause?.printStackTrace()
+        }
+        // A change can also crash later, on a screen that was not open when it came.
+        val watching = launch {
+            reloader.watch {
+                refuse(it)
+                reported = result
+                status(result)
+            }
+        }
         try {
             var last = 0
-            var result = DevStatus.CONNECTING
-            var reported = result
             while (isActive) {
                 val update =
                     withContext(Dispatchers.Default) {
@@ -140,8 +156,10 @@ fun OverdubDev(
                                     delay(RETRY)
                                     continue
                                 }
-                                preview.show(reloader, module, tools)
+                                reloader.show(module) { tools?.installed(it) }
                                 result = DevStatus.ACTIVE
+                            } catch (e: CrashedChange) {
+                                refuse(e)
                             } catch (e: PatchError) {
                                 result =
                                     if (e is RequiresNewBuild) DevStatus.REQUIRES_NEW_BUILD
@@ -162,31 +180,11 @@ fun OverdubDev(
                 if (update == null) delay(RETRY)
             }
         } finally {
+            watching.cancel()
             computer.close()
         }
     }
     key(start) { content() }
-}
-
-/** A preview belongs to the composition that started it, including across source switches. */
-private class Preview {
-    // The previous composition may still be showing its preview during composition.
-    private var original: Module? = null
-    private var showing: Module? = null
-
-    suspend fun show(reloader: HotReloader, module: Module, tools: DevTools?) {
-        if (showing == null) original = Overdub.active
-        showing = module
-        reloader.show(module) { restart -> tools?.installed(restart) }
-    }
-
-    fun restore(): Boolean {
-        if (showing == null || Overdub.active !== showing) return false
-        showing = null
-        Overdub.uninstall(force = true)
-        original?.let { Overdub.install(it) }
-        return true
-    }
 }
 
 private val NEEDS_BUILD = "!requires-new-build".encodeToByteArray()

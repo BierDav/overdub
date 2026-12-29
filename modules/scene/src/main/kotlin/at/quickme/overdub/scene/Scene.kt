@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.Density
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.OverdubHost
 import at.quickme.overdub.PatchError
+import at.quickme.overdub.dev.CrashedChange
 import at.quickme.overdub.dev.HotReloader
 import at.quickme.overdub.dev.rememberHotReloader
 import java.io.*
@@ -216,13 +217,22 @@ private class Runner(
             }
         draw()
         val before = restart
-        val job = ui.async(start = CoroutineStart.UNDISPATCHED) { reloader.show(module) }
+        val job =
+            ui.async(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    reloader.show(module)
+                    true
+                } catch (_: CrashedChange) {
+                    false
+                }
+            }
         while (!job.isCompleted) {
             draw()
             yield()
         }
-        job.await()
+        val isShown = job.await()
         generation = UUID.randomUUID().toString()
+        if (!isShown) return problem("crashed")
         return rendered(before != restart)
     }
 

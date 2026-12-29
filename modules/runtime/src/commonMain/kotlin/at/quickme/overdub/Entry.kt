@@ -17,18 +17,21 @@ internal var overdubSeen: BooleanArray? = null
 /** The same for every module of the app, by [OverdubHost.number]. */
 internal var overdubSeenIn: List<BooleanArray>? = null
 
-/** Hot reload: notes which functions of an app run. */
+/** Hot reload: notes which functions of an app run. On the UI thread, like every live install. */
 class Seen(host: OverdubHost) {
     private val functions = host.parts.map { BooleanArray(it.nFns) }
 
     fun start() {
         overdubSeenIn = functions
         overdubSeen = functions[0]
+        // without an update, the app's functions skip the check that notes them
+        overdubOn = true
     }
 
     fun stop() {
         overdubSeen = null
         overdubSeenIn = null
+        overdubOn = overdubTab != null
     }
 
     /** @param entry the number of a function in an update */
