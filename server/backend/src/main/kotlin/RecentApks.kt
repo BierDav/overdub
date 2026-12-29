@@ -1,6 +1,7 @@
 package at.quickme.overdub.server
 
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import kotlinx.coroutines.sync.Mutex
@@ -15,7 +16,7 @@ import kotlinx.coroutines.sync.withLock
  */
 internal class RecentApks(
     private val directory: File = Files.createTempDirectory("overdub-recent-").toFile(),
-    private val limit: Long = 300L * 1024 * 1024,
+    private val limit: Long = 200L * 1024 * 1024,
 ) {
     private val mutex = Mutex()
     /** The one that was not used for the longest time is the first. */
@@ -50,9 +51,13 @@ internal class RecentApks(
     /** Moves [file], so that the next upload finds it here. */
     suspend fun add(id: String, file: File) = mutex.withLock {
         val kept = File(directory, id)
-        Files.move(file.toPath(), kept.toPath(), REPLACE_EXISTING)
-        files[id] = kept
-        trim()
+        try {
+            Files.move(file.toPath(), kept.toPath(), REPLACE_EXISTING)
+            files[id] = kept
+            trim()
+        } catch (_: IOException) {
+            // it is in the database, so the next upload only takes longer
+        }
     }
 
     suspend fun forget(ids: List<String>) = mutex.withLock { ids.forEach(::remove) }
