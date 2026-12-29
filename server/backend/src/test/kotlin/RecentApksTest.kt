@@ -67,6 +67,7 @@ class RecentApksTest {
         recent.add("b", upload)
         assertEquals(50, recent.size("b"))
         recent.forget(listOf("b"))
+        recent.add("b", upload) // it is gone, but the APK was published
         assertEquals(setOf("a"), names())
         assertEquals(listOf("a", "a"), loaded)
     }
