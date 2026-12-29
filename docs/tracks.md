@@ -108,7 +108,7 @@ The server learns the number of a pull request from a small job, which also ends
 name: Track
 on:
   pull_request_target:
-    types: [opened, reopened, edited, closed]
+    types: [opened, reopened, synchronize, edited, closed]
 permissions:
   id-token: write
 jobs:
@@ -126,8 +126,11 @@ jobs:
         run: |
           token=$(curl -sSf -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$SERVER" | jq -r .value)
-          curl -sS -G -X POST -H "Authorization: Bearer $token" "$SERVER/$APP/tracks/$ACTION" \
-            --data-urlencode "branch=$BRANCH" --data-urlencode "number=$NUMBER" --data-urlencode "title=$TITLE"
+          status=$(curl -sS -o answer.txt -w '%{http_code}' -G -X POST -H "Authorization: Bearer $token" \
+            "$SERVER/$APP/tracks/$ACTION" \
+            --data-urlencode "branch=$BRANCH" --data-urlencode "number=$NUMBER" --data-urlencode "title=$TITLE")
+          cat answer.txt
+          [[ $status == 2?? || $status == 404 ]] # not every pull request has a track
 ```
 
 `overdub track name 42` and `overdub track end` do the same by hand. A pull request without a track is no problem for the job.
