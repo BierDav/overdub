@@ -111,7 +111,8 @@ internal class Share : CliktCommand(name = "share") {
             fail(
                 if (isMissing)
                     "no Android app in $root has the plugin at.quickme.overdub.apk of this version, see docs/tracks.md"
-                else "the build has failed"
+                else if (verbose) "the build has failed"
+                else "the build has failed. --verbose shows all of it"
             )
         val apps = answers.listFiles().orEmpty()
         val answer =
