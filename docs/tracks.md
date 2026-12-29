@@ -93,7 +93,7 @@ val state by tracks.state.collectAsState()
 OverdubDev(OverdubApp, server = state.devServer) { App() }
 ```
 
-The app refuses a computer that it does not know until somebody trusts it. After that, all checkouts of this computer need only the normal confirmation. Its key is in `~/.config/overdub/computer.key`. A preview ends with the app, or with `stopPreview()`.
+The app refuses a computer that it does not know until somebody trusts it. After that, all checkouts of this computer need only the normal confirmation. **Delete everything** forgets the computers as well. Its key is in `~/.config/overdub/computer.key`. A preview ends with the app, or with `stopPreview()`.
 
 **Use `https` links in chats.** Many of them drop `overdub://`. The page has a button for browsers that do not open the app by themselves.
 

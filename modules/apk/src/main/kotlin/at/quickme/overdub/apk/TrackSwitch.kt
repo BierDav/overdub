@@ -11,7 +11,10 @@ sealed interface TrackSwitch {
     /** The installed APK stays, and the updates of the track make the difference. */
     data object Update : TrackSwitch
 
-    /** @property isOneWay Main does not know its database, so there is no way back for now */
+    /**
+     * @property isOneWay Main does not know its database, or may not, so there is no way back for
+     *   now
+     */
     data class Install(val release: ApkRelease, val isOneWay: Boolean) : TrackSwitch
 
     /** The database on the phone is newer than the target knows. It would crash or lose data. */
@@ -43,9 +46,12 @@ sealed interface TrackSwitch {
                 offered.sha256 == installed.sha256 -> Restart
                 !offered.migrations.containsAll(migrations) -> Blocked(offered)
                 else -> {
-                    val after = migrations + offered.migrations
                     val home = if (target.isMain) offered else main
-                    Install(offered, home != null && !home.migrations.containsAll(after))
+                    val isOneWay =
+                        // without Main, everything that is new here could be new there as well
+                        if (home == null) !migrations.containsAll(offered.migrations)
+                        else !home.migrations.containsAll(migrations + offered.migrations)
+                    Install(offered, isOneWay)
                 }
             }
         }

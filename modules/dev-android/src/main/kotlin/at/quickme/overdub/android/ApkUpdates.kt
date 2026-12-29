@@ -95,6 +95,8 @@ class ApkUpdates private constructor(private val context: Context) {
     private var lastMismatch: Long? = null
     /** What is offered, loaded or installed. On another channel than [home] only for a switch. */
     private lateinit var attempt: Attempt
+    /** The track that the last check or switch was for, also if it did not get to an [attempt]. */
+    private var goal = home.name
     private lateinit var file: File
     @Volatile
     internal var ready = false
@@ -149,10 +151,13 @@ class ApkUpdates private constructor(private val context: Context) {
             try {
                 action()
             } catch (e: CancellationException) {
+                ensureActive()
                 if (e is kotlinx.coroutines.TimeoutCancellationException)
                     failed("APK host timed out")
                 else throw e
             } catch (e: Exception) {
+                // a request that was cancelled can fail later, when another attempt goes on
+                ensureActive()
                 failed(e.message ?: "APK update failed")
             }
         }
@@ -179,6 +184,7 @@ class ApkUpdates private constructor(private val context: Context) {
     fun checkForUpdates(manual: Boolean = false) {
         if (mutable.value != ApkUpdateState.Idle && mutable.value !is ApkUpdateState.Failed) return
         lastCheck = SystemClock.elapsedRealtime()
+        goal = home.name
         mutable.value = ApkUpdateState.Checking
         tracks?.refresh()
         work {
@@ -259,11 +265,13 @@ class ApkUpdates private constructor(private val context: Context) {
     internal fun switchTo(target: ApkRelease, expect: () -> Boolean) {
         // a check or a download that still goes on must not have the last word
         job?.cancel()
+        tracks?.keepData()
         if (approval != null) installer.recover()
         approval = null
         settings = false
         fallback = false
         attempt = Attempt(channel(target.channel), target, expect = expect)
+        goal = target.channel
         mutable.value = ApkUpdateState.Available(target)
         download()
     }
@@ -425,7 +433,7 @@ class ApkUpdates private constructor(private val context: Context) {
     /** After a failure: tries the same track again, also if the app was on its way to it. */
     fun retry() {
         if (mutable.value !is ApkUpdateState.Failed) return
-        val target = if (::attempt.isInitialized) attempt.channel.name else home.name
+        val target = goal
         if (target == home.name) return checkForUpdates(manual = true)
         dismiss()
         tracks?.open(target)
