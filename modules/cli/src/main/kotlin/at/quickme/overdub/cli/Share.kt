@@ -54,13 +54,13 @@ internal class Share : CliktCommand(name = "share") {
         val title = title ?: pull?.title ?: checkout.subject
         val shop = DeploymentServer(app.server)
         val link = send(shop, checkout.change(name, title), apk.toPath())
+        echo(link)
         // The job of the pull request does the same, but only at the next push.
         if (pull != null)
             shop.track(
                 "pull",
                 listOf("branch" to name, "number" to "${pull.number}", "title" to title),
             )
-        echo(link)
     }
 
     private fun preview(root: File) {

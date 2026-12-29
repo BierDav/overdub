@@ -54,10 +54,13 @@ internal class ReleaseFiles(private val root: File) {
         // Somebody may stop the command, and half a release would look like a whole one.
         val new = Files.createTempDirectory(target.parentFile.toPath(), ".new").toFile()
         try {
-            for ((path, content) in files) File(new, path.substringAfter("overdub/$name/"))
-                .apply { parentFile.mkdirs() }
-                .writeBytes(content)
-            File(new, ".gitignore").writeText("*\n")
+            for ((path, content) in files) {
+                val file = File(new, path.substringAfter("overdub/$name/")).canonicalFile
+                if (!file.toPath().startsWith(new.canonicalFile.toPath())) fail("$name has $path")
+                file.parentFile.mkdirs()
+                file.writeBytes(content)
+            }
+            File(new, MARK).writeText("*\n")
             if (!new.renameTo(target) && !target.isDirectory) fail("cannot write $target")
         } finally {
             new.deleteRecursively()
@@ -68,7 +71,9 @@ internal class ReleaseFiles(private val root: File) {
 
     private fun fail(message: String): Nothing = throw PrintMessage(message, 1, true)
 
-    private companion object {
-        val NAME = Regex("[A-Za-z0-9][A-Za-z0-9._+-]{0,99}")
+    companion object {
+        /** Git does not see the folder with it, and `overdub update` leaves it alone. */
+        const val MARK = ".gitignore"
+        private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9._+-]{0,99}")
     }
 }

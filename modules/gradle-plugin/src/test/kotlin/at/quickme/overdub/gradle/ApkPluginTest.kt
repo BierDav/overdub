@@ -150,9 +150,10 @@ class ApkPluginTest {
                     compileSdk { version = release(37) { minorApiLevel = 1 } }
                     defaultConfig { minSdk = 26 }
                     flavorDimensions += "store"
-                    productFlavors { for (name in listOf("free", "paid")) create(name) { dimension = "store" } }
+                    productFlavors { for (name in listOf("free", "paid")) create(name) { dimension = "store"; signingConfig = signingConfigs.getByName("debug") } }
                     buildTypes.named("release") {
                         isMinifyEnabled = true
+                        optimization.enable = true
                         signingConfig = signingConfigs.getByName("debug")
                     }
                 }

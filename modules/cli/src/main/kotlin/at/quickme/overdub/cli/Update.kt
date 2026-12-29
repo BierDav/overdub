@@ -90,7 +90,9 @@ internal class Update : CliktCommand(name = "update") {
         }
     }
 
-    private fun chosen(kept: List<KeptApp>): List<KeptApp> {
+    private fun chosen(all: List<KeptApp>): List<KeptApp> {
+        // Those of `overdub share --live` are only for that, unless somebody names them.
+        val kept = if (releases.isEmpty()) all.filterNot { it.isDownloaded } else all
         if (kept.isEmpty())
             throw PrintMessage(
                 "found no release in ${project.toFile().canonicalFile}. Run `./gradlew overdubRelease` for the build that goes to the store, and keep the folder `overdub` in Git.",
@@ -190,6 +192,9 @@ internal class KeptApp(root: File, val module: File, val release: String, val ta
     val updates = File(module, "build/overdub/updates")
 
     val manifest = File(module, "overdub/$release/$target.manifest")
+
+    /** Whether it is from [ReleaseFiles], and nobody keeps it in Git. */
+    val isDownloaded = File(manifest.parentFile, ReleaseFiles.MARK).isFile
 
     fun link(archives: Map<String, UniversalUpdate>): UpdateFile? {
         if (archives.isEmpty()) return null

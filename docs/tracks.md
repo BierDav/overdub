@@ -102,7 +102,7 @@ The second line opens this checkout in the installed app, as long as the command
 overdub publish-apk app-release.apk --key overdub.key --server … --release shared/overdub/1.4.0
 ```
 
-Run it in the root of the checkout, or in a folder with the files at the same path. The command puts them there in other checkouts, where Git ignores them. They name all functions of the app, so the server gives them only to computers with a token.
+Run it in the root of the checkout, or in a folder with the files at the same path. The command puts them there in other checkouts, where Git and a plain `overdub update` ignore them. They name all functions of the app, so the server gives them only to computers with a token.
 
 The build needs `overdub-dev` and `embedInventory = true`, and passes the checkout on:
 

@@ -96,6 +96,26 @@ class UpdateTest {
     }
 
     @Test
+    fun `a release that only a live preview needed gets no update`() {
+        release("1", "desktop", "update.ovd", UPDATE)
+        release("2", "desktop", "refused.txt", "no entry".toByteArray())
+        write("shared/overdub/2/.gitignore", "*".toByteArray())
+        val result = run()
+        assertEquals(0, result.statusCode, result.output)
+        assertFalse("overdub.release=2" in File(dir, "calls.txt").readText())
+        assertEquals(1, run("--release", "2").statusCode, "unless somebody asks for it")
+    }
+
+    @Test
+    fun `a build inside of the app uses the wrapper of the app`() {
+        File(dir, ".git").mkdirs()
+        val part = File(dir, "part").apply { mkdirs() }
+        File(dir, "gradlew").writeText("#!/bin/sh\npwd > where.txt\n")
+        assertEquals(0, startGradle(part.canonicalFile, emptyList()).waitFor())
+        assertEquals(part.canonicalPath, File(part, "where.txt").readText().trim())
+    }
+
+    @Test
     fun `release uses the project wrapper and reports a failed build`() {
         val wrapper = File(dir, "gradlew")
         fun invoke() = overdub().test(listOf("release", "--project", dir.path))

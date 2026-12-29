@@ -72,13 +72,16 @@ internal class Checkout(private val folder: File) {
 
     class Pull(val number: Int, val title: String)
 
-    /** The open pull request of a [branch] in the repository `origin`, if `gh` knows one. */
+    /**
+     * The open pull request of a [branch] in the repository `origin`, if `gh` knows one. A fork can
+     * have a branch of the same name.
+     */
     fun pull(branch: String): Pull? {
         val origin =
             git("remote", "get-url", "origin").ifEmpty {
                 return null
             }
-        val format = """.[0] // empty | "\(.number) \(.title)""""
+        val format = """.[] | select(.isCrossRepository | not) | "\(.number) \(.title)""""
         val answer =
             say(
                 "gh",
@@ -90,10 +93,8 @@ internal class Checkout(private val folder: File) {
                 branch,
                 "--state",
                 "open",
-                "--limit",
-                "1",
                 "--json",
-                "number,title",
+                "number,title,isCrossRepository",
                 "--jq",
                 format,
             )
