@@ -308,6 +308,7 @@ primitives:
       - server/backend/src/main/kotlin/Signing.kt
       - server/backend/src/main/kotlin/TrackRoutes.kt
       - server/backend/src/main/kotlin/Tracks.kt
+      - server/backend/src/main/kotlin/RecentApks.kt
     docs:
       - docs/tracks.md
       - server/README.md
