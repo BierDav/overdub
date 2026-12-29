@@ -68,7 +68,7 @@ overdub track publish --server https://overdub.example.com/shop --apk app-releas
 # https://overdub.example.com/shop/track/new-camera
 ```
 
-- **The token** comes from `OVERDUB_TOKEN`, or from the file `~/.config/overdub/tokens/<host>/<app>`. Use a *token for tracks* from the settings of the app.
+- **The token** comes from `OVERDUB_TOKEN`, or from the file `~/.config/overdub/tokens/<host>/<app>`. `overdub track token` makes one for [each computer](../server/README.md#tracks-for-branches).
 - **The branch** is the one that is checked out, or `--branch`. What cannot be in the name of a track becomes `-`, followed by a short hash. Publishing again replaces the build under the same link.
 - **An update instead of an APK** is a matter of KB. If a change fits into one, run `overdub update` and leave out `--apk`. It reaches devices whose installed build it was made for.
 - People see the commit, the name of the token, and whether the computer had changes that are not pushed.

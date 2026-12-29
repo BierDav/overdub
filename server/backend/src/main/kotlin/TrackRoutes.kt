@@ -53,7 +53,7 @@ internal fun Route.tracks(
             val change = change()
             val track = uploads.withPermit {
                 withTimeoutOrNull(UPLOAD_TIME) {
-                    tracks.uploadApk(part("app"), who, change, call.receiveChannel())
+                    tracks.uploadApk(part("app"), token(), who, change, call.receiveChannel())
                 } ?: throw Refused("The upload took too long.", 408)
             }
             call.respondText(link(track))
@@ -65,7 +65,7 @@ internal fun Route.tracks(
                 val files =
                     withTimeoutOrNull(UPLOAD_TIME) { files(call.receiveChannel()) }
                         ?: throw Refused("The upload took too long.", 408)
-                tracks.uploadPatch(part("app"), who, change, files)
+                tracks.uploadPatch(part("app"), token(), who, change, files)
             }
             call.respondText(link(track))
         }
@@ -85,10 +85,7 @@ internal fun Route.tracks(
     route("/{app}/signing") {
         install(RequestBodyLimit) { bodyLimit { MAX_SETUP } }
         put {
-            // the rights of the repository are not enough to bring a key
-            val admin = settings.adminToken
-            if (admin == null || !Secrets.same(token(), admin))
-                throw Refused("Only the admin token can set the signing key.", 403)
+            publisher(Apps.Right.SET_UP_TRACKS)
             val setup =
                 try {
                     Json.decodeFromString<SigningSetup>(call.receiveText())
@@ -96,10 +93,15 @@ internal fun Route.tracks(
                     // its message would contain the password
                     throw Refused("The setup is damaged.")
                 }
+            val replaces = query("replace") == "true"
             call.respondText(
-                Json.encodeToString(signing.setUp(part("app"), setup)),
+                Json.encodeToString(signing.setUp(part("app"), token(), setup, replaces)),
                 ContentType.Application.Json,
             )
+        }
+        post("/tokens") {
+            publisher(Apps.Right.SET_UP_TRACKS)
+            call.respondText(signing.token(part("app"), token(), query("name")))
         }
     }
 }

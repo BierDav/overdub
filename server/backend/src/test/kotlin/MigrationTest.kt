@@ -82,6 +82,7 @@ internal class MigrationTest {
                 assertEquals(State.RUNNING, rollouts.all("shop").first().state)
                 db.use {
                     assertEquals(0, count("SELECT tracks_only FROM tokens"))
+                    assertEquals(1, count("SELECT count(*) FROM tokens WHERE signing_key IS NULL"))
                     // an update can now go out while the APK does
                     if (count("SELECT count(*) FROM rollouts WHERE id = 'v'") == 0)
                         run(

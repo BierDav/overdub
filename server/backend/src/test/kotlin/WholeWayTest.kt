@@ -89,7 +89,6 @@ class WholeWayTest {
                 mapOf(
                     "OVERDUB_ADMIN_TOKEN" to "admin",
                     "OVERDUB_URL" to "https://overdub.test",
-                    "OVERDUB_SIGNING_SECRET" to "secret",
                 )
             )
         val db = Database("jdbc:sqlite:$folder/server.db")
@@ -112,11 +111,6 @@ class WholeWayTest {
             val address =
                 "http://127.0.0.1:${server.engine.resolvedConnectors().single().port}/shop"
             val home = File(folder, "home")
-            // where the command line looks for it without OVERDUB_TOKEN
-            File(home, ".config/overdub/tokens/127.0.0.1/shop").apply {
-                parentFile.mkdirs()
-                writeText(apps.token(admin, null, "shop", "laptop", tracksOnly = true) + "\n")
-            }
             fun track(action: String, vararg args: String) =
                 java(
                         cli,
@@ -129,6 +123,7 @@ class WholeWayTest {
                     )
                     .trim()
 
+            val owner = apps.token(admin, null, "shop", "me")
             val keystore = File(folder, "app.p12").apply { writeBytes(testKeystore) }
             val setup =
                 "track setup --application-id at.quickme.shop --version-code 2000000000 --alias app"
@@ -142,11 +137,17 @@ class WholeWayTest {
                     address,
                     environment =
                         mapOf(
-                            "OVERDUB_ADMIN_TOKEN" to "admin",
+                            "OVERDUB_TOKEN" to owner,
                             "OVERDUB_KEYSTORE_PASSWORD" to "password",
                         ),
                 )
             val trackKey = answer.substringAfter("\"publicKey\":\"").substringBefore('"')
+            val laptop = arrayOf("track", "token", "laptop", "--server", address)
+            // where the command line looks for it without OVERDUB_TOKEN
+            File(home, ".config/overdub/tokens/127.0.0.1/shop").apply {
+                parentFile.mkdirs()
+                writeText(java(cli, *laptop, environment = mapOf("OVERDUB_TOKEN" to owner)))
+            }
 
             val code = File(folder, "code").apply { mkdirs() }
             fun git(vararg words: String) {

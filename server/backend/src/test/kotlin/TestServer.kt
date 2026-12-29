@@ -76,7 +76,6 @@ internal abstract class TestServer {
                 "OAUTH_CLIENT_SECRET" to "secret",
                 "OVERDUB_INTERNAL_HOOKS" to hook.origin,
                 "GITEA_URL" to "https://git.test",
-                "OVERDUB_SIGNING_SECRET" to "signing-secret",
             )
         )
     val url =
@@ -297,11 +296,11 @@ internal abstract class TestServer {
                 token,
             )
 
-        suspend fun token(tracksOnly: Boolean = false): String =
+        suspend fun token(): String =
             ask<Name>(
                     "POST",
                     "/apps/shop/tokens",
-                    Json.encodeToString(NewToken("CI", tracksOnly)),
+                    Json.encodeToString(NewToken("CI")),
                 )
                 .name
 
