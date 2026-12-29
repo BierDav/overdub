@@ -507,6 +507,7 @@ internal class TrackTest : TestServer() {
         assertContains(late.exceptionOrNull()?.message.orEmpty(), "The keys of shop are new")
         assertNotEquals(before, trackKey)
         assertNull(offered(TRACK), "the app would refuse it")
+        assertNull(tracks("?name=$TRACK").single().apk)
         assertEquals(listOf("main"), tracks().map { it.name })
         assertEquals(main, ApkRelease.verify(checkNotNull(offered("main")), publicKey))
         assertEquals(HttpStatusCode.Unauthorized, uploadApk(apk("good"), token = device).status)

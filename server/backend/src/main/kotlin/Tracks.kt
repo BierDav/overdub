@@ -114,7 +114,13 @@ class Tracks(
         db.use {
             run("UPDATE apps SET id = id WHERE id = ?", app)
             // the upload can take minutes, and meanwhile somebody can have replaced the keys
-            if (count("SELECT count(*) FROM signing WHERE public_key = ?", signer.publicKey) == 0)
+            if (
+                count(
+                    "SELECT count(*) FROM signing WHERE app = ? AND public_key = ?",
+                    app,
+                    signer.publicKey,
+                ) == 0
+            )
                 throw Refused("The keys of $app are new. Build again with the new trackKey.")
             val time = now()
             if (
