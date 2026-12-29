@@ -35,8 +35,16 @@ fun OverdubUpdateDialog(updates: ApkUpdates) {
         is ApkUpdateState.Available -> {
             val r = shown.release
             Prompt(
-                "Development build ${r.versionName}",
-                "${r.versionCode} · ${(r.size+1048575)/1048576} MiB\n${r.notes}\nUpdating closes the app.",
+                if (r.switchable) "Update to ${r.versionName}"
+                else "Development build ${r.versionName}",
+                listOf(
+                        if (r.switchable) r.commit.take(8) else r.versionCode.toString(),
+                        "${(r.size+1048575)/1048576} MiB",
+                    )
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" · ") +
+                    "\n${r.notes}\nUpdating closes the app." +
+                    if (shown.isOneWay) "\n\n$ONE_WAY" else "",
                 "Download and install",
                 updates::download,
                 updates::dismiss,
@@ -63,7 +71,7 @@ fun OverdubUpdateDialog(updates: ApkUpdates) {
         ApkUpdateState.AwaitingApproval ->
             Prompt(
                 "Confirm installation",
-                "Android needs your approval to install this development build.",
+                "Android needs your approval to install this build.",
                 "Continue",
                 { updates.approve(activity) },
                 updates::dismiss,
@@ -73,7 +81,7 @@ fun OverdubUpdateDialog(updates: ApkUpdates) {
                 "Could not update",
                 shown.message,
                 "Retry",
-                { updates.checkForUpdates(manual = true) },
+                updates::retry,
                 updates::dismiss,
             )
         is ApkUpdateState.Downloading -> LinearProgressIndicator(progress = { shown.progress })

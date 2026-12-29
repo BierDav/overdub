@@ -46,6 +46,12 @@ internal class Dev : CliktCommand(name = "dev") {
                 help = "one published apk/<applicationId>/<channel> directory to share",
             )
             .path(mustExist = true, canBeFile = false)
+    private val link by
+        option(
+            "--link",
+            help =
+                "address of the app on the deployment server: also prints a link that opens this checkout in the installed app",
+        )
     private val tools by
         option("--tools", help = "Enable the local agent CLI and opt-in app pairing").flag()
     private val verbose by option(help = "show everything that Gradle prints").flag()
@@ -76,6 +82,11 @@ internal class Dev : CliktCommand(name = "dev") {
         apps = candidates
         val server = serverFor(root, key, agents)
         echo("overdub://dev/${key.public}")
+        link?.let {
+            val dev = Computer.link(key.public)
+            echo("${it.trimEnd('/')}/dev#$dev")
+            echo("this computer is ${dev.fingerprint}")
+        }
         if (!isClear(candidates)) apps = running(candidates, server)
         fun publishUpdates() {
             apps.forEach { app -> app.poll()?.let { show(app, it, server, agents) } }

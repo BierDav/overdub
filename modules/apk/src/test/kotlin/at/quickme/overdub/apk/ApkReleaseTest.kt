@@ -74,7 +74,7 @@ class ApkReleaseTest {
                 listOf("arm64-v8a"),
             )
         check(main, 42)
-        check(main, 41)
+        assertFails("nothing else could replace it again") { check(main, 41) }
         assertFails { check(main, 43) }
         // clients of beta.5 refuse fields that they do not know, so nobody else gets them
         val old = release.payload().decodeToString()
