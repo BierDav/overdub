@@ -7,6 +7,7 @@ import java.util.Base64
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 
@@ -28,8 +29,15 @@ interface ApkExtension {
 
     /**
      * The files that change the database, so that nobody returns to a build that cannot read it.
+     * Only files that never change again, because Main would not start with another content.
      */
     val migrations: ConfigurableFileCollection
+
+    /**
+     * The same for data without such files, such as that of a library: a name, and a version that
+     * only goes up.
+     */
+    val dataVersions: MapProperty<String, Long>
 }
 
 class ApkPlugin : Plugin<Project> {
@@ -119,7 +127,7 @@ class ApkPlugin : Plugin<Project> {
             "overdubApkMode" to mode,
             "overdubApkTracks" to isRelease.toString(),
             "overdubApkTrackKey" to if (isRelease) trackKey.get() else "",
-            "overdubApkMigrations" to if (isRelease) hashes() else "",
+            "overdubApkMigrations" to if (isRelease) known() else "",
             // without tracks nothing takes a link, but the manifest needs a value
             "overdubApkHost" to if (isRelease) url.host else "overdub.invalid",
             "overdubApkPath" to if (isRelease) url.path.trimEnd('/') else "",
@@ -131,8 +139,19 @@ class ApkPlugin : Plugin<Project> {
         require(point.size == 65 && point.first() == 4.toByte()) { "Use $what" }
     }
 
+    private fun ApkExtension.known(): String {
+        val versions =
+            dataVersions.get().map { (name, version) ->
+                require(name.matches(Regex("[a-z][a-z0-9-]{0,39}")) && version >= 0) {
+                    "\"$name\" cannot be in dataVersions with $version"
+                }
+                "$name=$version"
+            }
+        return (hashes() + versions).sorted().joinToString(",")
+    }
+
     /** Of their content: a moved file is still the same migration. */
-    private fun ApkExtension.hashes(): String =
+    private fun ApkExtension.hashes(): List<String> =
         migrations.files
             .map { file ->
                 MessageDigest.getInstance("SHA-256").digest(file.readBytes()).take(8).joinToString(
@@ -142,6 +161,4 @@ class ApkPlugin : Plugin<Project> {
                 }
             }
             .distinct()
-            .sorted()
-            .joinToString(",")
 }

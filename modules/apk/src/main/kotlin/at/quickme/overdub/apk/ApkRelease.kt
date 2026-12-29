@@ -10,13 +10,26 @@ import kotlinx.serialization.json.Json
 private val appId = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
 private val track = Regex("[A-Za-z0-9][A-Za-z0-9_-]{0,62}")
 private val hash = Regex("[0-9a-f]{64}")
-private val migration = Regex("[0-9a-f]{16}")
+private val migration = Regex("[0-9a-f]{16}|[a-z][a-z0-9-]{0,39}=[0-9]{1,18}")
 private const val FORMAT = "Overdub APK 1\n"
 
 /** The track that everybody is on. */
 const val MAIN_TRACK = "main"
 
 internal fun isTrack(name: String) = track.matches(name)
+
+/**
+ * Whether a build with these [ApkRelease.migrations] can read data on which all of [ran] have run:
+ * it knows each hash, and has each `name=version` or a later one.
+ */
+fun Set<String>.canRead(ran: Set<String>): Boolean {
+    val versions = filter { '=' in it }.associate { it.substringBefore('=') to versionOf(it) }
+    return ran.all {
+        it in this || '=' in it && versionOf(it) <= (versions[it.substringBefore('=')] ?: -1)
+    }
+}
+
+private fun versionOf(entry: String) = entry.substringAfter('=').toLong()
 
 /**
  * The name of the track for a Git branch. What a name cannot contain becomes `-`, and then a hash
@@ -44,7 +57,8 @@ fun apkFeed(applicationId: String, channel: String): String {
  *
  * @property switchable a release build that shares one [versionCode] with all others on the tracks
  *   of the app. Android takes an equal one, so [publishedAt] decides which is newer.
- * @property migrations hashes of the database migrations that this build knows
+ * @property migrations hashes of the database migrations that this build knows, and `name=version`
+ *   of data whose format only has a version, see [canRead]
  */
 @Serializable
 data class ApkRelease(

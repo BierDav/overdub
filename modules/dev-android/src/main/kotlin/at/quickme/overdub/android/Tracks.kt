@@ -14,6 +14,7 @@ import at.quickme.overdub.apk.MAIN_TRACK
 import at.quickme.overdub.apk.OverdubLink
 import at.quickme.overdub.apk.TrackInfo
 import at.quickme.overdub.apk.TrackSwitch
+import at.quickme.overdub.apk.canRead
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
@@ -140,8 +141,8 @@ class Tracks private constructor(private val context: Context, private val clien
             check(edit.commit()) { "The storage is full" }
         } else keepData()
         val known = prefs.getStringSet("migrations", null).orEmpty()
-        if (!client.migrations.containsAll(known)) refuse()
-        if (!known.containsAll(client.migrations))
+        if (!client.migrations.canRead(known)) refuse()
+        if (!known.canRead(client.migrations))
             check(prefs.edit().putStringSet("migrations", client.migrations).commit()) {
                 "The storage is full"
             }
