@@ -40,6 +40,9 @@ interface ApkExtension {
     val dataVersions: MapProperty<String, Long>
 }
 
+/** Iroh and JNA bring their libraries for computers along. */
+private val DESKTOP = listOf("darwin-*/**", "linux-*/**", "win32-*/**")
+
 /** `ApkRelease` takes 18 digits. */
 private const val MAX_VERSION = 999_999_999_999_999_999
 
@@ -67,8 +70,9 @@ class ApkPlugin : Plugin<Project> {
                 }
             }
             components.onVariants { variant ->
-                val isRelease = !variant.debuggable && variant.buildType in options.buildTypes.get()
-                if (isRelease) refuseBundle(target, variant.name)
+                if (variant.buildType !in options.buildTypes.get()) return@onVariants
+                variant.packaging.resources.excludes.addAll(DESKTOP)
+                if (!variant.debuggable) refuseBundle(target, variant.name)
             }
         }
     }

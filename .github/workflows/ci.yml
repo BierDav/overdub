@@ -60,7 +60,7 @@ jobs:
             tasks: :overdub-gradle-plugin:test -Poverdub.pluginTests=resources
           - name: Runtime, plugin and CLI
             tasks: >-
-              :overdub-apk:test :overdub-runtime:jvmTest :overdub-cli:test :overdub-dev:jvmTest :overdub-cli:installDist
+              :overdub-apk:test :overdub-apk-tools:test :overdub-runtime:jvmTest :overdub-cli:test :overdub-dev:jvmTest :overdub-cli:installDist
               :overdub-gradle-plugin:test -Poverdub.pluginTests=other
           - name: Development APKs
             tasks: >-

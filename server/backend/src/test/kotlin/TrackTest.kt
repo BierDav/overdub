@@ -2,6 +2,8 @@ package at.quickme.overdub.server
 
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.SignedUpdate
+import at.quickme.overdub.apk.ApkBase
+import at.quickme.overdub.apk.ApkDelta
 import at.quickme.overdub.apk.ApkInfo
 import at.quickme.overdub.apk.ApkRelease
 import at.quickme.overdub.apk.TrackInfo
@@ -18,6 +20,7 @@ import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.close
 import io.ktor.utils.io.writeFully
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.file.Files
@@ -149,6 +152,46 @@ internal class TrackTest : TestServer() {
         assertEquals("CI", track.machine)
         assertTrue(track.changes)
         assertEquals(release.publishedAt, track.apk?.publishedAt)
+    }
+
+    @Test
+    fun `a computer sends only what the server does not have`() = test {
+        begin()
+        val token = device().bodyAsText()
+        suspend fun base(token: String) =
+            get(
+                "/shop/tracks/base?branch=${BRANCH.encoded()}",
+                "Authorization" to "Bearer $token",
+            )
+        assertEquals(HttpStatusCode.Unauthorized, base("wrong").status)
+        assertEquals(HttpStatusCode.NotFound, base(token).status, "nothing is there yet")
+        assertEquals(HttpStatusCode.OK, uploadApk(apk("good"), "other").status)
+
+        val next = Files.createTempFile("next", ".apk").toFile()
+        next.writeBytes(apk("good"))
+        val known = ApkBase.of(base(token).bodyAsText())
+        assertTrue(
+            known.parts.isNotEmpty(),
+            "the signed APK of another branch has the same content",
+        )
+        val out = ByteArrayOutputStream()
+        ApkDelta.write(next, known.parts, out)
+        assertTrue(out.size() < next.length() / 2, "${out.size()} of ${next.length()}")
+        val hash = ApkRelease.digest(next)
+        val damaged =
+            uploadApk(out.toByteArray(), more = "&base=${known.id}&sha256=${"0".repeat(64)}")
+        assertEquals(HttpStatusCode.BadRequest, damaged.status)
+        val gone = uploadApk(out.toByteArray(), more = "&base=none&sha256=$hash")
+        assertEquals(HttpStatusCode.Conflict, gone.status)
+        val answer = uploadApk(out.toByteArray(), more = "&base=${known.id}&sha256=$hash")
+        assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
+        val name = answer.bodyAsText().substringAfterLast('/')
+        val release = ApkRelease.verify(checkNotNull(offered(name)), trackKey)
+        val installed = get("/shop/${release.feed}/${release.fileName}").bodyAsBytes()
+        next.writeBytes(installed)
+        assertEquals(release.sha256, ApkRelease.digest(next))
+        next.delete()
+        assertEquals(name, release.channel)
     }
 
     @Test

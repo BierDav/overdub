@@ -2,6 +2,9 @@ package at.quickme.overdub.cli
 
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.SignedUpdate
+import at.quickme.overdub.apk.ApkBase
+import at.quickme.overdub.apk.ApkDelta
+import at.quickme.overdub.apk.ApkRelease
 import com.github.ajalt.clikt.core.PrintMessage
 import java.io.File
 import java.io.IOException
@@ -11,6 +14,8 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpRequest.BodyPublishers
 import java.net.http.HttpResponse.BodyHandlers
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.Base64
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -69,8 +74,39 @@ internal class DeploymentServer(
         )
 
     /** @return the link to the track */
-    fun uploadTrack(change: List<Pair<String, String>>, apk: java.nio.file.Path): String =
-        track("apk", change, BodyPublishers.ofFile(apk))
+    /**
+     * Sends only what the server does not have from the build before.
+     *
+     * @param onSize with the bytes to send, before it does
+     */
+    fun uploadTrack(
+        change: List<Pair<String, String>>,
+        apk: Path,
+        onSize: (Long) -> Unit = {},
+    ): String {
+        val base = base(change.first { it.first == "branch" })
+        if (base == null) {
+            onSize(Files.size(apk))
+            return track("apk", change, BodyPublishers.ofFile(apk))
+        }
+        val delta = Files.createTempFile("overdub-", ".delta")
+        try {
+            Files.newOutputStream(delta).use { ApkDelta.write(apk.toFile(), base.parts, it) }
+            onSize(Files.size(delta))
+            val hash = "sha256" to ApkRelease.digest(apk.toFile())
+            return track("apk", change + ("base" to base.id) + hash, BodyPublishers.ofFile(delta))
+        } finally {
+            Files.delete(delta)
+        }
+    }
+
+    /** Null if there is no APK yet, or the server is one from before. */
+    private fun base(branch: Pair<String, String>): ApkBase? {
+        val request =
+            HttpRequest.newBuilder(URI("$address/tracks/base?${queryOf(listOf(branch))}"))
+                .header("Authorization", "Bearer ${token()}")
+        return send(request, isOptional = true)?.let(ApkBase::of)
+    }
 
     /** @param payloads without a signature, which only the server can make */
     fun uploadTrack(change: List<Pair<String, String>>, payloads: List<ByteArray>): String =
@@ -86,17 +122,17 @@ internal class DeploymentServer(
         action: String,
         parameters: List<Pair<String, String>>,
         body: HttpRequest.BodyPublisher = BodyPublishers.noBody(),
-    ): String {
-        val query =
-            parameters.joinToString("&") { (name, value) ->
-                "$name=" + URLEncoder.encode(value, Charsets.UTF_8)
-            }
-        return send(
-            HttpRequest.newBuilder(URI("$address/tracks/$action?$query"))
+    ): String =
+        send(
+            HttpRequest.newBuilder(URI("$address/tracks/$action?${queryOf(parameters)}"))
                 .header("Authorization", "Bearer ${token()}")
                 .POST(body)
         )
-    }
+
+    private fun queryOf(parameters: List<Pair<String, String>>) =
+        parameters.joinToString("&") { (name, value) ->
+            "$name=" + URLEncoder.encode(value, Charsets.UTF_8)
+        }
 
     fun setUpTracks(
         applicationId: String,
@@ -133,15 +169,22 @@ internal class DeploymentServer(
     }
 
     private fun send(request: HttpRequest.Builder): String =
+        checkNotNull(send(request, isOptional = false))
+
+    /** Null if there is nothing, and that [isOptional]. */
+    private fun send(request: HttpRequest.Builder, isOptional: Boolean): String? =
         try {
             val answer = client.send(request.build(), BodyHandlers.ofString())
-            if (answer.statusCode() !in SUCCESS)
-                throw PrintMessage(
-                    "$address: ${answer.body().ifBlank { "error ${answer.statusCode()}" }}",
-                    1,
-                    true,
-                )
-            answer.body()
+            when {
+                answer.statusCode() in SUCCESS -> answer.body()
+                isOptional && answer.statusCode() == NOT_FOUND -> null
+                else ->
+                    throw PrintMessage(
+                        "$address: ${answer.body().ifBlank { "error ${answer.statusCode()}" }}",
+                        1,
+                        true,
+                    )
+            }
         } catch (e: IOException) {
             throw PrintMessage("$address does not answer: $e", 1, true)
         }
@@ -188,6 +231,7 @@ internal class DeploymentServer(
 
     private companion object {
         val SUCCESS = 200..299
+        const val NOT_FOUND = 404
     }
 }
 

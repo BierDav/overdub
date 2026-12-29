@@ -355,7 +355,8 @@ internal abstract class TestServer {
             return SignedUpdate.of(test.client.get("/shop/$build/$name").bodyAsBytes()).number
         }
 
-        suspend fun get(path: String) = test.client.get(path)
+        suspend fun get(path: String, vararg headers: Pair<String, String>) =
+            test.client.get(path) { for ((name, value) in headers) header(name, value) }
 
         suspend fun head(path: String) = test.client.head(path)
 
