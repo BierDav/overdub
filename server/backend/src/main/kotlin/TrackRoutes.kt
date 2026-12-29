@@ -180,7 +180,7 @@ private fun TrackInfo.about(): List<String> =
 private const val DEV_LINK =
     """const open = document.querySelector('a.main')
 const link = location.hash.slice(1)
-if (/^[0-9a-f]{64}\.[\w-]+\.[\w-]+$/.test(link)) open.href += link
+if (/^[0-9a-f]{64}(\.[\w-]+){3}$/.test(link)) open.href += link
 else open.remove()
 """
 

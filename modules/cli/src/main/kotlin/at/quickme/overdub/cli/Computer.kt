@@ -14,6 +14,7 @@ import kotlin.io.path.readText
 internal object Computer {
     fun link(
         checkout: String,
+        name: String,
         folder: Path = Path.of(System.getProperty("user.home"), ".config", "overdub"),
     ): OverdubLink.Dev {
         val file = folder.resolve("computer.key")
@@ -29,6 +30,6 @@ internal object Computer {
             }
         }
         val point = Base64.getDecoder().decode(file.readText().lines().first())
-        return OverdubLink.dev(checkout, point, SigningKey.read(file)::sign)
+        return OverdubLink.dev(checkout, name, point, SigningKey.read(file)::sign)
     }
 }

@@ -80,6 +80,7 @@ class ApkReleaseTest {
         val old = release.payload().decodeToString()
         assertTrue(listOf("switchable", "migrations", "commit").none { it in old })
         assertFails { release.copy(migrations = setOf("no hash")) }
+        assertFails { release.copy(migrations = setOf("sdk=-1")) }
     }
 
     @Test

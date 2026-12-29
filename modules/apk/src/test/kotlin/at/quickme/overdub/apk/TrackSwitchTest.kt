@@ -16,7 +16,7 @@ class TrackSwitchTest {
             "b".repeat(64),
             at,
             switchable = true,
-            migrations = migrations.map { it.padStart(16, '0') }.toSet(),
+            migrations = migrations.map { if ('=' in it) it else it.padStart(16, '0') }.toSet(),
         )
 
     private fun InstalledApk(apk: ApkRelease) =
@@ -54,6 +54,24 @@ class TrackSwitchTest {
         assertEquals(TrackSwitch.Install(branch, isOneWay = false), plan(branch, main, main = null))
         val merged = apk("main", 50, "1", "2", "3")
         assertEquals(TrackSwitch.Install(merged, isOneWay = false), plan(merged, new))
+    }
+
+    @Test
+    fun `a later version of the data can only be read by builds that have it`() {
+        val before = apk("main", 1, "1", "sdk=9")
+        val later = apk("pr", 2, "1", "sdk=10")
+        assertEquals(
+            TrackSwitch.Install(later, isOneWay = true),
+            plan(later, before, main = before),
+        )
+        assertEquals(TrackSwitch.Blocked(before), plan(before, later))
+        val without = apk("main", 3, "1")
+        assertEquals(TrackSwitch.Blocked(without), plan(without, later))
+        val main = apk("main", 4, "1", "sdk=11")
+        assertEquals(TrackSwitch.Install(main, isOneWay = false), plan(main, later))
+        assertEquals(TrackSwitch.Install(later, isOneWay = false), plan(later, before, main = main))
+        val both = before.migrations + later.migrations
+        assertEquals(TrackSwitch.Install(main, isOneWay = false), plan(main, later, ran = both))
     }
 
     @Test
