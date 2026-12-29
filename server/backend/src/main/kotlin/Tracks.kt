@@ -1,6 +1,8 @@
 package at.quickme.overdub.server
 
 import at.quickme.overdub.PatchError
+import at.quickme.overdub.apk.ApkBase
+import at.quickme.overdub.apk.ApkDelta
 import at.quickme.overdub.apk.ApkInfo
 import at.quickme.overdub.apk.ApkRelease
 import at.quickme.overdub.apk.MAIN_TRACK
@@ -38,8 +40,58 @@ class Tracks(
 ) {
     private var cleaned = 0L
 
+    /** @property base the APK that the body is a difference to, see [base] */
+    class Difference(val base: String, val sha256: String)
+
+    /**
+     * An APK that has much in common with the next one of [branch], so that a computer does not
+     * have to send all of it. Null if there is none.
+     */
+    suspend fun base(app: String, branch: String): ApkBase? =
+        withContext(Dispatchers.IO) {
+            val id = db.use {
+                query(
+                    """SELECT a.rollout FROM apks a JOIN rollouts r ON r.id = a.rollout WHERE r.app = ?
+                        ORDER BY CASE WHEN r.track = ? THEN 0 ELSE 1 END, r.number DESC LIMIT 1""",
+                    app,
+                    nameOf(branch),
+                ) {
+                    it.getString(1)
+                }
+            }
+            id.firstOrNull()?.let { ApkBase(it, stored(app, it) { file -> ApkDelta.parts(file) }) }
+        }
+
+    private suspend fun <T> stored(app: String, id: String, use: (File) -> T): T {
+        val size = db.use {
+            query(
+                "SELECT a.size FROM apks a JOIN rollouts r ON r.id = a.rollout WHERE r.app = ? AND a.rollout = ?",
+                app,
+                id,
+            ) {
+                it.getLong(1)
+            }
+        }
+        var left = size.firstOrNull() ?: throw Refused("The other APK was deleted. Try again.", 409)
+        val file = Files.createTempFile("overdub-", ".apk").toFile()
+        try {
+            file.outputStream().use { out ->
+                var index = 0
+                while (left > 0) {
+                    val bytes = rollouts.apks.chunk(id, index++)
+                    out.write(bytes)
+                    left -= bytes.size
+                }
+            }
+            return use(file)
+        } finally {
+            file.delete()
+        }
+    }
+
     /**
      * @param token opens the keys that sign it
+     * @param difference if [body] is one, and not the whole APK
      * @return the name of the track
      */
     suspend fun uploadApk(
@@ -48,13 +100,25 @@ class Tracks(
         who: String,
         change: Change,
         body: ByteReadChannel,
+        difference: Difference? = null,
     ): String =
         withContext(Dispatchers.IO) {
             val signer = signing.signer(app, token)
             val raw = Files.createTempFile("overdub-", ".apk").toFile()
             val signed = Files.createTempFile("overdub-", ".apk").toFile()
             try {
-                body.spool(raw)
+                if (difference == null) body.spool(raw)
+                else {
+                    // the place of the signed one is still free
+                    body.spool(signed)
+                    stored(app, difference.base) { base ->
+                        readable {
+                            signed.inputStream().use {
+                                ApkDelta.read(it, base, raw, difference.sha256)
+                            }
+                        }
+                    }
+                }
                 val key = mainKey(app)
                 val release = readable {
                     signing.check(app, key, signer, ApkInfo.of(raw))
