@@ -183,7 +183,7 @@ class ApkPluginTest {
             val command = listOf(System.getProperty("overdub.cli"), "share", *arguments)
             val process =
                 ProcessBuilder(command)
-                    .directory(app.dir)
+                    .directory(app.dir.resolve("app"))
                     .redirectErrorStream(true)
                     .apply {
                         environment()["PATH"] = "${app.dir}/bin:" + environment()["PATH"]

@@ -62,6 +62,9 @@ internal class Checkout(private val folder: File) {
             return git("log", "-1", "--no-merges", "--format=%s", "HEAD", *own)
         }
 
+    /** Whether Git keeps this [file]. */
+    fun has(file: File) = git("ls-files", "--", file.path).isNotEmpty()
+
     fun change(branch: String, title: String) =
         listOf(
             "branch" to branch,
@@ -81,7 +84,8 @@ internal class Checkout(private val folder: File) {
             git("remote", "get-url", "origin").ifEmpty {
                 return null
             }
-        val format = """.[] | select(.isCrossRepository | not) | "\(.number) \(.title)""""
+        val format =
+            """map(select(.isCrossRepository | not)) | .[0] // empty | "\(.number) \(.title)""""
         val answer =
             say(
                 "gh",
