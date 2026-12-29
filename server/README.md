@@ -98,7 +98,7 @@ overdub track token --server https://overdub.example.com/shop laptop
 
 **The server cannot sign by itself.** It has the keys only encrypted, and only these tokens open them. So a copy of the database or a backup is not enough to sign, and each app has tokens of its own. Whoever controls the running server can read a token when somebody uses it.
 
-If the token of the setup is lost, run the setup with a new one and `--replace`. That makes a new `trackKey`, so every computer needs a new token, and the app needs a build of Main with the new key before it takes tracks again. Updates of Main go on, because they have another key.
+If the token of the setup is lost, run the setup with a new one and `--replace`. That makes a new `trackKey` and ends all tracks, so every computer needs a new token, and the app needs a build of Main with the new key before it takes tracks again. Updates of Main go on, because they have another key.
 
 Whoever takes over a server with these keys can build an APK that Android takes for your app. They still cannot publish to Main, because the server does not have that key.
 

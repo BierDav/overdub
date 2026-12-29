@@ -5,6 +5,7 @@ import at.quickme.overdub.apk.ApkInfo
 import at.quickme.overdub.apk.ApkSigning
 import at.quickme.overdub.apk.MAIN_TRACK
 import at.quickme.overdub.apk.apkFeed
+import at.quickme.overdub.console.State
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyFactory
@@ -114,10 +115,7 @@ class Signing(
                 )
             val key = opened ?: Secrets.random()
             if (opened == null) {
-                run(
-                    "DELETE FROM tokens WHERE app = ? AND signing_key IS NOT NULL AND tracks_only = 1",
-                    app,
-                )
+                run("DELETE FROM tokens WHERE app = ? AND tracks_only = 1", app)
                 run("UPDATE tokens SET signing_key = NULL WHERE app = ?", app)
                 val isKept =
                     run(
@@ -127,6 +125,7 @@ class Signing(
                         Auth.hash(token),
                     ) == 1
                 if (!isKept) throw Refused("The token is not one of $app.", 401)
+                if (row != null) endTracks(app)
             }
             // apps in use know this one, so it stays
             val (point, trackKey) =
@@ -171,6 +170,21 @@ class Signing(
         )
     }
 
+    /** What the old keys have signed is of no use for an app with the new one. */
+    private fun Transaction.endTracks(app: String) {
+        val time = now()
+        run("UPDATE tracks SET ended_at = ? WHERE app = ? AND ended_at IS NULL", time, app)
+        run(
+            """UPDATE rollouts SET state = ?, step_since = ? WHERE app = ? AND state = ?
+            AND track IN (SELECT name FROM tracks WHERE app = ?)""",
+            State.REPLACED.name,
+            time,
+            app,
+            State.DONE.name,
+            app,
+        )
+    }
+
     private class Row(val applicationId: String, val publicKey: String, val secret: String) {
         fun open(key: String): Stored =
             Json.decodeFromString(checkNotNull(Secrets(key).open(secret)) { "another key" })
@@ -201,7 +215,7 @@ class Signing(
         val key =
             keyOf(app, token)
                 ?: throw Refused(
-                    "This token cannot sign. Make one with `overdub track token`.",
+                    "This token cannot sign. Use the one of `overdub track setup`, or one that `overdub track token` has made.",
                     403,
                 )
         return row to key

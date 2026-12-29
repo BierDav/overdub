@@ -14,6 +14,10 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.close
+import io.ktor.utils.io.writeFully
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.file.Files
@@ -481,8 +485,30 @@ internal class TrackTest : TestServer() {
         assertContains(refused.bodyAsText(), "--replace")
         assertEquals(HttpStatusCode.OK, uploadApk(apk("good"), token = device).status)
 
-        assertEquals(HttpStatusCode.OK, setUp(other, query = "?replace=true").status)
+        val main = publishMain()
+
+        val body = ByteChannel()
+        // the server reads the body after it has opened the keys
+        val slow =
+            object : ByteReadChannel by body {
+                override suspend fun awaitContent(min: Int): Boolean {
+                    if (trackKey == before) {
+                        val old = apk("good")
+                        val answer = setUp(other, query = "?replace=true")
+                        assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
+                        body.writeFully(old)
+                        body.close()
+                    }
+                    return body.awaitContent(min)
+                }
+            }
+        val change = Change("slow", "", "", false)
+        val late = runCatching { tracks.uploadApk("shop", device, "CI", change, slow) }
+        assertContains(late.exceptionOrNull()?.message.orEmpty(), "The keys of shop are new")
         assertNotEquals(before, trackKey)
+        assertNull(offered(TRACK), "the app would refuse it")
+        assertEquals(listOf("main"), tracks().map { it.name })
+        assertEquals(main, ApkRelease.verify(checkNotNull(offered("main")), publicKey))
         assertEquals(HttpStatusCode.Unauthorized, uploadApk(apk("good"), token = device).status)
         assertEquals(HttpStatusCode.Forbidden, uploadApk(apk("good"), token = owner).status)
         val new = device(with = other).bodyAsText()

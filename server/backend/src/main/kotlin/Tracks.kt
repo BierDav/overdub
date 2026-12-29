@@ -68,7 +68,7 @@ class Tracks(
                             commit = change.commit,
                         )
                 }
-                publish(app, who, change, release.feed) { id, number ->
+                publish(app, signer, who, change, release.feed) { id, number ->
                     val final = release.copy(publishedAt = number)
                     val file = signer.signed(number, final.payload())
                     listOf(rollouts.checked(file, final)) to { storeApk(app, id, final, signed) }
@@ -88,7 +88,7 @@ class Tracks(
         payloads: List<ByteArray>,
     ): String {
         val signer = signing.signer(app, token)
-        return publish(app, who, change, "") { _, number ->
+        return publish(app, signer, who, change, "") { _, number ->
             val files = payloads.map {
                 rollouts.checked(signer.signed(number, it), signer.publicKey)
             }
@@ -103,6 +103,7 @@ class Tracks(
     /** The server knows the time best, and gives each number only once. */
     private suspend fun publish(
         app: String,
+        signer: Signing.Signer,
         who: String,
         change: Change,
         feed: String,
@@ -112,6 +113,9 @@ class Tracks(
         val id = UUID.randomUUID().toString()
         db.use {
             run("UPDATE apps SET id = id WHERE id = ?", app)
+            // the upload can take minutes, and meanwhile somebody can have replaced the keys
+            if (count("SELECT count(*) FROM signing WHERE public_key = ?", signer.publicKey) == 0)
+                throw Refused("The keys of $app are new. Build again with the new trackKey.")
             val time = now()
             if (
                 track(app, name) == null &&
