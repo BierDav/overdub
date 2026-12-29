@@ -83,6 +83,7 @@ class Database(url: String) : AutoCloseable {
         }
         if (!has("tokens", "tracks_only"))
             execute("ALTER TABLE tokens ADD COLUMN tracks_only INTEGER NOT NULL DEFAULT 0")
+        if (!has("tokens", "signing_key")) execute("ALTER TABLE tokens ADD COLUMN signing_key TEXT")
         execute("DROP INDEX IF EXISTS $ONE_AT_A_TIME")
     }
 
@@ -180,7 +181,7 @@ class Database(url: String) : AutoCloseable {
                 hash TEXT PRIMARY KEY, id TEXT NOT NULL,
                 app TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE, name TEXT NOT NULL,
                 created_at BIGINT NOT NULL, used_at BIGINT,
-                tracks_only INTEGER NOT NULL DEFAULT 0);
+                tracks_only INTEGER NOT NULL DEFAULT 0, signing_key TEXT);
             CREATE TABLE IF NOT EXISTS hooks (
                 app TEXT PRIMARY KEY REFERENCES apps(id) ON DELETE CASCADE, address TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS messages (

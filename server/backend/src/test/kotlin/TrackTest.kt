@@ -37,15 +37,23 @@ internal class TrackTest : TestServer() {
     private lateinit var trackKey: String
     private lateinit var certificate: String
 
+    /** Of the first setup. It opens the keys, and makes the tokens of the computers. */
+    private lateinit var owner: String
+
     private suspend fun Server.setUp(
-        token: String = "admin-token",
+        token: String = owner,
         code: Long = CODE,
         id: String = SHOP,
+        query: String = "",
     ): HttpResponse {
         val keystore = java.util.Base64.getEncoder().encodeToString(testKeystore)
         val setup = SigningSetup(id, code, keystore, "password", "app")
         val answer =
-            put("/shop/signing", Json.encodeToString(setup), "Authorization" to "Bearer $token")
+            put(
+                "/shop/signing$query",
+                Json.encodeToString(setup),
+                "Authorization" to "Bearer $token",
+            )
         if (answer.status == HttpStatusCode.OK) {
             val keys = Json.decodeFromString<SigningAnswer>(answer.bodyAsText())
             trackKey = keys.publicKey
@@ -56,8 +64,13 @@ internal class TrackTest : TestServer() {
 
     private suspend fun Server.begin() {
         connect(everybody)
+        owner = token()
         assertEquals(HttpStatusCode.OK, setUp().status)
     }
+
+    /** What a computer that builds branches gets. */
+    private suspend fun Server.device(with: String = owner): HttpResponse =
+        post("/shop/signing/tokens?name=CI", "", "Authorization" to "Bearer $with")
 
     private fun apk(name: String, main: String = publicKey, track: String = trackKey) =
         testApk(name, main, track)
@@ -71,7 +84,7 @@ internal class TrackTest : TestServer() {
         post(
             "/shop/tracks/apk?branch=${branch.encoded()}&commit=abcdef0123$more",
             apk,
-            "Authorization" to "Bearer ${token ?: token(tracksOnly = true)}",
+            "Authorization" to "Bearer ${token ?: device().bodyAsText()}",
         )
 
     private suspend fun Server.tracks(query: String = ""): List<TrackInfo> =
@@ -160,14 +173,16 @@ internal class TrackTest : TestServer() {
     @Test
     fun `a token for tracks reaches no other place, and a job signs nothing`() = test {
         connect(everybody)
-        val device = token(tracksOnly = true)
-        assertEquals(HttpStatusCode.Forbidden, setUp(device).status)
-        assertEquals(HttpStatusCode.Forbidden, setUp(token()).status)
+        owner = token()
+        assertContains(device().bodyAsText(), "no signing key yet")
         assertContains(
-            uploadApk("x".toByteArray(), token = device).bodyAsText(),
+            uploadApk("x".toByteArray(), token = owner).bodyAsText(),
             "no signing key yet",
         )
         assertEquals(HttpStatusCode.OK, setUp().status)
+        val device = device().bodyAsText()
+        assertEquals(HttpStatusCode.Forbidden, setUp(device).status)
+        assertEquals(HttpStatusCode.Forbidden, device(with = device).status)
 
         val main = publish(listOf(signed(BUILD, number)), device)
         assertEquals(HttpStatusCode.Forbidden, main.status, main.bodyAsText())
@@ -183,6 +198,8 @@ internal class TrackTest : TestServer() {
                 .withExpiresAt(Date(System.currentTimeMillis() + 60_000))
                 .sign(Algorithm.RSA256(null, github.private as RSAPrivateKey))
         assertEquals(HttpStatusCode.Forbidden, uploadApk(apk("good"), token = job).status)
+        assertEquals(HttpStatusCode.Forbidden, setUp(job).status)
+        assertEquals(HttpStatusCode.Forbidden, device(with = job).status)
 
         assertEquals(HttpStatusCode.OK, uploadApk(apk("good"), token = device).status)
         suspend fun change(what: String) =
@@ -233,7 +250,7 @@ internal class TrackTest : TestServer() {
                 post(
                     "/shop/tracks/updates?branch=other",
                     ByteBuffer.allocate(8).putInt(1).putInt(file.size).array() + file,
-                    "Authorization" to "Bearer ${token(tracksOnly = true)}",
+                    "Authorization" to "Bearer ${device().bodyAsText()}",
                 )
             }
         val answer = send(BUILD)
@@ -257,7 +274,7 @@ internal class TrackTest : TestServer() {
         val main = publish()
         val file = Overdub.nothing(BUILD)
         val body = ByteBuffer.allocate(8).putInt(1).putInt(file.size).array() + file
-        val token = "Authorization" to "Bearer ${token(tracksOnly = true)}"
+        val token = "Authorization" to "Bearer ${device().bodyAsText()}"
         assertEquals(
             HttpStatusCode.OK,
             post("/shop/tracks/updates?branch=other", body, token).status,
@@ -425,20 +442,51 @@ internal class TrackTest : TestServer() {
     }
 
     @Test
-    fun `the keys are of no use without the secret of the server`() = test {
+    fun `the server can sign only for a token that opens the keys`() = test {
+        begin()
+        val device = device().bodyAsText()
+        assertEquals(HttpStatusCode.OK, uploadApk(apk("good"), token = owner).status)
+        assertEquals(HttpStatusCode.OK, uploadApk(apk("good"), token = device).status)
+        val other = token()
+        val answer = uploadApk(apk("good"), token = other)
+        assertEquals(HttpStatusCode.Forbidden, answer.status)
+        assertContains(answer.bodyAsText(), "This token cannot sign")
+        assertEquals(HttpStatusCode.Forbidden, device(with = other).status)
+
+        // all that somebody with a copy of the database has
+        val texts = db.use {
+            query("SELECT secret, public_key FROM signing") { it.getString(1) } +
+                query("SELECT signing_key FROM tokens WHERE signing_key IS NOT NULL") {
+                    it.getString(1)
+                }
+        }
+        assertEquals(3, texts.size)
+        val hashes = db.use { query("SELECT hash FROM tokens") { it.getString(1) } }
+        for (known in hashes + hashes.map { "signing $it" } + texts) for (text in texts) assertNull(
+            Secrets(known).open(text)
+        )
+    }
+
+    @Test
+    fun `another token replaces the keys only on purpose`() = test {
         begin()
         val before = trackKey
+        val device = device().bodyAsText()
         assertEquals(HttpStatusCode.OK, setUp().status)
         assertEquals(before, trackKey, "apps in use know it")
-        val row = db.use { query("SELECT secret FROM signing") { it.getString(1) } }.single()
-        assertTrue("password" !in row)
-        val other = Signing(db, Settings(mapOf("OVERDUB_ADMIN_TOKEN" to "x")))
-        assertTrue(runCatching { other.signer("shop") }.exceptionOrNull() is Refused)
-        val wrong =
-            Settings(mapOf("OVERDUB_ADMIN_TOKEN" to "x", "OVERDUB_SIGNING_SECRET" to "wrong"))
-        assertContains(
-            runCatching { Signing(db, wrong).signer("shop") }.exceptionOrNull()?.message.orEmpty(),
-            "not the one from the setup",
-        )
+
+        val other = token()
+        val refused = setUp(other)
+        assertEquals(HttpStatusCode.BadRequest, refused.status)
+        assertContains(refused.bodyAsText(), "--replace")
+        assertEquals(HttpStatusCode.OK, uploadApk(apk("good"), token = device).status)
+
+        assertEquals(HttpStatusCode.OK, setUp(other, query = "?replace=true").status)
+        assertNotEquals(before, trackKey)
+        assertEquals(HttpStatusCode.Unauthorized, uploadApk(apk("good"), token = device).status)
+        assertEquals(HttpStatusCode.Forbidden, uploadApk(apk("good"), token = owner).status)
+        val new = device(with = other).bodyAsText()
+        val answer = uploadApk(apk("good"), token = new)
+        assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
     }
 }

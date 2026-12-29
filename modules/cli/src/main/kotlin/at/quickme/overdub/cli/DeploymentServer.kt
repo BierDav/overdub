@@ -105,6 +105,7 @@ internal class DeploymentServer(
         alias: String,
         password: String,
         keyPassword: String,
+        replace: Boolean,
     ): String {
         val setup = buildJsonObject {
             put("applicationId", applicationId)
@@ -115,9 +116,19 @@ internal class DeploymentServer(
             put("keyPassword", keyPassword)
         }
         return send(
-            HttpRequest.newBuilder(URI("$address/signing"))
+            HttpRequest.newBuilder(URI("$address/signing?replace=$replace"))
                 .header("Authorization", "Bearer ${token()}")
                 .PUT(BodyPublishers.ofString(setup.toString()))
+        )
+    }
+
+    /** @return a token with which another computer can publish tracks */
+    fun tokenForTracks(name: String): String {
+        val query = "name=" + URLEncoder.encode(name, Charsets.UTF_8)
+        return send(
+            HttpRequest.newBuilder(URI("$address/signing/tokens?$query"))
+                .header("Authorization", "Bearer ${token()}")
+                .POST(BodyPublishers.noBody())
         )
     }
 

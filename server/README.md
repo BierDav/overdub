@@ -35,7 +35,6 @@ The image is for amd64 and arm64. Without Docker, `./gradlew :backend:installDis
 | `OVERDUB_URL` | where browsers and apps find the server |
 | `OVERDUB_ADMIN_TOKEN` | signs in without a provider, also when that is down, and may do everything |
 | `DATABASE_URL` | `postgres://user:password@host/name`, or `jdbc:sqlite:/data/overdub.db` |
-| `OVERDUB_SIGNING_SECRET` | encrypts the keys for [tracks](#tracks-for-branches). Without it, the server signs nothing |
 | `HOST`, `PORT` | `127.0.0.1` and `3000`; the image listens on `0.0.0.0` |
 | `OVERDUB_INTERNAL_HOOKS` | where [messages](#messages) may go in your own network, such as `http://hookshot:9000`. Several with commas |
 
@@ -80,18 +79,26 @@ An update and an APK go out next to each other, and each channel has its own rol
 
 A track is a build of a branch that people choose in the installed app, for example to try a pull request before it is merged. The server signs these builds itself, so a computer needs only a token to publish one. [Tracks](../docs/tracks.md) explains how an app gets them.
 
-1. Set `OVERDUB_SIGNING_SECRET`, for example to the output of `openssl rand -hex 32`. It encrypts the keys in the database. Keep a copy of it: with another one, the server neither signs nor accepts a new setup. A new key would lock out all installed apps.
-2. Give the server the key that Android knows the app by. Only the admin token may do that:
+1. Make a token in the settings of the app and keep it like a key. It opens the keys that you give the server in the next step.
+2. Give the server the key that Android knows the app by:
 
 ```sh
-export OVERDUB_ADMIN_TOKEN=… OVERDUB_KEYSTORE_PASSWORD=…
+export OVERDUB_TOKEN=… OVERDUB_KEYSTORE_PASSWORD=…
 overdub track setup --server https://overdub.example.com/shop --application-id com.example.shop \
   --version-code 2000000000 --keystore app.p12 --alias app
 ```
 
    From then on, an APK of Main needs the same `versionCode` and signer as well.
-3. It prints the `publicKey` for `trackKey` in the app. The private one never leaves the server. If you run the setup again, the key stays the same.
-4. Make a *token for tracks* in the settings of the app, one for each computer.
+3. It prints the `publicKey` for `trackKey` in the app. The private one never leaves the server. If you run the setup again with the same token, the key stays the same.
+4. Make a token for each computer that builds branches, with the token of the setup in `OVERDUB_TOKEN`. It can publish nothing to Main:
+
+```sh
+overdub track token --server https://overdub.example.com/shop laptop
+```
+
+**The server cannot sign by itself.** It has the keys only encrypted, and only these tokens open them. So a copy of the database or a backup is not enough to sign, and each app has tokens of its own. Whoever controls the running server can read a token when somebody uses it.
+
+If the token of the setup is lost, run the setup with a new one and `--replace`. That makes a new `trackKey`, so every computer needs a new token, and the app needs a build of Main with the new key before it takes tracks again. Updates of Main go on, because they have another key.
 
 Whoever takes over a server with these keys can build an APK that Android takes for your app. They still cannot publish to Main, because the server does not have that key.
 

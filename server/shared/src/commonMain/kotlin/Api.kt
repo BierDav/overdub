@@ -143,6 +143,7 @@ data class Release(
     val devices: Int = 0,
 )
 
+/** @property tracksOnly for a computer that builds branches. It can publish nothing to Main. */
 @Serializable
 data class Token(
     val id: String,
@@ -152,8 +153,7 @@ data class Token(
     val tracksOnly: Boolean = false,
 )
 
-/** @property tracksOnly for a computer that builds branches. It can publish nothing to Main. */
-@Serializable data class NewToken(val name: String, val tracksOnly: Boolean = false)
+@Serializable data class NewToken(val name: String)
 
 @Serializable
 data class Rollout(

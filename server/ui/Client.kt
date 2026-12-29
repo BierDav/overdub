@@ -79,8 +79,8 @@ class Client(val platform: Platform) {
 
     suspend fun remove(app: String) = change { send(HttpMethod.Delete, "/apps/$app") }
 
-    suspend fun token(app: String, name: String, tracksOnly: Boolean): String = change {
-        val wish = Json.encodeToString(NewToken(name, tracksOnly))
+    suspend fun token(app: String, name: String): String = change {
+        val wish = Json.encodeToString(NewToken(name))
         json.decodeFromString<Name>(send(HttpMethod.Post, "/apps/$app/tokens", wish)).name
     }
 

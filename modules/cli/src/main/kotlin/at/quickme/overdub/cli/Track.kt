@@ -9,6 +9,7 @@ import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.multiple
 import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.required
 import com.github.ajalt.clikt.parameters.types.int
@@ -20,7 +21,7 @@ import kotlin.io.path.readBytes
 
 /** Builds of a branch in the installed app, see docs/tracks.md. */
 internal fun track(): CliktCommand =
-    Track().subcommands(PublishTrack(), NameTrack(), EndTrack(), SetUpTracks())
+    Track().subcommands(PublishTrack(), NameTrack(), EndTrack(), SetUpTracks(), NewToken())
 
 private class Track : NoOpCliktCommand(name = "track") {
     override fun help(context: Context) =
@@ -133,7 +134,7 @@ private class EndTrack : CliktCommand(name = "end") {
 
 private class SetUpTracks : CliktCommand(name = "setup") {
     override fun help(context: Context) =
-        "Gives the server the key that Android knows the app by, and prints the trackKey for the app. Needs OVERDUB_ADMIN_TOKEN and OVERDUB_KEYSTORE_PASSWORD."
+        "Gives the server the key that Android knows the app by, and prints the trackKey for the app. Needs a token of the app, which then opens the key, and OVERDUB_KEYSTORE_PASSWORD."
 
     private val server by option(help = SERVER).required()
     private val applicationId by option("--application-id").required()
@@ -143,14 +144,20 @@ private class SetUpTracks : CliktCommand(name = "setup") {
             .required()
     private val keystore by option().path(mustExist = true, canBeDir = false).required()
     private val alias by option(help = "of the key in the keystore").required()
+    private val replace by
+        option(
+                "--replace",
+                help =
+                    "make a new trackKey if the token of the first setup is lost. The app needs a new build then, and every computer a new token",
+            )
+            .flag()
 
     override fun run() {
-        fun secret(name: String) =
-            currentContext.readEnvvar(name)?.takeIf { it.isNotEmpty() }
-                ?: throw PrintMessage("Set $name.", 1, true)
-        val password = secret("OVERDUB_KEYSTORE_PASSWORD")
+        val password =
+            currentContext.readEnvvar("OVERDUB_KEYSTORE_PASSWORD")?.takeIf { it.isNotEmpty() }
+                ?: throw PrintMessage("Set OVERDUB_KEYSTORE_PASSWORD.", 1, true)
         echo(
-            DeploymentServer(server, mapOf("OVERDUB_TOKEN" to secret("OVERDUB_ADMIN_TOKEN")))
+            DeploymentServer(server)
                 .setUpTracks(
                     applicationId,
                     versionCode,
@@ -158,7 +165,18 @@ private class SetUpTracks : CliktCommand(name = "setup") {
                     alias,
                     password,
                     currentContext.readEnvvar("OVERDUB_KEY_PASSWORD") ?: password,
+                    replace,
                 )
         )
     }
+}
+
+private class NewToken : CliktCommand(name = "token") {
+    override fun help(context: Context) =
+        "Prints a token for a computer that builds branches. Needs the token of the setup in OVERDUB_TOKEN."
+
+    private val name by argument(help = "of the computer")
+    private val server by option(help = SERVER).required()
+
+    override fun run() = echo(DeploymentServer(server).tokenForTracks(name))
 }

@@ -5,6 +5,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 ## Unreleased
 
 - **[Tracks in the installed release app](docs/tracks.md#set-up-the-app).** With a `trackKey` in `overdubApk`, a release build switches between Main and the builds of branches and keeps its data. It asks before every switch, says when there is no way back because of a database migration, and opens links to tracks. `overdub dev --link` prints a link that shows a checkout in that app. `overdubApk` also has `buildTypes` and `migrations`. Apps that set the manifest placeholders themselves need five more, see the sample.
+- **Tokens open the keys for tracks, not a secret of the server.** Everybody who manages an app can run `overdub track setup` with a token of the app, and `overdub track token` makes one for each computer. The server can sign only while somebody uses such a token. `OVERDUB_SIGNING_SECRET` is gone: if you have used it with beta.6, run the setup again with `--replace`, publish Main with the new `trackKey`, and make new tokens.
 
 ## 0.1.0-beta.6 (2026-12-29)
 
