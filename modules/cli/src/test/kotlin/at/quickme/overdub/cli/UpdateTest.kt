@@ -103,7 +103,15 @@ class UpdateTest {
         val result = run()
         assertEquals(0, result.statusCode, result.output)
         assertFalse("overdub.release=2" in File(dir, "calls.txt").readText())
+        assertContains(result.output, "live previews: 2")
         assertEquals(1, run("--release", "2").statusCode, "unless somebody asks for it")
+
+        // a merge brings the same release, and leaves the mark
+        fun git(vararg words: String) =
+            assertEquals(0, ProcessBuilder("git", *words).directory(dir).start().waitFor())
+        git("init", "--quiet")
+        git("add", "--force", "shared/overdub/2/desktop.manifest")
+        assertEquals(1, run().statusCode)
     }
 
     @Test

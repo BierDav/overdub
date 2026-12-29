@@ -35,7 +35,9 @@ internal class Share : CliktCommand(name = "share") {
     private val verbose by option(help = "show everything that Gradle prints").flag()
 
     override fun run() {
-        val root = project.toFile().canonicalFile
+        val folder = project.toFile().canonicalFile
+        // Gradle starts there as well when somebody calls it in a module.
+        val root = generateSequence(folder) { it.parentFile }.find(::isBuild) ?: folder
         if (live) {
             if (title != null || branch != null)
                 throw UsageError("--live has the name of the checkout, not --title or --branch")
@@ -83,11 +85,11 @@ internal class Share : CliktCommand(name = "share") {
     }
 
     private fun buildOf(module: File, root: File): File =
-        generateSequence(module) { it.parentFile }
-            .takeWhile { it != root }
-            .firstOrNull { folder ->
-                listOf("settings.gradle.kts", "settings.gradle").any { File(folder, it).isFile }
-            } ?: root
+        generateSequence(module) { it.parentFile }.takeWhile { it != root }.firstOrNull(::isBuild)
+            ?: root
+
+    private fun isBuild(folder: File) =
+        listOf("settings.gradle.kts", "settings.gradle").any { File(folder, it).isFile }
 
     private class SharedApp(val server: String, val apk: File?)
 
