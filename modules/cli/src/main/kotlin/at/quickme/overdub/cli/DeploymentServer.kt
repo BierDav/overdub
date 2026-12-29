@@ -73,11 +73,35 @@ internal class DeploymentServer(
                 )
         )
 
-    /** @return the link to the track */
+    /** Keeps what live previews of this release need, see [ReleaseFiles]. */
+    fun keepRelease(name: String, files: ByteArray): String =
+        send(
+            HttpRequest.newBuilder(URI("$address/releases/$name"))
+                .header("Authorization", "Bearer ${token()}")
+                .PUT(BodyPublishers.ofByteArray(files))
+        )
+
+    /** The newest one first. */
+    fun releases(): List<String> =
+        send(
+                HttpRequest.newBuilder(URI("$address/releases"))
+                    .header("Authorization", "Bearer ${token()}")
+            )
+            .lines()
+            .filter { it.isNotEmpty() }
+
+    fun release(name: String): ByteArray {
+        val request =
+            HttpRequest.newBuilder(URI("$address/releases/$name"))
+                .header("Authorization", "Bearer ${token()}")
+        return checkNotNull(bytes(request, isOptional = false))
+    }
+
     /**
      * Sends only what the server does not have from the build before.
      *
      * @param onSize with the bytes to send, before it does
+     * @return the link to the track
      */
     fun uploadTrack(
         change: List<Pair<String, String>>,
@@ -173,14 +197,17 @@ internal class DeploymentServer(
 
     /** Null if there is nothing, and that [isOptional]. */
     private fun send(request: HttpRequest.Builder, isOptional: Boolean): String? =
+        bytes(request, isOptional)?.decodeToString()
+
+    private fun bytes(request: HttpRequest.Builder, isOptional: Boolean): ByteArray? =
         try {
-            val answer = client.send(request.build(), BodyHandlers.ofString())
+            val answer = client.send(request.build(), BodyHandlers.ofByteArray())
             when {
                 answer.statusCode() in SUCCESS -> answer.body()
                 isOptional && answer.statusCode() == NOT_FOUND -> null
                 else ->
                     throw PrintMessage(
-                        "$address: ${answer.body().ifBlank { "error ${answer.statusCode()}" }}",
+                        "$address: ${answer.body().decodeToString().ifBlank { "error ${answer.statusCode()}" }}",
                         1,
                         true,
                     )
@@ -201,12 +228,7 @@ internal class DeploymentServer(
         }
         val url = environment["ACTIONS_ID_TOKEN_REQUEST_URL"]
         val pass = environment["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
-        if (url == null || pass == null)
-            throw PrintMessage(
-                "set OVERDUB_TOKEN to a token of the app, or put one into ~/.config/overdub/tokens/${URI(address).host}${URI(address).path}. In GitHub Actions, `permissions: id-token: write` is enough.",
-                1,
-                true,
-            )
+        if (url == null || pass == null) throw PrintMessage(noToken(), 1, true)
         val origin = URI(address).run { "$scheme://$authority" }
         val answer =
             send(
@@ -218,12 +240,28 @@ internal class DeploymentServer(
         return answer.substringAfter("\"value\"").substringAfter('"').substringBefore('"')
     }
 
+    private fun noToken(): String {
+        return """
+            this computer has no token for $address. For tracks, get one on the computer with the token of the setup:
+
+              OVERDUB_TOKEN=… overdub track token <name of this computer> --server $address
+
+            Put it into ${tokenFile("~")} here, readable only for you. For everything else, set OVERDUB_TOKEN to a token of the app. In GitHub Actions, `permissions: id-token: write` is enough.
+            """
+            .trimIndent()
+    }
+
+    private fun tokenFile(home: String) =
+        URI(address).run { "$home/.config/overdub/tokens/$host$path" }
+
     /** For computers that publish often: `~/.config/overdub/tokens/<host>/<app>`. */
     private fun stored(): String? {
         val home = environment["HOME"] ?: return null
-        val url = URI(address)
-        val file = File(home, ".config/overdub/tokens/${url.host}${url.path}")
-        return file.takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+        return File(tokenFile(home))
+            .takeIf { it.isFile }
+            ?.readText()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
     }
 
     private fun bytesOf(number: Int): ByteArray =

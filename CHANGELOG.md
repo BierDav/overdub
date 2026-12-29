@@ -4,6 +4,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+- **[`overdub share`](docs/tracks.md#share-a-checkout) goes from a checkout to a link in one command.** It builds the app, uploads it and prints the link. Server and variant come from `overdubApk`, the title and the number from the pull request. The build leaves out R8 and lint by itself. `overdub share --live` shows every saved change in the installed app instead, also in a new checkout: `overdub publish-apk --release` gives the server the files that this needs. Update the server first.
 - **Hot reload survives a change that crashes the UI.** The version before it comes back, also if the crash comes later on another screen, and `OverdubDev` reports `REFUSED`. Before, the screen stayed as it was and ignored every tap, even after an edit that repaired it, or the whole app ended. `HotReloader.show` throws `CrashedChange` in this case.
 
 ## 0.1.0-beta.7 (2026-12-29)

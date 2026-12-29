@@ -38,6 +38,9 @@ interface ApkExtension {
      * only goes up.
      */
     val dataVersions: MapProperty<String, Long>
+
+    /** What `overdub share` builds, such as `freeRelease`. Needed only if there are several. */
+    val shareVariant: Property<String>
 }
 
 /** Iroh and JNA bring their libraries for computers along. */
@@ -55,6 +58,9 @@ class ApkPlugin : Plugin<Project> {
         target.pluginManager.withPlugin("com.android.application") {
             val components =
                 target.extensions.getByType(ApplicationAndroidComponentsExtension::class.java)
+            val mode = target.shareMode
+            val shared = mode?.let { SharedVariant(target, options, it) }
+            shared?.register()
             components.finalizeDsl { android ->
                 for (name in options.buildTypes.get()) {
                     val type = android.buildTypes.getByName(name)
@@ -67,12 +73,16 @@ class ApkPlugin : Plugin<Project> {
                     type.manifestPlaceholders.putAll(
                         options.placeholders(name, isRelease = !type.isDebuggable)
                     )
+                    if (mode == ShareMode.BUILD && !type.isDebuggable) android.buildQuickly(type)
                 }
             }
             components.onVariants { variant ->
                 if (variant.buildType !in options.buildTypes.get()) return@onVariants
                 variant.packaging.resources.excludes.addAll(DESKTOP)
-                if (!variant.debuggable) refuseBundle(target, variant.name)
+                if (!variant.debuggable) {
+                    refuseBundle(target, variant.name)
+                    shared?.add(variant)
+                }
             }
         }
     }
