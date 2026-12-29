@@ -34,7 +34,8 @@ fun rememberTracks(): Tracks? {
 val TrackInfo.details: String
     get() =
         listOfNotNull(
-                title.takeIf { it.isNotEmpty() && it != label },
+                title.takeIf { it.isNotEmpty() && it != label && it != name },
+                "Branch $name".takeIf { !isMain && name != label },
                 "Commit ${commit.take(8)}".takeIf { commit.isNotEmpty() },
                 "with changes that are not pushed".takeIf { changes },
                 "from $machine".takeIf { machine.isNotEmpty() },
@@ -70,7 +71,11 @@ fun OverdubTrackDialog(tracks: Tracks) {
         is TrackStep.Blocked ->
             Question(
                 "${step.track.label} does not know your data",
-                "A build on this phone has changed the database, and ${step.track.label} cannot read it yet. Wait for a build that can, or delete everything in this app and sign in again.",
+                listOfNotNull(
+                        step.track.details.ifEmpty { null },
+                        "A build on this phone has changed the database, and ${step.track.label} cannot read it yet. Wait for a build that can, or delete everything in this app and sign in again.",
+                    )
+                    .joinToString("\n\n"),
                 "Delete everything",
                 step,
                 tracks,

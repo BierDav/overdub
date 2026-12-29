@@ -49,6 +49,9 @@ class TrackSwitchTest {
         assertEquals(TrackSwitch.Blocked(main), plan(main, new))
         // the phone has been there, and an older branch would find the same database
         assertEquals(TrackSwitch.Blocked(branch), plan(branch, main, ran = new.migrations))
+        // nobody knows whether Main has it
+        assertEquals(TrackSwitch.Install(new, isOneWay = true), plan(new, branch, main = null))
+        assertEquals(TrackSwitch.Install(branch, isOneWay = false), plan(branch, main, main = null))
         val merged = apk("main", 50, "1", "2", "3")
         assertEquals(TrackSwitch.Install(merged, isOneWay = false), plan(merged, new))
     }

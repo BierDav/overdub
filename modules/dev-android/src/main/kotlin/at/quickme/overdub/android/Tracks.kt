@@ -23,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -119,7 +120,8 @@ class Tracks private constructor(private val context: Context, private val clien
             val hash = ApkRelease.digest(File(apk))
             val edit = prefs.edit().putLong("installedAt", time).putString("apkHash", hash)
             if (hash == prefs.getString("nextHash", null)) {
-                if (prefs.getBoolean("nextIsEmpty", false)) startEmpty()
+                // nothing is written down yet, so the next start tries it again
+                if (prefs.getBoolean("nextIsEmpty", false) && !startEmpty()) refuse()
                 val track = prefs.getString("nextTrack", null)
                 edit.putString("apkTrack", track).putString("track", track)
                 edit.putLong("apkNumber", prefs.getLong("nextNumber", 0))
@@ -142,20 +144,29 @@ class Tracks private constructor(private val context: Context, private val clien
     /**
      * The user has agreed. Runs before anything of the app can open the old files. Android could
      * also delete them, but together with what this class knows.
+     *
+     * @return whether all files are gone
      */
-    private fun startEmpty() {
+    private fun startEmpty(): Boolean {
         val own = File(context.dataDir, "shared_prefs/$PREFS.xml")
         val folders =
             listOf(context.dataDir, context.createDeviceProtectedStorageContext().dataDir) +
                 context.getExternalFilesDirs(null) +
                 context.externalCacheDirs
-        for (folder in folders.filterNotNull()) for (file in folder.listFiles().orEmpty()) when {
-            file.name == "lib" -> Unit
-            file == own.parentFile ->
-                file.listFiles()?.filter { it != own }?.forEach { it.delete() }
-            else -> file.deleteRecursively()
+        var isEmpty = true
+        for (folder in folders.filterNotNull()) {
+            val files = folder.listFiles()
+            if (files == null && folder.exists()) isEmpty = false
+            for (file in files.orEmpty()) when {
+                file.name == "lib" -> Unit
+                file == own.parentFile ->
+                    for (it in file.listFiles().orEmpty()) if (it != own && !it.delete())
+                        isEmpty = false
+                !file.deleteRecursively() -> isEmpty = false
+            }
         }
-        prefs.edit().remove("migrations").commit()
+        // whoever signs in next has not trusted any computer
+        return isEmpty && prefs.edit().remove("migrations").remove("computers").commit()
     }
 
     /** What the user has agreed to was one installation. It must not count for a later one. */
@@ -301,6 +312,7 @@ class Tracks private constructor(private val context: Context, private val clien
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                ensureActive()
                 step(TrackStep.Failed(e.message ?: "The track cannot be opened."))
             }
         }
@@ -394,9 +406,10 @@ class Tracks private constructor(private val context: Context, private val clien
      * What the user has confirmed: the track, the computer, or losing the data.
      *
      * @param shown the question that they have answered. A link may have brought another one since.
+     *   One that reads the same counts as the same, because the screen does not change for it.
      */
     fun confirm(shown: TrackStep) {
-        val action = accept?.takeIf { state.value.step === shown } ?: return
+        val action = accept?.takeIf { state.value.step == shown } ?: return
         step(TrackStep.None)
         action()
     }
