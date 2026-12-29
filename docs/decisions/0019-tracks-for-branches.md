@@ -2,6 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-28
+- **Changed:** 2026-12-29: tokens open the keys, not a secret of the server.
 
 ## Context
 
@@ -13,7 +14,9 @@ A pull request should be tried on a phone before it is merged, in the app that i
 
 **All release builds of an app share one `versionCode`.** Android refuses only a lower one. Which build is newer is decided by the signed time of publication. We tried it on Android 17: a build with an equal code installs in both directions and keeps the data, one with a lower code does not. An APK says that it is one of these with `switchable`, and a client from before refuses it.
 
-**The server signs the tracks.** The computer of an agent builds an unsigned release APK and uploads it with a token that can only publish tracks. The server checks the application ID, the `versionCode`, that it is not debuggable, and that its Overdub settings are those of the app. Then it signs it with the key that Android knows the app by, and signs the descriptor with a key only for tracks. It makes that key itself. Both are encrypted with `OVERDUB_SIGNING_SECRET`, and only the admin token can bring the APK key.
+**The server signs the tracks.** The computer of an agent builds an unsigned release APK and uploads it with a token that can only publish tracks. The server checks the application ID, the `versionCode`, that it is not debuggable, and that its Overdub settings are those of the app. Then it signs it with the key that Android knows the app by, and signs the descriptor with a key only for tracks. It makes that key itself.
+
+**Only a token opens these keys.** They are encrypted with a random key for each app, and the database has that one only encrypted with each token that may sign. So nobody can sign with a copy of the database, and the server only while somebody uploads. The token of the setup makes those of the computers, because the server alone cannot. At first one secret in the settings of the server encrypted the keys of all apps. That put all users into the hands of one secret, and only the admin could set up an app.
 
 **The key of Main stays away from the server.** The app takes it only for Main, and the key for tracks only for tracks. So [ADR 0010](0010-optional-deployment-server.md) still holds for everybody who has not chosen a track.
 
@@ -38,7 +41,8 @@ A pull request should be tried on a phone before it is merged, in the app that i
 
 ## Consequences
 
-- Whoever takes over a server that signs can build an APK that Android takes for the app, and bring code to people who choose a track. They cannot bring any to Main through Overdub. A server without the secret has no key, as before.
+- Whoever takes over a server that signs can build an APK that Android takes for the app, and bring code to people who choose a track. They cannot bring any to Main through Overdub. For that they have to wait until somebody uses a token.
+- If all tokens that open the keys are lost, the app needs a new `trackKey`, and with it a new build of Main.
 - A build of a branch can read everything that the app can. A token for tracks is worth as much as that. It can be revoked, but a signed APK that somebody has kept installs for ever.
 - Once an app has the common `versionCode`, it cannot leave it: a lower one would need a new installation. Android no longer prevents an older signed build either, only Overdub does.
 - The names of tracks, their titles and their commits are public for whoever knows the address of the app, like its files.

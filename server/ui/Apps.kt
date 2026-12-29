@@ -205,7 +205,7 @@ private fun Settings(client: Client, app: App) {
     Card {
         Heading("Tokens to publish")
         Soft(
-            "A token can only publish to this app, and every update for everybody still needs your key. One for tracks is for a computer that builds branches: the server signs those, and Main is out of its reach."
+            "A token can only publish to this app, and every update for everybody still needs your key. A computer that builds branches gets one from `overdub track token`: it lets the server sign those, and Main is out of its reach."
         )
         for (t in app.tokens) Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -227,17 +227,12 @@ private fun Settings(client: Client, app: App) {
             label = { Text("Name, such as the computer") },
             singleLine = true,
         )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            fun make(tracksOnly: Boolean) = doing {
+        Action("New token", Glyph.PLUS, enabled = !doing.isBusy) {
+            doing {
                 val name = tokenName.ifBlank { "Token ${app.tokens.size + 1}" }
-                token = client.token(app.id, name, tracksOnly)
+                token = client.token(app.id, name)
                 tokenName = ""
             }
-            Action("New token", Glyph.PLUS, enabled = !doing.isBusy) { make(false) }
-            Action("New token for tracks", Glyph.PLUS, enabled = !doing.isBusy) { make(true) }
         }
     }
     Card {

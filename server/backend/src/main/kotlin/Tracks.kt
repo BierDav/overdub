@@ -38,10 +38,19 @@ class Tracks(
 ) {
     private var cleaned = 0L
 
-    /** @return the name of the track */
-    suspend fun uploadApk(app: String, who: String, change: Change, body: ByteReadChannel): String =
+    /**
+     * @param token opens the keys that sign it
+     * @return the name of the track
+     */
+    suspend fun uploadApk(
+        app: String,
+        token: String,
+        who: String,
+        change: Change,
+        body: ByteReadChannel,
+    ): String =
         withContext(Dispatchers.IO) {
-            val signer = signing.signer(app)
+            val signer = signing.signer(app, token)
             val raw = Files.createTempFile("overdub-", ".apk").toFile()
             val signed = Files.createTempFile("overdub-", ".apk").toFile()
             try {
@@ -73,11 +82,12 @@ class Tracks(
     /** @param payloads updates of one change for different builds, not signed */
     suspend fun uploadPatch(
         app: String,
+        token: String,
         who: String,
         change: Change,
         payloads: List<ByteArray>,
     ): String {
-        val signer = signing.signer(app)
+        val signer = signing.signer(app, token)
         return publish(app, who, change, "") { _, number ->
             val files = payloads.map {
                 rollouts.checked(signer.signed(number, it), signer.publicKey)

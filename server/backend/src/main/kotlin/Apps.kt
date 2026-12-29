@@ -249,28 +249,10 @@ class Apps(
 
     // ---- tokens that can only publish
 
-    /** @param tracksOnly for a computer that builds branches. It can publish nothing to Main. */
-    suspend fun token(
-        user: User,
-        cookie: String?,
-        id: String,
-        name: String,
-        tracksOnly: Boolean = false,
-    ): String {
+    /** Those for tracks come from [Signing.token]. */
+    suspend fun token(user: User, cookie: String?, id: String, name: String): String {
         check(user, cookie, id)
-        val token = PREFIX + Secrets.random()
-        db.use {
-            run(
-                "INSERT INTO tokens (hash, id, app, name, created_at, tracks_only) VALUES (?, ?, ?, ?, ?, ?)",
-                Auth.hash(token),
-                UUID.randomUUID().toString(),
-                id,
-                name.trim().take(MAX_NAME).ifEmpty { "Token" },
-                now(),
-                if (tracksOnly) 1 else 0,
-            )
-        }
-        return token
+        return db.use { addToken(id, name, now()) }
     }
 
     suspend fun revoke(user: User, cookie: String?, id: String, token: String) {
@@ -288,6 +270,8 @@ class Apps(
         PUBLISH_TRACK,
         /** Give a track the number of its pull request, or end it. */
         NAME_TRACK,
+        /** Bring the key for tracks, or make tokens that open it. */
+        SET_UP_TRACKS,
     }
 
     /** @return who publishes, for the log */
@@ -316,7 +300,7 @@ class Apps(
                         }
                     }
                     .firstOrNull() ?: throw Refused("The token is not one of $id.", UNAUTHORIZED)
-            if (tracksOnly && right == Right.PUBLISH)
+            if (tracksOnly && (right == Right.PUBLISH || right == Right.SET_UP_TRACKS))
                 throw Refused("This token can only publish tracks.", FORBIDDEN)
             return name
         }
@@ -324,15 +308,12 @@ class Apps(
             actions.repository(token) ?: throw Refused("The token is not right.", UNAUTHORIZED)
         if (!repository.equals(rows(id).firstOrNull()?.app?.repository, ignoreCase = true))
             throw Refused("$repository is not the repository of $id.", FORBIDDEN)
-        if (right == Right.PUBLISH_TRACK)
-            throw Refused(
-                "Publish tracks with a token of the app, not from GitHub Actions.",
-                FORBIDDEN,
-            )
+        if (right == Right.PUBLISH_TRACK || right == Right.SET_UP_TRACKS)
+            throw Refused("This needs a token of the app, not a job of GitHub Actions.", FORBIDDEN)
         return "GitHub Actions"
     }
 
-    private companion object {
+    internal companion object {
         const val PREFIX = "overdub_"
         const val UNAUTHORIZED = 401
         const val FORBIDDEN = 403
@@ -343,4 +324,29 @@ class Apps(
         const val UNCOMPRESSED = 4
         val RESERVED = setOf("api", "health", "assets")
     }
+}
+
+/**
+ * @param signingKey what the token opens, encrypted with it. See [Signing].
+ * @return the new token, which nobody can read again
+ */
+internal fun Transaction.addToken(
+    app: String,
+    name: String,
+    now: Long,
+    tracksOnly: Boolean = false,
+    signingKey: (String) -> String? = { null },
+): String {
+    val token = Apps.PREFIX + Secrets.random()
+    run(
+        "INSERT INTO tokens (hash, id, app, name, created_at, tracks_only, signing_key) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        Auth.hash(token),
+        UUID.randomUUID().toString(),
+        app,
+        name.trim().take(Apps.MAX_NAME).ifEmpty { "Token" },
+        now,
+        if (tracksOnly) 1 else 0,
+        signingKey(token),
+    )
+    return token
 }

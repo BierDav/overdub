@@ -333,17 +333,7 @@ private fun Route.console(auth: Auth, apps: Apps, rollouts: Rollouts, tracks: Tr
         }
         post("/tokens") {
             val wish = call.receive<NewToken>()
-            call.respond(
-                Name(
-                    apps.token(
-                        user(auth),
-                        call.cookie(),
-                        part("app"),
-                        wish.name,
-                        wish.tracksOnly,
-                    )
-                )
-            )
+            call.respond(Name(apps.token(user(auth), call.cookie(), part("app"), wish.name)))
         }
         delete("/tracks/{track}") {
             apps.check(user(auth), call.cookie(), part("app"))
