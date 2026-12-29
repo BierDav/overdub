@@ -38,10 +38,19 @@ class Tracks(
 ) {
     private var cleaned = 0L
 
-    /** @return the name of the track */
-    suspend fun uploadApk(app: String, who: String, change: Change, body: ByteReadChannel): String =
+    /**
+     * @param token opens the keys that sign it
+     * @return the name of the track
+     */
+    suspend fun uploadApk(
+        app: String,
+        token: String,
+        who: String,
+        change: Change,
+        body: ByteReadChannel,
+    ): String =
         withContext(Dispatchers.IO) {
-            val signer = signing.signer(app)
+            val signer = signing.signer(app, token)
             val raw = Files.createTempFile("overdub-", ".apk").toFile()
             val signed = Files.createTempFile("overdub-", ".apk").toFile()
             try {
@@ -59,7 +68,7 @@ class Tracks(
                             commit = change.commit,
                         )
                 }
-                publish(app, who, change, release.feed) { id, number ->
+                publish(app, signer, who, change, release.feed) { id, number ->
                     val final = release.copy(publishedAt = number)
                     val file = signer.signed(number, final.payload())
                     listOf(rollouts.checked(file, final)) to { storeApk(app, id, final, signed) }
@@ -73,12 +82,13 @@ class Tracks(
     /** @param payloads updates of one change for different builds, not signed */
     suspend fun uploadPatch(
         app: String,
+        token: String,
         who: String,
         change: Change,
         payloads: List<ByteArray>,
     ): String {
-        val signer = signing.signer(app)
-        return publish(app, who, change, "") { _, number ->
+        val signer = signing.signer(app, token)
+        return publish(app, signer, who, change, "") { _, number ->
             val files = payloads.map {
                 rollouts.checked(signer.signed(number, it), signer.publicKey)
             }
@@ -93,6 +103,7 @@ class Tracks(
     /** The server knows the time best, and gives each number only once. */
     private suspend fun publish(
         app: String,
+        signer: Signing.Signer,
         who: String,
         change: Change,
         feed: String,
@@ -102,6 +113,15 @@ class Tracks(
         val id = UUID.randomUUID().toString()
         db.use {
             run("UPDATE apps SET id = id WHERE id = ?", app)
+            // the upload can take minutes, and meanwhile somebody can have replaced the keys
+            if (
+                count(
+                    "SELECT count(*) FROM signing WHERE app = ? AND public_key = ?",
+                    app,
+                    signer.publicKey,
+                ) == 0
+            )
+                throw Refused("The keys of $app are new. Build again with the new trackKey.")
             val time = now()
             if (
                 track(app, name) == null &&

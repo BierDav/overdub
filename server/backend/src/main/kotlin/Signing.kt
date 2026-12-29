@@ -5,6 +5,7 @@ import at.quickme.overdub.apk.ApkInfo
 import at.quickme.overdub.apk.ApkSigning
 import at.quickme.overdub.apk.MAIN_TRACK
 import at.quickme.overdub.apk.apkFeed
+import at.quickme.overdub.console.State
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyFactory
@@ -17,7 +18,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * What the owner of the server sends to let it sign the tracks of an app.
+ * What the owner of an app sends to let the server sign its tracks.
  *
  * @property keystore the one that Android knows the app by, in Base64
  */
@@ -37,9 +38,15 @@ data class SigningSetup(
 /**
  * Signs what is on the tracks of branches, see ADR 0019. It never has the key of Main, so whoever
  * takes over this server can bring code of their own only to people who choose a track.
+ *
+ * Its keys are encrypted with a random key for each app, and the database has that one only
+ * encrypted with tokens. So the server can sign only while somebody sends one of these.
  */
-class Signing(private val db: Database, settings: Settings) {
-    private val secrets = settings.signingSecret?.let(::Secrets)
+class Signing(
+    private val db: Database,
+    settings: Settings,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
     private val address = settings.address
 
     @Serializable private class Stored(val setup: SigningSetup, val trackKey: String)
@@ -65,8 +72,16 @@ class Signing(private val db: Database, settings: Settings) {
         }
     }
 
-    suspend fun setUp(app: String, setup: SigningSetup): SigningAnswer {
-        val secrets = secrets ?: throw Refused(OFF)
+    /**
+     * @param token of the app. From now on it opens the keys, and can make tokens that do.
+     * @param replaces whether to make new keys if the token does not open those that are there
+     */
+    suspend fun setUp(
+        app: String,
+        token: String,
+        setup: SigningSetup,
+        replaces: Boolean = false,
+    ): SigningAnswer {
         val apk =
             try {
                 apkFeed(setup.applicationId, MAIN_TRACK)
@@ -81,60 +96,133 @@ class Signing(private val db: Database, settings: Settings) {
             }
         return db.use {
             // a second one waits here, or each would make a key
-            if (run("UPDATE apps SET id = id WHERE id = ?", app) == 0)
-                throw Refused("There is no app $app.", 404)
+            lock(app)
             val main = newestApk(app, apkFeed(setup.applicationId, MAIN_TRACK))
             if (main != null && main != setup.versionCode to apk.certificate)
                 throw Refused(
                     "Main has the versionCode ${main.first} and the certificate ${main.second}. " +
                         "The tracks need the same, or nobody could go back to it."
                 )
-            // apps in use know this key, so it stays
-            val before = stored(app, secrets)
-            val id = before?.second?.setup?.applicationId ?: setup.applicationId
-            if (id != setup.applicationId)
-                throw Refused("The tracks of $app are for $id. Add another app for this one.")
-            val (point, trackKey) = before?.let { it.first to it.second.trackKey } ?: newKey()
+            val row = row(app)
+            if (row != null && row.applicationId != setup.applicationId)
+                throw Refused(
+                    "The tracks of $app are for ${row.applicationId}. Add another app for this one."
+                )
+            val opened = keyOf(app, token)
+            if (row != null && opened == null && !replaces)
+                throw Refused(
+                    "$app has a key for tracks that this token does not open. Use the token of the first setup, or pass --replace. Then the tokens for tracks end, and the app needs a new trackKey."
+                )
+            val key = opened ?: Secrets.random()
+            if (opened == null) {
+                run("DELETE FROM tokens WHERE app = ? AND tracks_only = 1", app)
+                run("UPDATE tokens SET signing_key = NULL WHERE app = ?", app)
+                val isKept =
+                    run(
+                        "UPDATE tokens SET signing_key = ? WHERE app = ? AND hash = ?",
+                        ofToken(token).seal(key),
+                        app,
+                        Auth.hash(token),
+                    ) == 1
+                if (!isKept) throw Refused("The token is not one of $app.", 401)
+                if (row != null) endTracks(app)
+            }
+            // apps in use know this one, so it stays
+            val (point, trackKey) =
+                if (row != null && opened != null) row.publicKey to row.open(key).trackKey
+                else newKey()
             run(
                 """INSERT INTO signing (app, package, version_code, certificate, public_key, secret)
                 VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (app) DO UPDATE SET package = excluded.package,
-                version_code = excluded.version_code, certificate = excluded.certificate, secret = excluded.secret""",
+                version_code = excluded.version_code, certificate = excluded.certificate, public_key = excluded.public_key,
+                secret = excluded.secret""",
                 app,
                 setup.applicationId,
                 setup.versionCode,
                 apk.certificate,
                 point,
-                secrets.seal(Json.encodeToString(Stored(setup, trackKey))),
+                Secrets(key).seal(Json.encodeToString(Stored(setup, trackKey))),
             )
             SigningAnswer(point, apk.certificate)
         }
     }
 
-    internal suspend fun signer(app: String): Signer {
-        val secrets = secrets ?: throw Refused(OFF)
-        val (point, stored) =
-            db.use { stored(app, secrets) }
-                ?: throw Refused("$app has no signing key yet. Run `overdub track setup`.")
+    /**
+     * @param token of the app, which opens the keys itself
+     * @return one for a computer that builds branches. It can publish nothing to Main.
+     */
+    suspend fun token(app: String, token: String, name: String): String = db.use {
+        // not with a key that a setup is replacing
+        lock(app)
+        val (_, key) = unlocked(app, token)
+        addToken(app, name, now(), tracksOnly = true) { ofToken(it).seal(key) }
+    }
+
+    internal suspend fun signer(app: String, token: String): Signer {
+        val (row, key) = db.use { unlocked(app, token) }
+        val stored = row.open(key)
         return Signer(
             stored.setup.applicationId,
             stored.setup.versionCode,
-            point,
+            row.publicKey,
             stored.setup.open(),
             stored.trackKey,
         )
     }
 
-    private fun Transaction.stored(app: String, secrets: Secrets): Pair<String, Stored>? =
-        query("SELECT public_key, secret FROM signing WHERE app = ?", app) {
-                it.getString(1) to it.getString(2)
+    /** What the old keys have signed is of no use for an app with the new one. */
+    private fun Transaction.endTracks(app: String) {
+        val time = now()
+        run("UPDATE tracks SET ended_at = ? WHERE app = ? AND ended_at IS NULL", time, app)
+        run(
+            """UPDATE rollouts SET state = ?, step_since = ? WHERE app = ? AND state = ?
+            AND track IN (SELECT name FROM tracks WHERE app = ?)""",
+            State.REPLACED.name,
+            time,
+            app,
+            State.DONE.name,
+            app,
+        )
+    }
+
+    private class Row(val applicationId: String, val publicKey: String, val secret: String) {
+        fun open(key: String): Stored =
+            Json.decodeFromString(checkNotNull(Secrets(key).open(secret)) { "another key" })
+    }
+
+    private fun Transaction.lock(app: String) {
+        if (run("UPDATE apps SET id = id WHERE id = ?", app) == 0)
+            throw Refused("There is no app $app.", 404)
+    }
+
+    private fun Transaction.row(app: String): Row? =
+        query("SELECT package, public_key, secret FROM signing WHERE app = ?", app) {
+                Row(it.getString(1), it.getString(2), it.getString(3))
             }
             .firstOrNull()
-            ?.let { (point, sealed) ->
-                val text =
-                    secrets.open(sealed)
-                        ?: throw Refused("OVERDUB_SIGNING_SECRET is not the one from the setup.")
-                point to Json.decodeFromString<Stored>(text)
+
+    /** Null if the token was not made for signing. */
+    private fun Transaction.keyOf(app: String, token: String): String? =
+        query("SELECT signing_key FROM tokens WHERE app = ? AND hash = ?", app, Auth.hash(token)) {
+                it.getString(1)
             }
+            .firstOrNull()
+            ?.let(ofToken(token)::open)
+
+    private fun Transaction.unlocked(app: String, token: String): Pair<Row, String> {
+        val row =
+            row(app) ?: throw Refused("$app has no signing key yet. Run `overdub track setup`.")
+        val key =
+            keyOf(app, token)
+                ?: throw Refused(
+                    "This token cannot sign. Use the one of `overdub track setup`, or one that `overdub track token` has made.",
+                    403,
+                )
+        return row to key
+    }
+
+    /** The database has the hash of the token as well, so that one must not be the key. */
+    private fun ofToken(token: String) = Secrets("signing $token")
 
     private fun SigningSetup.open() =
         ApkSigning(Base64.getDecoder().decode(keystore), password, alias, keyPassword)
@@ -175,6 +263,5 @@ class Signing(private val db: Database, settings: Settings) {
 
     private companion object {
         const val POINT = 65
-        const val OFF = "This server signs nothing, because OVERDUB_SIGNING_SECRET is not set."
     }
 }
