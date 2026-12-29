@@ -32,10 +32,12 @@ class Change(val branch: String, val title: String, val commit: String, val hasM
  * Builds of branches, next to Main. Everybody who chooses a track gets what is on it at once, so
  * there are no steps. The server signs them itself, see [Signing].
  */
-class Tracks(
+class Tracks
+internal constructor(
     private val db: Database,
     private val rollouts: Rollouts,
     private val signing: Signing,
+    private val recent: RecentApks = RecentApks(),
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     private var cleaned = 0L
@@ -73,8 +75,7 @@ class Tracks(
             }
         }
         var left = size.firstOrNull() ?: throw Refused("The other APK was deleted. Try again.", 409)
-        val file = Files.createTempFile("overdub-", ".apk").toFile()
-        try {
+        val load: suspend (File) -> Unit = { file ->
             file.outputStream().use { out ->
                 var index = 0
                 while (left > 0) {
@@ -83,10 +84,8 @@ class Tracks(
                     left -= bytes.size
                 }
             }
-            return use(file)
-        } finally {
-            file.delete()
         }
+        return recent.use(id, load, use)
     }
 
     /**
@@ -132,11 +131,19 @@ class Tracks(
                             commit = change.commit,
                         )
                 }
-                publish(app, signer, who, change, release.feed) { id, number ->
-                    val final = release.copy(publishedAt = number)
-                    val file = signer.signed(number, final.payload())
-                    listOf(rollouts.checked(file, final)) to { storeApk(app, id, final, signed) }
-                }
+                var stored = ""
+                val name =
+                    publish(app, signer, who, change, release.feed) { id, number ->
+                        stored = id
+                        val final = release.copy(publishedAt = number)
+                        val file = signer.signed(number, final.payload())
+                        listOf(rollouts.checked(file, final)) to
+                            {
+                                storeApk(app, id, final, signed)
+                            }
+                    }
+                recent.add(stored, signed)
+                name
             } finally {
                 raw.delete()
                 signed.delete()
@@ -368,7 +375,7 @@ class Tracks(
         val time = now()
         if (time < cleaned + 5.minutes.inWholeMilliseconds) return
         cleaned = time
-        db.use {
+        val deleted = db.use {
             run(
                 "UPDATE tracks SET ended_at = ? WHERE ended_at IS NULL AND updated_at < ?",
                 time,
@@ -385,11 +392,12 @@ class Tracks(
                 ) {
                     it.getString(1)
                 }
-            for (id in old + oldMainApks()) {
+            (old + oldMainApks()).onEach { id ->
                 run("DELETE FROM apks WHERE rollout = ?", id)
                 run("DELETE FROM files WHERE rollout = ?", id)
             }
         }
+        recent.forget(deleted)
     }
 
     /**
