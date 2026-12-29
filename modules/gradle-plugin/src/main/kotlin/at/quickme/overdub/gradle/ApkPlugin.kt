@@ -40,6 +40,9 @@ interface ApkExtension {
     val dataVersions: MapProperty<String, Long>
 }
 
+/** Iroh and JNA bring their libraries for computers along. */
+private val DESKTOP = listOf("darwin-*/**", "linux-*/**", "win32-*/**")
+
 /** `ApkRelease` takes 18 digits. */
 private const val MAX_VERSION = 999_999_999_999_999_999
 
@@ -53,6 +56,7 @@ class ApkPlugin : Plugin<Project> {
             val components =
                 target.extensions.getByType(ApplicationAndroidComponentsExtension::class.java)
             components.finalizeDsl { android ->
+                android.packaging.resources.excludes += DESKTOP
                 for (name in options.buildTypes.get()) {
                     val type = android.buildTypes.getByName(name)
                     val artifact =
