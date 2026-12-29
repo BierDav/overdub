@@ -54,6 +54,14 @@ class ReleaseFilesTest {
             found.toSet(),
         )
         assertTrue(keptApps(to).all { it.isDownloaded })
+
+        // a branch without the release, after one that has it in Git
+        release
+            .listFiles()
+            .orEmpty()
+            .filter { it.name != ".gitignore" }
+            .forEach { it.deleteRecursively() }
+        ReleaseFiles(to).unpack(name, files)
         assertEquals("H\ttwo\n", File(release, "core/android.manifest").readText())
         assertEquals(listOf("1.4.0"), release.parentFile.list()?.toList())
         assertEquals(listOf("1.4.0"), keptApps(to).map { it.release }.distinct())
