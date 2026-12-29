@@ -4,15 +4,17 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+## 0.1.0-beta.8 (2026-12-29)
+
 - **[`overdub share`](docs/tracks.md#share-a-checkout) goes from a checkout to a link in one command.** It builds the app, uploads it and prints the link. Server and variant come from `overdubApk`, the title and the number from the pull request. The build leaves out R8 and lint by itself. `overdub share --live` shows every saved change in the installed app instead, also in a new checkout: `overdub publish-apk --release` gives the server the files that this needs. Update the server first.
 - **Hot reload survives a change that crashes the UI.** The version before it comes back, also if the crash comes later on another screen, and `OverdubDev` reports `REFUSED`. Before, the screen stayed as it was and ignored every tap, even after an edit that repaired it, or the whole app ended. `HotReloader.show` throws `CrashedChange` in this case.
+- GitHub Releases and GHCR carry the CLI and Maven repository. Only stable versions will go to Maven Central. [Get beta.8](README.md#use-it-in-an-app) from GitHub Releases or `ghcr.io/bierdav/overdub:0.1.0-beta.8`. The server image is tagged `ghcr.io/bierdav/overdub-server:0.1.0-beta.8`.
 
 ## 0.1.0-beta.7 (2026-12-29)
 
 - **[Tracks in the installed release app](docs/tracks.md#set-up-the-app).** With a `trackKey` in `overdubApk`, a release build switches between Main and the builds of branches and keeps its data. It asks before every switch, says when there is no way back because of a database migration, and opens links to tracks. `overdub dev --link` prints a link that shows a checkout in that app, and the app keeps the last five in its list. The dialogs are in English and German. `overdubApk` also has `buildTypes`, `migrations` and `dataVersions`. Apps that set the manifest placeholders themselves need five more, see the sample.
 - **`overdub track publish` sends only the files that the server does not have** from the build before. For an APK of 108 MB that was 4 MB. The server keeps copies of the last APKs in its temporary folder, up to 200 MB. Apps with `overdubApk` also leave out the libraries for desktop computers that iroh brings along, about 12 MB.
 - **Tokens open the keys for tracks, not a secret of the server.** Everybody who manages an app can run `overdub track setup` with a token of the app, and `overdub track token` makes one for each computer. The server can sign only while somebody uses such a token. `OVERDUB_SIGNING_SECRET` is gone: if you have used it with beta.6, run the setup again with `--replace`, publish Main with the new `trackKey`, and make new tokens.
-- GitHub Releases and GHCR carry the CLI and Maven repository. Only stable versions will go to Maven Central. [Get beta.7](README.md#use-it-in-an-app) from GitHub Releases or `ghcr.io/bierdav/overdub:0.1.0-beta.7`. The server image is tagged `ghcr.io/bierdav/overdub-server:0.1.0-beta.7`.
 
 ## 0.1.0-beta.6 (2026-12-29)
 
