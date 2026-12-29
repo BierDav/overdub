@@ -32,7 +32,7 @@ private constructor(
 
     fun setting(name: String): String = settings[name].orEmpty()
 
-    /** Hashes of the database migrations in this build, see `overdubApk.migrations`. */
+    /** What this build knows, see `overdubApk.migrations` and `overdubApk.dataVersions`. */
     val migrations: Set<String>
         get() = setting(MIGRATIONS).split(',').filter { it.isNotEmpty() }.toSortedSet()
 

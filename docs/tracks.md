@@ -15,11 +15,13 @@ overdubApk {
     publicKey = "…"  // of `overdub keygen`, for Main
     trackKey = "…"   // of `overdub track setup`, for branches
     migrations.from(fileTree("src/main/sqldelight") { include("**/*.sqm") })
+    dataVersions.put("photo-library", 12L) // if a library has a database of its own
 }
 ```
 
 - **One `versionCode` for ever.** All release builds of the app share it, so that Android allows every switch. Choose a high one such as `2000000000`: whoever has it can never install a lower one without losing their data.
-- **`migrations`** are the files that change the database. With their hashes, the app never opens a build that cannot read its data. A build that brings a new one says so before it is installed. What a library changes in its own database is not covered.
+- **`migrations`** are the files that change the database. With their hashes, the app never opens a build that cannot read its data. A build that brings a new one says so before it is installed. Only list files that never change again: if somebody edits one, even the next Main does not start any more, because it lacks the old one.
+- **`dataVersions`** are for data without such files: a name, and a number that only goes up, such as the version of a library that changes its own database. A build opens data of the same or a lower version.
 - **Not for Google Play.** It does not allow apps that install themselves from elsewhere, so the plugin refuses to build a bundle of such a build type. Shizuku is refused as well: every branch would get its rights.
 - Android 8 (API 26) or newer.
 

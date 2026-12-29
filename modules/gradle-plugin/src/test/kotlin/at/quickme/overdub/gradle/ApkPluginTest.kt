@@ -111,7 +111,8 @@ class ApkPluginTest {
         refused("", "needs a trackKey")
         refused("trackKey = \"$main\"", "another one than publicKey")
         refused("trackKey = \"$tracks\"; shizuku = true", "Shizuku")
-        val right = "trackKey = \"$tracks\"; migrations.from(fileTree(\"db\"))"
+        val right =
+            "trackKey = \"$tracks\"; migrations.from(fileTree(\"db\")); dataVersions.put(\"sdk\", 26L)"
         refused(right, "Leave it out of overdubApk for Google Play", ":bundleRelease")
 
         app.run("processReleaseMainManifest", "processDebugMainManifest")
@@ -123,7 +124,7 @@ class ApkPluginTest {
                 .readText()
         val release = manifest("release")
         assertContains(release, "value:$tracks")
-        assertContains(release, Regex("value:[0-9a-f]{16},[0-9a-f]{16}\""))
+        assertContains(release, Regex("value:[0-9a-f]{16},[0-9a-f]{16},sdk=26\""))
         assertContains(release, "android:pathPrefix=\"/shop/track/\"")
         assertContains(release, "android:host=\"org.example.shop\"")
         assertFalse("at.quickme.overdub" in manifest("debug"))

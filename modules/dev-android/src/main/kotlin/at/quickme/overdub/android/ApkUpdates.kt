@@ -11,6 +11,7 @@ import at.quickme.overdub.android.ShizukuInstaller.Result
 import at.quickme.overdub.apk.ApkRelease
 import at.quickme.overdub.apk.MAIN_TRACK
 import at.quickme.overdub.apk.TrackSwitch
+import at.quickme.overdub.apk.canRead
 import at.quickme.overdub.dev.DevStatus
 import java.io.File
 import java.util.UUID
@@ -248,7 +249,7 @@ class ApkUpdates private constructor(private val context: Context) {
             return null
         }
         if (installed.track == current && offered.publishedAt <= installed.publishedAt) return null
-        if (!offered.migrations.containsAll(migrations)) {
+        if (!offered.migrations.canRead(migrations)) {
             android.util.Log.i("Overdub", "The APK does not know the database of this phone")
             return null
         }
