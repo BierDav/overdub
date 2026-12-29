@@ -142,7 +142,7 @@ We still need to try another language or screen density and several weights in o
 
 ## Android development APKs
 
-`./gradlew :overdub-apk:test :overdub-cli:test :overdub-dev:jvmTest` covers the envelope, compatibility, bounded downloads and iroh. In `server/`, run `./gradlew :backend:test -Pconsole=off` for signed uploads, segmented downloads, groups and adoption.
+`./gradlew :overdub-apk:test :overdub-apk-tools:test :overdub-cli:test :overdub-dev:jvmTest` covers the envelope, the difference between two APKs, compatibility, bounded downloads and iroh. In `server/`, run `./gradlew :backend:test -Pconsole=off` for signed uploads, segmented downloads, groups and adoption.
 
 With the Android SDK, run `./gradlew -Poverdub.android=true :overdub-dev-shizuku:assembleRelease :overdub-gradle-plugin:test --tests '*ApkPluginTest*'`. The published plugin must add the updater only to debug. The Shizuku provider and permission require explicit opt-in. The [sample](../modules/apk-sample) can test two real APKs signed with the same debug keystore. Use a fresh test device and a new working directory under `build/`.
 

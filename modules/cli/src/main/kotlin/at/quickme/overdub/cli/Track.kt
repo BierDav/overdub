@@ -16,6 +16,7 @@ import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.long
 import com.github.ajalt.clikt.parameters.types.path
 import java.io.File
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.readBytes
 
@@ -30,6 +31,7 @@ private class Track : NoOpCliktCommand(name = "track") {
 
 private const val SERVER = "address of the app on the deployment server"
 private const val MAX_NAME = 100
+private const val MB = 1024L * 1024
 private const val BRANCH = "by default the one that is checked out"
 
 /** What the code of a build is, as this checkout knows it. */
@@ -102,7 +104,13 @@ private class PublishTrack : CliktCommand(name = "publish") {
         val shop = DeploymentServer(server)
         val file = apk
         val link =
-            if (file != null) shop.uploadTrack(query, file)
+            if (file != null)
+                shop.uploadTrack(query, file) { size ->
+                    echo(
+                        "sends ${megabytes(size)} of ${megabytes(Files.size(file))} MB",
+                        err = true,
+                    )
+                }
             else {
                 val files =
                     if (updates.isEmpty()) Publication(root).files(preview = false, rollout = true)
@@ -112,6 +120,8 @@ private class PublishTrack : CliktCommand(name = "publish") {
         echo(link)
     }
 }
+
+private fun megabytes(size: Long) = (size + MB - 1) / MB
 
 private class NameTrack : CliktCommand(name = "name") {
     override fun help(context: Context) =

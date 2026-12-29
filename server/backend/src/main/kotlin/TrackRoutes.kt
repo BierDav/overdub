@@ -48,12 +48,26 @@ internal fun Route.tracks(
     fun RoutingContext.link(track: String) = "${settings.address}/${part("app")}/track/$track"
     route("/{app}/tracks") {
         get { json(tracks.all(part("app"), query("build"), query("name"))) }
+        get("/base") {
+            publisher(Apps.Right.PUBLISH_TRACK)
+            val base = uploads.withPermit { tracks.base(part("app"), query("branch")) }
+            call.respondText(base?.toString() ?: throw Refused("There is no APK yet.", 404))
+        }
         post("/apk") {
             val who = publisher(Apps.Right.PUBLISH_TRACK)
             val change = change()
+            val difference =
+                query("base").ifEmpty { null }?.let { Tracks.Difference(it, query("sha256")) }
             val track = uploads.withPermit {
                 withTimeoutOrNull(UPLOAD_TIME) {
-                    tracks.uploadApk(part("app"), token(), who, change, call.receiveChannel())
+                    tracks.uploadApk(
+                        part("app"),
+                        token(),
+                        who,
+                        change,
+                        call.receiveChannel(),
+                        difference,
+                    )
                 } ?: throw Refused("The upload took too long.", 408)
             }
             call.respondText(link(track))
