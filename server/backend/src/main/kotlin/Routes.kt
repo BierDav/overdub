@@ -125,6 +125,7 @@ fun Application.overdub(
             apps.publisher(part("app"), token(), actions, right)
         tracks(settings, tracks, signing, uploads) { publisher(it) }
         links(tracks, rollouts)
+        releases(rollouts.releases) { publisher(it) }
         post("/{app}/apk") {
             val who = publisher()
             val rollout = uploads.withPermit {

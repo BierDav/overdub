@@ -55,6 +55,8 @@ abstract class KeepRelease : DefaultTask() {
                     "it, delete the file and run this task again."
             )
         dir.mkdirs()
+        // `overdub share --live` may have been here before, and Git would not see the files.
+        File(dir, ".gitignore").delete()
         new.copyTo(kept, overwrite = true)
         libraries.get().asFile.copyTo(File(dir, "${target.get()}.libraries"), overwrite = true)
         for ((path, file) in modules.get()) file.copyTo(

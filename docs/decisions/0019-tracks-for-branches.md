@@ -26,6 +26,8 @@ A pull request should be tried on a phone before it is merged, in the app that i
 
 **No build opens data that it cannot read.** Each one lists the hashes of its database migrations, or a version where there are no such files, and the phone remembers all that have ever run. If the target lacks one, the app offers to wait or to begin without data. A build that somebody installs by hand does not start in that case. We do not restore an old copy: that can break the encryption of a messenger.
 
+**The app says what a track is made of.** `overdub share` asks Gradle for the server, the variant and the APK, so no app needs a script of its own. The server keeps the files of the last releases of Main, because a live preview compares with the build on the phone, and that is seldom one of this computer. They name all functions of the app, so they need a token.
+
 **The app never leaves a track by itself**, also not when it has ended.
 
 **Files go early, the history stays.** A replaced APK goes after an hour, that of an ended track after a day, and a track that nobody touched for 14 days ends. Main keeps the last two of each channel, and the last one that everybody got.

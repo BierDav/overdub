@@ -6,11 +6,20 @@ import java.io.File
 import java.io.IOException
 import kotlin.concurrent.thread
 
-/** Starts the wrapper of the project, or the Gradle of this computer. It ends with this command. */
+/**
+ * Starts the wrapper of the project, or the Gradle of this computer. It ends with this command. A
+ * build inside of another one seldom has a wrapper of its own.
+ */
 internal fun startGradle(root: File, arguments: List<String>): Process {
     val windows = System.getProperty("os.name").startsWith("Windows")
-    val wrapper = File(root, if (windows) "gradlew.bat" else "gradlew")
-    val command = if (wrapper.exists()) wrapper.path else "gradle"
+    val name = if (windows) "gradlew.bat" else "gradlew"
+    val repository = generateSequence(root) { it.parentFile }.find { File(it, ".git").exists() }
+    val wrapper =
+        generateSequence(root) { folder -> folder.parentFile.takeIf { folder != repository } }
+            .takeWhile { it == root || repository != null }
+            .map { File(it, name) }
+            .find { it.exists() }
+    val command = wrapper?.path ?: "gradle"
     val gradle =
         try {
             ProcessBuilder(listOf(command) + arguments)

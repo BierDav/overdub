@@ -90,7 +90,14 @@ internal class Update : CliktCommand(name = "update") {
         }
     }
 
-    private fun chosen(kept: List<KeptApp>): List<KeptApp> {
+    private fun chosen(all: List<KeptApp>): List<KeptApp> {
+        // Those of `overdub share --live` are only for that, unless somebody names them.
+        val (skipped, kept) = all.partition { releases.isEmpty() && it.isDownloaded }
+        if (skipped.isNotEmpty())
+            echo(
+                "leaves out what is only here for live previews: " +
+                    skipped.map { it.release }.distinct().joinToString()
+            )
         if (kept.isEmpty())
             throw PrintMessage(
                 "found no release in ${project.toFile().canonicalFile}. Run `./gradlew overdubRelease` for the build that goes to the store, and keep the folder `overdub` in Git.",
@@ -190,6 +197,14 @@ internal class KeptApp(root: File, val module: File, val release: String, val ta
     val updates = File(module, "build/overdub/updates")
 
     val manifest = File(module, "overdub/$release/$target.manifest")
+
+    /**
+     * Whether it is from [ReleaseFiles]. Git can bring the same release later, and the mark stays.
+     */
+    val isDownloaded by lazy {
+        File(manifest.parentFile, ReleaseFiles.MARK).isFile &&
+            !Checkout(manifest.parentFile).has(manifest)
+    }
 
     fun link(archives: Map<String, UniversalUpdate>): UpdateFile? {
         if (archives.isEmpty()) return null

@@ -2,6 +2,8 @@ package at.quickme.overdub.gradle
 
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty
 
@@ -128,6 +130,107 @@ class ApkPluginTest {
         assertContains(release, "android:pathPrefix=\"/shop/track/\"")
         assertContains(release, "android:host=\"org.example.shop\"")
         assertFalse("at.quickme.overdub" in manifest("debug"))
+        app.delete()
+    }
+
+    @Test
+    fun `one command goes from a checkout to a link`() {
+        val app = TestApp()
+        val server = TrackServer(app.dir.resolve("server"))
+        fun build(options: String) =
+            app.write(
+                "app/build.gradle.kts",
+                """
+                plugins {
+                    id("com.android.application") version "9.5.3"
+                    id("at.quickme.overdub.apk") version "${app.version}"
+                }
+                android {
+                    namespace = "org.example.shop"
+                    compileSdk { version = release(37) { minorApiLevel = 1 } }
+                    defaultConfig { minSdk = 26 }
+                    flavorDimensions += "store"
+                    productFlavors { for (name in listOf("free", "paid")) create(name) { dimension = "store"; signingConfig = signingConfigs.getByName("debug") } }
+                    buildTypes.named("release") {
+                        isMinifyEnabled = true
+                        optimization.enable = true
+                        signingConfig = signingConfigs.getByName("debug")
+                    }
+                }
+                overdubApk {
+                    buildTypes = setOf("release")
+                    server = "${server.address}/shop"
+                    publicKey = "B" + "A".repeat(86) + "="
+                    trackKey = "BB" + "A".repeat(85) + "="
+                    $options
+                }
+                """
+                    .trimIndent(),
+            )
+        app.write("app/src/main/AndroidManifest.xml", "<manifest><application /></manifest>")
+        app.append("settings.gradle.kts", "include(\":app\")")
+        app.write(".gitignore", "*\n")
+        // It makes a whole APK, and with the default of 512 MB that fails now and then.
+        app.write("gradle.properties", "org.gradle.jvmargs=-Xmx2g")
+        app.useGradleOfThisBuild()
+        app.write("bin/gh", "#!/bin/sh\necho \"\$@\" > gh.txt\ncat pull.txt\n")
+        app.dir.resolve("bin/gh").setExecutable(true)
+        app.write("pull.txt", "")
+        fun git(vararg words: String) =
+            app.output("git", "-c", "user.name=J", "-c", "user.email=j@test", *words)
+        git("init", "--quiet", "--initial-branch", "jane/camera")
+        git("remote", "add", "origin", "https://example.org/jane/shop.git")
+        git("commit", "--quiet", "--allow-empty", "--message", "Take photos")
+        fun share(token: String = "secret", vararg arguments: String): String {
+            val command = listOf(System.getProperty("overdub.cli"), "share", *arguments)
+            val process =
+                ProcessBuilder(command)
+                    .directory(app.dir.resolve("app"))
+                    .redirectErrorStream(true)
+                    .apply {
+                        environment()["PATH"] = "${app.dir}/bin:" + environment()["PATH"]
+                        environment()["OVERDUB_TOKEN"] = token
+                        environment()["HOME"] = app.dir.path
+                        environment()["OVERDUB_OPTS"] = server.trust
+                    }
+                    .start()
+            return process.inputStream.bufferedReader().readText().trim()
+        }
+        server.use {
+            build("")
+            assertContains(
+                share(),
+                "set shareVariant in overdubApk to one of freeRelease, paidRelease",
+            )
+            build("shareVariant = \"freeRelease\"")
+            val answer = share()
+            assertEquals("https://overdub.test/camera", answer.lines().last(), answer)
+            val upload = server.asked.last()
+            assertContains(upload.path, "/shop/tracks/apk?branch=jane%2Fcamera&title=Take+photos&")
+            val outputs = app.dir.resolve("app/build/outputs")
+            val apk = outputs.walk().single { it.extension == "apk" }
+            assertEquals("app-free-release-unsigned.apk", apk.name)
+            assertContentEquals(apk.readBytes(), upload.body)
+            assertFalse(outputs.resolve("mapping").exists(), "R8 takes too long")
+            assertContains(
+                app.dir.resolve("gh.txt").readText(),
+                "--repo https://example.org/jane/shop.git --head jane/camera --state open",
+            )
+
+            // the job in CI would do it only at the next push
+            app.write("pull.txt", "7 Take \"photos\"")
+            assertEquals("https://overdub.test/camera", share().lines().last())
+            assertEquals(
+                "/shop/tracks/pull?branch=jane%2Fcamera&number=7&title=Take+%22photos%22",
+                server.asked.last().path,
+            )
+            val unpaired = share(token = "")
+            assertContains(unpaired, "overdub track token <name of this computer> --server")
+            assertContains(unpaired, "~/.config/overdub/tokens/localhost/shop")
+
+            app.write("app/build.gradle.kts", "")
+            assertContains(share(), "has the plugin at.quickme.overdub.apk of this version")
+        }
         app.delete()
     }
 }

@@ -169,7 +169,7 @@ For an interactive check, install build 1 again, use **Check for updates** and a
 
 ## Tracks in a release app
 
-`:overdub-apk:test` covers what the app decides and the links, and `*ApkPluginTest*` the release build type. The release build of the [sample](../modules/apk-sample) has the rest: it counts its starts, so you see that the data stays. It needs a deployment server at `http://127.0.0.1:18873` with an app `sample`, its keys from `overdub track setup`, and `adb reverse tcp:18873 tcp:18873`.
+`:overdub-apk:test` covers what the app decides and the links, and `*ApkPluginTest*` the release build type and `overdub share`. `*DevReleaseTest*` covers `overdub share --live`. The release build of the [sample](../modules/apk-sample) has the rest: it counts its starts, so you see that the data stays. It needs a deployment server at `http://127.0.0.1:18873` with an app `sample`, its keys from `overdub track setup`, and `adb reverse tcp:18873 tcp:18873`.
 
 ```sh
 ./gradlew -Poverdub.android=true -PsampleCode=7 -PsampleKey=… -PsampleTrackKey=… \
