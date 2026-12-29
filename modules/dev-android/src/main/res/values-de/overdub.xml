@@ -26,7 +26,7 @@
     <string name="overdub_stop">Live-Vorschau beenden</string>
     <string name="overdub_close">Schließen</string>
     <string name="overdub_cancel">Abbrechen</string>
-    <string name="overdub_too_new">Deine Daten sind zu neu für diese Version. Warte auf die nächste, oder lösche sie unter „Speicher“.</string>
+    <string name="overdub_too_new">Deine Daten sind zu neu für diese Version. Warte auf die nächste Version, oder lösche die Daten der App unter „Speicher“.</string>
     <string name="overdub_bad_link">Dieser Link ist beschädigt oder gefälscht.</string>
     <string name="overdub_not_opened">Der Branch lässt sich nicht öffnen.</string>
     <string name="overdub_missing">Es gibt keinen Branch %1$s.</string>
@@ -42,11 +42,13 @@
     <string name="overdub_shizuku_title">Shizuku für Updates benutzen?</string>
     <string name="overdub_shizuku_text">Shizuku gibt dieser ganzen Entwicklungs-App erweiterte Rechte, auch dem Code aus Live-Vorschauen. Erlaube es nur, wenn du jeder Quelle vertraust. Spätere Updates können sich ohne Nachfrage installieren.</string>
     <string name="overdub_shizuku">Erlauben</string>
-    <string name="overdub_android_installer">Android installieren lassen</string>
+    <string name="overdub_android_installer">Mit Android installieren</string>
     <string name="overdub_confirm_title">Installation bestätigen</string>
     <string name="overdub_confirm_text">Android braucht deine Zustimmung, um diese Version zu installieren.</string>
     <string name="overdub_continue">Weiter</string>
     <string name="overdub_update_failed">Update nicht möglich</string>
     <string name="overdub_retry">Nochmal</string>
     <string name="overdub_later">Später</string>
+    <string name="overdub_no_confirmation">Android hat nicht nach der Installation gefragt.</string>
+    <string name="overdub_not_installed">Die Installation hat nicht geklappt.</string>
 </resources>

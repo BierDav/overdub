@@ -86,12 +86,12 @@ class InstallResult : BroadcastReceiver() {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val approval = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
                 if (approval != null) updates.requestApproval(approval)
-                else updates.failed("Android did not supply the confirmation screen")
+                else updates.failed(context.getString(R.string.overdub_no_confirmation))
             }
             else ->
                 updates.failed(
                     intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-                        ?: "Installation failed"
+                        ?: context.getString(R.string.overdub_not_installed)
                 )
         }
     }

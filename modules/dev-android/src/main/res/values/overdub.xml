@@ -49,4 +49,6 @@
     <string name="overdub_update_failed">Could not update</string>
     <string name="overdub_retry">Retry</string>
     <string name="overdub_later">Later</string>
+    <string name="overdub_no_confirmation">Android did not supply the confirmation screen</string>
+    <string name="overdub_not_installed">Installation failed</string>
 </resources>
