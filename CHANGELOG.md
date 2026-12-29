@@ -4,9 +4,12 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+## 0.1.0-beta.7 (2026-12-29)
+
 - **[Tracks in the installed release app](docs/tracks.md#set-up-the-app).** With a `trackKey` in `overdubApk`, a release build switches between Main and the builds of branches and keeps its data. It asks before every switch, says when there is no way back because of a database migration, and opens links to tracks. `overdub dev --link` prints a link that shows a checkout in that app, and the app keeps the last five in its list. The dialogs are in English and German. `overdubApk` also has `buildTypes`, `migrations` and `dataVersions`. Apps that set the manifest placeholders themselves need five more, see the sample.
 - **`overdub track publish` sends only the files that the server does not have** from the build before. For an APK of 108 MB that was 4 MB. The server keeps copies of the last APKs in its temporary folder, up to 200 MB. Apps with `overdubApk` also leave out the libraries for desktop computers that iroh brings along, about 12 MB.
 - **Tokens open the keys for tracks, not a secret of the server.** Everybody who manages an app can run `overdub track setup` with a token of the app, and `overdub track token` makes one for each computer. The server can sign only while somebody uses such a token. `OVERDUB_SIGNING_SECRET` is gone: if you have used it with beta.6, run the setup again with `--replace`, publish Main with the new `trackKey`, and make new tokens.
+- GitHub Releases and GHCR carry the CLI and Maven repository. Only stable versions will go to Maven Central. [Get beta.7](README.md#use-it-in-an-app) from GitHub Releases or `ghcr.io/bierdav/overdub:0.1.0-beta.7`. The server image is tagged `ghcr.io/bierdav/overdub-server:0.1.0-beta.7`.
 
 ## 0.1.0-beta.6 (2026-12-29)
 
@@ -16,7 +19,6 @@ Until 1.0 every version can break the format of updates and manifests: build the
 - `overdub dev` says why Gradle failed if the code was not the reason, for example because of a changed library.
 - [Agent tools](docs/agent-tools.md) in `overdub dev --tools` let agents inspect paired development processes and drive parallel windowless Compose scenes. The JSON CLI reports build failures, installation and drawing separately.
 - Hot reload refreshes top-level values computed by changed functions when the initializer is safe to repeat. Switching back to the base restores the original values even if the scene started with an update.
-- GitHub Releases and GHCR carry the CLI and Maven repository. Only stable versions will go to Maven Central. [Get beta.6](README.md#use-it-in-an-app) from GitHub Releases or `ghcr.io/bierdav/overdub:0.1.0-beta.6`. The server image is tagged `ghcr.io/bierdav/overdub-server:0.1.0-beta.6`.
 
 ## 0.1.0-beta.5 (2026-12-27)
 
