@@ -4,6 +4,8 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+- **Hot reload survives a change that crashes the UI.** The version before it comes back, also if the crash comes later on another screen, and `OverdubDev` reports `REFUSED`. Before, the screen stayed as it was and ignored every tap, even after an edit that repaired it, or the whole app ended. `HotReloader.show` throws `CrashedChange` in this case.
+
 ## 0.1.0-beta.7 (2026-12-29)
 
 - **[Tracks in the installed release app](docs/tracks.md#set-up-the-app).** With a `trackKey` in `overdubApk`, a release build switches between Main and the builds of branches and keeps its data. It asks before every switch, says when there is no way back because of a database migration, and opens links to tracks. `overdub dev --link` prints a link that shows a checkout in that app, and the app keeps the last five in its list. The dialogs are in English and German. `overdubApk` also has `buildTypes`, `migrations` and `dataVersions`. Apps that set the manifest placeholders themselves need five more, see the sample.

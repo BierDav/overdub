@@ -40,6 +40,7 @@ React Fast Refresh and Vite set the bar for how it should feel: a component keep
 3. The update says for every composable which `remember` calls it has, in which order. If they are the same as before, Compose runs the function again with the values that it already keeps. If not, Compose throws away the group of this function only, and it starts anew.
 4. If the update replaces a class, objects of the old one may be anywhere. Then the whole UI starts again.
 5. An error in the code appears in the terminal. The app keeps running with the last version that worked.
+6. If the UI crashes with a change, at once or later on another screen, the version before it comes back, and the app says why in its log. A crash at once can also come from values that another version had saved with `rememberSaveable`, so Overdub tries the change a second time first. The next save is compared with the version on the screen. `overdub dev` does not know about the crash yet and says that the change is on the screen.
 
 Compose sometimes stores an argument to compare it on the next call. It skips this for a constant. Changing `Counter("a")` to `Counter(word())` or the other way around can move the values that `Counter` remembers. Hot reload then starts the calling function anew so that Compose reads each value from the right place.
 
