@@ -49,7 +49,7 @@ sealed interface TrackStep {
     data class Blocked(val track: TrackInfo) : TrackStep
 
     /** Shows the code of a checkout. Without [isKnown], its computer has to be trusted first. */
-    data class Preview(val fingerprint: String, val isKnown: Boolean) : TrackStep
+    data class Preview(val link: OverdubLink.Dev, val isKnown: Boolean) : TrackStep
 
     data class Failed(val message: String) : TrackStep
 }
@@ -58,15 +58,21 @@ sealed interface TrackStep {
  * @property current what the app runs, as it was when somebody chose it
  * @property all what the server has, Main first
  * @property hasEnded the branch was merged or closed, so nothing new comes on [current]
- * @property devServer the checkout to show, for `OverdubDev`. It ends with the process.
+ * @property preview the checkout that is shown. It ends with the process.
+ * @property previews the last ones, to show them again without their link
  */
 data class TrackState(
     val current: TrackInfo,
     val all: List<TrackInfo> = emptyList(),
     val hasEnded: Boolean = false,
     val step: TrackStep = TrackStep.None,
-    val devServer: String? = null,
-)
+    val preview: OverdubLink.Dev? = null,
+    val previews: List<OverdubLink.Dev> = emptyList(),
+) {
+    /** For `OverdubDev`. */
+    val devServer: String?
+        get() = preview?.key
+}
 
 /**
  * Lets people try the build of a branch in the installed release app, and go back to Main.
@@ -103,7 +109,7 @@ class Tracks private constructor(private val context: Context, private val clien
     /** All that have ever run on the data of this app. Clearing the data clears this as well. */
     internal val migrations: Set<String> = prefs.getStringSet("migrations", null).orEmpty()
 
-    private val mutable = MutableStateFlow(TrackState(remembered()))
+    private val mutable = MutableStateFlow(TrackState(remembered(), previews = savedPreviews()))
     val state = mutable.asStateFlow()
 
     private fun remembered(): TrackInfo {
@@ -166,7 +172,8 @@ class Tracks private constructor(private val context: Context, private val clien
             }
         }
         // whoever signs in next has not trusted any computer
-        return isEmpty && prefs.edit().remove("migrations").remove("computers").commit()
+        return isEmpty &&
+            prefs.edit().remove("migrations").remove("computers").remove("previews").commit()
     }
 
     /** What the user has agreed to was one installation. It must not count for a later one. */
@@ -277,14 +284,34 @@ class Tracks private constructor(private val context: Context, private val clien
         return true
     }
 
-    private fun preview(link: OverdubLink.Dev) {
+    /** Asks whether to show this checkout, one of [TrackState.previews] or from a link. */
+    fun preview(link: OverdubLink.Dev) {
         cancel()
         if (!link.isGenuine) return step(TrackStep.Failed("This link is damaged or forged."))
         val isKnown = link.computer in computers
-        step(TrackStep.Preview(link.fingerprint, isKnown)) {
+        step(TrackStep.Preview(link, isKnown)) {
             if (!isKnown) prefs.edit().putStringSet("computers", computers + link.computer).apply()
-            mutable.update { it.copy(devServer = link.key) }
+            mutable.update { it.copy(preview = link) }
+            save(listOf(link) + state.value.previews.filter { it.key != link.key })
         }
+    }
+
+    private fun savedPreviews() =
+        prefs.getString("previews", null).orEmpty().lines().mapNotNull {
+            OverdubLink.parse("overdub://${client.id}/dev/$it", client.id, client.server)
+                as? OverdubLink.Dev
+        }
+
+    private fun save(previews: List<OverdubLink.Dev>) {
+        val kept = previews.take(MAX_PREVIEWS)
+        prefs.edit().putString("previews", kept.joinToString("\n")).apply()
+        mutable.update { it.copy(previews = kept) }
+    }
+
+    /** Takes a checkout off the list. Its computer stays known. */
+    fun forget(preview: OverdubLink.Dev) {
+        if (state.value.preview?.key == preview.key) stopPreview()
+        save(state.value.previews.filter { it.key != preview.key })
     }
 
     private val computers: Set<String>
@@ -293,11 +320,12 @@ class Tracks private constructor(private val context: Context, private val clien
     /** Every computer has to be confirmed as an unknown one again. */
     fun forgetComputers() {
         prefs.edit().remove("computers").apply()
+        save(emptyList())
         stopPreview()
     }
 
     /** Shows the installed app again. */
-    fun stopPreview() = mutable.update { it.copy(devServer = null) }
+    fun stopPreview() = mutable.update { it.copy(preview = null) }
 
     // ---- switching
 
@@ -426,6 +454,7 @@ class Tracks private constructor(private val context: Context, private val clien
 
     companion object {
         private const val PREFS = "overdub-tracks"
+        private const val MAX_PREVIEWS = 5
         private const val REFUSED =
             "Your data is too new for this build. Wait for the next one, or delete it under Storage."
         private val NEXT = listOf("nextHash", "nextTrack", "nextNumber", "nextInfo", "nextIsEmpty")

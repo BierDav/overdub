@@ -37,7 +37,7 @@ if (tracks != null) OverdubTrackDialog(tracks)
 // in the settings: OverdubTrackList(tracks)
 ```
 
-For your own UI, collect `tracks.state` and call `open(name)`, `confirm(step)` and `cancel()`.
+For your own UI, collect `tracks.state` and call `open(name)`, `preview(link)`, `confirm(step)` and `cancel()`.
 
 If the app also takes [updates](../README.md#bring-it-to-the-app), ask the track where they come from:
 
@@ -82,7 +82,7 @@ A change that `overdub dev` can show needs no upload at all:
 ```sh
 overdub dev --link https://overdub.example.com/shop
 # overdub://dev/8f3c…
-# https://overdub.example.com/shop/dev#8f3c….BKd….MEU…
+# https://overdub.example.com/shop/dev#8f3c….BKd….MEU….dDMv…
 # this computer is 1a2b-3c4d-5e6f
 ```
 
@@ -93,7 +93,7 @@ val state by tracks.state.collectAsState()
 OverdubDev(OverdubApp, server = state.devServer) { App() }
 ```
 
-The app refuses a computer that it does not know until somebody trusts it. After that, all checkouts of this computer need only the normal confirmation. **Delete everything** forgets the computers as well. Its key is in `~/.config/overdub/computer.key`. A preview ends with the app, or with `stopPreview()`.
+The app refuses a computer that it does not know until somebody trusts it. After that, all checkouts of this computer need only the normal confirmation. **Delete everything** forgets the computers as well. Its key is in `~/.config/overdub/computer.key`. A preview ends with the app, or with `stopPreview()`. The list keeps the last five by the name of their branch, so people can show them again without the link.
 
 **Use `https` links in chats.** Many of them drop `overdub://`. The page has a button for browsers that do not open the app by themselves.
 
