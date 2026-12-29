@@ -83,8 +83,8 @@ fun OverdubTrackDialog(tracks: Tracks) {
         is TrackStep.Preview ->
             if (step.isKnown)
                 Question(
-                    "Show the code of this computer?",
-                    "${step.fingerprint}\n\nIt runs with your account and your data, until you close the app.",
+                    "Show ${step.link.name}?",
+                    "This is the code on your computer ${step.link.fingerprint}. It runs with your account and your data, until you close the app.",
                     "Show",
                     step,
                     tracks,
@@ -92,7 +92,7 @@ fun OverdubTrackDialog(tracks: Tracks) {
             else
                 Question(
                     "Trust a new computer?",
-                    "Whoever controls it can run any code in this app, read your data and use your account. Only continue if `overdub dev` shows the same code on a computer of yours:\n\n${step.fingerprint}",
+                    "Whoever controls it can run any code in this app, read your data and use your account. Only continue if `overdub dev` shows the same code on a computer of yours:\n\n${step.link.fingerprint}",
                     "Trust it",
                     step,
                     tracks,
@@ -106,14 +106,14 @@ fun OverdubTrackDialog(tracks: Tracks) {
 fun OverdubTrackBar(tracks: Tracks, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val state by tracks.state.collectAsState()
     val track = state.current
-    if (track.isMain && state.devServer == null) return
+    if (track.isMain && state.preview == null) return
     Surface(
         modifier.fillMaxWidth().clickable(onClick = onClick),
         color = MaterialTheme.colorScheme.secondaryContainer,
     ) {
         Text(
             when {
-                state.devServer != null -> "Live preview"
+                state.preview != null -> "Live preview of ${state.preview?.name}"
                 state.hasEnded -> "${track.label} has ended"
                 else -> "${track.label} ${track.title.takeIf { it != track.label }.orEmpty()}"
             },
@@ -124,13 +124,13 @@ fun OverdubTrackBar(tracks: Tracks, onClick: () -> Unit, modifier: Modifier = Mo
     }
 }
 
-/** All tracks of the server. A click asks with [OverdubTrackDialog]. */
+/** All tracks of the server, and the last live previews. A click asks with [OverdubTrackDialog]. */
 @Composable
 fun OverdubTrackList(tracks: Tracks, modifier: Modifier = Modifier) {
     val state by tracks.state.collectAsState()
     LaunchedEffect(tracks) { tracks.refresh() }
     Column(modifier) {
-        if (state.devServer != null)
+        if (state.preview != null)
             TextButton(onClick = tracks::stopPreview) { Text("Stop the live preview") }
         for (track in state.all) Column(
             Modifier.fillMaxWidth()
@@ -142,6 +142,13 @@ fun OverdubTrackList(tracks: Tracks, modifier: Modifier = Modifier) {
             if (track.details.isNotEmpty())
                 Text(track.details, style = MaterialTheme.typography.bodyMedium)
         }
+        for (preview in state.previews) Text(
+            "Live preview of ${preview.name}",
+            Modifier.fillMaxWidth()
+                .clickable(enabled = preview.key != state.devServer) { tracks.preview(preview) }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            style = MaterialTheme.typography.titleMedium,
+        )
     }
 }
 

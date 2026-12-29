@@ -158,8 +158,8 @@ class CliTest {
     @Test
     fun `all checkouts of a computer have one identity`() {
         val home = File(dir, "home").toPath()
-        val first = Computer.link("a".repeat(64), home)
-        val second = Computer.link("b".repeat(64), home)
+        val first = Computer.link("a".repeat(64), "main", home)
+        val second = Computer.link("b".repeat(64), "camera", home)
         assertTrue(first.isGenuine && second.isGenuine)
         assertEquals(first.computer, second.computer)
         val mode = Files.getPosixFilePermissions(home.resolve("computer.key"))

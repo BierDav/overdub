@@ -29,14 +29,19 @@ private class Track : NoOpCliktCommand(name = "track") {
 }
 
 private const val SERVER = "address of the app on the deployment server"
+private const val MAX_NAME = 100
 private const val BRANCH = "by default the one that is checked out"
 
 /** What the code of a build is, as this checkout knows it. */
-private class Checkout(private val folder: File) {
+internal class Checkout(private val folder: File) {
     fun branch(): String =
         git("branch", "--show-current").ifEmpty {
             throw UsageError("no branch is checked out. Pass --branch")
         }
+
+    /** The branch if there is one, for people who have several checkouts. */
+    val name: String
+        get() = git("branch", "--show-current").ifEmpty { folder.name }.take(MAX_NAME)
 
     val commit = git("rev-parse", "HEAD")
 

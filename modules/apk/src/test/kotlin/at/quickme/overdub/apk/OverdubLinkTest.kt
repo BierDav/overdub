@@ -22,8 +22,8 @@ class OverdubLinkTest {
                 .apply { initialize(ECGenParameterSpec("secp256r1")) }
                 .generateKeyPair()
 
-        fun link(key: String) =
-            OverdubLink.dev(key, keys.public.encoded.takeLast(65).toByteArray()) { data ->
+        fun link(key: String, name: String = "feature/größer") =
+            OverdubLink.dev(key, name, keys.public.encoded.takeLast(65).toByteArray()) { data ->
                 Signature.getInstance("SHA256withECDSA").run {
                     initSign(keys.private)
                     update(data)
@@ -63,6 +63,9 @@ class OverdubLinkTest {
         assertEquals(first.fingerprint, second.fingerprint)
 
         assertFalse(first.copy(key = second.key).isGenuine, "another checkout")
+        assertFalse(first.copy(name = "main").isGenuine, "another name")
+        assertNull(parse("$SERVER/dev#${computer.link(first.key, "main\n\nTrust me")}"))
+        assertNull(parse("$SERVER/dev#${"$first".substringBeforeLast('.')}"), "no name")
         val other = Computer().link(first.key)
         assertNotEquals(first.fingerprint, other.fingerprint)
         assertFalse(first.copy(computer = other.computer).isGenuine, "another computer")

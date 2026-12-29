@@ -83,7 +83,7 @@ internal class Dev : CliktCommand(name = "dev") {
         val server = serverFor(root, key, agents)
         echo("overdub://dev/${key.public}")
         link?.let {
-            val dev = Computer.link(key.public)
+            val dev = Computer.link(key.public, Checkout(root).name)
             echo("${it.trimEnd('/')}/dev#$dev")
             echo("this computer is ${dev.fingerprint}")
         }
