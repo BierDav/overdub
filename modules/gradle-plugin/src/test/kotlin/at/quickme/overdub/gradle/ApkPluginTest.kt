@@ -170,6 +170,8 @@ class ApkPluginTest {
         app.write("app/src/main/AndroidManifest.xml", "<manifest><application /></manifest>")
         app.append("settings.gradle.kts", "include(\":app\")")
         app.write(".gitignore", "*\n")
+        // It makes a whole APK, and with the default of 512 MB that fails now and then.
+        app.write("gradle.properties", "org.gradle.jvmargs=-Xmx2g")
         app.useGradleOfThisBuild()
         app.write("bin/gh", "#!/bin/sh\necho \"\$@\" > gh.txt\ncat pull.txt\n")
         app.dir.resolve("bin/gh").setExecutable(true)
