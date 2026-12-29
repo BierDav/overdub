@@ -16,7 +16,8 @@ import java.io.IOException
 import java.nio.file.Path
 import kotlin.concurrent.thread
 
-internal class Dev : CliktCommand(name = "dev") {
+/** @param isShared for `overdub share --live`, which has looked for all builds that may run */
+internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = "dev") {
     override fun help(context: Context) =
         "Hot reload: shows every saved change in the running app. The app needs OverdubDev around its UI."
 
@@ -66,8 +67,12 @@ internal class Dev : CliktCommand(name = "dev") {
         val candidates = candidatesIn(root)
         if (candidates.isEmpty())
             fail(
-                "found no app. Build and start it first, or keep the files of the release that " +
-                    "runs in the folder `overdub`. Then run this command."
+                if (isShared)
+                    "the server has no files of Main to compare the code with. Publish Main with " +
+                        "`overdub publish-apk --release`, or run `overdub share` without --live."
+                else
+                    "found no app. Build and start it first, or keep the files of the release that " +
+                        "runs in the folder `overdub`. Then run this command."
             )
         val fromRelease = candidates.any { it.release != null }
         val key =
@@ -97,8 +102,14 @@ internal class Dev : CliktCommand(name = "dev") {
             agents.revisions.begin()
         }
         echo("waiting for changes of ${apps.joinToString { it.name }}")
+        if (isShared) echo("changes elsewhere need a build: overdub share")
         val gradle = continuousBuild(root, apps)
-        val log = GradleLog(verbose, reasons = true) { echo(it) }
+        val log =
+            GradleLog(verbose, reasons = true) {
+                echo(it)
+                if (isShared && NEEDS_BUILD in it)
+                    echo("This cannot be shown live. Build it: overdub share")
+            }
         thread(isDaemon = true) {
             gradle.inputStream.bufferedReader().forEachLine {
                 agents?.revisions?.line(it)
@@ -118,8 +129,9 @@ internal class Dev : CliktCommand(name = "dev") {
      */
     private fun candidatesIn(root: File): List<InstalledApp> {
         fun List<InstalledApp>.wanted() = filter { targets.isEmpty() || it.target in targets }
-        if (release == null)
-            installedApps(root)
+        val built = installedApps(root)
+        if (release == null && !isShared)
+            built
                 .wanted()
                 .ifEmpty { null }
                 ?.let {
@@ -135,6 +147,7 @@ internal class Dev : CliktCommand(name = "dev") {
         return kept
             .filter { release == null || it.release == release }
             .map { InstalledApp(root, it.module, it.target, it.release) }
+            .plus(if (isShared) built else emptyList())
             .wanted()
     }
 
@@ -243,6 +256,7 @@ internal class Dev : CliktCommand(name = "dev") {
             listOf("--continuous", "--console=plain", "-Poverdub.mode=dev") +
                 "-Dorg.gradle.continuous.quietperiod=$QUIET" +
                 listOfNotNull(
+                    "-Poverdub.share=live".takeIf { isShared },
                     release?.let { "-Poverdub.dev.release=$it" },
                     app?.takeIf { release != null }?.let { "-Poverdub.app=:$it" },
                 ) +
@@ -254,6 +268,8 @@ internal class Dev : CliktCommand(name = "dev") {
         /** What the library of iroh is compiled for. */
         const val JAVA = 21
         const val POLL = 10L
+        /** Part of every message that asks for a build of the app. */
+        const val NEEDS_BUILD = "store build"
 
         /**
          * Milliseconds that Gradle waits for more changes. Its own 250 are felt with every save.
@@ -270,7 +286,7 @@ internal class Dev : CliktCommand(name = "dev") {
  */
 internal class InstalledApp(
     root: File,
-    private val module: File,
+    val module: File,
     val target: String,
     val release: String? = null,
 ) {

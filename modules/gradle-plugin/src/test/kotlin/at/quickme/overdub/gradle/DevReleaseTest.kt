@@ -1,9 +1,12 @@
 package at.quickme.overdub.gradle
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -60,14 +63,79 @@ class DevReleaseTest {
         app.delete()
     }
 
-    private inner class Dev(vararg arguments: String) : AutoCloseable {
+    /** The phone has Main, and the code is in a build of its own inside of the app. */
+    @Test
+    fun `a new checkout shows its code in Main without any file but those of the server`() {
+        val part = File(dir, "part")
+        build(coroutines = "1.10.2")
+        app.write("src/desktopMain/kotlin/Main.kt", MAIN)
+        screen("one")
+        app.run("overdubRelease", "classpath", "-Poverdub.release=1.0")
+        File(dir, "build/classes/kotlin/desktop/main").copyRecursively(installed("1.0"))
+        File(dir, "build/classpath.txt").copyTo(File(dir, "classpath.txt"))
+        val files = mapOf("1.0" to zip("part/overdub/1.0", File(dir, "overdub/1.0")))
+        for (name in listOf("build", ".gradle", "overdub")) File(dir, name).deleteRecursively()
+        for (name in listOf("settings.gradle.kts", "build.gradle.kts", "src")) File(dir, name).run {
+            copyRecursively(File(part, name))
+            deleteRecursively()
+        }
+        app.write("settings.gradle.kts", "rootProject.name = \"all\"")
+        app.useGradleOfThisBuild()
+        // a real one starts the build in the folder where it is called
+        File(dir, "gradlew").run { writeText(readText().replace("'$dir'", "\"\$PWD\"")) }
+        app.output("git", "init", "--quiet")
+
+        TrackServer(File(dir, "server"), files).use { server ->
+            // what the plugin for Android does, see ApkPluginTest
+            app.write(
+                "build.gradle.kts",
+                """
+                val mode = providers.gradleProperty("overdub.share").get()
+                val answer = file("build/overdub/share/app.txt")
+                tasks.register("overdubShare") {
+                    doLast { check(mode == "live"); answer.parentFile.mkdirs(); answer.writeText("${server.address}/shop") }
+                }
+                """,
+            )
+            screen("changed", "part/")
+            Dev("--live", command = "share", server = server).use { dev ->
+                val link = dev.waitFor("overdub://dev/")
+                assertContains(dev.waitFor("https://"), "${server.address}/shop/dev#")
+                assertContains(dev.waitFor("waiting for changes"), "desktop 1.0")
+                assertEquals("one, changed", start("1.0", link))
+            }
+        }
+        assertEquals("*\n", File(part, "overdub/1.0/.gitignore").readText())
+        app.delete()
+    }
+
+    private fun zip(path: String, folder: File): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        ZipOutputStream(bytes).use { zip ->
+            for (file in folder.listFiles().orEmpty()) {
+                zip.putNextEntry(ZipEntry("$path/${file.name}"))
+                zip.write(file.readBytes())
+            }
+        }
+        return bytes.toByteArray()
+    }
+
+    private inner class Dev(
+        vararg arguments: String,
+        command: String = "dev",
+        server: TrackServer? = null,
+    ) : AutoCloseable {
         private val said = LinkedBlockingQueue<String>()
         private val process =
-            ProcessBuilder(System.getProperty("overdub.cli"), "dev", *arguments)
+            ProcessBuilder(System.getProperty("overdub.cli"), command, *arguments)
                 .directory(dir)
                 .redirectErrorStream(true)
                 // Phones that happen to be connected have nothing to do with this.
-                .apply { environment()["ANDROID_SERIAL"] = "none" }
+                .apply {
+                    environment()["ANDROID_SERIAL"] = "none"
+                    environment()["OVERDUB_TOKEN"] = "secret"
+                    if (server != null) environment()["OVERDUB_OPTS"] = server.trust
+                }
                 .start()
 
         init {
@@ -100,9 +168,9 @@ class DevReleaseTest {
             link,
         )
 
-    private fun screen(text: String) =
+    private fun screen(text: String, folder: String = "") =
         app.write(
-            "src/commonMain/kotlin/App.kt",
+            "${folder}src/commonMain/kotlin/App.kt",
             """
             import androidx.compose.runtime.Composable
             @Composable fun Screen(show: (String) -> Unit) { show("$text") }

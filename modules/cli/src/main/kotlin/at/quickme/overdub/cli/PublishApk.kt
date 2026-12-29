@@ -31,9 +31,17 @@ internal class PublishApk : CliktCommand(name = "publish-apk") {
     private val buildId by option("--build-id", help = "Overdub host ID of this APK").default("")
     private val commit by
         option("--commit", help = "of the code, for a build with tracks").default("")
+    private val kept by
+        option(
+                "--release",
+                help =
+                    "folder that overdub release has written for this build, such as shared/overdub/1.4.0. With it, overdub share --live works for everybody who has the build",
+            )
+            .path(mustExist = true, canBeFile = false)
 
     override fun run() {
         if ((to == null) == (server == null)) throw UsageError("Pass either --to or --server")
+        if (kept != null && server == null) throw UsageError("--release needs --server")
         val signing = SigningKey.read(key)
         // Inspect, hash and publish one snapshot even if Gradle assembles another APK.
         val snapshot = Files.createTempFile("overdub-", ".apk")
@@ -43,8 +51,15 @@ internal class PublishApk : CliktCommand(name = "publish-apk") {
             val release = inspect(snapshot.toFile())
             val signed = release.signed(signing::sign)
             val address = server
-            if (address != null) echo(DeploymentServer(address).publishApk(signed, snapshot))
-            else {
+            if (address != null) {
+                val shop = DeploymentServer(address)
+                // Nobody misses an APK with files, but an APK without them has no live previews.
+                kept?.let {
+                    val (name, files) = ReleaseFiles(File("").canonicalFile).pack(it.toFile())
+                    echo(shop.keepRelease(name, files))
+                }
+                echo(shop.publishApk(signed, snapshot))
+            } else {
                 publish(checkNotNull(to), release, signed, snapshot)
                 echo("${release.feed}/${release.fileName} (${release.versionCode})")
             }

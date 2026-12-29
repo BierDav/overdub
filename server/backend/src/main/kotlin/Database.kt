@@ -177,6 +177,9 @@ class Database(url: String) : AutoCloseable {
             CREATE TABLE IF NOT EXISTS releases (
                 app TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE, build TEXT NOT NULL,
                 name TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (app, build));
+            CREATE TABLE IF NOT EXISTS release_files (
+                app TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE, name TEXT NOT NULL,
+                content BLOB NOT NULL, created_at BIGINT NOT NULL, PRIMARY KEY (app, name));
             CREATE TABLE IF NOT EXISTS tokens (
                 hash TEXT PRIMARY KEY, id TEXT NOT NULL,
                 app TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE, name TEXT NOT NULL,
