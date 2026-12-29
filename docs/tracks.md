@@ -2,6 +2,63 @@
 
 A **track** is the build of a branch next to Main. Each pull request can have one, with a link that works as soon as it is posted. It needs a [deployment server](../server/README.md#tracks-for-branches) that signs these builds. [ADR 0019](decisions/0019-tracks-for-branches.md) has the reasons.
 
+## Set up the app
+
+You need a server that [signs tracks](../server/README.md#tracks-for-branches), and the `publicKey` that `overdub track setup` has printed. Then in the Android application module:
+
+```kotlin
+plugins { id("at.quickme.overdub.apk") version "…" }
+
+overdubApk {
+    buildTypes = setOf("release")
+    server = "https://overdub.example.com/shop"
+    publicKey = "…"  // of `overdub keygen`, for Main
+    trackKey = "…"   // of `overdub track setup`, for branches
+    migrations.from(fileTree("src/main/sqldelight") { include("**/*.sqm") })
+}
+```
+
+- **One `versionCode` for ever.** All release builds of the app share it, so that Android allows every switch. Choose a high one such as `2000000000`: whoever has it can never install a lower one without losing their data.
+- **`migrations`** are the files that change the database. With their hashes, the app never opens a build that cannot read its data. A build that brings a new one says so before it is installed. What a library changes in its own database is not covered.
+- **Not for Google Play.** It does not allow apps that install themselves from elsewhere, so the plugin refuses to build a bundle of such a build type. Shizuku is refused as well: every branch would get its rights.
+- Android 8 (API 26) or newer.
+
+Put the dialogs outside of what a preview can replace, and the bar and the list where they fit:
+
+```kotlin
+val updates = rememberApkUpdates(safeToInstall = !isInCall)
+val tracks = rememberTracks() // null in builds without a trackKey
+Column {
+    if (tracks != null) OverdubTrackBar(tracks, onClick = { showTracks = true })
+    App()
+}
+OverdubUpdateDialog(updates)
+if (tracks != null) OverdubTrackDialog(tracks)
+// in the settings: OverdubTrackList(tracks)
+```
+
+For your own UI, collect `tracks.state` and call `open(name)`, `confirm(step)` and `cancel()`.
+
+If the app also takes [updates](../README.md#bring-it-to-the-app), ask the track where they come from:
+
+```kotlin
+val from = Tracks.get(context)?.updates(OverdubApp)
+if (from != null) OverdubApp.start(from.directory, from.publicKey, from.server)
+```
+
+Publish Main with `overdub publish-apk app-release.apk --key overdub.key --server …`, signed by yourself and with the same `versionCode`.
+
+## What people see
+
+1. They tap a link. Android opens the app, or a page with **Open in app** and **Install Main**.
+2. The app says what it is: pull request, commit, computer, size, and whether there is a way back. Nothing happens before they agree.
+3. The app installs the build and closes. After they open it again, a bar shows the track.
+4. From the list, they go to another track or back to Main, with their data.
+
+When the pull request is closed, the bar says so. The app never leaves a track by itself. If a build crashes as soon as it starts, **Install Main** on the page of any link repairs that. If the build had changed the database, Main cannot read the data: it does not start, says so and opens the settings of Android, where people can delete the data. Or they wait for a build of Main that has the change.
+
+A build of a branch can do everything that the app can. Only people whose code you would run should have a token for tracks.
+
 ## Publish
 
 Build on your own computer, upload, and post the link. `--server` is the address of the app on the server.
@@ -17,6 +74,28 @@ overdub track publish --server https://overdub.example.com/shop --apk app-releas
 - People see the commit, the name of the token, and whether the computer had changes that are not pushed.
 
 The server refuses an APK that could not find its way back to Main: another application ID or `versionCode`, a debuggable build, other Overdub settings, or one with Shizuku.
+
+## Live previews by link
+
+A change that `overdub dev` can show needs no upload at all:
+
+```sh
+overdub dev --link https://overdub.example.com/shop
+# overdub://dev/8f3c…
+# https://overdub.example.com/shop/dev#8f3c….BKd….MEU…
+# this computer is 1a2b-3c4d-5e6f
+```
+
+The second line opens this checkout in the installed app, as long as the command runs. The part after `#` never reaches the server. The build needs `overdub-dev` and `embedInventory = true`, and passes the checkout on:
+
+```kotlin
+val state by tracks.state.collectAsState()
+OverdubDev(OverdubApp, server = state.devServer) { App() }
+```
+
+The app refuses a computer that it does not know until somebody trusts it. After that, all checkouts of this computer need only the normal confirmation. **Delete everything** forgets the computers as well. Its key is in `~/.config/overdub/computer.key`. A preview ends with the app, or with `stopPreview()`.
+
+**Use `https` links in chats.** Many of them drop `overdub://`. The page has a button for browsers that do not open the app by themselves.
 
 ## Show it as a pull request, and end it
 

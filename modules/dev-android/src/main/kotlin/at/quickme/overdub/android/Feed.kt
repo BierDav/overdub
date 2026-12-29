@@ -13,9 +13,10 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
 /** Static sites and iroh return a signed descriptor. Only the rollout server asks for a report. */
-internal class Feed(private val client: Client) {
+internal class Feed(private val client: Client, track: String) {
     private val preview = client.server.startsWith("overdub://dev/")
-    private val base = "${client.server}/${client.feed}"
+    private val feed = client.feed(track)
+    private val base = "${client.server}/$feed"
 
     init {
         val uri = URI(client.server)
@@ -36,7 +37,7 @@ internal class Feed(private val client: Client) {
             val out = ByteArrayOutputStream()
             downloadDevApk(
                 client.server,
-                "${client.feed}/latest",
+                "$feed/latest",
                 ApkRelease.MAX_METADATA.toLong(),
                 out,
             )

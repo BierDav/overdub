@@ -4,6 +4,8 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+- **[Tracks in the installed release app](docs/tracks.md#set-up-the-app).** With a `trackKey` in `overdubApk`, a release build switches between Main and the builds of branches and keeps its data. It asks before every switch, says when there is no way back because of a database migration, and opens links to tracks. `overdub dev --link` prints a link that shows a checkout in that app. `overdubApk` also has `buildTypes` and `migrations`. Apps that set the manifest placeholders themselves need five more, see the sample.
+
 ## 0.1.0-beta.6 (2026-12-29)
 
 - **[Tracks for branches](docs/tracks.md) on the deployment server.** `overdub track publish` uploads an unsigned release APK or an update of a branch and prints a link that works at once. The server signs it with keys of its own, never with the key of Main, and deletes it after the pull request is closed. Updates, APKs and channels no longer end each other. **Make a backup of the database before you upgrade the server:** beta.5 does not start with it afterwards. The app that switches between tracks follows.

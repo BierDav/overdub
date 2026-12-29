@@ -4,6 +4,8 @@ Install a debug APK once. Later the app can download and install its own upgrade
 
 Use a separate application ID such as `com.example.shop.dev`, a persistent development signing keystore and a separate Overdub key. Machines usually have different default debug keystores. Keep both private keys in CI. Anyone with the APK can read the address of the feed. Keep confidential builds on a private network.
 
+This page is about debug builds in an app of their own. [Tracks](tracks.md) use the same feed for the release app, and switch between Main and branches there.
+
 ## In the app
 
 Run `overdub keygen dev.key` once. In the **Android application module**, next to the Android application and Kotlin Compose plugins, add the following. Use the same version as the other Overdub modules.

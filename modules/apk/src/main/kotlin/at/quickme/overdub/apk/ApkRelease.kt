@@ -16,6 +16,8 @@ private const val FORMAT = "Overdub APK 1\n"
 /** The track that everybody is on. */
 const val MAIN_TRACK = "main"
 
+internal fun isTrack(name: String) = track.matches(name)
+
 /**
  * The name of the track for a Git branch. What a name cannot contain becomes `-`, and then a hash
  * keeps `a/b` and `a-b` apart.
@@ -97,8 +99,8 @@ data class ApkRelease(
     ) {
         require(applicationId == id && channel == track) { "Different APK feed" }
         require(certificate == signer) { "Different APK signing certificate" }
-        // an equal one is another build of the same app, see [switchable]
-        require(versionCode > installed || switchable && versionCode == installed) {
+        // with a higher one there would be no way back to the other tracks, see [switchable]
+        require(if (switchable) versionCode == installed else versionCode > installed) {
             "APK is not an upgrade"
         }
         require(sdk >= minSdk && (abis.isEmpty() || supported.any { it in abis })) {

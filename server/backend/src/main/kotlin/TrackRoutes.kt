@@ -130,6 +130,18 @@ internal fun Route.links(tracks: Tracks, rollouts: Rollouts) {
             tracks.mainApk(part("app")) != null,
         )
     }
+    get("/{app}/dev") {
+        val (name, id) = app(tracks)
+        page(
+            "Live preview · $name",
+            listOf("The code of a computer that runs overdub dev, in the installed app."),
+            // the browser does not send what is behind #, so a script puts it there
+            "overdub://$id/dev/",
+            tracks.mainApk(part("app")) != null,
+            script = "/dev-link.js",
+        )
+    }
+    get("/dev-link.js") { call.respondText(DEV_LINK, ContentType.Application.JavaScript) }
     get("/{app}/main.apk") {
         val (id, size) =
             tracks.mainApk(part("app")) ?: throw Refused("There is no APK of Main yet.", 404)
@@ -163,6 +175,13 @@ private fun TrackInfo.about(): List<String> =
             apk?.let { "${(it.size + MB - 1) / MB} MB" },
         )
 
+private const val DEV_LINK =
+    """const open = document.querySelector('a.main')
+const link = location.hash.slice(1)
+if (/^[0-9a-f]{64}\.[\w-]+\.[\w-]+$/.test(link)) open.href += link
+else open.remove()
+"""
+
 private const val MB = 1024L * 1024
 
 private suspend fun RoutingContext.page(
@@ -170,6 +189,7 @@ private suspend fun RoutingContext.page(
     lines: List<String>,
     open: String?,
     hasMain: Boolean,
+    script: String? = null,
 ) {
     fun text(value: String) =
         value
@@ -199,8 +219,8 @@ a.main { background: var(--ink); color: var(--paper); border-color: var(--ink) }
 </style></head><body><main><h1>${text(title)}</h1>
 ${lines.joinToString("\n") { "<p>${text(it)}</p>" }}
 <nav>${buttons.joinToString("\n")}</nav>
-<p>Does a build crash as soon as it starts? Install Main over it. Your data stays.</p>
-</main></body></html>""",
+${if (hasMain) "<p>Does a build crash as soon as it starts? Install Main over it. Your data stays, but Main can only read it if this build has not changed the database.</p>" else ""}
+</main>${script?.let { "<script src=\"$it\"></script>" }.orEmpty()}</body></html>""",
         ContentType.Text.Html,
     )
 }

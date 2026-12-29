@@ -7,6 +7,39 @@
         <meta-data android:name="at.quickme.overdub.apk.channel" android:value="value:${overdubApkChannel}" />
         <meta-data android:name="at.quickme.overdub.apk.server" android:value="value:${overdubApkServer}" />
         <meta-data android:name="at.quickme.overdub.apk.mode" android:value="value:${overdubApkMode}" />
+        <meta-data android:name="at.quickme.overdub.apk.trackKey" android:value="value:${overdubApkTrackKey}" />
+        <meta-data android:name="at.quickme.overdub.apk.migrations" android:value="value:${overdubApkMigrations}" />
         <receiver android:name=".InstallResult" android:exported="false" />
+        <!-- Only for release builds with tracks. Before every other provider. -->
+        <provider
+            android:name=".TrackStart"
+            android:authorities="${applicationId}.overdub-tracks"
+            android:enabled="${overdubApkTracks}"
+            android:exported="false"
+            android:initOrder="2000000000" />
+        <activity
+            android:name=".TrackLinkActivity"
+            android:enabled="${overdubApkTracks}"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="${overdubApkHost}" />
+                <data android:pathPrefix="${overdubApkPath}/track/" />
+                <data android:path="${overdubApkPath}/dev" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="overdub" android:host="${applicationId}" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

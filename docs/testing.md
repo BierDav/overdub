@@ -167,6 +167,23 @@ The test discovers the offer on an incompatible preview, checks the dialog, down
 
 For an interactive check, install build 1 again, use **Check for updates** and accept the upgrade. Reopen the app and confirm it shows 1.2. Repeat with `-PsampleMode=AUTOMATIC`. For Shizuku, use `-PsampleMode=SHIZUKU` when building both APKs and follow the [in-app authorization steps](android-apk.md#optional-shizuku-installer). Try with approval, with approval revoked, and after stopping Shizuku. Only the authorized development app should install via Shizuku. Verify that the device has no Overdub Installer app.
 
+## Tracks in a release app
+
+`:overdub-apk:test` covers what the app decides and the links, and `*ApkPluginTest*` the release build type. The release build of the [sample](../modules/apk-sample) has the rest: it counts its starts, so you see that the data stays. It needs a deployment server at `http://127.0.0.1:18873` with an app `sample` and `OVERDUB_SIGNING_SECRET`, and `adb reverse tcp:18873 tcp:18873`.
+
+```sh
+./gradlew -Poverdub.android=true -PsampleCode=7 -PsampleKey=… -PsampleTrackKey=… \
+    -PsampleServer=http://127.0.0.1:18873/sample -PsampleName=-camera :apk-sample:assembleRelease
+```
+
+Build Main and some branches with other names. One of them gets `-PsampleMigrations=0000000000000001,0000000000000002`, and one the name `-crash`, which crashes at the start. Sign Main with `apksigner` and publish it with `publish-apk`, and the branches with `overdub track publish`. Then check on a device:
+
+1. Main, a new branch, an older one, and Main again. The number of starts goes on.
+2. The branch with a migration warns before, and Main says afterwards that it does not know the data. **Delete everything** installs Main without the data.
+3. The build that crashes is repaired by installing Main over it. Over the branch with a migration, Main refuses to start and opens the settings of Android, and the data is still there for that branch.
+4. Cancel **Delete everything** at the question of Android, then install the same APK by hand: the data stays. Confirm it for a branch: the app begins at 1 and knows its track.
+5. A track that has ended says so, and the app stays on it.
+
 ## Agent tools
 
 Run `./gradlew :overdub-cli:installDist :overdub-cli:test :overdub-dev:jvmTest` and `python3 scripts/test-agent.py` with Java 21+, Python 3 and the Android SDK. The script builds a temporary counter under `build/agent-tests`. It starts the CLI, two counter JVMs, a form and a paired JVM process. It tries conflicting writers, retries, stale nodes, text entry and resource contention. Additional fixtures check the first composition at a selected revision, a top-level label that calls an edited helper, restoring the original color when returning to the base, a slow snapshot and a password beneath cleared semantics. The host must distinguish prior output from new builds. A deliberate compile error must reach host history. A valid save must change only the selected scene, and a process with paused frames must report installation before rendering. Set `OVERDUB_AGENT_EVIDENCE` to an existing folder to retain both PNGs.

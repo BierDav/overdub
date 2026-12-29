@@ -47,6 +47,10 @@ internal class UpdateStore(
     var problem: String? = null
         private set
 
+    /** An earlier start has already taken it. */
+    val hasUpdate: Boolean
+        get() = memory.current != null
+
     /** [problem] is about the last download, so it is over when the next one works. */
     @Volatile private var isPassing = false
 
@@ -74,6 +78,16 @@ internal class UpdateStore(
             // An iPhone keeps files locked until its owner has unlocked it once. Nothing is lost.
             isReady = false
             report("cannot read ${e.message}, so the app runs as shipped this time")
+        }
+    }
+
+    /** Only to [download]: another store runs in this process, and this one at the next start. */
+    fun prepare() {
+        try {
+            memory = remembered()
+            isReady = true
+        } catch (e: Unreadable) {
+            report("cannot read ${e.message}")
         }
     }
 

@@ -45,5 +45,7 @@ data class TrackInfo(
         private val json = Json { ignoreUnknownKeys = true }
 
         fun list(text: String): List<TrackInfo> = json.decodeFromString(text)
+
+        fun text(list: List<TrackInfo>): String = json.encodeToString(list)
     }
 }

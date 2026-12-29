@@ -51,6 +51,22 @@ class DownloadTest {
     }
 
     @Test
+    fun `the update of another track waits in its own folder`() {
+        start()
+        val other = File(directory, "track").path
+        fun prepare() = Updates.prepare(other, Signed.KEY, TestHost(), address)
+        assertFalse(prepare(), "there is none")
+        publish(1)
+        assertTrue(prepare())
+        assertNull(Overdub.active, "nothing changes in this process")
+        assertFalse(File(directory, "next").exists(), "nor for Main")
+        Overdub.uninstall(force = true)
+        UpdateStore(Folder("$other/overdub"), Signed.KEY, TestHost()).start(true)
+        assertEquals("1.4.1", Overdub.active?.label)
+        assertTrue(prepare(), "it has it already")
+    }
+
+    @Test
     fun `an update is fetched once`() {
         assertFalse(start().download(address), "there is none")
         publish(1)
