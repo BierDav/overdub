@@ -97,7 +97,11 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
 
     /** `-Poverdub.release=1.3.0` goes before the build file, for updates of older versions. */
     private fun releaseOf(project: Project, overdub: OverdubExtension): Provider<String> =
-        project.providers.gradleProperty("overdub.release").orElse(overdub.release)
+        project.providers
+            .gradleProperty(
+                if (project.devRelease != null) "overdub.dev.release" else "overdub.release"
+            )
+            .orElse(overdub.release)
 
     /**
      * What the package of the generated code ends with. Empty for the module that starts the app.
@@ -173,13 +177,14 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         if (isApp) modules.addApp(project.keptReleases.dir(release)) else modules.addPart()
         val hostName = GenerateOverdubSources.hostName(module)
         val build = project.layout.buildDirectory
-        // Only an update for a release is compared with that release, everything else with the
-        // last normal build on this machine.
+        // An update for a release is compared with that release, everything else with the last
+        // normal build on this machine. Hot reload can do either.
+        val forRelease = project.isForRelease
+        val targetName = target.name // the configuration cache cannot keep the target itself
         fun installed(file: String) =
-            if (mode == OverdubMode.PATCH && !isApp) modules.installed(target.name)
-            else if (mode == OverdubMode.PATCH)
-                project.keptReleases.file(release.map { "$it/${target.name}.$file" })
-            else build.file("overdub/installed/${target.name}.$file")
+            if (forRelease && !isApp) modules.installed(targetName)
+            else if (forRelease) project.keptReleases.file(release.map { "$it/$targetName.$file" })
+            else build.file("overdub/installed/$targetName.$file")
         val manifest = installed("manifest")
         val output = build.dir("overdub/${mode.name.lowercase()}/${target.name}")
         val updateClasses = build.dir("overdub/classes/${mode.name.lowercase()}/${target.name}")

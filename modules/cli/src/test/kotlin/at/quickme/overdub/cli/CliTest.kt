@@ -233,6 +233,31 @@ class CliTest {
         assertFalse(shown.any { "FAILURE" in it })
     }
 
+    @Test
+    fun `hot reload says why Gradle failed, but not twice if the code was wrong`() {
+        val shown = ArrayList<String>()
+        val log = GradleLog(verbose = false, reasons = true) { shown += it }
+        fun build(vararg before: String, reason: String) =
+            (before.toList() +
+                    listOf("", "FAILURE: Build failed with an exception.", "") +
+                    listOf("* What went wrong:", reason, "", "* Try:", "> Run with --info", "") +
+                    "BUILD FAILED in 1s")
+                .forEach(log::line)
+        build("e: App.kt:1:1 wrong", reason = "> Compilation error. See log for more details")
+        assertEquals(listOf("e: App.kt:1:1 wrong"), shown)
+        build(reason = "> Overdub: libraries changed since the store build:")
+        assertEquals("> Overdub: libraries changed since the store build:", shown.last())
+        assertEquals(2, shown.size)
+    }
+
+    @Test
+    fun `a checkout without a build keeps the first key it gets`() {
+        val key = DevKey.create(dir)
+        assertEquals(key.public, DevKey.of(dir)?.public)
+        assertEquals(key.public, DevKey.create(dir).public, "an app may know it already")
+        assertEquals(listOf("dev.key"), File(dir, ".gradle/overdub").list()?.toList())
+    }
+
     internal companion object {
         /** The same as in the tests of the runtime, but with files. */
         const val UPDATE =
