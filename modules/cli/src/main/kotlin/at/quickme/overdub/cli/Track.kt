@@ -43,21 +43,26 @@ internal class Checkout(private val folder: File) {
     val name: String
         get() = git("branch", "--show-current").ifEmpty { folder.name }.take(MAX_NAME)
 
-    val commit = git("rev-parse", "HEAD")
+    val commit by lazy { git("rev-parse", "HEAD") }
 
     /** Whether nobody else could build the same: something is not committed, or not pushed. */
-    val hasMore =
+    val hasMore by lazy {
         commit.isNotEmpty() &&
             (git("status", "--porcelain").isNotEmpty() ||
                 git("branch", "--remotes", "--contains", "HEAD").isEmpty())
+    }
 
     /** Empty if there is no Git, or no answer. */
     private fun git(vararg words: String): String {
         val process =
-            ProcessBuilder("git", *words)
-                .directory(folder)
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .start()
+            try {
+                ProcessBuilder("git", *words)
+                    .directory(folder)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start()
+            } catch (_: java.io.IOException) {
+                return ""
+            }
         val text = process.inputStream.bufferedReader().readText().trim()
         return if (process.waitFor() == 0) text else ""
     }
