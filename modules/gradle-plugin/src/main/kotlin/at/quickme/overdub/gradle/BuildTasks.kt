@@ -51,6 +51,7 @@ internal fun registerUpdate(
     compilation: KotlinCompilation<*>,
     manifest: Provider<RegularFile>,
     output: Provider<Directory>,
+    compare: Provider<DevCompare>?,
 ) {
     val name = compilation.target.name
     val project = compilation.target.project
@@ -61,7 +62,7 @@ internal fun registerUpdate(
         ) {
             group = "overdub"
             description = "Builds an update for $name."
-            dependsOn(compilation.compileTaskProvider)
+            dependsOn(compare ?: compilation.compileTaskProvider)
             this.output.set(output)
             target.set(name)
             // only for `overdub update`, which reads the reasons itself

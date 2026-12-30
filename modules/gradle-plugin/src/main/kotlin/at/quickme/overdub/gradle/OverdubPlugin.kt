@@ -202,17 +202,43 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         val checkStarter = CheckStarter(project.path, modules.otherStarters(kotlinCompilation))
         val users = modules.users(kotlinCompilation)
         val moduleList = build.file("overdub/modules/${target.name}.txt")
+        val suffix = target.name.replaceFirstChar(Char::uppercase)
+        val incrementalDev = mode == OverdubMode.DEV && target.platformType == KotlinPlatformType.jvm &&
+            !project.providers.gradleProperty("overdub.full").orNull.toBoolean() &&
+            project.providers.gradleProperty("overdub.incremental").orNull != "false"
+        val arguments = build.file("overdub/arguments/$targetName/options.bin")
+        val others = if (isApp) libraries else project.provider { emptyList() }
+        val data = used.zip(onlyToCompile) { a, b -> (a + b).values.toList() }
+        val compare = if (!incrementalDev) null else {
+            val compilerFiles = project.configurations.detachedConfiguration(
+                project.dependencies.create("$GROUP:overdub-compiler:$VERSION"),
+                project.dependencies.create("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.5.0"),
+            )
+            project.tasks.register("overdubCompare$suffix", DevCompare::class.java) {
+                compiler.from(compilerFiles)
+                this.arguments.set(arguments)
+                this.output.set(output)
+                cache.set(build.dir("overdub/incremental/$targetName"))
+                sources.from(kotlinCompilation.compileTaskProvider.map { (it as KotlinCompile).sources })
+                inputs.files(data, manifest, contents, absentPackages).withPropertyName("overdub.data")
+                inputs.property("overdub.users", users)
+                inputs.property("overdub.compileOnly", onlyToCompile.map { it.keys })
+                reads(resources)
+                doFirst(WriteModules(moduleList, used, onlyToCompile, users, others))
+                dependsOn(kotlinCompilation.compileTaskProvider)
+            }
+        }
         if (!isApp) {
-            modules.offer(kotlinCompilation, if (mode == OverdubMode.HOST) manifest else patch)
+            modules.offer(kotlinCompilation, if (mode == OverdubMode.HOST) manifest else patch, compare)
             if (isUpdate) moveJar(target, mode)
         }
 
-        val suffix = target.name.replaceFirstChar(Char::uppercase)
         val switch =
             project.tasks.register("overdubMode$suffix", SwitchMode::class.java) {
                 this.mode.set(mode.name)
                 last.set(build.file("overdub/mode/${target.name}.txt"))
                 written.from(output)
+                if (incrementalDev) written.from(arguments.map { it.asFile.parentFile })
                 if (isUpdate) written.from(updateClasses)
                 else
                     written.from(
@@ -227,11 +253,9 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             dependsOn(switch)
             doFirst(WriteCompileOnlyPackages(absentPackages, compileOnly))
             // Only the app contains all of them, also those that the other modules do not see.
-            val others = if (isApp) libraries else project.provider { emptyList() }
-            doFirst(WriteModules(moduleList, used, onlyToCompile, users, others))
+            if (compare == null) doFirst(WriteModules(moduleList, used, onlyToCompile, users, others))
             if (isApp && mode == OverdubMode.PATCH) doFirst(checkStarter)
-            inputs
-                .files(used.map { it.values }, onlyToCompile.map { it.values })
+            if (compare == null) inputs.files(data)
                 .withPropertyName("overdub.data")
             inputs.property("overdub.compileOnly", onlyToCompile.map { it.keys })
             inputs.property("overdub.users", users)
@@ -255,9 +279,12 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             if (isApp) keepOrCompare(this, mode, libraryList, contents, output)
             // after the other `doFirst`, so that it runs before them
             doFirst(WriteContents(contents, others, files, project))
-            if (mode != OverdubMode.HOST) outputs.dir(output).withPropertyName("overdub.output")
+            if (compare != null) {
+                outputs.dir(arguments.map { it.asFile.parentFile }).withPropertyName("overdub.arguments")
+                doLast(DevArguments(arguments))
+            } else if (mode != OverdubMode.HOST) outputs.dir(output).withPropertyName("overdub.output")
             // Overdub compares the whole module, so it has to see all of it in every build.
-            if (this is KotlinCompile) incremental = false
+            if (this is KotlinCompile) incremental = incrementalDev
             // The classes of the installed version stay where they are: a running app loads more of
             // them, and nothing else may use those of an update.
             if (isUpdate) (this as KotlinCompileTool).destinationDirectory.set(updateClasses)
@@ -289,7 +316,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         }
 
         registerScene(kotlinCompilation, overdub, manifest)
-        if (isUpdate && isApp) registerUpdate(kotlinCompilation, manifest, output)
+        if (isUpdate && isApp) registerUpdate(kotlinCompilation, manifest, output, compare)
         if (mode == OverdubMode.HOST && isApp)
             registerRelease(kotlinCompilation, project.keptReleases, release) {
                 this.manifest.set(manifest)
@@ -302,7 +329,8 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             optionsOf(project, overdub, module, output.get(), target.name) +
                 SubpluginOption("resources", resources.get().values.joinToString(pathSeparator)) +
                 SubpluginOption("manifest", manifest.get().asFile.path) +
-                SubpluginOption("contents", contents.get().asFile.path)
+                SubpluginOption("contents", contents.get().asFile.path) +
+                if (incrementalDev) listOf(SubpluginOption("comparison", "classes")) else emptyList()
         }
     }
 

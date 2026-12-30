@@ -80,7 +80,7 @@ internal class AppModules(private val project: Project) {
     }
 
     /** Offers [file] to the modules that use this one, next to its classes. */
-    fun offer(compilation: KotlinCompilation<*>, file: Provider<RegularFile>) {
+    fun offer(compilation: KotlinCompilation<*>, file: Provider<RegularFile>, compare: Provider<DevCompare>?) {
         val target = compilation.target
         val name = target.name.replaceFirstChar(Char::uppercase)
         project.configurations.consumable("overdub${name}Elements") {
@@ -90,7 +90,7 @@ internal class AppModules(private val project: Project) {
                 for (key in classes.attributes.keySet()) copy(key, classes.attributes)
                 attribute(Usage.USAGE_ATTRIBUTE, project.objects.named(Usage::class.java, USAGE))
             }
-            outgoing.artifact(file) { builtBy(compilation.compileTaskProvider) }
+            outgoing.artifact(file) { builtBy(compare ?: compilation.compileTaskProvider) }
         }
     }
 

@@ -2,6 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-24
+- **Changed** 2026-12-30. JVM development builds reuse the last comparison.
 
 ## Context
 
@@ -80,7 +81,7 @@ Every module with the plugin can have a class `Res` with files of its own ([ADR 
 
 ## Consequences
 
-- A change in one module compiles all modules that use it once more. Gradle does that for parts that do not depend on each other at the same time.
+- Outside [JVM hot reload](0008-hot-reload-sends-updates.md), a change in one module compiles all modules that use it once more. Gradle does that for parts that do not depend on each other at the same time.
 - Entry points for the libraries that every app gets are only in the module that starts the app. Another module adds those for packages that it uses and that no module below it has yet. So three modules are as large as one: the APK of a small app has 3.5 MB both ways, and the start takes the same time ([Benchmarks](../benchmarks.md#what-overdub-adds-to-the-app)).
 - `-Poverdub.app=:shop` says for which app an update is, if two apps of a build share a module. `overdub update` starts Gradle once for each of them.
 - An app can have up to 127 modules with the plugin besides the one that starts it. That is what fits into a number next to 16 million entry points. More are refused in the store build.

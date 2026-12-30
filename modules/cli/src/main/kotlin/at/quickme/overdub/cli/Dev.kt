@@ -255,6 +255,7 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
             root,
             listOf("--continuous", "--console=plain", "-Poverdub.mode=dev") +
                 "-Dorg.gradle.continuous.quietperiod=$QUIET" +
+                "-Pkotlin.jvm.enableIncrementalCompilationOfCommonSources=true" +
                 listOfNotNull(
                     "-Poverdub.share=live".takeIf { isShared },
                     release?.let { "-Poverdub.dev.release=$it" },

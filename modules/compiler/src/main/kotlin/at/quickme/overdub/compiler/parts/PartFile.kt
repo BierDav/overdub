@@ -150,10 +150,11 @@ internal object PartFile {
         }
     }
 
-    fun read(file: File): Part =
+    fun read(file: File, full: Manifest? = null): Part =
         DataInputStream(file.inputStream().buffered()).use { i ->
             i.skipNBytes(MAGIC.length.toLong())
-            val installed = Manifest(i.many { i.text() })
+            val lines = i.many { i.text() }
+            val installed = full ?: Manifest(lines)
             val part = Part(installed, Exports.of(i.many { i.text() }))
             part.moreForJava = Exports.of(i.many { i.text() })
             part.classes = i.many { i.text() to i.many { i.text() }.toSet() }.toMap()
@@ -164,7 +165,7 @@ internal object PartFile {
             part.errors = i.many { i.text() }
             val r = Reader(i, part)
             val names = i.many { i.text() to r.reference() }.toMap()
-            part.find = names::get
+            part.names = names
             val patched = i.many { i.text() }.toSet()
             part.isPatched = { key, _ -> key in patched }
             val direct = i.many { i.text() }.toSet()
