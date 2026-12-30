@@ -149,6 +149,20 @@ class DevServerTest {
     }
 
     @Test
+    fun `an app asking during the first build waits for a complete comparison`() {
+        server.start(preparing = true)
+        val app = connect(key.port)
+        val first = byteArrayOf(1, 2, 3)
+        server.offer("host", first)
+        assertTrue(app.ask(0).isEmpty(), "an unfinished build must not reach the app")
+        assertFalse(said.any { "an app is connected" in it })
+        assertEquals("host", server.awaitApp(setOf("host")))
+        server.ready()
+        assertContentEquals(first, app.ask(0))
+        assertEquals(1, said.count { "an app is connected" in it })
+    }
+
+    @Test
     fun `an app waits for the next update`() {
         server.start()
         val app = connect(key.port)
