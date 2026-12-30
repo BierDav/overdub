@@ -142,12 +142,7 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
                             if (!server.isReady) server.firstBuild(line) { echo(waiting) }
                         }
                     }
-                    if (failed != null) {
-                        // On Windows only the batch file is destroyed. Gradle below it stops
-                        // when its input ends.
-                        gradle.outputStream.close()
-                        gradle.destroy()
-                    }
+                    if (failed != null) gradle.endGradle()
                 }
             while (gradle.isAlive) {
                 if (server.isReady) publishUpdates()
@@ -294,7 +289,6 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
         val release = apps.firstNotNullOfOrNull { it.release }
         // Another app can have a release of the same name, with other data of a shared module.
         val app = apps.map { it.path }.distinct().singleOrNull()
-        // its input stays open, because Gradle stops when it ends
         return startGradle(
             root,
             listOf("--continuous", "--console=plain", "-Poverdub.mode=dev") +

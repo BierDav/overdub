@@ -68,7 +68,7 @@ jobs:
               :apk-sample:assembleDebugAndroidTest :apk-sample:assembleRelease :overdub-gradle-plugin:test --tests at.quickme.overdub.gradle.ApkPluginTest
           - name: Windows agent tools
             os: windows-latest
-            tasks: :overdub-cli:installDist
+            tasks: :overdub-cli:installDist :overdub-cli:test --tests '*GradleProcessTest*'
           - name: Sample
             directory: samples/counter
             tasks: compileKotlinDesktop overdubRelease :androidApp:assembleDebug
