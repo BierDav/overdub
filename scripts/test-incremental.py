@@ -132,7 +132,11 @@ def exercise(directory):
     for path, body in BASE.items():
         put(path, body)
     host(keep=True)
-    check("base")
+    first = check("base")
+    # Kotlin already saw all three modules. Running each frontend a second time can keep a
+    # connected app waiting past the first edit, even when later saves take only seconds.
+    assert "[overdub] full module comparison" not in first, "first build replayed Kotlin"
+    assert first.count("[overdub] reused full Kotlin compilation") == 3
     price = CORE + "Price.kt"
     other = CORE + "Other.kt"
     card = UI + "Card.kt"
