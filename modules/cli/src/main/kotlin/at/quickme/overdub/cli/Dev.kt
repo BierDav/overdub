@@ -14,6 +14,7 @@ import com.github.ajalt.clikt.parameters.types.path
 import java.io.File
 import java.io.IOException
 import java.nio.file.Path
+import java.util.Properties
 import kotlin.concurrent.thread
 
 /** @param isShared for `overdub share --live`, which has looked for all builds that may run */
@@ -260,8 +261,8 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
             root,
             listOf("--continuous", "--console=plain", "-Poverdub.mode=dev") +
                 "-Dorg.gradle.continuous.quietperiod=$QUIET" +
-                "-Pkotlin.jvm.enableIncrementalCompilationOfCommonSources=true" +
                 listOfNotNull(
+                    commonSourcesOption(root, apps),
                     // Readiness needs the first build result even in projects that use quiet
                     // logging.
                     "-Dorg.gradle.logging.level=lifecycle".takeIf { prepare },
@@ -371,4 +372,26 @@ internal fun DevServer.firstBuild(line: String, waiting: () -> Unit) {
     if (line.startsWith("BUILD SUCCESSFUL")) ready()
     else if (!line.startsWith("BUILD FAILED")) return
     waiting()
+}
+
+internal fun commonSourcesOption(root: File, apps: List<InstalledApp>): String? {
+    if (!apps.all { it.localJvm }) return null
+    val key = "kotlin.jvm.enableIncrementalCompilationOfCommonSources"
+    val home =
+        System.getenv("GRADLE_USER_HOME")?.let(::File)
+            ?: File(System.getProperty("user.home"), ".gradle")
+    val properties = Properties()
+    for (folder in listOf(root, home)) {
+        val file = File(folder, "gradle.properties")
+        if (file.isFile) file.inputStream().use { properties.load(it) }
+    }
+    fun setting(name: String) =
+        properties.getProperty(name) ?: System.getenv("ORG_GRADLE_PROJECT_$name")
+    if (
+        setting(key) != null ||
+            setting("overdub.incremental") == "false" ||
+            setting("overdub.full").toBoolean()
+    )
+        return null
+    return "-P$key=true"
 }
