@@ -172,6 +172,10 @@ primitives:
     summary: Finds the computer from anywhere, fetches updates for the last build or a kept release and keeps the state of the running UI when Compose can reuse its groups and the slots for arguments and remembered values.
     code:
       - modules/dev/
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/DevCompiler.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/DevSources.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/DevState.kt
+      - modules/gradle-plugin/src/main/kotlin/at/quickme/overdub/gradle/DevCompare.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/HotReload.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Dev.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/DevServer.kt

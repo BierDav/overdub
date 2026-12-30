@@ -31,7 +31,7 @@ import org.jetbrains.kotlin.ir.util.*
  * [others].
  */
 internal class Link(
-    val g: Gen,
+    private val g: Gen?,
     private val own: Part,
     private val others: List<Part> = emptyList(),
 ) {
@@ -99,7 +99,7 @@ internal class Link(
                             .thenBy { it.cls.orEmpty() }
                     )
             for (v in versions) v.code.part?.let { asked["is:" + v.cls] = it }
-            FnGen(g, r, r, null, null).virtual(f, versions)
+            FnGen(checkNotNull(g), r, r, null, null).virtual(f, versions)
         } else r.bad = "the module of ${f.name} does not have it"
         return r
     }
@@ -212,7 +212,7 @@ internal class Link(
         f.code[x.opPos] = if (f.code[x.opPos] == Op.CALNS) Op.CALIS else Op.CALI
         val code =
             try {
-                if (ir != null) g.function(ir).also { g.drain() }
+                if (ir != null) checkNotNull(g).function(ir).also { g.drain() }
                 else c.code ?: to.find("fn:$key") as GFn?
             } catch (e: Unsupported) {
                 errors.add("${where(f)}${f.name} -> ${ir!!.name}: ${e.message}")

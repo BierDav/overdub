@@ -119,6 +119,8 @@ internal fun IrFile.isTemplate() =
 
 class OverdubExtension(private val options: Options, internal val log: MessageCollector) :
     IrGenerationExtension {
+    internal val devSources get() = options.devSources
+    internal val devOptions get() = options
     internal val clr: Boolean
         get() = options.main["clr"] == "1"
 
@@ -649,7 +651,7 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
             // saves the compiler the second half of its work on the JVM, and the next save does not
             // have to wait. Some mistakes are only found there, so a real update needs it. The
             // modules that are compiled against this one need it, too.
-            if (jvm && mode == "dev" && others.name == "") for (f in m.files) f.declarations.clear()
+            if (jvm && mode == "dev" && (others.name == "" || o["comparison"] != null)) for (f in m.files) f.declarations.clear()
         } else hostBuild(m, classes, host, templates, rt, jvm, pluginContext, mode, options)
     }
 }

@@ -175,7 +175,8 @@ internal class Part(
     var isDirect: (String, IrFunction?) -> Boolean = { _, _ -> false }
 
     /** A function, class or static value that others refer to by name. */
-    var find: (String) -> Any? = { null }
+    var names: Map<String, Any> = emptyMap()
+    var find: (String) -> Any? = { names[it] }
 
     fun at(id: Int) = id or (number shl Op.PART)
 

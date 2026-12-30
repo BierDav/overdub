@@ -642,6 +642,16 @@ internal fun OverdubExtension.patch(
         if (others.name.isNotEmpty() && others.parts.any { it.isCompileOnly })
             part.affectedUses = part.reload.flatMapTo(linkedSetOf()) { it.uses }.intersect(affected)
     }
+    if (o["comparison"] != null) {
+        val state = DevState.capture(this, m, part, its, bodies, t)
+        val simple = errs.isEmpty() && fresh.isEmpty() && extended.isEmpty() && interp.isEmpty() &&
+            np.isEmpty() && newMembers.isEmpty() && direct.isEmpty() && part.versions.isEmpty() &&
+            part.reinit.isEmpty() && part.files.isEmpty() && part.texts.isEmpty() &&
+            others.parts.none { it.isCompileOnly || it.isBroken || it.errors.isNotEmpty() } &&
+            its.all { it.key in fns } && keepRe == null
+        if (simple && state.save(this, part, exporter.names, g)) return
+        if (o["subset"] != null) return
+    }
     val rep =
         StringBuilder(
             "changed ${changed.size}, new ${fresh.size}, extended classes ${extended.size}, replaced classes ${replaced.size}, new classes ${interp.size - replaced.size}, new/changed static properties ${np.size}"
@@ -751,7 +761,7 @@ private fun orderedInitializers(
  *
  * @param hasJava whether the module that starts the app has Java code
  */
-private fun neighborsOf(
+internal fun neighborsOf(
     own: Part,
     modules: List<Part>,
     errs: MutableCollection<String>,
