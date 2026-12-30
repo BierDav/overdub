@@ -373,10 +373,9 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             sources.from(compilation.compileTaskProvider.map { (it as KotlinCompile).sources })
             // The app links the code. Other modules need only the facts that can affect
             // their own comparison, including the dependency graph of static initializers.
-            val inputsOfParts =
-                if (isApp) data
-                else data.map { files -> files.map { File(it.parentFile, "exports") } }
-            inputs.files(inputsOfParts).withPropertyName("overdub.data")
+            val exports = data.map { files -> files.map { File(it.parentFile, "exports") } }
+            inputs.files(exports).withPropertyName("overdub.exports")
+            if (isApp) inputs.files(data).withPropertyName("overdub.data")
             dependsOn(compilation.compileTaskProvider)
             configure()
         }

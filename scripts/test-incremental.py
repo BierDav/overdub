@@ -20,6 +20,13 @@ BASE = {
 fun price(n: Int = 3): Int = n + 1
 inline fun twice(n: Int): Int = n * 2
 const val TAX = 4
+fun more(): List<Int> = listOf(1)
+fun nullable(): List<Int> = listOf(1)
+fun option(n: Int) = "number"
+fun option(n: Any?) = "anything"
+sealed interface Category
+class Food : Category
+val extra: List<Int> get() = listOf(1)
 fun items() = listOf(1)
 """,
     CORE + "Other.kt": """package shop
@@ -39,6 +46,10 @@ import shop.*
 fun show() = total() + twice(price()) + TAX
 fun title() = "title"
 fun read() = initial()
+fun other() = label(more().first())
+fun optionLabel() = option(1)
+fun nullableLabel() = option(nullable().first())
+fun extraLabel() = label(extra.first())
 """,
     APP + "Screen.kt": """package client
 import androidx.compose.runtime.*
@@ -175,13 +186,17 @@ def exercise(directory):
     check("back to base")
     for label, path, before, after in [
         ("inferred return type", price, "items() = listOf(1)", 'items() = listOf("1")'),
+        ("exported return type", price, "more(): List<Int> = listOf(1)", 'more(): List<String> = listOf("1")'),
+        ("exported getter", price, "extra: List<Int> get() = listOf(1)", 'extra: List<String> get() = listOf("1")'),
+        ("nullability", price, "nullable(): List<Int>", "nullable(): List<Int?>"),
+        ("annotation", price, "fun option(n: Int)", '@Deprecated("old", level = DeprecationLevel.HIDDEN) fun option(n: Int)'),
+        ("sealed subclass", price, "class Food : Category", "class Food : Category\nclass Drink : Category"),
         ("signature", price, "n: Int = 3", "n: Int = 3, extra: Int = 0"),
         ("default", price, "Int = 3", "Int = 9"),
         ("inline with local and downstream callers", price, "n * 2", "n * 3"),
         ("constant", price, "TAX = 4", "TAX = 8"),
         ("different call in a file using defaults and inline code", other, "twice(price())", "twice(price(4))"),
         ("supertype", other, "Product : First", "Product : Second"),
-        ("new class", other, "interface Second", "interface Second\nclass Added"),
         ("remember", screen, "remember { 1 }", "remember { 1 } + remember { 2 }"),
         ("top-level value", screen, "top = read()", "top = read() + 1"),
         ("initializer through two modules", other, "initial() = 7", "initial() = 8"),

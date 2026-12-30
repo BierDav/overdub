@@ -94,6 +94,14 @@ private class Comparison(
             val file = file(key)
             if (file.exists()) put(digest(file))
         }
+        // The JVM linker keys erase some Kotlin types. Include the declarations of every
+        // upstream module even when its part and the caller's own sources are unchanged.
+        for (line in file("modules").readLines()) {
+            val columns = line.split('\t')
+            if (columns.getOrNull(2) == "classes") continue
+            val view = File(File(columns.first()).parentFile, "exports")
+            put(view.readText().substringBefore('\n'))
+        }
         for (path in
             options.main["resources"].orEmpty().split(File.pathSeparator).filter {
                 it.isNotEmpty()
@@ -180,7 +188,10 @@ private class Comparison(
         if ("part" in options.main) {
             val view = File(output.parentFile, "exports")
             if (index.isFile && exports.isFile) exports.copyTo(view, overwrite = true)
-            else view.writeText(digest(pending))
+            else {
+                // No index to distinguish bodies from declarations. Any edit may affect callers.
+                view.writeText(Manifest.idOf(listOf(digest(pending)), files.map { it.toString() }))
+            }
         }
         // The CLI watches the update while Gradle runs. Never expose a speculative comparison.
         Files.move(
