@@ -29,7 +29,13 @@ class Food : Category
 val extra: List<Int> get() = listOf(1)
 fun items() = listOf(1)
 """,
+    CORE + "Known.kt": """package shop
+import kotlin.contracts.*
+@OptIn(ExperimentalContracts::class)
+fun known(x: Any?) { contract { returns() implies (x is Int) } }
+""",
     CORE + "Other.kt": """package shop
+fun knownLabel(x: Any?): String { known(x); return option(x) }
 fun total() = twice(price()) + TAX
 fun initial() = 7
 fun label(n: Int) = "number"
@@ -48,6 +54,7 @@ fun title() = "title"
 fun read() = initial()
 fun other() = label(more().first())
 fun optionLabel() = option(1)
+fun knownCardLabel(x: Any?): String { known(x); return option(x) }
 fun nullableLabel() = option(nullable().first())
 fun extraLabel() = label(extra.first())
 """,
@@ -191,6 +198,7 @@ def exercise(directory):
         ("nullability", price, "nullable(): List<Int>", "nullable(): List<Int?>"),
         ("annotation", price, "fun option(n: Int)", '@Deprecated("old", level = DeprecationLevel.HIDDEN) fun option(n: Int)'),
         ("sealed subclass", price, "class Food : Category", "class Food : Category\nclass Drink : Category"),
+        ("contract", CORE + "Known.kt", "x is Int", "x != null"),
         ("signature", price, "n: Int = 3", "n: Int = 3, extra: Int = 0"),
         ("default", price, "Int = 3", "Int = 9"),
         ("inline with local and downstream callers", price, "n * 2", "n * 3"),

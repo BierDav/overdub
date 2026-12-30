@@ -38,6 +38,24 @@ class DevComparisonTest {
     }
 
     @Test
+    fun `a contract in a body is part of what callers see`() {
+        val contract =
+            """
+            @OptIn(kotlin.contracts.ExperimentalContracts::class)
+            fun known(x: Any?) {
+                kotlin.contracts.contract { returns() implies (x is Int) }
+            }
+            """
+                .trimIndent()
+        app.compile(app.host, "mode" to "host", *module, source = contract)
+        compare(contract)
+        val exports = File(cache, "exports")
+        val before = exports.readText()
+        compare(contract.replace("x is Int", "x != null"))
+        assertNotEquals(before, exports.readText())
+    }
+
+    @Test
     fun `callers see a change in the element type even with identical bodies`() {
         val ints = "fun items(): List<Int> = emptyList()"
         app.compile(app.host, "mode" to "host", *module, source = ints)
