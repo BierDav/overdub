@@ -49,7 +49,9 @@ class Settings(private val environment: Map<String, String> = System.getenv()) {
         get("OAUTH_SESSION_SECRET")
             ?: adminToken
             ?: provider?.secret
-            ?: error("Set OVERDUB_ADMIN_TOKEN, or OAUTH_ISSUER, OAUTH_CLIENT_ID and OAUTH_SESSION_SECRET.")
+            ?: error(
+                "Set OVERDUB_ADMIN_TOKEN, or OAUTH_ISSUER, OAUTH_CLIENT_ID and OAUTH_SESSION_SECRET."
+            )
 
     class Provider(
         val name: String,

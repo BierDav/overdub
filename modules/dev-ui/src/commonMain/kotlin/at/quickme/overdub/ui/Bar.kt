@@ -10,10 +10,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -94,7 +97,14 @@ internal enum class Placement {
     Top,
     Rail,
     Compact,
+    /** A bubble that can be as narrow as its icon, which stays at this edge as it grows. */
+    BubbleLeft,
+    BubbleRight,
 }
+
+/** The bubble while only its icon shows, and with the status next to it. */
+internal val bubbleIcon = 44.dp
+internal val bubbleStatus = 212.dp
 
 @Composable
 internal fun StatusBar(
@@ -106,9 +116,11 @@ internal fun StatusBar(
     waitTrack: DevWaitTrack,
     dark: Boolean,
     placement: Placement,
+    open: Boolean = false,
 ) {
+    val bubble = placement == Placement.BubbleLeft || placement == Placement.BubbleRight
     val rail = placement == Placement.Rail
-    val compact = placement == Placement.Compact
+    val compact = placement == Placement.Compact || bubble
     val phase = activity.phase
     val tone = phase.tone
     val paper by
@@ -149,7 +161,11 @@ internal fun StatusBar(
                         layoutDirection == LayoutDirection.Rtl,
                     )
             }
-            .clickable(onClickLabel = "Open Overdub", role = Role.Button, onClick = onOpen)
+            .clickable(
+                onClickLabel = if (open) "Close controls" else "Open Overdub",
+                role = Role.Button,
+                onClick = onOpen,
+            )
             .semantics {
                 liveRegion = LiveRegionMode.Polite
                 if (working)
@@ -182,6 +198,25 @@ internal fun StatusBar(
         }
         return
     }
+    if (bubble) {
+        val iconRight = placement == Placement.BubbleRight
+        // A row starts on the right in a right-to-left layout. The icon has to stay where it is.
+        val iconFirst = iconRight == (LocalLayoutDirection.current == LayoutDirection.Rtl)
+        Row(
+            surface
+                .fillMaxWidth()
+                .height(bubbleIcon)
+                .atLeast(bubbleStatus, iconRight)
+                .padding(horizontal = 11.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (iconFirst) OverdubMark(ink, phase, Modifier.size(22.dp)) else Chevron(ink, open)
+            StatusLabels(phase, detail, ink, compact = true)
+            if (iconFirst) Chevron(ink, open) else OverdubMark(ink, phase, Modifier.size(22.dp))
+        }
+        return
+    }
     Row(
         surface
             .fillMaxWidth()
@@ -193,6 +228,17 @@ internal fun StatusBar(
         OverdubMark(ink, phase, Modifier.size(22.dp))
         StatusLabels(phase, detail, ink, compact)
         Chevron(ink)
+    }
+}
+
+/**
+ * Lays the content out in this [width] even in a narrower bubble, which then shows one end of it.
+ */
+internal fun Modifier.atLeast(width: Dp, right: Boolean) = layout { content, constraints ->
+    val full = maxOf(constraints.maxWidth, width.roundToPx())
+    val placed = content.measure(constraints.copy(minWidth = full, maxWidth = full))
+    layout(constraints.maxWidth, placed.height) {
+        placed.place(if (right) constraints.maxWidth - full else 0, 0)
     }
 }
 
@@ -299,8 +345,8 @@ private fun RowScope.StatusLabels(phase: DevPhase, detail: String, ink: Color, c
 }
 
 @Composable
-private fun Chevron(ink: Color) {
-    androidx.compose.foundation.Canvas(Modifier.size(14.dp)) {
+private fun Chevron(ink: Color, up: Boolean = false) {
+    androidx.compose.foundation.Canvas(Modifier.size(14.dp).rotate(if (up) 180f else 0f)) {
         val stroke = 1.5.dp.toPx()
         drawLine(
             ink,

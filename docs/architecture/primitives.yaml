@@ -177,7 +177,7 @@ primitives:
   - id: hot-reload
     group: device
     name: Hot reload
-    summary: Finds the computer, fetches updates for the last build or a kept release and preserves UI state when Compose can reuse its groups and slots. Optional Compose controls share a single animated status mark across a top bar in portrait, an upright left rail in landscape, a floating desktop window and a remote-operated panel on Android TV that can open from the player’s own settings. On the JVM, checks inferred types and upstream declarations before reusing a comparison and retries a failed incremental Kotlin compilation once for known diagnostics.
+    summary: Finds the computer, fetches updates for the last build or a kept release and preserves UI state when Compose can reuse its groups and slots. Optional Compose controls share a single animated status mark across a top bar in portrait, an upright left rail in landscape, a desktop icon beside the window that grows into the controls and a remote-operated panel on Android TV that can open from the player’s own settings. On the JVM, checks inferred types and upstream declarations before reusing a comparison and retries a failed incremental Kotlin compilation once for known diagnostics.
     code:
       - modules/dev/
       - modules/dev-ui/
