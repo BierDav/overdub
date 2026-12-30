@@ -18,6 +18,8 @@ import kotlinx.serialization.json.jsonObject
 private const val PLUGIN = "at.quickme.overdub"
 private const val PREFIX = "overdub-project "
 private val cliVersion = resource("overdub-cli-version.txt").trim()
+private val supportedKotlin =
+    resource("overdub-compilers.txt").trim().lines().map { it.substringBefore('=') }
 
 private fun resource(name: String) =
     checkNotNull(Doctor::class.java.getResource("/$name")).readText()
@@ -41,6 +43,10 @@ private data class Module(
             (release?.let { ", release $it" } ?: "")
 
     fun checkSetup() {
+        if (kotlin !in supportedKotlin)
+            stop(
+                "$path uses Kotlin $kotlin. Overdub supports Kotlin ${supportedKotlin.joinToString(" and ")}."
+            )
         if (targets.isBlank())
             stop("$path has no Kotlin targets. Configure a target such as jvm().")
         if (!unsupported.isNullOrEmpty())

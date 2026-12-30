@@ -45,12 +45,42 @@ warms each workload for one second, then reports the best and middle of
 31 samples of at least 30 ms each. The table uses the `middle` time, then
 compares the median across processes.
 
-Android ART has different compilation and dispatch costs. Device timing
-remains unmeasured. Three pairs on a shared machine give an estimate for
-this tight loop. They say little about UI frame times, other loop shapes
-or whole-app speed.
+### Pixel 11 Pro, Android 17
 
-## Repeat the comparison
+On 2026-12-30 a separate ART microbenchmark summed the integers from 1 to
+50,000. The median of the 12 batch medians fell from **2,530 to 1,473 µs**
+(42%). This measures a tight loop dominated by dispatch. It does not predict
+UI frame times or whole-app speed.
+
+| App process | Before, µs | Grouped dispatch, µs |
+| --- | --- | --- |
+| 1 | 1956, 2537, 2553, 2523 | 1464, 1482, 1614, 1621 |
+| 2 | 3202, 4399, 4641, 2551 | 1355, 2285, 2160, 1692 |
+| 3 | 1942, 1930, 1923, 1928 | 1220, 1228, 1220, 1226 |
+
+Both runtimes were compiled with Kotlin 2.5.0 to isolate the interpreter
+change. One test APK contained both, with the old runtime in a separate
+package, compiled by D8 9.6.3 in release mode. Each process ran four pairs
+of batches, alternating which runtime went first. Each batch warmed up for
+30 calls and timed 31 calls to `Interp.invokeA` on a worker thread. Every
+call had to return 1,250,025,000. The second process had more timing variation.
+
+To repeat the loop, link this function with five primitive registers and one
+Int parameter in register 0. Return an Int. The numbers are word offsets.
+
+```text
+ 0  LDI  1 1
+ 3  LDI  2 1
+ 6  LDI  3 0
+ 9  MOVP 4 1
+12  ADD  3 3 4
+16  JEQ  1 0 26
+20  LADD 1 1 2
+24  JMP  9
+26  RTP  3
+```
+
+## Repeat the desktop comparison
 
 From the repository root with JDK 21, Python 3 and the desktop libraries for
 Skiko installed, build the previous runtime in a temporary directory. Build
@@ -61,7 +91,7 @@ and put the selected runtime first on the classpath for each fresh JVM.
 out=$(mktemp -d)
 git archive 13ddc10 | tar -x -C "$out"
 (cd "$out" && ./gradlew :overdub-runtime:jvmJar)
-cp "$out"/modules/runtime/build/libs/overdub-runtime-jvm-*.jar "$out/before.jar"
+cp "$out"/modules/runtime/build/libs/overdub-runtime-jvm-0.1.0-SNAPSHOT.jar "$out/before.jar"
 
 cd benchmarks
 python3 - <<'PY'
@@ -74,7 +104,7 @@ target.keep("store")
 update, _ = target.update("-Pinterpret=^(work|app)[./]")
 shutil.copy(update, run.BUILD / "apps/everything.ovd")
 PY
-cp ../modules/runtime/build/libs/overdub-runtime-jvm-*.jar "$out/after.jar"
+cp ../modules/runtime/build/libs/overdub-runtime-jvm-0.1.0-SNAPSHOT.jar "$out/after.jar"
 for version in before after before after before after; do
     echo "$version"
     java -Xms256m -Xmx256m -Djava.awt.headless=true \
