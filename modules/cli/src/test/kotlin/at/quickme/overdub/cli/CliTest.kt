@@ -39,6 +39,24 @@ class CliTest {
     }
 
     @Test
+    fun `common source compilation respects targets and Gradle properties`() {
+        val jvm = InstalledApp(dir, dir, "desktop")
+        val android = InstalledApp(dir, dir, "android")
+        File(dir, "build/classes/kotlin/desktop/main")
+            .apply { mkdirs() }
+            .resolve("AppKt.class")
+            .createNewFile()
+        val key = "kotlin.jvm.enableIncrementalCompilationOfCommonSources"
+        assertEquals("-P$key=true", commonSourcesOption(dir, listOf(jvm)))
+        assertEquals(null, commonSourcesOption(dir, listOf(android)))
+        assertEquals(null, commonSourcesOption(dir, listOf(jvm, android)))
+        for (setting in listOf("overdub.incremental=false", "overdub.full=true", "$key = false")) {
+            File(dir, "gradle.properties").writeText(setting)
+            assertEquals(null, commonSourcesOption(dir, listOf(jvm)), setting)
+        }
+    }
+
+    @Test
     fun `only signed development APKs can be published`() {
         val key = File(dir, "overdub.key")
         run("keygen", key.path)
