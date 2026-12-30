@@ -270,6 +270,7 @@ primitives:
       - modules/compiler/src/test/
       - modules/gradle-plugin/build.gradle.kts
       - modules/gradle-plugin/src/test/
+      - scripts/test-incremental.py
       - samples/counter/build.gradle.kts
     docs:
       - docs/testing.md
