@@ -1,6 +1,6 @@
 plugins {
     alias(libs.plugins.kotlin.jvm)
-    kotlin("plugin.serialization") version "2.5.0"
+    alias(libs.plugins.kotlin.serialization)
     id("overdub.kotlin")
     id("overdub.publish")
 }

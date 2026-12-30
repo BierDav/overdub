@@ -21,6 +21,6 @@ Gradle reports the actual Kotlin Multiplatform modules, including plugins applie
 
 ## What the checks mean
 
-`doctor` shows Java, Kotlin, named targets, the Compose runtime version when declared directly in common code, and the plugin and release versions. It exits unsuccessfully when Gradle fails, no app declares a release, the CLI and plugin differ or a module with Overdub has a target without a runtime. A missing manifest is normal before the first release. The target list includes configured Apple targets even on Linux. Build them on a Mac.
+`doctor` shows Java, the selected Kotlin compiler, named targets, the Compose runtime version when declared directly in common code, and the plugin and release versions. It exits unsuccessfully when Gradle fails, no app declares a release, the CLI and plugin differ or an Overdub module uses an unsupported [compiler](kotlin-versions.md) or target. A missing manifest is normal before the first release. The target list includes configured Apple targets even on Linux. Build them on a Mac.
 
 For [hot reload](../README.md#hot-reload), add the development dependency to the debug build only, wrap your UI and launch the app. For [signed updates](../README.md#bring-it-to-the-app), create a key, set up the download URL and confirm startup in the app. Run `overdub release` for the build you ship, commit the manifests and try `overdub update --check` after an edit. Only that build can tell you whether the change fits.

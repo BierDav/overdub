@@ -4,9 +4,12 @@ if (gradle.parent == null) {
         gradle.rootProject.allprojects.each { p ->
             def kmp = p.plugins.findPlugin("org.jetbrains.kotlin.multiplatform")
             if (!kmp) return
-            def wrapper = kmp.class.classLoader.loadClass("org.jetbrains.kotlin.gradle.plugin.KotlinPluginWrapperKt")
+            def kotlin = p.extensions.getByName("kotlin")
+            // The Kotlin Gradle plugin and the compiler it selects can have different versions.
+            def compiler = kotlin.hasProperty("compilerVersion") ? kotlin.compilerVersion.get() :
+                kmp.class.classLoader.loadClass("org.jetbrains.kotlin.gradle.plugin.KotlinPluginWrapperKt").getKotlinPluginVersion(p)
             def plugin = p.plugins.findPlugin("at.quickme.overdub")
-            def targets = p.extensions.getByName("kotlin").targets.findAll { it.platformType.name() != "common" }
+            def targets = kotlin.targets.findAll { it.platformType.name() != "common" }
             def unsupported = targets.findAll { target ->
                 def platform = target.platformType.name()
                 if (platform == "native") {
@@ -18,7 +21,7 @@ if (gradle.parent == null) {
                 p.configurations.findByName(name)?.dependencies?.toList() ?: []
             }.find { it.group in ["org.jetbrains.compose.runtime", "androidx.compose.runtime"] && it.name == "runtime" }
             def info = [
-                path: p.path, build: p.buildFile.absolutePath, kotlin: wrapper.getKotlinPluginVersion(p),
+                path: p.path, build: p.buildFile.absolutePath, kotlin: compiler,
                 targets: targets.collect { it.name }.join(", "),
                 unsupported: unsupported.collect { it.name }.join(", "),
                 compose: compose?.version,
