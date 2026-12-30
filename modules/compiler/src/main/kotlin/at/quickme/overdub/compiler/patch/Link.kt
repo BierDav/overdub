@@ -55,6 +55,8 @@ internal class Link(
     // the changed entry that led to it. Other modules send locations for entries only.
     private val declarations by lazy {
         buildMap {
+            // Linking the kept parts again has no declarations. Its refusals lead to a full build.
+            if (g == null) return@buildMap
             for ((d, f) in g.appFns) put(f, d)
             for ((d, f) in g.methodFns) if (d is IrFunction) put(f, d)
         }
@@ -198,7 +200,7 @@ internal class Link(
 
     private fun missing(key: String, home: Part): String {
         val module = if (home === own) "" else " of '${home.exports.name}'"
-        val api = if (home === own) g.libraryEntry(key) else null
+        val api = if (home === own) g?.libraryEntry(key) else null
         val fix =
             when {
                 api != null -> "try overdub { api.add(\"$api\") } in the next store build"
