@@ -11,6 +11,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # Another supported version, such as 2.4.21. That one always compiles the whole module.
 KOTLIN = sys.argv[1] if len(sys.argv) > 1 else "2.5.0"
+# What a build says that couldn't use its cache. Kotlin 2.4 has just compiled the module anyway.
+WHOLE = "full module comparison" if KOTLIN == "2.5.0" else "reused full Kotlin compilation"
 TASK = ":app:overdubUpdateJvm"
 UPDATE = "app/build/overdub/dev/jvm/update.ovd"
 CACHE = "core/build/overdub/incremental/jvm"
@@ -242,7 +244,7 @@ def exercise(directory):
         else:
             shutil.rmtree(cache)
         edit(price, "n + 1", "n + " + str({None: 8, "part": 7, "index": 6}[name]))
-        assert "full module comparison" in check(f"missing or corrupt cache {name}")
+        assert WHOLE in check(f"missing or corrupt cache {name}")
     host()
     check("new installed base")
     check("old kept release", kept=True)
