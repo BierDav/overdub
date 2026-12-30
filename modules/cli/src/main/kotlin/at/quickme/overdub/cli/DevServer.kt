@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
@@ -74,6 +75,12 @@ internal class DevServer(
     }
 
     private val updates = MutableStateFlow(emptyMap<String, Published>())
+    private val buildProgress = BuildProgress()
+
+    fun beginBuild() = buildProgress.begin()
+
+    fun buildLine(line: String) = buildProgress.line(line)
+
     private val greeted = HashSet<String>()
 
     /** The exact builds of all apps that asked, also of those that get nothing. */
@@ -185,12 +192,19 @@ internal class DevServer(
                     val family = build.substringBefore(':')
                     val id = build.substringAfter(':', "")
                     running.update { it + id.ifEmpty { family } }
-                    if (!isReady && withTimeoutOrNull(wait) { serving.first { it } } == null)
+                    val isUi = lines.getOrNull(2) == "ui/2"
+                    // The controls show how the first build gets on. Anything else waits for it.
+                    if (
+                        !isReady &&
+                            !isUi &&
+                            withTimeoutOrNull(wait) { serving.first { it } } == null
+                    )
                         ByteArray(0)
                     else {
                         val current = updates.value[family]?.payload(id)
-                        seen(family, id.ifEmpty { family }, after, current)
-                        next(family, id, after, acknowledged)
+                        if (isReady) seen(family, id.ifEmpty { family }, after, current)
+                        if (isUi) uiReply(family, id, after, lines.getOrNull(3))
+                        else next(family, id, after, acknowledged)
                     }
                 }
             stream.send().run {
@@ -250,6 +264,31 @@ internal class DevServer(
                 val time = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - it)
                 log("on the screen after $time ms")
             }
+    }
+
+    /** Status changes wake a long poll even when a failed build produced no new bytes. */
+    private suspend fun uiReply(
+        build: String,
+        id: String,
+        after: Int,
+        previous: String?,
+    ): ByteArray {
+        withTimeoutOrNull(wait) {
+            combine(updates, buildProgress.current) { all, state ->
+                    state.token() != previous ||
+                        all[build]?.payload(id)?.let { it.contentHashCode() != after } == true
+                }
+                .first { it }
+        }
+        val current = updates.value[build]?.payload(id)
+        val bytes =
+            when {
+                current != null -> current.takeUnless { it.contentHashCode() == after }
+                isReady && build.startsWith("u") && !isCurrent(build) ->
+                    NEEDS_BUILD.takeUnless { it.contentHashCode() == after }
+                else -> null
+            } ?: ByteArray(0)
+        return buildProgress.header(bytes.size) + bytes
     }
 
     private suspend fun next(

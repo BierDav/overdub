@@ -21,18 +21,31 @@ internal class Computer(private val key: String) {
      * The next update for [build] after the one with the hash [after]. Empty if there is none for a
      * while, null without the computer.
      */
-    suspend fun updateAfter(build: String, after: Int, tools: DevTools? = null): ByteArray? =
+    suspend fun updateAfter(
+        build: String,
+        after: Int,
+        tools: DevTools? = null,
+        transfer: DevTransfer? = null,
+    ): ByteArray? =
         try {
             val computer = connected ?: connect()
-            val suffix = if (tools != null && tagged) "\ntools/1\n$acknowledged" else ""
+            transfer?.begin()
+            val suffix =
+                if (transfer != null) "\nui/2\n${transfer.state}"
+                else if (tools != null && tagged) "\ntools/1\n$acknowledged" else ""
             val reply =
                 withTimeout(SILENCE) { computer.ask("$build\n$after$suffix".encodeToByteArray()) }
             val pieces = ArrayList<ByteArray>()
             // A large update may take long on a slow way. Only silence means that nobody is there.
-            while (true) pieces +=
-                withTimeout(SILENCE) { reply.read() }.takeIf { it.isNotEmpty() } ?: break
+            while (true) {
+                val piece =
+                    withTimeout(SILENCE) { reply.read() }.takeIf { it.isNotEmpty() } ?: break
+                pieces += piece
+                transfer?.read(piece)
+            }
             val bytes = joined(pieces)
-            if (tools == null || bytes.isEmpty()) bytes else untag(bytes, tools)
+            if (transfer != null) transfer.payload(bytes)
+            else if (tools == null || bytes.isEmpty()) bytes else untag(bytes, tools)
         } catch (_: Gone) {
             forget()
         } catch (_: TimeoutCancellationException) {
@@ -68,15 +81,26 @@ internal class Computer(private val key: String) {
      * A save can replace the index during a transfer. In that case ask again without acknowledging
      * the interrupted update. Keep at most one update's worth of pieces.
      */
-    suspend fun load(bytes: ByteArray, host: OverdubHost): Module? {
-        val index = UniversalUpdate.of(bytes) ?: return Overdub.parse(bytes, host)
+    suspend fun load(bytes: ByteArray, host: OverdubHost, transfer: DevTransfer? = null): Module? {
+        val index = UniversalUpdate.of(bytes)
+        if (index == null) {
+            transfer?.report(DevActivity(DevPhase.LINKING))
+            return Overdub.parse(bytes, host)
+        }
         val needed = index.required(host)
         cache.keys.retainAll(needed)
-        for (hash in needed) if (hash !in cache) {
+        val missing = needed.filterNot { it in cache }
+        if (missing.isNotEmpty())
+            transfer?.report(DevActivity(DevPhase.DOWNLOADING, 0f, downloadingPieces = true))
+        for ((i, hash) in missing.withIndex()) {
             val part = updateAfter("${index.family}/$hash", 0)
             if (part == null || part.isEmpty()) return null
             cache[hash] = part
+            transfer?.report(
+                DevActivity(DevPhase.DOWNLOADING, (i + 1f) / missing.size, downloadingPieces = true)
+            )
         }
+        transfer?.report(DevActivity(DevPhase.LINKING))
         return index.load(host, cache::get)
     }
 

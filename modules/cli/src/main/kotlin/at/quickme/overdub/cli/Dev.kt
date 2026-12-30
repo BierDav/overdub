@@ -21,7 +21,7 @@ import kotlin.concurrent.thread
 /** @param isShared for `overdub share --live`, which has looked for all builds that may run */
 internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = "dev") {
     override fun help(context: Context) =
-        "Hot reload: shows every saved change in the running app. The app needs OverdubDev around its UI."
+        "Hot reload: shows every saved change in the running app. Wrap the development UI in OverdubDevFrame or OverdubDev."
 
     private val project by
         option(help = "folder of the Gradle project")
@@ -82,7 +82,7 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
                 ?: if (fromRelease || link != null) DevKey.create(root)
                 else
                     fail(
-                        "the app has no hot reload. Add overdub-dev to its debug build, then build " +
+                        "the app has no hot reload. Add overdub-dev-ui or overdub-dev to its debug build, then build " +
                             "and start it again."
                     )
         val agents = if (tools) AgentHost(root, key.public, candidates) else null
@@ -128,6 +128,7 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
                     echo("This cannot be shown live. Build it: overdub share")
             }
         while (true) {
+            server.beginBuild()
             val gradle = continuousBuild(root, apps, prepare, resets.values)
             var failed: String? = null
             val reader =
@@ -135,6 +136,7 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
                     gradle.inputStream.bufferedReader().use { input ->
                         while (true) {
                             val line = input.readLine() ?: break
+                            server.buildLine(line)
                             agents?.revisions?.line(line)
                             log.line(line)
                             failed = retry?.line(line)
