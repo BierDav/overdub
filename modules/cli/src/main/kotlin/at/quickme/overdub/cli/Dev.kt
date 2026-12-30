@@ -15,6 +15,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Path
 import java.util.Properties
+import java.util.UUID
 import kotlin.concurrent.thread
 
 /** @param isShared for `overdub share --live`, which has looked for all builds that may run */
@@ -107,25 +108,52 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
         val waiting = "waiting for changes of $names"
         if (prepare) echo("preparing the first update for $names") else echo(waiting)
         if (isShared) echo("changes elsewhere need a build: overdub share")
-        val gradle = continuousBuild(root, apps, prepare)
+        watch(root, prepare, server, agents, waiting, ::publishUpdates)
+    }
+
+    private fun watch(
+        root: File,
+        prepare: Boolean,
+        server: DevServer,
+        agents: AgentHost?,
+        waiting: String,
+        publishUpdates: () -> Unit,
+    ): Nothing {
+        val retry = if (apps.all { it.localJvm }) KotlinRetry() else null
+        val resets = mutableMapOf<String, String>()
         val log =
             GradleLog(verbose, reasons = true) {
                 echo(it)
                 if (isShared && NEEDS_BUILD in it)
                     echo("This cannot be shown live. Build it: overdub share")
             }
-        thread(isDaemon = true) {
-            gradle.inputStream.bufferedReader().forEachLine {
-                agents?.revisions?.line(it)
-                log.line(it)
-                if (!server.isReady) server.firstBuild(it) { echo(waiting) }
+        while (true) {
+            val gradle = continuousBuild(root, apps, prepare, resets.values)
+            var failed: String? = null
+            val reader =
+                thread(isDaemon = true) {
+                    gradle.inputStream.bufferedReader().use { input ->
+                        while (true) {
+                            val line = input.readLine() ?: break
+                            agents?.revisions?.line(line)
+                            log.line(line)
+                            if (!server.isReady) server.firstBuild(line) { echo(waiting) }
+                            failed = retry?.line(line) ?: continue
+                            gradle.destroy()
+                            break
+                        }
+                    }
+                }
+            while (gradle.isAlive) {
+                if (server.isReady) publishUpdates()
+                Thread.sleep(POLL)
             }
+            reader.join()
+            val task = failed ?: throw PrintMessage("Gradle has stopped", gradle.exitValue(), true)
+            echo("retrying $task with a full Kotlin compilation")
+            resets[task] = "-Poverdub.retry.$task=${UUID.randomUUID()}"
+            agents?.revisions?.begin()
         }
-        while (gradle.isAlive) {
-            if (server.isReady) publishUpdates()
-            Thread.sleep(POLL)
-        }
-        throw PrintMessage("Gradle has stopped", gradle.exitValue(), true)
     }
 
     /**
@@ -252,7 +280,12 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
         echo("${app.name}: $text")
     }
 
-    private fun continuousBuild(root: File, apps: List<InstalledApp>, prepare: Boolean): Process {
+    private fun continuousBuild(
+        root: File,
+        apps: List<InstalledApp>,
+        prepare: Boolean,
+        resets: Collection<String>,
+    ): Process {
         val release = apps.firstNotNullOfOrNull { it.release }
         // Another app can have a release of the same name, with other data of a shared module.
         val app = apps.map { it.path }.distinct().singleOrNull()
@@ -270,6 +303,7 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
                     release?.let { "-Poverdub.dev.release=$it" },
                     app?.takeIf { release != null }?.let { "-Poverdub.app=:$it" },
                 ) +
+                resets +
                 apps.map { it.task },
         )
     }
@@ -394,4 +428,33 @@ internal fun commonSourcesOption(root: File, apps: List<InstalledApp>): String? 
     )
         return null
     return "-P$key=true"
+}
+
+/** Kotlin can reject a correct common declaration after an incremental JVM compile. */
+internal class KotlinRetry {
+    private var suspect = false
+    private var task: String? = null
+    private var retried = false
+
+    fun line(line: String): String? {
+        if (line.startsWith("Execution failed for task '")) {
+            task =
+                line.substringAfter('\'').substringBefore('\'').takeIf {
+                    it.substringAfterLast(':').startsWith("compileKotlin")
+                }
+        }
+        if (
+            "EXPECT_ACTUAL_IR_MISMATCH" in line ||
+                "doesn't match the 'actual' declaration" in line ||
+                "Unhandled intrinsic in ExpressionCodegen" in line ||
+                "Incremental compilation failed" in line
+        )
+            suspect = true
+        if (!line.startsWith("BUILD ")) return null
+        val retry = task.takeIf { suspect && !retried && line.startsWith("BUILD FAILED") }
+        retried = retry != null
+        suspect = false
+        task = null
+        return retry
+    }
 }

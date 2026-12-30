@@ -261,6 +261,32 @@ class CliTest {
     }
 
     @Test
+    fun `a failed incremental compile gets one clean retry of that task`() {
+        val retry = KotlinRetry()
+        val task = ":shared:compileKotlinDesktop"
+        fun failed(message: String): String? {
+            assertEquals(null, retry.line("e: $message"))
+            assertEquals(null, retry.line("Execution failed for task '$task'."))
+            return retry.line("BUILD FAILED in 1s")
+        }
+        assertEquals(null, failed("Unresolved reference"))
+        for (error in
+            listOf(
+                "The 'actual' declaration 'Box.<init>' from '<commonMain> for JVM' doesn't match the 'actual' declaration",
+                "EXPECT_ACTUAL_IR_MISMATCH",
+                "Unhandled intrinsic in ExpressionCodegen",
+                "Incremental compilation failed",
+            )) {
+            assertEquals(task, failed(error))
+            assertEquals(null, failed(error))
+            assertEquals(null, retry.line("BUILD SUCCESSFUL in 1s"))
+        }
+        retry.line("Incremental compilation failed")
+        retry.line("BUILD SUCCESSFUL in 1s")
+        assertEquals(null, failed("Unresolved reference"))
+    }
+
+    @Test
     fun `the log shows errors with their reasons and nothing else`() {
         val shown = ArrayList<String>()
         val log = GradleLog(verbose = false) { shown += it }
