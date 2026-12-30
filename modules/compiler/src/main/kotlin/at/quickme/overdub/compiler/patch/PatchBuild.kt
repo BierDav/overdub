@@ -15,6 +15,7 @@ import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.allOverridden
+import at.quickme.overdub.compiler.codegen.constant
 import at.quickme.overdub.compiler.codegen.create
 import at.quickme.overdub.compiler.codegen.creation
 import at.quickme.overdub.compiler.codegen.delegation
@@ -596,8 +597,13 @@ internal fun OverdubExtension.patch(
     part.resources = filesForAll
     part.stateless = (ownAccessors + movedLambdas).mapTo(HashSet()) { "prop:" + Keys.prop(it) }
     if (reload != null) {
-        // also the moved lambdas that are new, and the object for the first ones of a file
-        for (p in np) if (p.getter?.movedLambda() != null) part.stateless += "prop:" + Keys.prop(p)
+        // also the moved lambdas that are new, and the object for the first ones of a file. A
+        // constant holds nothing that the next version could lose either.
+        for (p in np) if (
+            p.getter?.movedLambda() != null ||
+                !p.isVar && p.backingField?.initializer?.expression?.constant() != null
+        )
+            part.stateless += "prop:" + Keys.prop(p)
         for (c in interp) if (c.holdsMovedLambdas()) part.stateless += "obj:" + Keys.cls(c)
     }
     val initializers = changed.filter { i ->
