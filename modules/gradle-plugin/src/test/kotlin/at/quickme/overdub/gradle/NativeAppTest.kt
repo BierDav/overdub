@@ -23,14 +23,39 @@ class NativeAppTest {
     private val app = TestApp()
 
     @Test
+    fun `earlier Kotlin links the published Native libraries and installs an update`() {
+        checkUpdate("2.4.21")
+        app.delete()
+    }
+
+    @Test
     fun `an executable takes an update, at its start and while it runs`() {
+        checkUpdate("2.5.0")
+        app.write("src/macosMain/kotlin/Button.kt", button(BUTTON))
+
+        app.write("src/commonMain/kotlin/App.kt", app(""))
+        app.useGradleOfThisBuild()
+        assertEquals(
+            "taps 0, taps 1, clicks 1, clicks 2",
+            reload { app.write("src/commonMain/kotlin/App.kt", app(CHANGES)) },
+        )
+
+        val executable = File(app.dir, "build/bin/macosArm64/debugExecutable/app.kexe").path
+        Rollback(app, "macosArm64", listOf(executable)) {
+                app.write("src/commonMain/kotlin/App.kt", app("", it))
+            }
+            .check("Ada has 2, sum 3, [1]")
+        app.delete()
+    }
+
+    private fun checkUpdate(kotlin: String) {
         app.write("gradle.properties", "org.gradle.jvmargs=-Xmx3g\n")
         app.write(
             "build.gradle.kts",
             """
             plugins {
-                kotlin("multiplatform") version "2.5.0"
-                kotlin("plugin.compose") version "2.5.0"
+                kotlin("multiplatform") version "$kotlin"
+                kotlin("plugin.compose") version "$kotlin"
                 id("at.quickme.overdub") version "${app.version}"
             }
             overdub { release = "1.0" }
@@ -64,21 +89,6 @@ class NativeAppTest {
             "Ada owns 2 (Text), sum 6, [1, 2], late 7, <3>, new false",
             start("build/overdub/patch/macosArm64/update.ovd"),
         )
-        app.write("src/macosMain/kotlin/Button.kt", button(BUTTON))
-
-        app.write("src/commonMain/kotlin/App.kt", app(""))
-        app.useGradleOfThisBuild()
-        assertEquals(
-            "taps 0, taps 1, clicks 1, clicks 2",
-            reload { app.write("src/commonMain/kotlin/App.kt", app(CHANGES)) },
-        )
-
-        val executable = File(app.dir, "build/bin/macosArm64/debugExecutable/app.kexe").path
-        Rollback(app, "macosArm64", listOf(executable)) {
-                app.write("src/commonMain/kotlin/App.kt", app("", it))
-            }
-            .check("Ada has 2, sum 3, [1]")
-        app.delete()
     }
 
     private fun start(vararg arguments: String) =
