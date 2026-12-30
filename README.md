@@ -38,7 +38,7 @@ There is no JavaScript engine, no second heap and no downloaded native code. If 
 
 ## Use it in an app
 
-With a CLI built from this checkout, you can have Gradle find the app and check the setup. Make the matching plugin and dependencies available in your repositories first, as described below. The published beta.8 CLI predates these commands.
+The CLI can have Gradle find the app and check the setup. Make the matching plugin and dependencies available in your repositories first, as described below.
 
 ```sh
 overdub init --dry-run --release 1.4.0
@@ -51,12 +51,12 @@ In a build with several Kotlin Multiplatform modules, add `--module :shared` to 
 Apply the plugin to the module with your shared code, next to the Kotlin Multiplatform and Compose plugins:
 
 ```kotlin
-plugins { id("at.quickme.overdub") version "0.1.0-beta.8" }
+plugins { id("at.quickme.overdub") version "0.1.0-beta.9" }
 
 overdub { release = "1.4.0" } // the version in the store
 ```
 
-For beta.8, download [the Maven repository](https://github.com/BierDav/overdub/releases/download/v0.1.0-beta.8/overdub-maven-0.1.0-beta.8.zip) from [GitHub Releases](https://github.com/BierDav/overdub/releases) and unzip it into `overdub-maven/` next to `settings.gradle.kts`. Add that folder to both lists of repositories in `settings.gradle.kts`. Keep your other repositories for dependencies.
+For beta.9, download [the Maven repository](https://github.com/BierDav/overdub/releases/download/v0.1.0-beta.9/overdub-maven-0.1.0-beta.9.zip) from [GitHub Releases](https://github.com/BierDav/overdub/releases) and unzip it into `overdub-maven/` next to `settings.gradle.kts`. Add that folder to both lists of repositories in `settings.gradle.kts`. Keep your other repositories for dependencies.
 
 ```kotlin
 pluginManagement {
@@ -81,10 +81,10 @@ Starting with beta.5, GitHub Releases and GitHub Container Registry (GHCR) carry
 <details>
 <summary>Download from GitHub Container Registry</summary>
 
-`ghcr.io/bierdav/overdub:0.1.0-beta.8` is an OCI artifact with two named ZIP files. If GitHub requires authentication, use an account with package read access. With [crane](https://github.com/google/go-containerregistry/tree/main/cmd/crane) and jq, download and extract the Maven repository like this.
+`ghcr.io/bierdav/overdub:0.1.0-beta.9` is an OCI artifact with two named ZIP files. If GitHub requires authentication, use an account with package read access. With [crane](https://github.com/google/go-containerregistry/tree/main/cmd/crane) and jq, download and extract the Maven repository like this.
 
 ```sh
-version=0.1.0-beta.8
+version=0.1.0-beta.9
 repo=ghcr.io/bierdav/overdub
 file=overdub-maven-$version.zip
 digest=$(crane manifest "$repo:$version" | jq -er --arg file "$file" \
@@ -93,7 +93,7 @@ crane blob "$repo@$digest" > "$file"
 unzip "$file" -d overdub-maven
 ```
 
-Use `overdub-cli-$version.zip` for the CLI. The [deployment server](server/README.md) has its own runnable image at `ghcr.io/bierdav/overdub-server:0.1.0-beta.8`.
+Use `overdub-cli-$version.zip` for the CLI. The [deployment server](server/README.md) has its own runnable image at `ghcr.io/bierdav/overdub-server:0.1.0-beta.9`.
 
 </details>
 
@@ -156,7 +156,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 21 }
-      - uses: BierDav/overdub/check@v0.1.0-beta.8
+      - uses: BierDav/overdub/check@v0.1.0-beta.9
 ```
 
 The answer is on the page of the run. The check fails if the code does not compile, but not because a change needs a store release. It needs no secret, so it also works for forks. If your Gradle project is in a folder, add `with: { project: app }`. Everywhere else, `overdub update --check` does the same.
@@ -191,7 +191,7 @@ OverdubApp.UpdateEffect()
 
 `start` installs the stored update synchronously and checks the server in the background, once per process. Pass a persistent directory, such as Application Support on iOS. Omit `withUi = false` for apps that always start with a UI. The effect calls `Updates.opened()` and confirms startup with `Updates.worked()` after five seconds in composition. Leaving earlier cancels confirmation. For a different health check, call these functions yourself instead of using the effect.
 
-If this code is in another module than your shared code, such as `androidApp`, that module needs the runtime, too: `implementation("at.quickme.overdub:overdub-runtime:0.1.0-beta.8")`.
+If this code is in another module than your shared code, such as `androidApp`, that module needs the runtime, too: `implementation("at.quickme.overdub:overdub-runtime:0.1.0-beta.9")`.
 
 A downloaded update is used from the next start on. An app takes only updates that are signed with your key, made for exactly this build, and newer than all it had before.
 
@@ -285,9 +285,9 @@ All of this also works from one module to another, if both have the plugin: a ne
 
 ### Built-in controls
 
-Use Java 21 and the [plugin and CLI from a checkout](#use-a-checkout). The controls were added after beta.8. For Android with the included build, set `export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.project.overdub.android=true"` in both terminals so Gradle builds the Android library.
+Use Java 21 and the plugin and CLI from beta.9 or later. For Android with Overdub included [from a checkout](#use-a-checkout), set `export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.project.overdub.android=true"` in both terminals so Gradle builds the Android library.
 
-1. Add `at.quickme.overdub:overdub-dev-ui:0.1.0-SNAPSHOT` to the **development build only**. It includes `overdub-dev`. For an Android app use `debugImplementation` and put the wrapper below in `src/debug`. In `src/release`, define the same `Root()` calling just `App()`. For shared code, see [separate development and release sources](docs/proposals/hot-reload.md#development-only-sources).
+1. Add `at.quickme.overdub:overdub-dev-ui:0.1.0-beta.9` to the **development build only**. It includes `overdub-dev`. For an Android app use `debugImplementation` and put the wrapper below in `src/debug`. In `src/release`, define the same `Root()` calling just `App()`. For shared code, see [separate development and release sources](docs/proposals/hot-reload.md#development-only-sources).
 2. Wrap the app once at the window edge, outside your app’s own inset padding.
 
 ```kotlin

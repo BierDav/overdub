@@ -4,6 +4,8 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+## 0.1.0-beta.9 (2026-12-30)
+
 - Configure the deployment server with an explicit `OAUTH_ISSUER` for OpenID Connect and `GITEA_URL` for linked Gitea accounts. The hosted provider preset has been removed.
 - The dev frame adapts to dark mode, shows an upright label and bottom-up progress on the left in landscape, floats as an icon to the left of JVM desktop windows and opens a D-pad panel on Android TV. TV players can use `DevTvMode.InApp` with `LocalOpenOverdubControls` to keep playback controls and video clear. Use `Hidden` for picture-in-picture. On the desktop the icon widens to the status when you point at it, and a click opens the controls in the same bubble. The app stays visible.
 - [In-app hot reload controls](docs/proposals/hot-reload.md#in-app-controls) for Compose development builds. Wrap your app in `OverdubDevFrame(OverdubApp) { App() }` from `overdub-dev-ui` to review links, switch servers, hold an edit and return to the installed app. The bar uses recent build times, Gradle milestones and download progress to fill as you save. The monochrome logo morphs between states. When returning to Live, the tile cuts its own notch and the upper-right gap stays open. Each attempt fills to the edge before fading and short ticks show when the app is reconnecting. Choose the build computer with one tap. Android keeps the selection on rotation, and desktop remembers approved servers across checkout rebuilds. The existing `OverdubDev` API still works without the UI.
@@ -13,12 +15,12 @@ Until 1.0 every version can break the format of updates and manifests: build the
 - The [interpreter](docs/android-interpreter.md) handles the end of common inclusive range loops in one step. The update format stays the same.
 - [Refused updates](docs/diagnostics.md) now point to the helper that failed when its source is available, show the calls that led there and suggest how to change the code or the next store build.
 - [`overdub init`](docs/setup.md) adds the plugin and release to the app's Gradle Kotlin script and checks the result. `overdub doctor` shows Kotlin modules, targets and versions, and says whether a release has been recorded.
+- GitHub Releases and GHCR carry the CLI and Maven repository. Only stable versions will go to Maven Central. [Get beta.9](README.md#use-it-in-an-app) from GitHub Releases or `ghcr.io/bierdav/overdub:0.1.0-beta.9`. The server image is tagged `ghcr.io/bierdav/overdub-server:0.1.0-beta.9`.
 
 ## 0.1.0-beta.8 (2026-12-29)
 
 - **[`overdub share`](docs/tracks.md#share-a-checkout) goes from a checkout to a link in one command.** It builds the app, uploads it and prints the link. Server and variant come from `overdubApk`, the title and the number from the pull request. The build leaves out R8 and lint by itself. `overdub share --live` shows every saved change in the installed app instead, also in a new checkout: `overdub publish-apk --release` gives the server the files that this needs. Update the server first.
 - **Hot reload survives a change that crashes the UI.** The version before it comes back, also if the crash comes later on another screen, and `OverdubDev` reports `REFUSED`. Before, the screen stayed as it was and ignored every tap, even after an edit that repaired it, or the whole app ended. `HotReloader.show` throws `CrashedChange` in this case.
-- GitHub Releases and GHCR carry the CLI and Maven repository. Only stable versions will go to Maven Central. [Get beta.8](README.md#use-it-in-an-app) from GitHub Releases or `ghcr.io/bierdav/overdub:0.1.0-beta.8`. The server image is tagged `ghcr.io/bierdav/overdub-server:0.1.0-beta.8`.
 
 ## 0.1.0-beta.7 (2026-12-29)
 
