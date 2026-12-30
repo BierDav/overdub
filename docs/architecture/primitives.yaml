@@ -169,7 +169,7 @@ primitives:
   - id: hot-reload
     group: device
     name: Hot reload
-    summary: Shares the first JVM compilation with the comparison, finds the computer from anywhere, fetches updates for the last build or a kept release and keeps the state of the running UI when Compose can reuse its groups and the slots for arguments and remembered values.
+    summary: Prepares the first local JVM update before serving changes, finds the computer from anywhere, fetches updates for the last build or a kept release and keeps the state of the running UI when Compose can reuse its groups and the slots for arguments and remembered values.
     code:
       - modules/dev/
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/DevCompiler.kt

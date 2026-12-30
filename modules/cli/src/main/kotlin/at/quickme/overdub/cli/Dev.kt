@@ -85,7 +85,8 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
                     )
         val agents = if (tools) AgentHost(root, key.public, candidates) else null
         apps = candidates
-        val server = serverFor(root, key, agents)
+        val prepare = agents == null && !isShared && candidates.all { it.localJvm }
+        val server = serverFor(root, key, agents, prepare)
         echo("overdub://dev/${key.public}")
         link?.let {
             val dev = Computer.link(key.public, Checkout(root).name)
@@ -101,9 +102,11 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
             publishUpdates()
             agents.revisions.begin()
         }
-        echo("waiting for changes of ${apps.joinToString { it.name }}")
+        val names = apps.joinToString { it.name }
+        val waiting = "waiting for changes of $names"
+        if (prepare) echo("preparing the first update for $names") else echo(waiting)
         if (isShared) echo("changes elsewhere need a build: overdub share")
-        val gradle = continuousBuild(root, apps)
+        val gradle = continuousBuild(root, apps, prepare)
         val log =
             GradleLog(verbose, reasons = true) {
                 echo(it)
@@ -114,13 +117,26 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
             gradle.inputStream.bufferedReader().forEachLine {
                 agents?.revisions?.line(it)
                 log.line(it)
+                if (!server.isReady) firstBuild(it, server, waiting)
             }
         }
         while (gradle.isAlive) {
-            publishUpdates()
+            if (server.isReady) publishUpdates()
             Thread.sleep(POLL)
         }
         throw PrintMessage("Gradle has stopped", gradle.exitValue(), true)
+    }
+
+    /** Even a failed first build watches for a repair. Never send its predecessor. */
+    private fun firstBuild(line: String, server: DevServer, waiting: String) {
+        if (line.startsWith("BUILD FAILED")) apps.forEach { it.shown() }
+        else if (
+            !line.startsWith("BUILD SUCCESSFUL") &&
+                !line.startsWith("Waiting for changes to input files")
+        )
+            return
+        echo(waiting)
+        server.ready()
     }
 
     /**
@@ -171,6 +187,7 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
         root: File,
         key: DevKey,
         agents: AgentHost?,
+        prepare: Boolean,
     ): DevServer {
         val isCurrent = { build: String -> apps.any { it.build == build } }
         val kept = keptApps(root)
@@ -199,7 +216,7 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
                 echo(it)
             }
         try {
-            server.start()
+            server.start(preparing = prepare)
             Cables(key.port).start()
             agents?.start()
         } catch (e: IOException) {
@@ -246,7 +263,7 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
         echo("${app.name}: $text")
     }
 
-    private fun continuousBuild(root: File, apps: List<InstalledApp>): Process {
+    private fun continuousBuild(root: File, apps: List<InstalledApp>, prepare: Boolean): Process {
         val release = apps.firstNotNullOfOrNull { it.release }
         // Another app can have a release of the same name, with other data of a shared module.
         val app = apps.map { it.path }.distinct().singleOrNull()
@@ -257,6 +274,9 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
                 "-Dorg.gradle.continuous.quietperiod=$QUIET" +
                 "-Pkotlin.jvm.enableIncrementalCompilationOfCommonSources=true" +
                 listOfNotNull(
+                    // Readiness needs the first build result even in projects that use quiet
+                    // logging.
+                    "-Dorg.gradle.logging.level=lifecycle".takeIf { prepare },
                     "-Poverdub.share=live".takeIf { isShared },
                     release?.let { "-Poverdub.dev.release=$it" },
                     app?.takeIf { release != null }?.let { "-Poverdub.app=:$it" },
@@ -296,6 +316,10 @@ internal class InstalledApp(
             module,
             "${release?.let { "overdub/$it" } ?: "build/overdub/installed"}/$target.manifest",
         )
+
+    /** The normal build leaves its JVM classes here while updates use their own folder. */
+    val localJvm
+        get() = release == null && File(module, "build/classes/kotlin/$target/main").isDirectory
 
     val sceneFile = File(manifest.parentFile, "$target.scene")
     val host: String?

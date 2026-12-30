@@ -84,10 +84,24 @@ internal class DevServer(
     private var endpoint: Endpoint? = null
 
     /**
+     * Keep discovery and the connection alive during the first comparison. A poll still returns
+     * within the normal timeout, so the app does not have to reconnect.
+     */
+    private val serving = MutableStateFlow(true)
+
+    val isReady: Boolean
+        get() = serving.value
+
+    fun ready() {
+        serving.value = true
+    }
+
+    /**
      * Throws an [IOException] if the port is taken. Not the one of iroh: whoever names that needs
      * Java 21, and that would be every command.
      */
-    fun start() {
+    fun start(preparing: Boolean = false) {
+        serving.value = !preparing
         val options =
             EndpointOptions(
                 preset = if (isPublic) presetN0() else presetMinimal(),
@@ -170,10 +184,14 @@ internal class DevServer(
                 } else {
                     val family = build.substringBefore(':')
                     val id = build.substringAfter(':', "")
-                    val current = updates.value[family]?.payload(id)
                     running.update { it + id.ifEmpty { family } }
-                    seen(family, id.ifEmpty { family }, after, current)
-                    next(family, id, after, acknowledged)
+                    if (!isReady && withTimeoutOrNull(wait) { serving.first { it } } == null)
+                        ByteArray(0)
+                    else {
+                        val current = updates.value[family]?.payload(id)
+                        seen(family, id.ifEmpty { family }, after, current)
+                        next(family, id, after, acknowledged)
+                    }
                 }
             stream.send().run {
                 writeAll(bytes)
