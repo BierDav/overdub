@@ -12,7 +12,7 @@ An update has to behave exactly like a new native version. These are the tests t
 | `server/try-image.sh <image>` | Starts the image of the server and looks at it from outside: health, console, sign-in, data after a new container, and its end. Needs Docker. CI does it on amd64 and on arm64. | seconds |
 | `./gradlew :overdub-cli:test :overdub-dev:jvmTest` | Every command, and both ends of hot reload over iroh: who gets which update, the key, and the cable to Android devices, also after it was pulled out. Without any other computer. | seconds |
 | `./gradlew :overdub-gradle-plugin:test --tests '*UpdateCommandTest*'` | A part of the tests of the plugin: `overdub update` for two releases and for an app of two modules, with good and refused updates and code that does not compile. | 1 to 2 min |
-| `python3 scripts/test-incremental.py` | Compares successive JVM dev updates byte for byte against a separate full build after each edit, revert, failed compilation and cache loss. | several minutes |
+| `python3 scripts/test-incremental.py` | Checks that the first dev build compiles each module once, then compares successive JVM dev updates byte for byte against a separate full build after each edit, revert, failed compilation and cache loss. | several minutes |
 | `python3 scripts/test-release.py` | Checks that prereleases stop before Central credentials are read and verifies the ZIPs and version tags in a temporary local registry. Requires crane, zip and jq. | seconds |
 
 The times are from an Apple laptop with a warm Gradle daemon.

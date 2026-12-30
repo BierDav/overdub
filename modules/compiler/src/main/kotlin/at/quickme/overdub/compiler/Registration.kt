@@ -101,7 +101,8 @@ class OverdubCommandLineProcessor : CommandLineProcessor {
     override val pluginOptions =
         listOf(
                 option("mode", "host, patch, dev or force"),
-                option("comparison", "JVM dev classes or comparison state directory"),
+                option("initial", "JVM class build comparison directory"),
+                option("comparison", "JVM dev comparison state directory"),
                 option("subset", "compare a subset of the sources"),
                 option("clr", "1 for the dotkt CLR backend"),
                 option("host", "name of the host object"),
@@ -144,7 +145,6 @@ class OverdubCompilerPluginRegistrar : CompilerPluginRegistrar() {
 
     override fun ExtensionStorage.registerExtensions(configuration: CompilerConfiguration) {
         val options = Options.ofOrNull(configuration) ?: return
-        if (options.main["comparison"] == "classes") return
         val log =
             configuration.get(CommonConfigurationKeys.MESSAGE_COLLECTOR_KEY)
                 ?: MessageCollector.NONE
@@ -193,7 +193,7 @@ class SurfaceCompilerPluginRegistrar : CompilerPluginRegistrar() {
     override fun ExtensionStorage.registerExtensions(configuration: CompilerConfiguration) {
         val options = Options.ofOrNull(configuration) ?: return
         // An update can only use what the store build has recorded in its manifest.
-        if (options.main["comparison"] != null && options.main["comparison"] != "classes")
+        if ("comparison" in options.main || "initial" in options.main)
             IrGenerationExtension.registerExtension(options.devSources)
         if (options.surface.isEmpty() || options.main["mode"] in listOf("patch", "dev")) return
         IrGenerationExtension.registerExtension(SurfaceExtension(options))

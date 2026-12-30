@@ -19,10 +19,16 @@ import org.jetbrains.kotlin.config.Services
 /** Entry point in Gradle's isolated compiler class loader. Only JDK types cross the boundary. */
 object DevCompiler {
     @JvmStatic
-    fun compare(arguments: File, output: File, cache: File, verbose: Boolean): String? {
+    fun compare(
+        arguments: File,
+        output: File,
+        cache: File,
+        verbose: Boolean,
+        compiled: Boolean,
+    ): String? {
         output.mkdirs()
         cache.mkdirs()
-        return Comparison(arguments, cache, verbose).run()
+        return Comparison(arguments, cache, verbose).run(compiled)
     }
 }
 
@@ -101,7 +107,8 @@ private class Comparison(
     }
 
     /** No valid stamp while a compiler, linker or interrupted build can leave partial output. */
-    fun run(): String? {
+    fun run(compiled: Boolean): String? {
+        if (compiled && takeInitial()) return finish()
         val reusable =
             stamp.isFile &&
                 listOf(index, saved, sources).all { it.isFile } &&
@@ -142,6 +149,29 @@ private class Comparison(
         return compile(null) ?: finish()
     }
 
+    /**
+     * The current Kotlin task saw the whole module. Take its comparison after the backend has
+     * succeeded, provided no editor save raced the compile. A task skipped by Gradle cannot supply
+     * this result, even if a previous build stopped between the two tasks.
+     */
+    private fun takeInitial(): Boolean {
+        val initial = file("initial")
+        if (!File(initial, "pending").isFile) return false
+        if (File(initial, "sources").readLines().associate { it.drop(65) to it.take(64) } != files)
+            return false
+        stamp.delete()
+        for (target in listOf(index, saved, exports, pending)) {
+            val source = File(initial, target.name)
+            if (source.isFile)
+                Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            else target.delete()
+        }
+        val report = File(initial, "report")
+        if (report.isFile) report.copyTo(file("report"), overwrite = true)
+        info("reused full Kotlin compilation")
+        return true
+    }
+
     private fun finish(): String? {
         if (index.isFile && saved.isFile) {
             sources.writeText(files.entries.joinToString("") { (path, hash) -> "$hash $path\n" })
@@ -180,7 +210,7 @@ private class Comparison(
         a.useMetadataOnIncrementalClasspath = false
         a.pluginOptions =
             a.pluginOptions
-                .filterNot { it == PREFIX + "comparison=classes" || it.startsWith(PREFIX + "out=") }
+                .filterNot { it.startsWith(PREFIX + "initial=") || it.startsWith(PREFIX + "out=") }
                 .plus(PREFIX + "out=" + pending.path)
                 .plus(PREFIX + "comparison=" + cache.path)
                 .plus(

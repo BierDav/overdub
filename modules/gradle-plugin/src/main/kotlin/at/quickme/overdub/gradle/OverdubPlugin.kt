@@ -204,13 +204,14 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         val users = modules.users(kotlinCompilation)
         val moduleList = build.file("overdub/modules/${target.name}.txt")
         val incrementalDev = incrementalDev(target, mode)
+        val initial = build.dir("overdub/initial/$targetName")
         val arguments = build.file("overdub/arguments/$targetName/options.bin")
         val others = if (isApp) libraries else project.provider { emptyList() }
         val data = used.zip(onlyToCompile) { a, b -> (a + b).values.toList() }
         val writeModules = WriteModules(moduleList, used, onlyToCompile, users, others)
         val compare =
             if (incrementalDev)
-                registerComparison(kotlinCompilation, arguments, output, data, isApp) {
+                registerComparison(kotlinCompilation, arguments, output, data, isApp, initial) {
                     inputs
                         .files(manifest, contents, absentPackages)
                         .withPropertyName("overdub.comparison")
@@ -243,7 +244,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             dependsOn(switch)
             doFirst(WriteCompileOnlyPackages(absentPackages, compileOnly))
             // Only the app contains all of them, also those that the other modules do not see.
-            if (compare == null) doFirst(writeModules)
+            doFirst(writeModules)
             if (isApp && mode == OverdubMode.PATCH) doFirst(checkStarter)
             if (compare == null) inputs.files(data).withPropertyName("overdub.data")
             inputs.property("overdub.compileOnly", onlyToCompile.map { it.keys })
@@ -297,7 +298,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 SubpluginOption("resources", resources.get().values.joinToString(pathSeparator)) +
                 SubpluginOption("manifest", manifest.get().asFile.path) +
                 SubpluginOption("contents", contents.get().asFile.path) +
-                if (incrementalDev) listOf(SubpluginOption("comparison", "classes"))
+                if (incrementalDev) listOf(SubpluginOption("initial", initial.get().asFile.path))
                 else emptyList()
         }
     }
@@ -333,6 +334,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         output: Provider<Directory>,
         data: Provider<List<File>>,
         isApp: Boolean,
+        initial: Provider<Directory>,
         configure: DevCompare.() -> Unit,
     ): Provider<DevCompare> {
         val project = compilation.target.project
@@ -345,6 +347,19 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                     "org.jetbrains.kotlin:kotlin-compiler-embeddable:$compilerVersion"
                 ),
             )
+        val round =
+            project.gradle.sharedServices.registerIfAbsent(
+                "overdub.comparison.${project.path}.$name",
+                ComparisonRound::class.java,
+            ) {}
+        compilation.compileTaskProvider.configure {
+            // Complete IR rounds can compare immediately. Order them after the other parts
+            // without making their bodies Kotlin compiler inputs.
+            dependsOn(project.files(data))
+            localState.register(initial)
+            usesService(round)
+            doFirst(PrepareComparison(initial, round))
+        }
         return project.tasks.register(
             "overdubCompare" + name.replaceFirstChar(Char::uppercase),
             DevCompare::class.java,
@@ -353,6 +368,8 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             this.arguments.set(arguments)
             this.output.set(output)
             cache.set(project.layout.buildDirectory.dir("overdub/incremental/$name"))
+            this.round.set(round)
+            usesService(round)
             sources.from(compilation.compileTaskProvider.map { (it as KotlinCompile).sources })
             // The app links the code. Other modules need only the facts that can affect
             // their own comparison, including the dependency graph of static initializers.
