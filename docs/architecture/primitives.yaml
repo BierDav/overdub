@@ -177,12 +177,15 @@ primitives:
   - id: hot-reload
     group: device
     name: Hot reload
-    summary: Finds the computer from anywhere, fetches updates for the last build or a kept release and keeps the state of the running UI when Compose can reuse its groups and the slots for arguments and remembered values.
+    summary: Finds the computer, fetches updates for the last build or a kept release and preserves UI state when Compose can reuse its groups and slots. Optional Compose controls share a single animated status mark across a top bar in portrait, an upright left rail in landscape, a floating desktop window and a remote-operated panel on Android TV that can open from the player’s own settings.
     code:
       - modules/dev/
+      - modules/dev-ui/
+      - samples/counter/src/controls/
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/HotReload.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Dev.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/DevServer.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/BuildProgress.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/DevKey.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Cables.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Adb.kt

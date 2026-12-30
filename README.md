@@ -31,6 +31,7 @@ There is no JavaScript engine, no second heap and no downloaded native code. If 
 | [`overdub-runtime`](modules/runtime) | Interpreter, loader and stored updates for JVM, Android, iOS and macOS |
 | [`overdub-cli`](modules/cli) | Command line tool: building updates, keys, publishing, inspecting, hot reload |
 | [`overdub-dev`](modules/dev) | Hot reload and optional process diagnostics in debug builds |
+| [`overdub-dev-ui`](modules/dev-ui) | Optional Compose bar and server picker for development |
 | [`overdub-scene`](modules/scene) | Isolated desktop Compose fixtures for agents |
 
 [`samples/counter`](samples/counter) is a small app for the desktop, Android and iOS with all of it. [`docs`](docs/decisions/index.md) explains why things are the way they are, and [`benchmarks`](docs/benchmarks.md) shows how fast and how large they are.
@@ -282,13 +283,38 @@ All of this also works from one module to another, if both have the plugin: a ne
 
 ## Hot reload
 
+### Built-in controls
+
+Use Java 21 and the [plugin and CLI from a checkout](#use-a-checkout). The controls were added after beta.8. For Android with the included build, set `export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.project.overdub.android=true"` in both terminals so Gradle builds the Android library.
+
+1. Add `at.quickme.overdub:overdub-dev-ui:0.1.0-SNAPSHOT` to the **development build only**. It includes `overdub-dev`. For an Android app use `debugImplementation` and put the wrapper below in `src/debug`. In `src/release`, define the same `Root()` calling just `App()`. For shared code, see [separate development and release sources](docs/proposals/hot-reload.md#development-only-sources).
+2. Wrap the app once at the window edge, outside your app’s own inset padding.
+
+```kotlin
+import androidx.compose.runtime.Composable
+import at.quickme.overdub.app.OverdubApp
+import at.quickme.overdub.ui.OverdubDevFrame
+
+@Composable
+fun Root() {
+    OverdubDevFrame(OverdubApp) { App() }
+}
+```
+
+3. Build and start the development app. On Android, compile against API 37.1 or later, enable edge-to-edge drawing and give the debug app the `INTERNET` permission.
+4. Run `overdub dev` in the app checkout. Open the bar and choose **Use the build computer** to start. For another checkout, paste its link and compare the key or fingerprint with the owner’s terminal before connecting. A server can run code with the app’s permissions. Use test data.
+
+The frame starts disconnected. Tap the bar to switch servers, hold the current edit in memory, resume or stop. Stopping restores the original code. Changes to data remain. In landscape, tap the left rail for the full status. On desktop the controls float beside the window. On Android TV, an unhandled Menu press opens the panel. [Full-screen players](docs/proposals/hot-reload.md#tv-players) can use their own settings. The controls follow the system theme unless you pass `darkTheme`. For custom shells, use `OverdubDevSession` with `OverdubDevBar`. Keep the session at the window root, outside `Scaffold` content, `BoxWithConstraints` and lazy layouts. Otherwise a save can reset the app state and connection. [Try the counter sample](docs/proposals/hot-reload.md#in-app-controls).
+
+### Your own controls
+
 The same updates can show every saved change in the running app, with its state. Add `at.quickme.overdub:overdub-dev`, in the version of the plugin, to your **debug build only** and put this around your UI:
 
 ```kotlin
 OverdubDev(OverdubApp) { App() }
 ```
 
-To preview another checkout, pass the trusted `overdub://dev/…` link printed by `overdub dev` as `server`. Your app supplies the picker, link handling and approval. A link identifies a computer that can run code with the app's permissions. **Never connect automatically to an incoming link.** Verify the key with its owner or use an allowlist. Keep `overdub-dev` out of production.
+To preview another checkout, pass the trusted `overdub://dev/…` link printed by `overdub dev` as `server`. With this lower-level API your app supplies the picker, link handling and approval. A link identifies a computer that can run code with the app's permissions. **Never connect automatically to an incoming link.** Verify the key with its owner or use an allowlist. Keep `overdub-dev` out of production.
 
 ```kotlin
 OverdubDev(OverdubApp, server = selectedLink, onStatus = { status = it }) {

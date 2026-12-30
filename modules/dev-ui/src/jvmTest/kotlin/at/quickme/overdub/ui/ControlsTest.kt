@@ -1,0 +1,45 @@
+package at.quickme.overdub.ui
+
+import at.quickme.overdub.dev.DevActivity
+import at.quickme.overdub.dev.DevPhase.*
+import kotlin.test.*
+
+class ControlsTest {
+    @Test
+    fun `a pending trust prompt cannot be connected before approval`() {
+        val state = Controls(DevServers(), null)
+        state.review("a".repeat(64), "First")
+        assertEquals(Page.Trust, state.page)
+        val first = assertNotNull(state.servers.pending)
+        state.connect(first)
+        assertNull(state.servers.active)
+        state.review("b".repeat(64), "Second")
+        val second = assertNotNull(state.servers.pending)
+        state.approve(first)
+        assertEquals(Page.Trust, state.page)
+        state.approve(second)
+        state.connect(first)
+        assertNull(state.servers.active)
+        state.connect(second)
+        assertEquals(second, state.servers.active)
+    }
+
+    @Test
+    fun `a live snapshot resumes on the last preview until a new message arrives`() {
+        val state = Controls(DevServers(), "b".repeat(64))
+        state.review("b".repeat(64), "Laptop")
+        state.connect(assertNotNull(state.servers.pending))
+        state.receive(DevActivity(APPLIED))
+        state.toggleSnapshot()
+        assertEquals(PAUSED, state.activity.phase)
+        state.toggleSnapshot()
+        assertEquals(LIVE, state.activity.phase)
+        state.receive(DevActivity(DISCONNECTED))
+        assertEquals("Last preview", state.detail)
+        state.receive(DevActivity(BASE_RESTORED))
+        state.receive(DevActivity(DISCONNECTED))
+        assertEquals("Installed app", state.detail)
+        state.stop()
+        assertNull(state.servers.active)
+    }
+}

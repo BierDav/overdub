@@ -29,6 +29,8 @@ class PublishedFilesTest {
                 "overdub-compiler-kotlin24",
                 "overdub-dev",
                 "overdub-dev-jvm",
+                "overdub-dev-ui",
+                "overdub-dev-ui-jvm",
                 "overdub-gradle-plugin",
                 "overdub-runtime",
                 "overdub-runtime-jvm",
