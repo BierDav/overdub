@@ -136,12 +136,15 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
                     gradle.inputStream.bufferedReader().use { input ->
                         while (true) {
                             val line = input.readLine() ?: break
-                            server.buildLine(line)
                             agents?.revisions?.line(line)
                             log.line(line)
                             failed = retry?.line(line)
                             if (failed != null) break
                             if (!server.isReady) server.firstBuild(line) { echo(waiting) }
+                            // After both: a build that is tried again hasn't failed, and an app
+                            // that
+                            // hears of the end of the first one gets its answer with it.
+                            server.buildLine(line)
                         }
                     }
                     if (failed != null) gradle.endGradle()
