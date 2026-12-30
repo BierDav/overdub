@@ -177,11 +177,15 @@ primitives:
   - id: hot-reload
     group: device
     name: Hot reload
-    summary: Finds the computer, fetches updates for the last build or a kept release and preserves UI state when Compose can reuse its groups and slots. Optional Compose controls share a single animated status mark across a top bar in portrait, an upright left rail in landscape, a floating desktop window and a remote-operated panel on Android TV that can open from the player’s own settings.
+    summary: Finds the computer, fetches updates for the last build or a kept release and preserves UI state when Compose can reuse its groups and slots. Optional Compose controls share a single animated status mark across a top bar in portrait, an upright left rail in landscape, a floating desktop window and a remote-operated panel on Android TV that can open from the player’s own settings. On the JVM, checks inferred types and upstream declarations before reusing a comparison and retries a failed incremental Kotlin compilation once for known diagnostics.
     code:
       - modules/dev/
       - modules/dev-ui/
       - samples/counter/src/controls/
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/DevCompiler.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/DevSources.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/DevState.kt
+      - modules/gradle-plugin/src/main/kotlin/at/quickme/overdub/gradle/DevCompare.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/HotReload.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Dev.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/DevServer.kt
@@ -280,6 +284,7 @@ primitives:
       - modules/compiler/src/test/
       - modules/gradle-plugin/build.gradle.kts
       - modules/gradle-plugin/src/test/
+      - scripts/test-incremental.py
       - samples/counter/build.gradle.kts
     docs:
       - docs/testing.md

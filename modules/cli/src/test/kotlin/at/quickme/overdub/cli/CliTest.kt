@@ -27,6 +27,36 @@ class CliTest {
     private fun run(vararg arguments: String) = overdub().test(arguments.toList())
 
     @Test
+    fun `only local JVM classes prepare a preview`() {
+        File(dir, "build/classes/kotlin/iosArm64/main/klib").mkdirs()
+        assertFalse(InstalledApp(dir, dir, "iosArm64").localJvm)
+        File(dir, "build/classes/kotlin/custom/main/shop")
+            .apply { mkdirs() }
+            .resolve("AppKt.class")
+            .createNewFile()
+        assertTrue(InstalledApp(dir, dir, "custom").localJvm)
+        assertFalse(InstalledApp(dir, dir, "custom", "1.0").localJvm)
+    }
+
+    @Test
+    fun `common source compilation respects targets and Gradle properties`() {
+        val jvm = InstalledApp(dir, dir, "desktop")
+        val android = InstalledApp(dir, dir, "android")
+        File(dir, "build/classes/kotlin/desktop/main")
+            .apply { mkdirs() }
+            .resolve("AppKt.class")
+            .createNewFile()
+        val key = "kotlin.jvm.enableIncrementalCompilationOfCommonSources"
+        assertEquals("-P$key=true", commonSourcesOption(dir, listOf(jvm)))
+        assertEquals(null, commonSourcesOption(dir, listOf(android)))
+        assertEquals(null, commonSourcesOption(dir, listOf(jvm, android)))
+        for (setting in listOf("overdub.incremental=false", "overdub.full=true", "$key = false")) {
+            File(dir, "gradle.properties").writeText(setting)
+            assertEquals(null, commonSourcesOption(dir, listOf(jvm)), setting)
+        }
+    }
+
+    @Test
     fun `only signed development APKs can be published`() {
         val key = File(dir, "overdub.key")
         run("keygen", key.path)
@@ -228,6 +258,32 @@ class CliTest {
             apps,
         )
         assertEquals(setOf("x"), installedApps(dir).map { it.build }.toSet())
+    }
+
+    @Test
+    fun `a failed incremental compile gets one clean retry of that task`() {
+        val retry = KotlinRetry()
+        val task = ":shared:compileKotlinDesktop"
+        fun failed(message: String): String? {
+            assertEquals(null, retry.line("e: $message"))
+            assertEquals(null, retry.line("Execution failed for task '$task'."))
+            return retry.line("BUILD FAILED in 1s")
+        }
+        assertEquals(null, failed("Unresolved reference"))
+        for (error in
+            listOf(
+                "The 'actual' declaration 'Box.<init>' from '<commonMain> for JVM' doesn't match the 'actual' declaration",
+                "EXPECT_ACTUAL_IR_MISMATCH",
+                "Unhandled intrinsic in ExpressionCodegen",
+                "Incremental compilation failed",
+            )) {
+            assertEquals(task, failed(error))
+            assertEquals(null, failed(error))
+            assertEquals(null, retry.line("BUILD SUCCESSFUL in 1s"))
+        }
+        retry.line("Incremental compilation failed")
+        retry.line("BUILD SUCCESSFUL in 1s")
+        assertEquals(null, failed("Unresolved reference"))
     }
 
     @Test

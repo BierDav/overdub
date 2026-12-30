@@ -38,6 +38,7 @@ class Options {
 
     /** Found by [SurfaceExtension] before Compose runs, used by [OverdubExtension] after it. */
     val found = LibrarySurface()
+    internal val devSources = at.quickme.overdub.compiler.patch.DevSources()
 
     /**
      * The other modules that this one uses and that updates can change: the manifests of their
@@ -100,6 +101,9 @@ class OverdubCommandLineProcessor : CommandLineProcessor {
     override val pluginOptions =
         listOf(
                 option("mode", "host, patch, dev or force"),
+                option("initial", "JVM class build comparison directory"),
+                option("comparison", "JVM dev comparison state directory"),
+                option("subset", "compare a subset of the sources"),
                 option("clr", "1 for the dotkt CLR backend"),
                 option("host", "name of the host object"),
                 option("manifest", "file the store build writes and an update build reads"),
@@ -189,6 +193,8 @@ class SurfaceCompilerPluginRegistrar : CompilerPluginRegistrar() {
     override fun ExtensionStorage.registerExtensions(configuration: CompilerConfiguration) {
         val options = Options.ofOrNull(configuration) ?: return
         // An update can only use what the store build has recorded in its manifest.
+        if ("comparison" in options.main || "initial" in options.main)
+            IrGenerationExtension.registerExtension(options.devSources)
         if (options.surface.isEmpty() || options.main["mode"] in listOf("patch", "dev")) return
         IrGenerationExtension.registerExtension(SurfaceExtension(options))
     }

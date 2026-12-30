@@ -32,7 +32,7 @@ import org.jetbrains.kotlin.ir.util.*
  * [others].
  */
 internal class Link(
-    val g: Gen,
+    private val g: Gen?,
     private val own: Part,
     private val others: List<Part> = emptyList(),
 ) {
@@ -55,6 +55,8 @@ internal class Link(
     // the changed entry that led to it. Other modules send locations for entries only.
     private val declarations by lazy {
         buildMap {
+            // Linking the kept parts again has no declarations. Its refusals lead to a full build.
+            if (g == null) return@buildMap
             for ((d, f) in g.appFns) put(f, d)
             for ((d, f) in g.methodFns) if (d is IrFunction) put(f, d)
         }
@@ -122,7 +124,7 @@ internal class Link(
                             .thenBy { it.cls.orEmpty() }
                     )
             for (v in versions) v.code.part?.let { asked["is:" + v.cls] = it }
-            FnGen(g, r, r, null, null).virtual(f, versions)
+            FnGen(checkNotNull(g), r, r, null, null).virtual(f, versions)
         } else r.bad = "the module of ${f.name} does not have it"
         return r
     }
@@ -198,7 +200,7 @@ internal class Link(
 
     private fun missing(key: String, home: Part): String {
         val module = if (home === own) "" else " of '${home.exports.name}'"
-        val api = if (home === own) g.libraryEntry(key) else null
+        val api = if (home === own) g?.libraryEntry(key) else null
         val fix =
             when {
                 api != null -> "try overdub { api.add(\"$api\") } in the next store build"
@@ -234,7 +236,7 @@ internal class Link(
         f.code[x.opPos] = if (f.code[x.opPos] == Op.CALNS) Op.CALIS else Op.CALI
         val code =
             try {
-                if (ir != null) g.function(ir).also { g.drain() }
+                if (ir != null) checkNotNull(g).function(ir).also { g.drain() }
                 else c.code ?: to.find("fn:$key") as GFn?
             } catch (e: Unsupported) {
                 errors.add("${where(f)} -> ${ir!!.name}: ${e.message}")

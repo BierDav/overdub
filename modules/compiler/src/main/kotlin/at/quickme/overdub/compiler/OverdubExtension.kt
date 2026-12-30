@@ -119,6 +119,12 @@ internal fun IrFile.isTemplate() =
 
 class OverdubExtension(private val options: Options, internal val log: MessageCollector) :
     IrGenerationExtension {
+    internal val devSources
+        get() = options.devSources
+
+    internal val devOptions
+        get() = options
+
     internal val clr: Boolean
         get() = options.main["clr"] == "1"
 
@@ -621,6 +627,15 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
         val m = moduleFragment
         val mode = o["mode"] ?: return
         val jvm = pluginContext.platform?.isJvm() == true
+        val initial = o["initial"]?.let(::File)
+        if (initial != null) {
+            val expected = File(initial, "sources").readLines().map { it.drop(65) }
+            val compiled = m.files.mapTo(hashSetOf()) { it.fileEntry.name }
+            if (expected.isEmpty() || !compiled.containsAll(expected)) return
+            options.main["comparison"] = initial.path
+            options.main["out"] = File(initial, "pending").path
+            options.main["report"] = File(initial, "report").path
+        }
         others.locate(pluginContext)
         Keys.others = others
         val classes = appClasses(m)
@@ -649,7 +664,13 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
             // saves the compiler the second half of its work on the JVM, and the next save does not
             // have to wait. Some mistakes are only found there, so a real update needs it. The
             // modules that are compiled against this one need it, too.
-            if (jvm && mode == "dev" && others.name == "") for (f in m.files) f.declarations.clear()
+            if (
+                jvm &&
+                    mode == "dev" &&
+                    initial == null &&
+                    (others.name == "" || o["comparison"] != null)
+            )
+                for (f in m.files) f.declarations.clear()
         } else hostBuild(m, classes, host, templates, rt, jvm, pluginContext, mode, options)
     }
 }

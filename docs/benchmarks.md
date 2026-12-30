@@ -41,7 +41,28 @@ Middle of all changes, with the fastest and the slowest:
 | desktop, mini | 1 screen | 0.57 | 13 |
 | desktop, mini | 100 screens | 4.5 (3.9 to 7.3) | 16 |
 
-Almost all of it is the Kotlin compiler, which looks at the whole module every time. On the iPhone, sending the update and drawing the new picture took 0.06 to 0.25 seconds. Gradle notices a saved file after about 0.1 seconds.
+Those measurements used the original full comparison. Almost all the time went to the Kotlin compiler. On the iPhone, sending the update and drawing the new picture took 0.06 to 0.25 seconds. Gradle notices a saved file after about 0.1 seconds.
+
+## JVM hot reload across three modules
+
+On 2026-12-30 the shared M4 Mac mini (10 cores, 16 GB, JDK 21) built 778 copies of the Compose shop screen. The app (19,980 lines) uses `:ui` (50,040 lines), which uses `:ds` (70,020 lines). Each module has the plugin. Each save changes a string inside a composable in the first screen of that module. The edits accumulate, starting in `:ds`.
+
+Seconds from starting a save to the modification time of `update.ovd`, with the one-minute system load at the save in parentheses. This includes Gradle noticing the edit and writing the complete update. It excludes transfer and rendering. The first run used `13ddc10` and the second used `0d8218b`. The builds shared the machine with other jobs and ran at different loads.
+
+| Module | Build | Median | Save 1 | Save 2 | Save 3 | Save 4 | Save 5 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `:ds` | Full | 37.684 | 46.821 (15.82) | 37.473 (12.48) | 37.684 (8.15) | 37.170 (5.47) | 42.132 (4.49) |
+| `:ds` | Incremental | 2.391 | 3.231 (11.08) | 2.566 (10.51) | 2.391 (10.07) | 2.253 (10.07) | 2.345 (9.74) |
+| `:ui` | Full | 18.361 | 18.953 (5.49) | 18.080 (5.08) | 18.361 (4.32) | 19.099 (4.18) | 17.700 (4.13) |
+| `:ui` | Incremental | 2.039 | 2.196 (9.74) | 1.765 (9.36) | 2.280 (9.36) | 2.029 (9.09) | 2.039 (9.09) |
+| `:app` | Full | 3.445 | 3.338 (3.64) | 3.550 (3.43) | 3.592 (3.40) | 3.426 (3.36) | 3.445 (3.25) |
+| `:app` | Incremental | 1.427 | 1.418 (8.69) | 1.425 (8.69) | 1.521 (8.47) | 1.747 (8.47) | 1.427 (8.11) |
+
+The first development build took 79 seconds before and 109 seconds after. That build fills the cache and is excluded from the five saves. Kotlin skipped both modules above `:ds` on all five saves there. The first changed the set of affected functions, so `:ui` checked its inputs once. The remaining four skipped that check too. The app still has to read and link the parts and write its universal update.
+
+A second run on the same machine after adding checks for inferred types and upstream declarations took 49 seconds for the first development build. Five saves in `:ds` took 3.009, 2.510, 2.366, 2.346 and 2.203 seconds (median 2.366, load 4.49 to 4.73). Kotlin skipped `:ui` and `:app` on all five. A separate run with `--info` showed that the first save compared 6 of 395 sources in `:ds`.
+
+Run `python3 -B benchmarks/reload-chain.py` from the checkout. Add `--full` for the original comparison. Each run creates a temporary Gradle project, builds its installed version, then uses a continuous build with the configuration cache and the same 30 ms quiet period as `overdub dev`.
 
 ## Building an update
 

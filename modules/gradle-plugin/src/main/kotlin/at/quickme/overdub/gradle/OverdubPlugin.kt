@@ -169,15 +169,14 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
 
     override fun getCompilerPluginId() = GROUP
 
-    override fun getPluginArtifact(): SubpluginArtifact {
-        val kotlin = compilerVersion.get()
-        val artifact =
-            COMPILERS[kotlin]
-                ?: throw GradleException(
-                    "Overdub supports Kotlin ${COMPILERS.keys.joinToString(" and ")}. This build uses Kotlin $kotlin."
-                )
-        return SubpluginArtifact(GROUP, artifact, VERSION)
-    }
+    override fun getPluginArtifact() =
+        SubpluginArtifact(GROUP, artifactFor(compilerVersion.get()), VERSION)
+
+    private fun artifactFor(kotlin: String) =
+        COMPILERS[kotlin]
+            ?: throw GradleException(
+                "Overdub supports Kotlin ${COMPILERS.keys.joinToString(" and ")}. This build uses Kotlin $kotlin."
+            )
 
     override fun isApplicable(kotlinCompilation: KotlinCompilation<*>): Boolean {
         return kotlinCompilation.name == KotlinCompilation.MAIN_COMPILATION_NAME &&
@@ -225,37 +224,50 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         val checkStarter = CheckStarter(project.path, modules.otherStarters(kotlinCompilation))
         val users = modules.users(kotlinCompilation)
         val moduleList = build.file("overdub/modules/${target.name}.txt")
+        val incrementalDev = incrementalDev(target, mode)
+        val initial = build.dir("overdub/initial/$targetName")
+        val arguments = build.file("overdub/arguments/$targetName/options.bin")
+        val others = if (isApp) libraries else project.provider { emptyList() }
+        val data = used.zip(onlyToCompile) { a, b -> (a + b).values.toList() }
+        val writeModules = WriteModules(moduleList, used, onlyToCompile, users, others)
+        val compare =
+            if (incrementalDev)
+                registerComparison(kotlinCompilation, arguments, output, data, isApp, initial) {
+                    inputs
+                        .files(manifest, contents, absentPackages)
+                        .withPropertyName("overdub.comparison")
+                    inputs.property("overdub.users", users)
+                    inputs.property("overdub.compileOnly", onlyToCompile.map { it.keys })
+                    reads(resources)
+                    doFirst(writeModules)
+                }
+            else null
         if (!isApp) {
-            modules.offer(kotlinCompilation, if (mode == OverdubMode.HOST) manifest else patch)
+            modules.offer(
+                kotlinCompilation,
+                if (mode == OverdubMode.HOST) manifest else patch,
+                compare,
+            )
             if (isUpdate) moveJar(target, mode)
         }
 
-        val suffix = target.name.replaceFirstChar(Char::uppercase)
         val switch =
-            project.tasks.register("overdubMode$suffix", SwitchMode::class.java) {
-                this.mode.set(mode.name)
-                last.set(build.file("overdub/mode/${target.name}.txt"))
-                written.from(output)
-                if (isUpdate) written.from(updateClasses)
-                else
-                    written.from(
-                        manifest,
-                        libraryList,
-                        kotlinCompilation.compileTaskProvider.flatMap {
-                            (it as KotlinCompileTool).destinationDirectory.locationOnly
-                        },
-                    )
-            }
+            registerMode(
+                kotlinCompilation,
+                mode,
+                output,
+                updateClasses,
+                manifest,
+                libraryList,
+                arguments.takeIf { incrementalDev },
+            )
         kotlinCompilation.compileTaskProvider.configure {
             dependsOn(switch)
             doFirst(WriteCompileOnlyPackages(absentPackages, compileOnly))
             // Only the app contains all of them, also those that the other modules do not see.
-            val others = if (isApp) libraries else project.provider { emptyList() }
-            doFirst(WriteModules(moduleList, used, onlyToCompile, users, others))
+            doFirst(writeModules)
             if (isApp && mode == OverdubMode.PATCH) doFirst(checkStarter)
-            inputs
-                .files(used.map { it.values }, onlyToCompile.map { it.values })
-                .withPropertyName("overdub.data")
+            if (compare == null) inputs.files(data).withPropertyName("overdub.data")
             inputs.property("overdub.compileOnly", onlyToCompile.map { it.keys })
             inputs.property("overdub.users", users)
             inputs.property("overdub.version", VERSION)
@@ -278,41 +290,22 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             if (isApp) keepOrCompare(this, mode, libraryList, contents, output)
             // after the other `doFirst`, so that it runs before them
             doFirst(WriteContents(contents, others, files, project))
-            if (mode != OverdubMode.HOST) outputs.dir(output).withPropertyName("overdub.output")
-            // Overdub compares the whole module, so it has to see all of it in every build.
-            if (this is KotlinCompile) incremental = false
+            declareOutputs(mode, output, arguments, incrementalDev)
             // The classes of the installed version stay where they are: a running app loads more of
             // them, and nothing else may use those of an update.
             if (isUpdate) (this as KotlinCompileTool).destinationDirectory.set(updateClasses)
-            compilerOptions.freeCompilerArgs.addAll(
-                "-Xcompiler-plugin-order=$SURFACE_ID>$COMPOSE_ID",
-                "-Xcompiler-plugin-order=$COMPOSE_ID>$GROUP",
-                // also in a module without the compiler plugin of Compose
-                "-Xcompiler-plugin-order=$SURFACE_ID>$GROUP",
-            )
-            fun option(id: String, name: String, value: String) =
-                listOf("-P", "plugin:$id:$name=$value")
-            compilerOptions.freeCompilerArgs.addAll(option(SURFACE_ID, "host", hostName))
-            // What every update may use is in the module that starts the app.
-            if (!isApp)
-                compilerOptions.freeCompilerArgs.addAll(option(SURFACE_ID, "defaults", "off"))
-            for ((name, file) in
-                mapOf("absent" to absentPackages, "modules" to moduleList)) compilerOptions
-                .freeCompilerArgs
-                .addAll(
-                    file.map {
-                        listOf(SURFACE_ID, GROUP).flatMap { id ->
-                            option(id, name, it.asFile.path)
-                        }
-                    }
-                )
-            compilerOptions.freeCompilerArgs.addAll(
-                overdub.api.map { api -> api.flatMap { option(SURFACE_ID, "api", it) } }
+            addOptions(
+                compilerOptions.freeCompilerArgs,
+                hostName,
+                isApp,
+                absentPackages,
+                moduleList,
+                overdub,
             )
         }
 
         registerScene(kotlinCompilation, overdub, manifest)
-        if (isUpdate && isApp) registerUpdate(kotlinCompilation, manifest, output)
+        if (isUpdate && isApp) registerUpdate(kotlinCompilation, manifest, output, compare)
         if (mode == OverdubMode.HOST && isApp)
             registerRelease(kotlinCompilation, project.keptReleases, release) {
                 this.manifest.set(manifest)
@@ -325,8 +318,159 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             optionsOf(project, overdub, module, output.get(), target.name) +
                 SubpluginOption("resources", resources.get().values.joinToString(pathSeparator)) +
                 SubpluginOption("manifest", manifest.get().asFile.path) +
-                SubpluginOption("contents", contents.get().asFile.path)
+                SubpluginOption("contents", contents.get().asFile.path) +
+                if (incrementalDev) listOf(SubpluginOption("initial", initial.get().asFile.path))
+                else emptyList()
         }
+    }
+
+    private fun Task.declareOutputs(
+        mode: OverdubMode,
+        output: Provider<Directory>,
+        arguments: Provider<RegularFile>,
+        incrementalDev: Boolean,
+    ) {
+        if (incrementalDev) {
+            outputs.doNotCacheIf("local compiler arguments and paths") { true }
+            outputs
+                .dir(arguments.map { it.asFile.parentFile })
+                .withPropertyName("overdub.arguments")
+            doLast(DevArguments(arguments))
+        } else if (mode != OverdubMode.HOST) outputs.dir(output).withPropertyName("overdub.output")
+        // DevCompare owns the whole-module comparison only on the JVM in dev mode.
+        if (this is KotlinCompile) incremental = incrementalDev
+    }
+
+    private fun incrementalDev(target: KotlinTarget, mode: OverdubMode): Boolean {
+        val project = target.project
+        return mode == OverdubMode.DEV &&
+            target.platformType == KotlinPlatformType.jvm &&
+            !project.providers.gradleProperty("overdub.full").orNull.toBoolean() &&
+            project.providers.gradleProperty("overdub.incremental").orNull != "false"
+    }
+
+    private fun registerComparison(
+        compilation: KotlinCompilation<*>,
+        arguments: Provider<RegularFile>,
+        output: Provider<Directory>,
+        data: Provider<List<File>>,
+        isApp: Boolean,
+        initial: Provider<Directory>,
+        configure: DevCompare.() -> Unit,
+    ): Provider<DevCompare> {
+        val project = compilation.target.project
+        val name = compilation.target.name
+        // The compiler and the plugin have to be those of the compile task whose IR they read.
+        val compilerFiles = project.configurations.detachedConfiguration()
+        compilerFiles.dependencies.addAllLater(
+            compilerVersion.map { kotlin ->
+                listOf(
+                    project.dependencies.create("$GROUP:${artifactFor(kotlin)}:$VERSION"),
+                    project.dependencies.create(
+                        "org.jetbrains.kotlin:kotlin-compiler-embeddable:$kotlin"
+                    ),
+                )
+            }
+        )
+        val round =
+            project.gradle.sharedServices.registerIfAbsent(
+                "overdub.comparison.${project.path}.$name",
+                ComparisonRound::class.java,
+            ) {}
+        compilation.compileTaskProvider.configure {
+            // A changed non-file input forces Gradle to rebuild this task once, wherever
+            // the project keeps Kotlin's incremental state. Later saves use the same value.
+            inputs.property(
+                "overdub.retry",
+                project.providers.gradleProperty("overdub.retry.$path").orElse(""),
+            )
+            // Complete IR rounds can compare immediately. Order them after the other parts
+            // without making their bodies Kotlin compiler inputs.
+            dependsOn(project.files(data))
+            localState.register(initial)
+            usesService(round)
+            doFirst(PrepareComparison(initial, round))
+        }
+        return project.tasks.register(
+            "overdubCompare" + name.replaceFirstChar(Char::uppercase),
+            DevCompare::class.java,
+        ) {
+            compiler.from(compilerFiles)
+            this.arguments.set(arguments)
+            this.output.set(output)
+            cache.set(project.layout.buildDirectory.dir("overdub/incremental/$name"))
+            this.round.set(round)
+            usesService(round)
+            sources.from(compilation.compileTaskProvider.map { (it as KotlinCompile).sources })
+            // The app links the code. Other modules need only the facts that can affect
+            // their own comparison, including the dependency graph of static initializers.
+            val exports = data.map { files -> files.map { File(it.parentFile, "exports") } }
+            inputs.files(exports).withPropertyName("overdub.exports")
+            if (isApp) inputs.files(data).withPropertyName("overdub.data")
+            dependsOn(compilation.compileTaskProvider)
+            configure()
+        }
+    }
+
+    private fun registerMode(
+        kotlinCompilation: KotlinCompilation<*>,
+        mode: OverdubMode,
+        output: Provider<Directory>,
+        updateClasses: Provider<Directory>,
+        manifest: Provider<RegularFile>,
+        libraryList: Provider<RegularFile>,
+        arguments: Provider<RegularFile>?,
+    ): Provider<SwitchMode> {
+        val target = kotlinCompilation.target
+        val project = target.project
+        val build = project.layout.buildDirectory
+        val suffix = target.name.replaceFirstChar(Char::uppercase)
+        val isUpdate = mode == OverdubMode.PATCH || mode == OverdubMode.DEV
+        return project.tasks.register("overdubMode$suffix", SwitchMode::class.java) {
+            this.mode.set(mode.name)
+            last.set(build.file("overdub/mode/${target.name}.txt"))
+            written.from(output)
+            if (arguments != null) written.from(arguments.map { it.asFile.parentFile })
+            if (isUpdate) written.from(updateClasses)
+            else
+                written.from(
+                    manifest,
+                    libraryList,
+                    kotlinCompilation.compileTaskProvider.flatMap {
+                        (it as KotlinCompileTool).destinationDirectory.locationOnly
+                    },
+                )
+        }
+    }
+
+    private fun addOptions(
+        args: org.gradle.api.provider.ListProperty<String>,
+        hostName: String,
+        isApp: Boolean,
+        absentPackages: Provider<RegularFile>,
+        moduleList: Provider<RegularFile>,
+        overdub: OverdubExtension,
+    ) {
+        args.addAll(
+            "-Xcompiler-plugin-order=$SURFACE_ID>$COMPOSE_ID",
+            "-Xcompiler-plugin-order=$COMPOSE_ID>$GROUP",
+            // also in a module without the compiler plugin of Compose
+            "-Xcompiler-plugin-order=$SURFACE_ID>$GROUP",
+        )
+        fun option(id: String, name: String, value: String) =
+            listOf("-P", "plugin:$id:$name=$value")
+        args.addAll(option(SURFACE_ID, "host", hostName))
+        // What every update may use is in the module that starts the app.
+        if (!isApp) args.addAll(option(SURFACE_ID, "defaults", "off"))
+        for ((name, file) in mapOf("absent" to absentPackages, "modules" to moduleList)) args
+            .addAll(
+                file.map {
+                    listOf(SURFACE_ID, GROUP).flatMap { id ->
+                        option(id, name, it.asFile.path)
+                    }
+                }
+            )
+        args.addAll(overdub.api.map { api -> api.flatMap { option(SURFACE_ID, "api", it) } })
     }
 
     private fun registerScene(

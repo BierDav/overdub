@@ -6,12 +6,13 @@ import java.io.File
 import java.io.IOException
 import kotlin.concurrent.thread
 
+private val windows = System.getProperty("os.name").startsWith("Windows")
+
 /**
  * Starts the wrapper of the project, or the Gradle of this computer. It ends with this command. A
  * build inside of another one seldom has a wrapper of its own.
  */
 internal fun startGradle(root: File, arguments: List<String>): Process {
-    val windows = System.getProperty("os.name").startsWith("Windows")
     val name = if (windows) "gradlew.bat" else "gradlew"
     val repository = generateSequence(root) { it.parentFile }.find { File(it, ".git").exists() }
     val wrapper =
@@ -29,8 +30,18 @@ internal fun startGradle(root: File, arguments: List<String>): Process {
         } catch (e: IOException) {
             throw PrintMessage("cannot start Gradle: ${e.message}", 1, true)
         }
-    Runtime.getRuntime().addShutdownHook(thread(start = false) { gradle.destroy() })
+    Runtime.getRuntime().addShutdownHook(thread(start = false) { gradle.endGradle() })
     return gradle
+}
+
+/**
+ * On Windows this process is only the batch file, and Gradle's client is its child. The daemon is
+ * one level lower and stays. Elsewhere the client replaces the script, and a daemon can be its
+ * child.
+ */
+internal fun Process.endGradle() {
+    if (windows) children().forEach { it.destroy() }
+    destroy()
 }
 
 /** What Gradle calls a [module], empty for the project itself. */

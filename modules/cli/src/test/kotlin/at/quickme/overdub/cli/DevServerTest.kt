@@ -193,6 +193,60 @@ class DevServerTest {
     }
 
     @Test
+    fun `an app asking during the first build waits for a complete comparison`() {
+        server.start(preparing = true)
+        val app = connect(key.port)
+        val first = byteArrayOf(1, 2, 3)
+        server.offer("host", first)
+        assertTrue(app.ask(0).isEmpty(), "an unfinished build must not reach the app")
+        assertFalse(said.any { "an app is connected" in it })
+        assertEquals("host", server.awaitApp(setOf("host")))
+        server.ready()
+        assertContentEquals(first, app.ask(0))
+        assertEquals(1, said.count { "an app is connected" in it })
+    }
+
+    @Test
+    fun `the controls follow the first build without a refusal before it is done`() {
+        server.start(preparing = true)
+        val app = connect(key.port)
+        server.beginBuild()
+        fun asks(previous: String) =
+            app.ask(0, build = "unknown", suffix = "\nui/2\n$previous").decodeToString()
+        assertTrue(asks("-").startsWith("ui/2 building:1:prepare 0 "))
+        server.buildLine("BUILD SUCCESSFUL in 1s")
+        assertEquals("ui/2 idle 0 0 0\n", asks("building:1:prepare"))
+        server.ready()
+        val refusal = "!requires-new-build"
+        assertEquals("ui/2 idle ${refusal.length} 0 0\n$refusal", asks("-"))
+    }
+
+    @Test
+    fun `a successful repair can reuse the previous session's unchanged update`() {
+        val root = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val installed = InstalledApp(root, root, "desktop")
+            val file = root.resolve("build/overdub/dev/desktop/update.ovd")
+            file.parentFile.mkdirs()
+            val bytes = byteArrayOf(1, 2, 3)
+            file.writeBytes(bytes)
+            server.start(preparing = true)
+            val app = connect(key.port)
+            server.firstBuild("BUILD FAILED in 1s") { said += "waiting" }
+            assertContains(said, "waiting")
+            server.firstBuild("Waiting for changes to input files...") {}
+            assertFalse(server.isReady)
+            assertTrue(app.ask(0).isEmpty())
+            server.firstBuild("BUILD SUCCESSFUL in 1s") {}
+            assertTrue(server.isReady)
+            installed.poll()?.let { server.offer("host", it) }
+            assertContentEquals(bytes, app.ask(0))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `an app waits for the next update`() {
         server.start()
         val app = connect(key.port)

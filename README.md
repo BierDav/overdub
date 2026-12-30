@@ -337,7 +337,11 @@ overdub dev --release 1.4.0 --target android   # or say it, also next to a build
 
 The files are `overdub/<release>/` in the module that starts the app. If CI builds your releases, download its files to there. With a deployment server, [`overdub share --live`](docs/tracks.md#live-previews-by-link) does that by itself. The app needs `overdub-dev` and has to choose the printed `overdub://dev/…` link, because it was built with the key of another computer. Libraries, and modules without the plugin, have to be the same as in the release. Otherwise `overdub dev` says what differs.
 
-This saves the build of the app. Every change still compiles the modules with the plugin. Gradle also runs whatever these depend on: keep slow steps that only the package needs, such as native libraries, out of the inputs of the Kotlin compile task.
+For a local JVM build, `overdub dev` prepares the first comparison before it says it is waiting for changes. The app can ask during setup. It receives updates once Gradle finishes the first build. After a failed build, save the repair to try again.
+
+On the JVM, `overdub dev` keeps the last comparison. After a function body edit it compares the changed file, its source dependencies and the generated templates. If callers need the same exports, the app only links the parts again. Changes to declarations, initializers or resources can require a full comparison. Run Gradle with `--info` to see why, or set `overdub.incremental=false` in `gradle.properties` to use the original full compile.
+
+Android and native targets still compile entire modules. Gradle also runs the prerequisites of each compile task. Keep slow steps needed only for packaging, such as building native libraries, out of its inputs.
 
 ### Agent tools
 
