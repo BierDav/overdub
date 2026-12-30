@@ -20,10 +20,16 @@ BASE = {
 fun price(n: Int = 3): Int = n + 1
 inline fun twice(n: Int): Int = n * 2
 const val TAX = 4
+fun items() = listOf(1)
 """,
     CORE + "Other.kt": """package shop
 fun total() = twice(price()) + TAX
 fun initial() = 7
+fun label(n: Int) = "number"
+fun label(s: String) = "text"
+fun same() = label(items().first())
+val values get() = items()
+fun valueLabel() = label(values.first())
 interface First
 interface Second
 class Product : First
@@ -168,6 +174,7 @@ def exercise(directory):
         put(path, BASE[path])
     check("back to base")
     for label, path, before, after in [
+        ("inferred return type", price, "items() = listOf(1)", 'items() = listOf("1")'),
         ("signature", price, "n: Int = 3", "n: Int = 3, extra: Int = 0"),
         ("default", price, "Int = 3", "Int = 9"),
         ("inline with local and downstream callers", price, "n * 2", "n * 3"),

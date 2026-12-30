@@ -134,7 +134,9 @@ internal class Build(
             file.writeText(if (code.startsWith("package ")) code else HEADER + code)
         }
         val takesTexts = ".cvr\n" in source
-        File(sources, "Host.kt").writeText(if (takesTexts) HOST.replace("\n}\n", TEXTS) else HOST)
+        val hostCode = if (options.any { it.first == "part" }) Modules.HOST else HOST
+        File(sources, "Host.kt")
+            .writeText(if (takesTexts) hostCode.replace("\n}\n", TEXTS) else hostCode)
         val templates =
             listOfNotNull(
                 "Stdlib.kt",

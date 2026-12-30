@@ -4,7 +4,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
-- On the JVM, `overdub dev` builds the first comparison while Kotlin compiles the classes and reuses it for function body edits. Local JVM previews start serving changes after the first Gradle build finishes. See [hot reload](docs/decisions/0008-hot-reload-sends-updates.md) for the limits and the full comparison switch.
+- On the JVM, `overdub dev` builds the first comparison while Kotlin compiles the classes and reuses it for body edits that preserve the types callers see. Local JVM previews start serving changes after the first Gradle build finishes. See [hot reload](docs/decisions/0008-hot-reload-sends-updates.md) for the limits and the full comparison switch.
 
 ## 0.1.0-beta.8 (2026-12-29)
 
