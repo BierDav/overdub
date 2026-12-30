@@ -19,7 +19,7 @@ import kotlin.concurrent.thread
 /** @param isShared for `overdub share --live`, which has looked for all builds that may run */
 internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = "dev") {
     override fun help(context: Context) =
-        "Hot reload: shows every saved change in the running app. The app needs OverdubDev around its UI."
+        "Hot reload: shows every saved change in the running app. Wrap the development UI in OverdubDevFrame or OverdubDev."
 
     private val project by
         option(help = "folder of the Gradle project")
@@ -80,7 +80,7 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
                 ?: if (fromRelease || link != null) DevKey.create(root)
                 else
                     fail(
-                        "the app has no hot reload. Add overdub-dev to its debug build, then build " +
+                        "the app has no hot reload. Add overdub-dev-ui or overdub-dev to its debug build, then build " +
                             "and start it again."
                     )
         val agents = if (tools) AgentHost(root, key.public, candidates) else null
@@ -103,6 +103,7 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
         }
         echo("waiting for changes of ${apps.joinToString { it.name }}")
         if (isShared) echo("changes elsewhere need a build: overdub share")
+        server.beginBuild()
         val gradle = continuousBuild(root, apps)
         val log =
             GradleLog(verbose, reasons = true) {
@@ -112,6 +113,7 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
             }
         thread(isDaemon = true) {
             gradle.inputStream.bufferedReader().forEachLine {
+                server.buildLine(it)
                 agents?.revisions?.line(it)
                 log.line(it)
             }
