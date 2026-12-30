@@ -137,11 +137,16 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
                             val line = input.readLine() ?: break
                             agents?.revisions?.line(line)
                             log.line(line)
+                            failed = retry?.line(line)
+                            if (failed != null) break
                             if (!server.isReady) server.firstBuild(line) { echo(waiting) }
-                            failed = retry?.line(line) ?: continue
-                            gradle.destroy()
-                            break
                         }
+                    }
+                    if (failed != null) {
+                        // On Windows only the batch file is destroyed. Gradle below it stops
+                        // when its input ends.
+                        gradle.outputStream.close()
+                        gradle.destroy()
                     }
                 }
             while (gradle.isAlive) {
