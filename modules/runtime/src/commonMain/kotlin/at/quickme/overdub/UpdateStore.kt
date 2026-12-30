@@ -17,6 +17,7 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * - `<sha256>.part`: verified pieces of universal updates, shared by current, previous and next.
  * - `latest`: what the server had to offer last, so that nothing is fetched twice.
  * - `id`, `failed`, `crash`, `signals`: only for a deployment server, see [Reports].
+ * - `lock`: empty, see [Processes]. Another process may have changed any of the others.
  */
 internal class UpdateStore(
     private val folder: Folder,
@@ -25,11 +26,11 @@ internal class UpdateStore(
 ) {
     @Volatile private var memory = Memory(host.hostId)
 
-    /** The files could be read, so [memory] is right. */
+    /** The files could be read, so [memory] is what they said last. */
     @Volatile private var isReady = false
 
-    /** The current update is installed in this process, not only stored. */
-    @Volatile private var isRunning = false
+    /** The update in this process. The current one may be newer, if another process took it. */
+    @Volatile private var running: Current? = null
 
     private var isOpened = false
 
@@ -41,7 +42,11 @@ internal class UpdateStore(
 
     private val isDownloading = AtomicBoolean(false)
 
+    private val processes = folder.processes
     private val reports = Reports(folder)
+
+    /** No other process needs the files of an older update. */
+    private var isAlone = true
 
     @Volatile
     var problem: String? = null
@@ -56,35 +61,48 @@ internal class UpdateStore(
 
     fun start(withUi: Boolean) {
         try {
-            memory = remembered()
-            isReady = true
-            giveUpOnBadUpdate()
-            takeNext()
-            val module = firstGood() ?: return
-            val update = checkNotNull(memory.current)
-            if (!putOnDisk(module.files, update.number))
-                return report(
-                    "cannot write the fonts of update ${update.number}, so the app runs as shipped"
-                )
-            strikes = update.strikes
-            isOpened = withUi
-            // An update may only run if the next start is sure to know about it.
-            if (!note(if (withUi) strikes + 1 else strikes))
-                return report("cannot write to the folder for updates, so the app runs as shipped")
-            isRunning = true
+            val module =
+                processes.oneAtATime(writes = false) { choose(withUi && !IS_SIDE_PROCESS) }
+                    ?: return
             onCrash(::crashed)
             Overdub.install(module)
         } catch (e: Unreadable) {
             // An iPhone keeps files locked until its owner has unlocked it once. Nothing is lost.
             isReady = false
             report("cannot read ${e.message}, so the app runs as shipped this time")
+        } finally {
+            if (running == null || !isOpened) processes.decided()
         }
+    }
+
+    /** The update for this process, null for the shipped app. */
+    private fun choose(withUi: Boolean): Module? {
+        memory = remembered()
+        isReady = true
+        isAlone = processes.enter()
+        giveUpOnBadUpdate(undecided = if (processes.tries()) 0 else 1)
+        takeNext()
+        val module = firstGood() ?: return null
+        val update = checkNotNull(memory.current)
+        if (!putOnDisk(module.files, update.number)) {
+            report("cannot write the fonts of update ${update.number}, so the app runs as shipped")
+            return null
+        }
+        strikes = update.strikes
+        isOpened = withUi
+        // An update may only run if the next start is sure to know about it.
+        if (!note(if (withUi) strikes + 1 else strikes)) {
+            report("cannot write to the folder for updates, so the app runs as shipped")
+            return null
+        }
+        running = memory.current
+        return module
     }
 
     /** Only to [download]: another store runs in this process, and this one at the next start. */
     fun prepare() {
         try {
-            memory = remembered()
+            memory = processes.oneAtATime(writes = false) { remembered() }
             isReady = true
         } catch (e: Unreadable) {
             report("cannot read ${e.message}")
@@ -92,27 +110,56 @@ internal class UpdateStore(
     }
 
     fun opened() {
-        if (!isRunning || isOpened) return
+        if (running == null || isOpened) return
         isOpened = true
+        processes.tries()
         // not less than a crash in the meantime has noted
-        note(maxOf(strikes + 1, memory.current?.strikes ?: 0))
+        change { it.copy(strikes = maxOf(strikes + 1, it.strikes)) }
     }
 
     fun worked() {
-        val update = memory.current
-        if (!isRunning || isEnding || update == null) return
+        val update = running
+        if (update == null || isEnding) return
         if (update.worked && update.strikes == 0) return
         isOpened = true
-        memory = memory.copy(current = Current(update.number, worked = true, strikes = 0))
-        save()
+        change { it.copy(worked = true, strikes = 0) }
+        processes.decided()
+    }
+
+    /**
+     * What this process has to say about its update. That is of no use any more if another process
+     * has gone on to the next one, or back.
+     */
+    private fun change(edit: (Current) -> Current) {
+        val old = running ?: return
+        running = edit(old)
+        try {
+            processes.oneAtATime {
+                refresh()
+                val update = memory.current?.takeIf { it.number == old.number }
+                if (update != null) {
+                    memory = memory.copy(current = edit(update))
+                    save()
+                }
+            }
+        } catch (_: Unreadable) {
+            // the phone is locked, and the next start knows no more than before
+        }
+    }
+
+    /** Reads what another process may have written. */
+    private fun refresh() {
+        val now = folder.read(MEMORY)?.decodeToString()?.let(Memory::parse)
+        if (now?.build == host.hostId) memory = now
     }
 
     /** An exception that nobody has caught. */
     fun crashed(exception: Throwable) {
-        val update = memory.current
-        if (!isRunning || update == null) return
+        val update = running ?: return
         isEnding = UNCAUGHT_ENDS_APP
-        if (!update.worked) note(LIMIT_NEW) else if (UNCAUGHT_ENDS_APP) note(strikes + 1)
+        if (!update.worked) change { it.copy(strikes = LIMIT_NEW) }
+        else if (UNCAUGHT_ENDS_APP) change { it.copy(strikes = strikes + 1) }
+        processes.decided()
         reports.crash(update.number, exception)
     }
 
@@ -120,9 +167,8 @@ internal class UpdateStore(
         if (!isReady) return
         try {
             // without it, the next start would think that all files are from another version
-            if (folder.read(MEMORY) == null) save()
-            val update = memory.current?.number.takeIf { isRunning }
-            if (!reports.signal(update, name))
+            processes.oneAtATime { if (folder.read(MEMORY) == null) save() }
+            if (!reports.signal(running?.number, name))
                 report("'$name' is no name for a signal: use a-z, 0-9 and -, at most 40 of them")
         } catch (_: Unreadable) {
             // The phone is locked. An app must not crash because something could not be counted.
@@ -144,8 +190,11 @@ internal class UpdateStore(
         return try {
             if (isPassing) problem = null
             fetch(server.trimEnd('/'), groups)
-            // also one that an earlier download has brought
-            (folder.read(NEXT)?.let(::numberOf) ?: 0) > memory.newest
+            processes.oneAtATime {
+                refresh()
+                // also one that an earlier download has brought
+                (folder.read(NEXT)?.let(::numberOf) ?: 0) > memory.newest
+            }
         } catch (_: Unreadable) {
             false
         } finally {
@@ -154,8 +203,7 @@ internal class UpdateStore(
     }
 
     private fun fetch(server: String, groups: Set<String>) {
-        val source =
-            UpdateSource(host, reports, { memory.current?.takeIf { isRunning } }, ::offline)
+        val source = UpdateSource(host, reports, ::running, ::offline)
         val update = source.fetch(server, groups, folder.read(LATEST)?.decodeToString()) ?: return
         if (check(update.body, update.piece) == Answers.REFUSED) isPassing = true
         else if (update.latest == null) folder.delete(LATEST)
@@ -189,6 +237,12 @@ internal class UpdateStore(
             report("refused an update: ${e.message}")
             return Answers.REFUSED
         }
+        return processes.oneAtATime { keep(update, fresh) }
+    }
+
+    /** For the next start, together with the pieces that it needs. */
+    private fun keep(update: ByteArray, fresh: Map<String, ByteArray>): Answers {
+        refresh()
         val waiting = folder.read(NEXT)?.let(::numberOf) ?: 0
         if (numberOf(update) <= maxOf(memory.newest, waiting)) return Answers.OLD
         val isKept =
@@ -208,13 +262,14 @@ internal class UpdateStore(
         if (old?.build == host.hostId) return old
         // There were no updates yet, or only for another version of the app, or the file is damaged
         // after a power failure. Whatever else is there is of no use.
-        folder.keepOnly(setOf(Reports.ID))
+        folder.keepOnly(setOf(Reports.ID, Processes.FILE))
         return Memory(host.hostId)
     }
 
-    private fun giveUpOnBadUpdate() {
+    /** @param undecided starts in other processes that have been counted, but may still work */
+    private fun giveUpOnBadUpdate(undecided: Int) {
         val update = memory.current ?: return
-        if (update.strikes < if (update.worked) LIMIT_WORKED else LIMIT_NEW) return
+        if (update.strikes - undecided < if (update.worked) LIMIT_WORKED else LIMIT_NEW) return
         report("went back from update ${update.number}, because the app did not run well with it")
         reports.failed(update.number)
         goBack()
@@ -289,9 +344,14 @@ internal class UpdateStore(
 
     private fun save() = folder.write(MEMORY, memory.toString().encodeToByteArray())
 
-    /** Writes down what has changed, and only then deletes the updates that nobody needs. */
+    /**
+     * Writes down what has changed, and only then deletes the updates that nobody needs. With
+     * another process around, that has time until a later start: Android reads a font when it is
+     * drawn, and it may be one of an older update.
+     */
     private fun settle(): Boolean {
         if (!save()) return false
+        if (!isAlone) return true
         val updates = listOfNotNull(memory.current?.number, memory.previous)
         val fonts =
             folder.names().filter { name ->
@@ -312,7 +372,7 @@ internal class UpdateStore(
                     // firstGood will go back if the update is damaged.
                 }
             }
-        folder.keepOnly(keep + pieces + fonts + MEMORY + LATEST + Reports.FILES)
+        folder.keepOnly(keep + pieces + fonts + MEMORY + LATEST + Processes.FILE + Reports.FILES)
         return true
     }
 

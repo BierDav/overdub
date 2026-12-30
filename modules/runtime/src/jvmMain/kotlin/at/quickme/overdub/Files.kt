@@ -5,6 +5,7 @@ import java.io.IOException
 
 internal actual class Folder actual constructor(path: String) {
     private val directory = File(path)
+    actual val processes = Processes.of(directory.absolutePath)
 
     actual fun read(name: String): ByteArray? {
         val file = File(directory, name)
@@ -24,6 +25,7 @@ internal actual class Folder actual constructor(path: String) {
             // Windows does not replace a file
             new.renameTo(file) || file.delete() && new.renameTo(file)
         } catch (_: IOException) {
+            new.delete() // a full disk has better uses for the part that was written
             false
         }
     }

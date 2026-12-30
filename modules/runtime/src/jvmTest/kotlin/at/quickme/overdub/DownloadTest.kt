@@ -156,11 +156,11 @@ class DownloadTest {
     fun `an update does not run if a crash could not be noted`() {
         start().accept(Signed.update(1))
         // a folder in the place of the new file, because root may write everywhere
-        assertTrue(File(directory, "memory.new").mkdir())
+        assertTrue(File(directory, "memory.new/full").mkdirs())
         val app = start()
         assertNull(Overdub.active)
         assertContains(app.problem.orEmpty(), "cannot write")
-        File(directory, "memory.new").delete()
+        File(directory, "memory.new").deleteRecursively()
         app.worked()
         start().crashed(crash)
         assertEquals("1.4.1", Overdub.active?.label)

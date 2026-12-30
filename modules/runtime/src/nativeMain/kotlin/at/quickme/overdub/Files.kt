@@ -16,6 +16,7 @@ import platform.posix.memcpy
 
 internal actual class Folder actual constructor(private val path: String) {
     private val files = NSFileManager.defaultManager
+    actual val processes = Processes.of(path)
 
     actual fun read(name: String): ByteArray? {
         val file = "$path/$name"

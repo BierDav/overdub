@@ -37,8 +37,18 @@ internal actual fun verify(
         publicKey.asUByteArray(),
     )
 
+/** Only one process of an app on .NET may use its updates. */
+internal actual class FileLocks actual constructor(folder: String) {
+    actual fun take(lock: Int, shared: Boolean, millis: Int): Boolean = true
+    actual fun prepare() {}
+    actual fun giveBack(lock: Int) {}
+}
+
+internal actual val IS_SIDE_PROCESS: Boolean = false
+
 internal actual class Folder actual constructor(path: String) {
     private val storage = Storage(path)
+    actual val processes = Processes.of(path)
 
     actual fun read(name: String): ByteArray? =
         try {

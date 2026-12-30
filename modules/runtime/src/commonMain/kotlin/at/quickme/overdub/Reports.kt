@@ -14,7 +14,7 @@ import kotlin.uuid.Uuid
  * - `signals`: lines like `<number or -> <count> <name>`
  */
 internal class Reports(private val folder: Folder) {
-    private val lock = newLock()
+    private val processes = folder.processes
 
     /** @property signals what the file had in it, to keep those that came later */
     class Sent(val text: String, val signals: Map<String, Int>)
@@ -41,7 +41,7 @@ internal class Reports(private val folder: Folder) {
      */
     fun checkIn(running: Current?, groups: Set<String>): Sent? {
         val id = id() ?: return null
-        val signals = locked { signals() }
+        val signals = processes.oneAtATime { signals() }
         val text = buildString {
             appendLine(CHECK_IN)
             appendLine("id $id")
@@ -69,8 +69,9 @@ internal class Reports(private val folder: Folder) {
     }
 
     @OptIn(ExperimentalUuidApi::class)
-    private fun id(): String? =
+    private fun id(): String? = processes.oneAtATime {
         text(ID) ?: Uuid.random().toHexString().takeIf { folder.write(ID, it.encodeToByteArray()) }
+    }
 
     private fun text(name: String) =
         try {
@@ -88,21 +89,12 @@ internal class Reports(private val folder: Folder) {
         else null
     }
 
-    private fun change(edit: (Map<String, Int>) -> Map<String, Int>) = locked {
+    private fun change(edit: (Map<String, Int>) -> Map<String, Int>) = processes.oneAtATime {
         val lines =
             edit(signals()).map { (key, count) ->
                 "${key.substringBefore(' ')} $count ${key.substringAfter(' ')}"
             }
         folder.write(SIGNALS, lines.joinToString("\n").encodeToByteArray())
-    }
-
-    private fun <T> locked(action: () -> T): T {
-        lockOn(lock)
-        try {
-            return action()
-        } finally {
-            lockOff(lock)
-        }
     }
 
     companion object {
