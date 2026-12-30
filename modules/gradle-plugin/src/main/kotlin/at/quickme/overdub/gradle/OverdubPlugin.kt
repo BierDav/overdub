@@ -21,7 +21,6 @@ import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
 import org.jetbrains.kotlin.gradle.plugin.KotlinTarget
 import org.jetbrains.kotlin.gradle.plugin.SubpluginArtifact
 import org.jetbrains.kotlin.gradle.plugin.SubpluginOption
-import org.jetbrains.kotlin.gradle.plugin.getKotlinPluginVersion
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompileTool
 
@@ -167,15 +166,14 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
 
     override fun getCompilerPluginId() = GROUP
 
-    override fun getPluginArtifact(): SubpluginArtifact {
-        val kotlin = compilerVersion.get()
-        val artifact =
-            COMPILERS[kotlin]
-                ?: throw GradleException(
-                    "Overdub supports Kotlin ${COMPILERS.keys.joinToString(" and ")}. This build uses Kotlin $kotlin."
-                )
-        return SubpluginArtifact(GROUP, artifact, VERSION)
-    }
+    override fun getPluginArtifact() =
+        SubpluginArtifact(GROUP, artifactFor(compilerVersion.get()), VERSION)
+
+    private fun artifactFor(kotlin: String) =
+        COMPILERS[kotlin]
+            ?: throw GradleException(
+                "Overdub supports Kotlin ${COMPILERS.keys.joinToString(" and ")}. This build uses Kotlin $kotlin."
+            )
 
     override fun isApplicable(kotlinCompilation: KotlinCompilation<*>): Boolean {
         return kotlinCompilation.name == KotlinCompilation.MAIN_COMPILATION_NAME &&
@@ -359,14 +357,18 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
     ): Provider<DevCompare> {
         val project = compilation.target.project
         val name = compilation.target.name
-        val compilerVersion = project.getKotlinPluginVersion()
-        val compilerFiles =
-            project.configurations.detachedConfiguration(
-                project.dependencies.create("$GROUP:overdub-compiler:$VERSION"),
-                project.dependencies.create(
-                    "org.jetbrains.kotlin:kotlin-compiler-embeddable:$compilerVersion"
-                ),
-            )
+        // The compiler and the plugin have to be those of the compile task whose IR they read.
+        val compilerFiles = project.configurations.detachedConfiguration()
+        compilerFiles.dependencies.addAllLater(
+            compilerVersion.map { kotlin ->
+                listOf(
+                    project.dependencies.create("$GROUP:${artifactFor(kotlin)}:$VERSION"),
+                    project.dependencies.create(
+                        "org.jetbrains.kotlin:kotlin-compiler-embeddable:$kotlin"
+                    ),
+                )
+            }
+        )
         val round =
             project.gradle.sharedServices.registerIfAbsent(
                 "overdub.comparison.${project.path}.$name",

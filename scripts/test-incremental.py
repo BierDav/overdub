@@ -4,10 +4,13 @@
 import hashlib
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# Another supported version, such as 2.4.21. That one always compiles the whole module.
+KOTLIN = sys.argv[1] if len(sys.argv) > 1 else "2.5.0"
 TASK = ":app:overdubUpdateJvm"
 UPDATE = "app/build/overdub/dev/jvm/update.ovd"
 CACHE = "core/build/overdub/incremental/jvm"
@@ -84,12 +87,12 @@ def generate(root, full):
     )
     (root / "build.gradle.kts").write_text("""
 plugins {
-    kotlin("multiplatform") version "2.5.0" apply false
-    kotlin("plugin.compose") version "2.5.0" apply false
+    kotlin("multiplatform") version "KOTLIN" apply false
+    kotlin("plugin.compose") version "KOTLIN" apply false
     id("org.jetbrains.compose") version "1.13.0" apply false
     id("at.quickme.overdub") apply false
 }
-""")
+""".replace("KOTLIN", KOTLIN))
     for module, previous in [("core", None), ("ui", "core"), ("app", "ui")]:
         directory = root / module
         directory.mkdir()
@@ -175,7 +178,8 @@ def exercise(directory):
     log = check("body in lowest module")
     assert "[overdub] full module comparison" not in log
     for expected in ["Configuration cache entry reused", ":ui:compileKotlinJvm UP-TO-DATE",
-                     ":app:compileKotlinJvm UP-TO-DATE", "[overdub] comparing ",
+                     ":app:compileKotlinJvm UP-TO-DATE",
+                     *(["[overdub] comparing "] if KOTLIN == "2.5.0" else []),
                      "linked new parts without compiling the app"]:
         assert expected in log, expected
     edit(card, '"title"', '"new title"')
