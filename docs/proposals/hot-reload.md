@@ -44,6 +44,110 @@ React Fast Refresh and Vite set the bar for how it should feel: a component keep
 
 Compose sometimes stores an argument to compare it on the next call. It skips this for a constant. Changing `Counter("a")` to `Counter(word())` or the other way around can move the values that `Counter` remembers. Hot reload then starts the calling function anew so that Compose reads each value from the right place.
 
+## In-app controls
+
+To try the optional frame, use the same environment in both terminals. From the repository root, build the CLI with `./gradlew :overdub-cli:installDist`. Then run the following in `samples/counter`.
+
+```sh
+export ORG_GRADLE_PROJECT_controls=true
+./gradlew run
+```
+
+In the second terminal, set the same variable and start `../../modules/cli/build/install/overdub/bin/overdub dev --target desktop`.
+
+For Android, the included build also needs `overdub.android=true` to supply the Android library variant. The published library already includes it. Run the two commands in separate terminals in `samples/counter`. Set these variables in both terminals so the app and the CLI build the same sources.
+
+```sh
+export ORG_GRADLE_PROJECT_controls=true
+export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.project.overdub.android=true"
+./gradlew :androidApp:assembleDebug
+# Install and start the debug app, then in the other terminal run
+../../modules/cli/build/install/overdub/bin/overdub dev --target android
+```
+
+If Gradle cannot restore `buildFusService` in the composite build, retry the APK build with `--no-configuration-cache`. Rebuild the app after changing the Overdub libraries themselves.
+
+Tap the bar and choose the computer. Opening controls keeps the app composed. A snapshot holds one running edit until you resume, switch or leave. It is never written to disk. A disconnect keeps the current code visible. Amber shows an interruption or recovery. A broken mark in red means the build, connection setup or edit failed. Diagnostics for compiler errors stay in the terminal.
+
+The frame accepts a raw checkout key, `overdub://dev/…` or a signed HTTPS live link. Forward links with `incomingLink` and clear them in `onLinkHandled`. The app always asks before connecting. Compare the full raw key or the signed computer fingerprint with the terminal. The last five approved checkouts are saved locally. A computer is recognized while one of its signed checkouts remains. Desktop saves choices per checkout when a build computer is available and per build otherwise. Mobile apps use their own preferences. When Android recreates the activity, the app reconnects to the selected server. Recreation ends a snapshot and closes any pending review. A new process still starts disconnected.
+
+### Development-only sources
+
+The counter is a development sample. Even its plain mode uses `overdub-dev`. In an app you ship, keep the dependency and all imports of the controls in development sources. For a shared Kotlin Multiplatform entry point, select one implementation of `Root` in the module with the plugin.
+
+```kotlin
+// build.gradle.kts
+val controls = providers.gradleProperty("controls").orNull == "true"
+kotlin.sourceSets.commonMain {
+    kotlin.srcDir(if (controls) "src/controls/kotlin" else "src/plain/kotlin")
+    if (controls) dependencies {
+        implementation("at.quickme.overdub:overdub-dev-ui:0.1.0-SNAPSHOT")
+    }
+}
+```
+
+Put the [frame wrapper](../../README.md#built-in-controls) in `src/controls/kotlin/Root.kt`. In `src/plain/kotlin/Root.kt`, use the same package and declare `@Composable fun Root() { App() }`. Call `Root()` from the platform entry points. Set `ORG_GRADLE_PROJECT_controls=true` for the development app and CLI only. Leave it unset for release builds.
+
+For a separate Android app module, use `debugImplementation("at.quickme.overdub:overdub-dev-ui:0.1.0-SNAPSHOT")` instead, with those two files under `src/debug/kotlin` and `src/release/kotlin`. The app module must be able to access the generated `OverdubApp` and your UI. The Android Gradle plugin selects the sources for each build type.
+
+### Placement and input
+
+Put the frame outside your app’s own safe-area padding. The mobile bar draws behind the top inset in portrait and the left inset in landscape. It consumes only that edge for the app. A thin separator shares the tint of the progress fill. In landscape the logo sits above a short horizontal label. Progress rises from the bottom. Tap the rail to see the full status and details alongside the controls. In portrait that information stays in the bar.
+
+The upper-right gap stays open when the logo moves between Live and an open pose such as Build failed or Reconnecting. The tile moves through the gap as if the rim continued across it. Only the opposite break heals after a failure. Applying starts with a closed ring, so its tile cuts the notch directly as it moves out.
+
+On Compose Desktop (JVM), a floating control follows the app window. It prefers the right edge, then the left, above or below. When no side fits, it sits inside the upper corner. Click it to open the controls in the app. The separate window leaves the app’s layout and keyboard focus alone.
+
+On Android TV the default `DevTvMode.Overlay` shows a compact status in the upper left. Menu opens the panel only if the app leaves both the press and release unhandled. Up and Down move between actions, Left and Right reach adjacent actions, and the centre button selects. Back goes up one level. Menu closes the panel. Confirmation pages initially focus the close button. The status itself stays out of normal D-pad navigation.
+
+### TV players
+
+A full-screen player may handle Menu before Compose receives it. Give the player its normal keys and put an Overdub action in its existing settings or transport controls. Use the same entry on remotes without Menu. The action opens a separate dialog that takes D-pad focus while it is visible. Back returns to the player. The panel includes the session status when the overlay is absent.
+
+Hoist the full-screen and picture-in-picture flags to the window root. Keep a single frame around the player and library as playback changes. In development sources, pass the action into the regular settings menu.
+
+```kotlin
+import androidx.compose.runtime.Composable
+import at.quickme.overdub.app.OverdubApp
+import at.quickme.overdub.ui.DevTvMode
+import at.quickme.overdub.ui.LocalOpenOverdubControls
+import at.quickme.overdub.ui.OverdubDevFrame
+
+@Composable
+fun Root(pip: Boolean, fullScreen: Boolean) {
+    val mode = when {
+        pip -> DevTvMode.Hidden
+        fullScreen -> DevTvMode.InApp
+        else -> DevTvMode.Overlay
+    }
+    OverdubDevFrame(OverdubApp, tvMode = mode) {
+        TvRoot(openDevControls = LocalOpenOverdubControls.current)
+    }
+}
+```
+
+Have the shared `TvRoot` accept `openDevControls: (() -> Unit)?`. Show the menu item only when the callback is available. The release implementation calls `TvRoot(openDevControls = null)`. This keeps all Overdub UI imports in development sources.
+
+`InApp` leaves the screen and Menu key to the player. `Hidden` also dismisses the panel and removes the entry in picture-in-picture. The preview keeps running. An incoming link waits for visible review.
+
+The frame and standalone bar follow the system’s light or dark appearance. Pass `darkTheme = isDark` to follow an app-level setting. The browser has no Overdub JS or Wasm runtime.
+
+### Progress
+
+The background fills from the leading edge through the status bar. The server times each Gradle build with a monotonic clock. It predicts the next save from the median of the last five successful incremental builds in this session. It excludes the first build and failures. With no history it estimates eight seconds at startup and 2.5 seconds per save. Gradle’s `overdubMode` and `overdubUpdate` tasks mark preparation and packaging. An app connecting partway through a build receives the elapsed time too.
+
+The fill estimates work between milestones. Downloads report bytes and, for universal updates, the number of missing pieces received. Linking and applying reserve the last part of the track. Every attempt fills to 100% before fading, including failed and cancelled attempts. Read the label for the outcome. Waiting for the next save stays still.
+
+The logo and progress changes use Material 3’s expressive springs. The tile drops into the open ring as an edit loads. The ring closes around it as the app applies the change. A new status redirects the motion from its current position. Where the ring and tile overlap, the background shows through. The gap stays open when hot reload stops.
+
+Only a lost connection has an indefinite animation. The default `DevWaitTrack.Ticks` draws short pulses along the bottom edge. Choose `Breath` for a slow change in background intensity or `Wave` for a continuous wave.
+
+```kotlin
+OverdubDevFrame(OverdubApp, waitTrack = DevWaitTrack.Breath) { App() }
+```
+
+The client adds `ui/2` and the last build token to its ordinary poll. The reply header carries the token, byte count, elapsed milliseconds and expected milliseconds. The token changes on a new build, task milestone, success or failure. A change wakes the poll even without an update. Compiler text and source paths stay on the computer. Older hosts return the original unframed bytes. New hosts also send those bytes to clients without the UI.
+
 ## Try it
 
 ```sh

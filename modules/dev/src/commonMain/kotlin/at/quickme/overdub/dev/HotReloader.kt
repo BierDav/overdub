@@ -67,6 +67,8 @@ internal constructor(
     private var base: Module? = null
     private var showing: Module? = null
     private var previous: Module? = null
+    internal val hasPreview: Boolean
+        get() = showing != null
 
     /**
      * On the UI thread, with a frame clock. The [update] has to come from the mode `dev`. If the UI

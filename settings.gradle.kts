@@ -29,6 +29,7 @@ include(
     ":overdub-compiler",
     ":overdub-compiler-kotlin24",
     ":overdub-dev",
+    ":overdub-dev-ui",
     ":overdub-scene",
     ":overdub-gradle-plugin",
     ":overdub-runtime",
