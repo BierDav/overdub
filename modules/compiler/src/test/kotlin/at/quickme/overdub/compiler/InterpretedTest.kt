@@ -74,6 +74,7 @@ class InterpretedTest {
         removed.compileHost()
         val messages = removed.compilePatch(app("", "!"), expectSuccess = false)
         assertContains(messages, "is no longer @Synchronized")
+        assertContains(messages, "Keep @Synchronized")
     }
 
     @Test

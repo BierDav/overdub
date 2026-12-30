@@ -26,6 +26,7 @@ class PublishedFilesTest {
                 "at.quickme.overdub.apk.gradle.plugin",
                 "overdub-apk",
                 "overdub-compiler",
+                "overdub-compiler-kotlin24",
                 "overdub-dev",
                 "overdub-dev-jvm",
                 "overdub-gradle-plugin",

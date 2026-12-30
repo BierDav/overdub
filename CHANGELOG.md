@@ -4,6 +4,12 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+- The Gradle plugin selects the matching compiler plugin for [Kotlin 2.4.21 and 2.5.0](docs/kotlin-versions.md). Keep the original compiler version for updates to each release.
+- The JVM and Android builds share the check for null arguments in generated calls. The [counter APK](docs/binary-size.md) saves 48 KiB without dropping entry points. A null where a value was required still throws, but the message no longer names the type.
+- The [interpreter](docs/android-interpreter.md) handles the end of common inclusive range loops in one step. The update format stays the same.
+- [Refused updates](docs/diagnostics.md) now point to the helper that failed when its source is available, show the calls that led there and suggest how to change the code or the next store build.
+- [`overdub init`](docs/setup.md) adds the plugin and release to the app's Gradle Kotlin script and checks the result. `overdub doctor` shows Kotlin modules, targets and versions, and says whether a release has been recorded.
+
 ## 0.1.0-beta.8 (2026-12-29)
 
 - **[`overdub share`](docs/tracks.md#share-a-checkout) goes from a checkout to a link in one command.** It builds the app, uploads it and prints the link. Server and variant come from `overdubApk`, the title and the number from the pull request. The build leaves out R8 and lint by itself. `overdub share --live` shows every saved change in the installed app instead, also in a new checkout: `overdub publish-apk --release` gives the server the files that this needs. Update the server first.

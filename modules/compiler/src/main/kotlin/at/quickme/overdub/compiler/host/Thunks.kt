@@ -32,6 +32,7 @@ import org.jetbrains.kotlin.ir.symbols.*
 import org.jetbrains.kotlin.ir.types.*
 import org.jetbrains.kotlin.ir.types.impl.*
 import org.jetbrains.kotlin.ir.util.*
+import org.jetbrains.kotlin.ir.util.isNullable
 import org.jetbrains.kotlin.ir.visitors.*
 import org.jetbrains.kotlin.name.*
 
@@ -161,7 +162,17 @@ class Thunks(
         if (k != 0) return c
         val et = erase(t)
         return if (et.isNullableAny()) c
-        else if (jvm || isVal(et)) castTo(c, et) else irImplicitCast(c, et)
+        else if (jvm || isVal(et)) castArgument(c, et) else irImplicitCast(c, et)
+    }
+
+    /** JVM: `value!! as T` keeps both checks without a separate error string for each T. */
+    private fun IrBuilderWithScope.castArgument(value: IrExpression, t: IrType): IrExpression {
+        if (!jvm || t.isNullable() || t.isNothing()) return castTo(value, t)
+        if (t.needsImplicitCast()) return irImplicitCast(value, t)
+        val checked = irCall(b.checkNotNullSymbol, b.anyType)
+        checked.typeArguments[0] = b.anyType
+        checked.arguments[0] = value
+        return irAs(checked, t)
     }
 
     private fun isVal(t: IrType): Boolean =
@@ -255,7 +266,7 @@ class Thunks(
                     val x = irCall(rd[0])
                     x.arguments[0] = irGet(e.o)
                     x.arguments[1] = at(e, j)
-                    castTo(x, t)
+                    castArgument(x, t)
                 } else read(e, j, t)
             j++
         }
@@ -265,7 +276,7 @@ class Thunks(
         val c = irCall(rd[0])
         c.arguments[0] = irGet(e.o)
         c.arguments[1] = at(e, j)
-        return if (t.isNullableAny()) c else castTo(c, t)
+        return if (t.isNullableAny()) c else castArgument(c, t)
     }
 
     private fun IrBuilderWithScope.emit(n: Native, e: Env, file: IrFile): IrExpression {
@@ -1263,6 +1274,12 @@ class Thunks(
                 }
 
                 override fun visitFunctionAccess(expression: IrFunctionAccessExpression) {
+                    // The explicit !! replaces the check inside the JVM cast. Count it once so
+                    // the smaller cast does not split a dispatcher or renumber its entries.
+                    if (jvm && expression.symbol == b.checkNotNullSymbol) {
+                        expression.acceptChildrenVoid(this)
+                        return
+                    }
                     // also what a left out argument takes
                     n += 2 * expression.arguments.count { it == null }
                     if (expression.symbol.owner.let { it.isInline && it.body == null }) n += INLINED
@@ -1309,12 +1326,11 @@ class Thunks(
  * signature says mutable.
  */
 fun IrBuilderWithScope.castTo(e: IrExpression, t: IrType): IrExpression =
-    if (
-        t.isFunction() ||
-            t.isSuspendFunction() ||
-            t.isKFunction() ||
-            t.isKSuspendFunction() ||
-            t.classFqName?.asString()?.startsWith("kotlin.collections.Mutable") == true
-    )
-        irImplicitCast(e, t)
-    else irAs(e, t)
+    if (t.needsImplicitCast()) irImplicitCast(e, t) else irAs(e, t)
+
+private fun IrType.needsImplicitCast() =
+    isFunction() ||
+        isSuspendFunction() ||
+        isKFunction() ||
+        isKSuspendFunction() ||
+        classFqName?.asString()?.startsWith("kotlin.collections.Mutable") == true

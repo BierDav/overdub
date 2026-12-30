@@ -14,6 +14,7 @@ import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.Unsupported
 import at.quickme.overdub.compiler.codegen.isOverridable
+import at.quickme.overdub.compiler.codegen.loc
 import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.codegen.virtual
 import at.quickme.overdub.compiler.format.UpdateWriter
@@ -44,17 +45,39 @@ internal class Link(
     val keys = LinkedHashMap<String, Int>()
     val errors = LinkedHashSet<String>()
 
-    /** The place in the source whose code is linked now, and its module. */
-    private var cur = ""
-    private var curPart = own
-
-    /** The same for all changed functions. Often a call leads to one before its turn comes. */
+    /** A changed function can be reached from another entry before its own turn comes. */
     private val places = IdentityHashMap<GFn, Pair<Part, String>>()
+    private val path = ArrayList<GFn>()
+    private val cur: String
+        get() = path.asReversed().firstNotNullOfOrNull { places[it]?.second }.orEmpty()
 
-    /** Code that others refer to can be in another module. */
+    // Index declarations only on a refusal. A new helper can be in a different file from
+    // the changed entry that led to it. Other modules send locations for entries only.
+    private val declarations by lazy {
+        buildMap {
+            for ((d, f) in g.appFns) put(f, d)
+            for ((d, f) in g.methodFns) if (d is IrFunction) put(f, d)
+        }
+    }
+
     private fun where(f: GFn): String {
         val p = f.part ?: own
-        return if (p === curPart) cur else if (p === own) "" else p.exports.name + " "
+        val start = path.indexOfLast { it in places }.coerceAtLeast(0)
+        val entry = places[path[start]]
+        val place =
+            declarations[f]?.let(::loc)?.takeUnless { it == "?" }?.let { "$it: " }
+                ?: when {
+                    entry?.first === p -> entry.second
+                    p === own -> ""
+                    else -> p.exports.name + " "
+                }
+        val callers = path.subList(start, path.lastIndex)
+        fun name(x: GFn) =
+            x.name.substringBefore('(').substringAfterLast('/').substringAfterLast('.')
+        val via =
+            if (callers.size <= 3) callers.map(::name)
+            else listOf(name(callers.first()), "…", name(callers.last()))
+        return place + via.joinToString("") { "$it -> " } + f.name
     }
 
     private fun s(x: String) = strs.getOrPut(x) { strs.size }
@@ -174,17 +197,16 @@ internal class Link(
     private val asked = HashMap<String, Part>()
 
     private fun missing(key: String, home: Part): String {
-        val hint =
-            if (
-                others.isEmpty() ||
-                    !key.startsWith("call:") && !key.startsWith("new:") ||
-                    key.endsWith(">")
-            )
-                ""
-            else
-                ". Offer it in the next store build: overdub { api.add(\"…\") } in the module " +
-                    if (home === own) "of the app" else "'${home.exports.name}'"
-        return "native API not in this app build: $key$hint"
+        val module = if (home === own) "" else " of '${home.exports.name}'"
+        val api = if (home === own) g.libraryEntry(key) else null
+        val fix =
+            when {
+                api != null -> "try overdub { api.add(\"$api\") } in the next store build"
+                key.startsWith("call:") || key.startsWith("new:") ->
+                    "include this exact call in the next store build$module"
+                else -> "ship this change in the next store build$module"
+            }
+        return "native API not in this app build: $key. Use an API already in this release or $fix"
     }
 
     /** Sets the target of a call of a function of the app. */
@@ -215,11 +237,11 @@ internal class Link(
                 if (ir != null) g.function(ir).also { g.drain() }
                 else c.code ?: to.find("fn:$key") as GFn?
             } catch (e: Unsupported) {
-                errors.add("${where(f)}${f.name} -> ${ir!!.name}: ${e.message}")
+                errors.add("${where(f)} -> ${ir!!.name}: ${e.message}")
                 f.code[x.pos] = 0
                 return
             }
-        if (code == null) errors.add("${where(f)}${f.name}: no thunk for ${c.key}")
+        if (code == null) errors.add("${where(f)}: no thunk for ${c.key}")
         f.code[x.pos] = if (code == null) 0 else fn(code)
     }
 
@@ -227,25 +249,21 @@ internal class Link(
         val f = real(f0)
         if (!entry) universal?.required?.add(f)
         if (f.id >= 0) return f.id
-        val caller = curPart to cur
-        val (part, place) = places[f] ?: caller
-        curPart = part
-        cur = place
+        path.add(f)
         link(f)
-        curPart = caller.first
-        cur = caller.second
+        path.removeAt(path.lastIndex)
         return f.id
     }
 
     private fun link(f: GFn) {
         f.id = fns.size
         fns.add(f)
-        if (f.bad != null) {
-            errors.add("${where(f)}${f.name}: ${f.bad}")
+        f.bad?.let { why ->
+            errors.add(if (f in places) changedCodeProblem(where(f), why) else "${where(f)}: $why")
             return
         }
         if (f.n == 0) {
-            errors.add("${where(f)}${f.name}: not compiled")
+            errors.add("${where(f)}: not compiled")
             return
         }
         for ((pos, key) in f.groupKeys) f.code[pos] = key
@@ -261,7 +279,7 @@ internal class Link(
                     'N' ->
                         native(x.v as String, f.part ?: own)
                             ?: run {
-                                errors.add("${where(f)}${f.name}: ${missing(x.v, f.part ?: own)}")
+                                errors.add("${where(f)}: ${missing(x.v, f.part ?: own)}")
                                 0
                             }
                     'I' -> fn(x.v as GFn)
@@ -374,7 +392,7 @@ internal class Link(
                 } && m !in c.methods.filterKeys { it == "compareTo" }.values
             )
                 errors.add(
-                    "${c.name} overrides ${m.name}, but the installed app cannot call the new version"
+                    "${c.name} overrides ${m.name}, but the installed app cannot call the new version. Keep the inherited implementation or ship the override in the next store build"
                 )
             v(br.size)
             for ((a, b) in br) {
@@ -467,6 +485,29 @@ internal class Link(
             "fn ${f.id} ${f.name} regs=${f.nregs} pk=${f.pk} ret=${f.ret}\n  " +
                 f.code.joinToString(" ")
         }
+}
+
+/** Safety and the linker can find the same problem. Keep one reason in the set. */
+internal fun changedCodeProblem(at: String, why: String) =
+    "$at changed or uses something that changed, but cannot be translated: $why"
+
+/**
+ * Only suggest an API declaration when we know its owner. A reified call or a particular
+ * combination of default arguments may need a call in the store build even with the API enabled.
+ */
+private fun Gen.libraryEntry(key: String): String? {
+    val n = natives[key] ?: return null
+    if (n.kind != "call" && n.kind != "new") return null
+    if (n.mask != 0L || n.targs.isNotEmpty() || !(n.extra as? Map<*, *>).isNullOrEmpty())
+        return null
+    val f = n.target as? IrFunction ?: return null
+    if (clr || isApp(f) || isOther(f) || f.visibility != DescriptorVisibilities.PUBLIC) return null
+    var owner: IrDeclarationWithName =
+        (f as? IrSimpleFunction)?.correspondingPropertySymbol?.owner ?: f
+    while (owner.parent is IrClass) owner = owner.parentAsClass
+    val pkg = (owner.parent as? IrPackageFragment)?.packageFqName ?: return null
+    val entry = "${pkg.asString()}/${owner.name.asString()}"
+    return entry.takeIf { it.matches(Regex("""[a-zA-Z_][\w.]*/[a-zA-Z_]\w*""")) }
 }
 
 /** The runtime looks for these four. */

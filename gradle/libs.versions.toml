@@ -1,5 +1,7 @@
 [versions]
 kotlin = "2.5.0"
+# Publish shared libraries with the oldest supported compiler. Native KLIBs are forward readable.
+kotlin24 = "2.4.21"
 # What the tests and the sample compile against. The app brings its own versions.
 compose = "1.13.0"
 coroutines = "1.11.0"
@@ -16,7 +18,7 @@ ktfmt = "0.64"
 [libraries]
 # Build logic
 detekt-gradle-plugin = { module = "dev.detekt:detekt-gradle-plugin", version.ref = "detekt" }
-kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
+kotlin-gradle-plugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin24" }
 spotless-gradle-plugin = { module = "com.diffplug.spotless:spotless-plugin-gradle", version.ref = "spotless" }
 
 clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
@@ -35,7 +37,8 @@ kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect", version.ref =
 r8 = { module = "com.android.tools:r8", version.ref = "r8" }
 
 [plugins]
-kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
-kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
-kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
-kotlin-samWithReceiver = { id = "org.jetbrains.kotlin.plugin.sam.with.receiver", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin24" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin24" }
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin24" }
+kotlin-samWithReceiver = { id = "org.jetbrains.kotlin.plugin.sam.with.receiver", version.ref = "kotlin24" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin24" }

@@ -30,15 +30,17 @@ primitives:
   - id: gradle-plugin
     group: build
     name: Gradle plugin
-    summary: Sets up compiler plugin, runtime and generated sources in an app, keeps releases, builds the updates of a release, and refuses those with other libraries.
+    summary: Selects a plugin for the app's Kotlin compiler, sets up runtime and generated sources, keeps releases and checks updates against each release.
     code:
       - modules/gradle-plugin/
+      - modules/compiler-kotlin24/
       - modules/gradle-plugin/src/main/kotlin/at/quickme/overdub/gradle/Dependencies.kt
       - modules/gradle-plugin/src/main/kotlin/at/quickme/overdub/gradle/BuildTasks.kt
       - modules/gradle-plugin/src/main/kotlin/at/quickme/overdub/gradle/GenerateOverdubSources.kt
       - samples/counter/
     docs:
       - README.md
+      - docs/kotlin-versions.md
     adrs:
       - docs/decisions/0002-one-folder-per-module.md
       - docs/decisions/0006-releases-are-kept-on-purpose.md
@@ -51,6 +53,8 @@ primitives:
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/host/HostBuild.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/ModuleState.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/host/Thunks.kt
+    docs:
+      - docs/binary-size.md
     adrs:
       - docs/decisions/0001-interpret-updates-on-the-apps-heap.md
       - docs/decisions/0006-releases-are-kept-on-purpose.md
@@ -75,6 +79,8 @@ primitives:
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/Safety.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/Link.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/codegen/
+    docs:
+      - docs/diagnostics.md
     adrs:
       - docs/decisions/0001-interpret-updates-on-the-apps-heap.md
 
@@ -119,6 +125,8 @@ primitives:
     code:
       - modules/runtime/
       - scripts/generate-closures.py
+    docs:
+      - docs/android-interpreter.md
     adrs:
       - docs/decisions/0001-interpret-updates-on-the-apps-heap.md
       - docs/decisions/0007-signed-static-files.md
@@ -213,13 +221,16 @@ primitives:
   - id: cli
     group: delivery
     name: Command line
-    summary: Records releases and builds their updates, makes keys, signs and publishes updates as static files, takes them back, looks into them, and runs hot reload. Also as a check for pull requests.
+    summary: Sets up an app, checks its Gradle configuration, records releases, builds and signs updates, publishes and withdraws static files, runs hot reload and checks pull requests.
     code:
       - modules/cli/
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Setup.kt
+      - modules/cli/src/main/resources/overdub-project.gradle
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Release.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Publication.kt
       - check/action.yml
     docs:
+      - docs/setup.md
       - README.md
       - docs/agent-tools.md
     adrs:
