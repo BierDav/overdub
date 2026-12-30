@@ -3,6 +3,7 @@ package at.quickme.overdub.gradle
 import java.io.File
 import java.io.File.pathSeparator
 import java.util.concurrent.Callable
+import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.Task
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
@@ -13,6 +14,7 @@ import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.bundling.Jar
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
+import org.jetbrains.kotlin.gradle.dsl.KotlinProjectExtension
 import org.jetbrains.kotlin.gradle.plugin.KotlinCompilation
 import org.jetbrains.kotlin.gradle.plugin.KotlinCompilerPluginSupportPlugin
 import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
@@ -24,7 +26,17 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompileTool
 
 /** Adds runtime, generated sources and compiler plugin to a Kotlin Multiplatform module. */
 class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
+    private lateinit var compilerVersion: Provider<String>
+
+    @OptIn(
+        org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi::class,
+        org.jetbrains.kotlin.buildtools.api.ExperimentalBuildToolsApi::class,
+    )
     override fun apply(target: Project) {
+        // The build script can select a different compiler after applying the Gradle plugins.
+        compilerVersion = target.provider {
+            target.extensions.getByType(KotlinProjectExtension::class.java).compilerVersion.get()
+        }
         val overdub = target.extensions.create("overdub", OverdubExtension::class.java)
         val devKey = devServerFor(target)
         overdub.embedInventory.convention(
@@ -154,7 +166,15 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
 
     override fun getCompilerPluginId() = GROUP
 
-    override fun getPluginArtifact() = SubpluginArtifact(GROUP, "overdub-compiler", VERSION)
+    override fun getPluginArtifact(): SubpluginArtifact {
+        val kotlin = compilerVersion.get()
+        val artifact =
+            COMPILERS[kotlin]
+                ?: throw GradleException(
+                    "Overdub supports Kotlin ${COMPILERS.keys.joinToString(" and ")}. This build uses Kotlin $kotlin."
+                )
+        return SubpluginArtifact(GROUP, artifact, VERSION)
+    }
 
     override fun isApplicable(kotlinCompilation: KotlinCompilation<*>): Boolean {
         return kotlinCompilation.name == KotlinCompilation.MAIN_COMPILATION_NAME &&
@@ -458,6 +478,11 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         const val GROUP = "at.quickme.overdub"
         const val SURFACE_ID = "at.quickme.overdub.surface"
         const val COMPOSE_ID = "androidx.compose.compiler.plugins.kotlin"
+        private val COMPILERS by lazy {
+            GenerateOverdubSources.resource("overdub-compilers.txt").trim().lines().associate {
+                it.substringBefore('=') to it.substringAfter('=')
+            }
+        }
         val VERSION: String by lazy {
             GenerateOverdubSources.resource("overdub-version.txt").trim()
         }
