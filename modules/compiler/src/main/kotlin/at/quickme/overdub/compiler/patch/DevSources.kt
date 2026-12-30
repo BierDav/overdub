@@ -45,6 +45,8 @@ internal class DevSources : IrGenerationExtension {
                     ranges += b.startOffset until b.endOffset
             }
             source.declarations.forEach(::scan)
+            // A contract is written inside a body, but smart casts in callers depend on it.
+            if ("kotlin.contracts" in text) ranges.clear()
             var cursor = 0
             val outline = buildString {
                 for (range in ranges.sortedBy { it.first }) {
