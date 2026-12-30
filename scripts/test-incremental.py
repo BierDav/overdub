@@ -114,13 +114,16 @@ def exercise(directory):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(text)
 
-    def host():
+    def host(keep=False):
         for root in roots:
-            gradle(root, ":app:compileKotlinJvm")
+            gradle(root, ":app:overdubReleaseJvm" if keep else ":app:compileKotlinJvm")
 
-    def check(label, failure=False):
+    def check(label, failure=False, kept=False):
         print(label, flush=True)
-        logs = [gradle(root, TASK, "-Poverdub.mode=dev", failure=failure) for root in roots]
+        options = ["-Poverdub.mode=dev"]
+        if kept:
+            options.append("-Poverdub.dev.release=test")
+        logs = [gradle(root, TASK, *options, failure=failure) for root in roots]
         if not failure:
             a, b = [(root / UPDATE).read_bytes() for root in roots]
             assert a == b, (label, hashlib.sha256(a).hexdigest(), hashlib.sha256(b).hexdigest())
@@ -128,7 +131,7 @@ def exercise(directory):
 
     for path, body in BASE.items():
         put(path, body)
-    host()
+    host(keep=True)
     check("base")
     price = CORE + "Price.kt"
     other = CORE + "Other.kt"
@@ -142,6 +145,7 @@ def exercise(directory):
 
     edit(price, "n + 1", "n + 2")
     log = check("body in lowest module")
+    assert "[overdub] full module comparison" not in log
     for expected in ["Configuration cache entry reused", ":ui:compileKotlinJvm UP-TO-DATE",
                      ":app:compileKotlinJvm UP-TO-DATE", "[overdub] comparing ",
                      "linked new parts without compiling the app"]:
@@ -203,6 +207,9 @@ def exercise(directory):
         assert "full module comparison" in check(f"missing or corrupt cache {name}")
     host()
     check("new installed base")
+    check("old kept release", kept=True)
+    edit(price, "n + 1", "n + 9")
+    check("edit against kept release", kept=True)
     put(price, BASE[price])
     check("edit against new base")
     print("Every update matched byte for byte.")
