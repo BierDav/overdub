@@ -21,6 +21,7 @@ class OverdubLintPlugin : Plugin<Project> {
             extensions.configure<SpotlessExtension> {
                 kotlin {
                     target("src/**/*.kt")
+                    targetExclude("src/test/updates/*.kt") // two versions in one file
                     ktfmt(ktfmt).kotlinlangStyle()
                 }
                 kotlinGradle {
@@ -38,7 +39,7 @@ class OverdubLintPlugin : Plugin<Project> {
                 source.setFrom(
                     fileTree("src") {
                         include("**/*.kt")
-                        exclude("conformanceTest/programs") // test data
+                        exclude("conformanceTest/programs", "test/updates") // test data
                     }
                 )
             }

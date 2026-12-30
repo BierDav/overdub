@@ -75,6 +75,14 @@ The whole table takes many minutes on a busy computer. This tries only some chan
 OVERDUB_KINDS="constant, default value" ./gradlew :overdub-compiler:test --tests '*ChangesTest*'
 ```
 
+## Add a program that is updated
+
+The programs in [`updates`](../modules/compiler/src/test/updates) are for what happens while an update runs: threads, objects that start, memory. Each is two versions in one file. `<<old|new>>` is `old` in the installed app and `new` in the update, and `result()` has to return the same with the update as in a native build of the new version. Write `// REFUSED: <text>` in the first line if the update has to be refused with this text. Run those of any folder:
+
+```sh
+OVERDUB_UPDATES=/tmp/updates ./gradlew :overdub-compiler:test --tests '*UpdateProgramsTest*' --rerun
+```
+
 ## Work with the conformance suite
 
 Run only programs whose path contains one of these texts:

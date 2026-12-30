@@ -1,15 +1,48 @@
 package at.quickme.overdub
 
 import at.quickme.overdub.op.Op
+import kotlin.concurrent.Volatile
 
 /**
  * null = no patch installed. Otherwise index = function id of the host build, value = patched
  * function.
+ *
+ * Other threads may already run app code while an update is installed, and must not see half of it.
+ * This costs nothing without an update: functions of the app only come here if [overdubOn] is set.
  */
-@PublishedApi internal var overdubTab: Array<Fn?>? = null
+@Volatile @PublishedApi internal var overdubTab: Array<Fn?>? = null
 
 /** The same for every module of the app, by [OverdubHost.number]. The first one is [overdubTab]. */
-internal var overdubTabs: Array<Array<Fn?>>? = null
+@Volatile internal var overdubTabs: Array<Array<Fn?>>? = null
+
+/**
+ * The last function that each entry had in an update that is gone. Null in an ordinary app. It
+ * keeps those updates in memory: nobody can tell when the last call has begun.
+ */
+@Volatile private var overdubGone: Array<Array<Fn?>>? = null
+
+/**
+ * The function behind an entry that has just been checked. If the update went away since then, the
+ * call still belongs to it, as if it had begun a moment earlier.
+ */
+internal fun entered(module: Int, id: Int): Fn =
+    overdubTabs?.get(module)?.get(id) ?: overdubGone!![module][id]!!
+
+/** Installs the functions in [new], or none. */
+internal fun replaceEntries(new: Array<Array<Fn?>>?) {
+    val old = overdubTabs
+    if (old != null) {
+        val gone = overdubGone
+        overdubGone =
+            Array(old.size) { m ->
+                val before = gone?.getOrNull(m)
+                Array(old[m].size) { id -> old[m][id] ?: before?.getOrNull(id) }
+            }
+    }
+    overdubTabs = new
+    overdubTab = new?.get(0)
+    overdubOn = new != null
+}
 
 /** Hot reload: which functions of the app ran since it was set. Null outside of development. */
 internal var overdubSeen: BooleanArray? = null

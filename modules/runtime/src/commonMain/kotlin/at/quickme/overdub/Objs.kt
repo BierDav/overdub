@@ -3,6 +3,7 @@
 package at.quickme.overdub
 
 import at.quickme.overdub.op.Op
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.*
 import kotlin.coroutines.intrinsics.*
 
@@ -47,10 +48,81 @@ class ICls(
     val kls: Any by lazy(LazyThreadSafetyMode.PUBLICATION) { mkClass(this) }
 }
 
-/** Value of a static while its initializer runs; only the thread that runs it may look inside. */
-internal class Busy {
+/**
+ * An object, an enum or a top-level value that exists only in the update.
+ *
+ * Kotlin promises that whoever uses one of them sees all that its initializer has done. [isReady]
+ * is what carries that promise from one thread to another. Later writes of a `var` are ordinary
+ * ones, as in native code.
+ *
+ * @param lock held while the initializer runs. Other threads wait for it, and the one that runs it
+ *   sees the unfinished value.
+ */
+internal class Static(@kotlin.jvm.JvmField val init: Fn, @kotlin.jvm.JvmField val lock: Any) {
+    @kotlin.jvm.JvmField @Volatile var isReady = false
     @kotlin.jvm.JvmField var v: Any? = null
+
+    // the rest only with the lock
+    private var isRunning = false
+    private var failure: Throwable? = null
+
+    /** Only native code starts a file of the app, and it knows itself how often. */
+    private val isOfApp =
+        init.code.let { it.size == TOUCH && it[0] == Op.CALN && it[3] == Op.NUL && it[5] == Op.RTO }
+
+    fun get(): Any? {
+        lockOn(lock)
+        try {
+            if (isReady || isRunning) return v
+            failure?.let { throw failedBefore(name(), it) }
+            isRunning = true
+            try {
+                v = Interp.invokeA(init, emptyArray())
+                isReady = true
+            } catch (t: Throwable) {
+                v = null
+                if (isOfApp) throw t
+                failure = t
+                throw failedNow(t)
+            } finally {
+                isRunning = false
+            }
+            return v
+        } finally {
+            lockOff(lock)
+        }
+    }
+
+    /** A value that is set before anybody has asked for it needs no initializer any more. */
+    fun set(value: Any?) {
+        if (!isReady) {
+            lockOn(lock)
+            try {
+                v = value
+                if (!isRunning) isReady = true
+            } finally {
+                lockOff(lock)
+            }
+        } else v = value
+    }
+
+    private fun name(): String {
+        val c = init.code
+        // a companion starts with the class that it is in
+        return if (c[0] == Op.NEW) init.m.classes[c[2]].qn.removeSuffix(".Companion")
+        else init.name.substringAfter(' ')
+    }
+
+    private companion object {
+        const val TOUCH = 7
+    }
 }
+
+/** What the first use of something throws if its initializer has thrown [cause]. */
+internal expect fun failedNow(cause: Throwable): Throwable
+
+/** What every later use throws. [name] is almost what the JVM says. The initializer runs once. */
+internal expect fun failedBefore(name: String, cause: Throwable): Throwable
 
 class Module(
     val hostId: String,
@@ -81,16 +153,18 @@ class Module(
 
     /** Hot reload: composable functions that look different than in the installed app. */
     var groups = emptyList<Group>()
-    val statics = arrayOfNulls<Any?>(sInit.size).also { it.fill(Uninit) }
-    val locks = Array(sInit.size) { newLock() }
+    internal val statics: Array<Static>
 
-    // a value of a file that starts as a whole shares the lock of the file, otherwise two threads
-    // could wait for each other
     init {
-        for (i in sInit.indices) {
-            val c = fns[sInit[i]].code
-            if (c.size > 5 && c[0] == Op.GST && c[3] == Op.GST && c[5] == i) locks[i] = locks[c[2]]
-        }
+        val locks = Array(sInit.size) { newLock() }
+        statics =
+            Array(sInit.size) { i ->
+                val c = fns[sInit[i]].code
+                // a value of a file that starts as a whole shares the lock of the file,
+                // otherwise two threads could wait for each other
+                val isOfFile = c.size > 5 && c[0] == Op.GST && c[3] == Op.GST && c[5] == i
+                Static(fns[sInit[i]], locks[if (isOfFile) c[2] else i])
+            }
     }
 
     /** With this one the app does the same as without any. */
@@ -124,8 +198,6 @@ class Module(
         }
     }
 }
-
-internal object Uninit
 
 internal class Ref(@kotlin.jvm.JvmField var o: Any?, @kotlin.jvm.JvmField var p: Long)
 
@@ -313,11 +385,11 @@ fun overdubCheckIn(host: OverdubHost, id: Int): Boolean {
 
 @OverdubCompilerApi
 fun overdubCallIn(host: OverdubHost, id: Int, vararg a: Any?): Any? =
-    Interp.invokeA(overdubTabs!![host.number][id]!!, a as Array<Any?>)
+    Interp.invokeA(entered(host.number, id), a as Array<Any?>)
 
 @OverdubCompilerApi
 suspend fun overdubCallInS(host: OverdubHost, id: Int, vararg a: Any?): Any? {
-    val fn = overdubTabs!![host.number][id]!!
+    val fn = entered(host.number, id)
     return suspendCoroutineUninterceptedOrReturn { c ->
         Interp.startS(fn, a as Array<Any?>, null, null, c)
     }
@@ -345,12 +417,11 @@ suspend fun overdubPartS(
 
 // Called from the entry checks.
 @OverdubCompilerApi
-fun overdubCall(id: Int, vararg a: Any?): Any? =
-    Interp.invokeA(overdubTab!![id]!!, a as Array<Any?>)
+fun overdubCall(id: Int, vararg a: Any?): Any? = Interp.invokeA(entered(0, id), a as Array<Any?>)
 
 @OverdubCompilerApi
 suspend fun overdubCallS(id: Int, vararg a: Any?): Any? {
-    val fn = overdubTab!![id]!!
+    val fn = entered(0, id)
     return suspendCoroutineUninterceptedOrReturn { c ->
         Interp.startS(fn, a as Array<Any?>, null, null, c)
     }

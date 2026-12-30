@@ -1,6 +1,7 @@
 package at.quickme.overdub
 
 import at.quickme.overdub.op.Op
+import kotlin.concurrent.Volatile
 
 /** The update is damaged, not signed with the right key, or not for this app. */
 open class PatchError(msg: String) : Exception(msg)
@@ -17,6 +18,7 @@ object Overdub {
     fun describeFailure(exception: Throwable): String = CrashTrace.describe(exception)
 
     /** The update that is installed, null if the app runs as it was shipped. */
+    @Volatile
     var active: Module? = null
         private set
 
@@ -295,9 +297,7 @@ object Overdub {
         if (live) saveOriginals(m)
         UpdateResources.show(m.files)
         active = m
-        overdubTabs = t
-        overdubTab = t[0]
-        overdubOn = true
+        replaceEntries(t)
         if (live) reinit(m)
     }
 
@@ -383,9 +383,7 @@ object Overdub {
         if (!force) liveProblem(null)?.let { throw NeedsRestart(it) }
         restore()
         UpdateResources.show(emptyList())
-        overdubOn = false
-        overdubTab = null
-        overdubTabs = null
+        replaceEntries(null)
         active = null
     }
 }
