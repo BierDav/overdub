@@ -1,5 +1,7 @@
 # Benchmarks
 
+Later measurements cover [smaller JVM and Android builds](binary-size.md) and [the interpreter's range loop](android-interpreter.md).
+
 How large updates are, how long they take, and how slow interpreted code is. Measured on 2026-12-24 with Kotlin 2.5.0 and Compose Multiplatform 1.13.
 
 **Read the times as an order of magnitude.** Other builds ran on the same computers, so every table says how busy they were (*load*: the number of processes that wanted to run). Sizes do not depend on that.
@@ -140,7 +142,7 @@ python3 run.py iphone --phone <UDID> --identity <name> --profile <file>
 
 ## Not measured
 
-- Interpreted code on Android.
+- Interpreted screens and full workloads on Android. A [range loop](android-interpreter.md) has since been timed on ART.
 - The last row of the table on the iPhone. iOS ends the app at this point every time, and we do not know why yet. On a Mac, as machine code, it is 2,328 and 3,812, or 1.6 ×.
 - A download over a mobile network. For the usual update, the time to reach the server counts more than its size.
 - Battery and memory.

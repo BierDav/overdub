@@ -5,6 +5,11 @@ Until 1.0 every version can break the format of updates and manifests: build the
 ## Unreleased
 
 - On the JVM, `overdub dev` builds the first comparison while Kotlin compiles the classes and reuses it for body edits that preserve the types callers see. A failed incremental Kotlin compile with a known compiler diagnostic gets one full retry of that module. Local JVM previews start serving changes after the first successful Gradle build, even if a repair reuses the previous update. See [hot reload](docs/decisions/0008-hot-reload-sends-updates.md) for the limits and the full comparison switch.
+- The Gradle plugin selects the matching compiler plugin for [Kotlin 2.4.21 and 2.5.0](docs/kotlin-versions.md). Keep the original compiler version for updates to each release.
+- The JVM and Android builds share the check for null arguments in generated calls. The [counter APK](docs/binary-size.md) saves 48 KiB without dropping entry points. A null where a value was required still throws, but the message no longer names the type.
+- The [interpreter](docs/android-interpreter.md) handles the end of common inclusive range loops in one step. The update format stays the same.
+- [Refused updates](docs/diagnostics.md) now point to the helper that failed when its source is available, show the calls that led there and suggest how to change the code or the next store build.
+- [`overdub init`](docs/setup.md) adds the plugin and release to the app's Gradle Kotlin script and checks the result. `overdub doctor` shows Kotlin modules, targets and versions, and says whether a release has been recorded.
 
 ## 0.1.0-beta.8 (2026-12-29)
 

@@ -33,7 +33,7 @@ jobs:
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.timeout || 15 }}
     strategy:
       fail-fast: false
       matrix:
@@ -85,6 +85,8 @@ jobs:
             tasks: :overdub-gradle-plugin:test -Poverdub.pluginTests=apple-resources
           - name: iOS and macOS
             os: macos-15
+            # A cold run now links and updates a native app with both Kotlin toolchains.
+            timeout: 25
             tasks: >-
               :overdub-runtime:macosArm64Test :overdub-runtime:compileKotlinIosArm64
               :overdub-runtime:compileKotlinIosSimulatorArm64 :overdub-dev:compileKotlinIosArm64

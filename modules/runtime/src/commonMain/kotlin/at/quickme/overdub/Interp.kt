@@ -581,6 +581,22 @@ internal object Interp {
         return s.startCoroutineUninterceptedOrReturn(c)
     }
 
+    /**
+     * FnGen.forLoop ends an inclusive range with JEQ, LADD, JMP. Test before stepping, even at
+     * Long.MAX_VALUE. On the way back, execute the usual MOVP at the head in the same dispatch.
+     * These can also be unrelated instructions, so use each one's actual registers in order.
+     */
+    internal inline fun jumpIfEqual(c: IntArray, pc: Int, p: LongArray): Int {
+        if (p[c[pc + 1]] == p[c[pc + 2]]) return c[pc + 3]
+        val add = pc + 4
+        if (add > c.size - 6 || c[add] != Op.LADD || c[add + 4] != Op.JMP) return add
+        p[c[add + 1]] = p[c[add + 2]] + p[c[add + 3]]
+        val head = c[add + 5]
+        if (c[head] != Op.MOVP) return head
+        p[c[head + 1]] = p[c[head + 2]]
+        return head + 3
+    }
+
     fun exec(root: Frame): Int {
         var f = root.cur!!
         frame@ while (true) { // once per call and return between interpreted functions
@@ -856,7 +872,7 @@ internal object Interp {
                 Op.JNZ -> pc = if (p[c[pc + 1]] != 0L) c[pc + 2] else pc + 3
                 Op.JLT -> pc = if (p[c[pc + 1]] < p[c[pc + 2]]) c[pc + 3] else pc + 4
                 Op.JLE -> pc = if (p[c[pc + 1]] <= p[c[pc + 2]]) c[pc + 3] else pc + 4
-                Op.JEQ -> pc = if (p[c[pc + 1]] == p[c[pc + 2]]) c[pc + 3] else pc + 4
+                Op.JEQ -> pc = jumpIfEqual(c, pc, p)
                 Op.JNE -> pc = if (p[c[pc + 1]] != p[c[pc + 2]]) c[pc + 3] else pc + 4
                 Op.JNUL -> pc = if (o[c[pc + 1]] == null) c[pc + 2] else pc + 3
                 Op.JNN -> pc = if (o[c[pc + 1]] != null) c[pc + 2] else pc + 3

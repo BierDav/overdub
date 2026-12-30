@@ -464,6 +464,7 @@ class ResourceFilesTest {
         app.manifest.writeText((old + "T").joinToString("\n"))
         val messages = app.compilePatch(app(USE_ALL), expectSuccess = false)
         assertContains(messages, "the installed app was built with another toolchain")
+        assertContains(messages, "Use the Kotlin and Overdub versions from the store build")
     }
 
     @Test

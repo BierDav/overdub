@@ -2,6 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-23
+- **Changed:** 2026-12-30. [Compiler plugins](../kotlin-versions.md) for two Kotlin versions share sources but have separate artifacts.
 - **Changed:** 2026-12-24. The modules are in `modules`, their folders have no prefix any more, and the compiler has packages.
 
 ## Context
@@ -18,6 +19,7 @@ Every module has a folder of its own in `modules`. The artifact has the same nam
 | --- | --- | --- |
 | `gradle-plugin` | `overdub-gradle-plugin` | the build of an app |
 | `compiler` | `overdub-compiler` | the Gradle plugin adds it to the Kotlin compiler |
+| `compiler-kotlin24` | `overdub-compiler-kotlin24` | the Gradle plugin selects it for Kotlin 2.4.21 |
 | `runtime` | `overdub-runtime` | the finished app |
 | `dev` | `overdub-dev` | debug builds of the app, for hot reload |
 | `cli` | `overdub-cli` | whoever publishes updates |

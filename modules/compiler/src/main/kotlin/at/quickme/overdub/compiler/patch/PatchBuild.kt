@@ -99,7 +99,9 @@ internal fun OverdubExtension.patch(
         val app = built.replace('\t', ' ')
         val now = toolchain.replace('\t', ' ')
         return refuse(
-            listOf("the installed app was built with another toolchain. App: $app, now: $now")
+            listOf(
+                "the installed app was built with another toolchain. App: $app, now: $now. Use the Kotlin and Overdub versions from the store build or ship a new store build"
+            )
         )
     }
     val tm = HashMap<String, IrSimpleFunction>()
@@ -551,21 +553,23 @@ internal fun OverdubExtension.patch(
     // nothing may be left out: every difference has to be in the patch, or the patch is refused
     for (i in changed) if (i.key in sync && i.g?.sync == false)
         errs.add(
-            "${i.loc}: ${i.key} is no longer @Synchronized, but the installed app would still lock around it"
+            "${i.loc}: ${i.key} is no longer @Synchronized, but the installed app would still lock around it. Keep @Synchronized until the next store build"
         )
     for (i in changed) if (i.why != null)
-        errs.add(
-            "${i.loc}: ${i.key} changed or uses something that changed, but cannot be translated: ${i.why}"
-        )
+        errs.add(changedCodeProblem("${i.loc}: ${i.key}", i.why!!))
     else if (i.id < 0)
-        errs.add("${i.loc}: ${i.key} changed, but the installed app has no entry for it")
+        errs.add(
+            "${i.loc}: ${i.key} changed, but the installed app has no entry for it. Keep this declaration unchanged and move the edit into an existing caller, or ship a new store build"
+        )
     val keys = its.mapTo(HashSet()) { it.key }
     val alive =
         own.filter { it !in interp && it !in extended && it.kind != ClassKind.OBJECT }
             .associateBy { Keys.cls(it) }
     for ((k, v) in fns) if (v.first >= 0 && k !in keys && k.startsWith("init"))
         alive[k.substringAfter(k[4]).substringBeforeLast('.')]?.let {
-            errs.add("${loc(it)}: the initializer $k is gone, but its class was not replaced")
+            errs.add(
+                "${loc(it)}: the initializer $k is gone, but its class was not replaced. Restore the initializer or remove it in the next store build"
+            )
         }
     val replaced = interp.filter { c -> shapes.containsKey(Keys.cls(c).dropLast(1)) }
     // A property that got its own getter or setter: the installed app has only the default one,

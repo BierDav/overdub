@@ -39,6 +39,48 @@ class OverdubPluginTest {
     }
 
     @Test
+    fun `unsupported Kotlin compiler does not get the nearest artifact`() {
+        app.write(
+            "build.gradle.kts",
+            build("1.10.2") +
+                """
+            @OptIn(org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi::class,
+                org.jetbrains.kotlin.buildtools.api.ExperimentalBuildToolsApi::class)
+            fun selectCompiler() { kotlin.compilerVersion.set("2.4.20") }
+            selectCompiler()
+        """,
+        )
+        val failure = app.runner("compileKotlinDesktop").buildAndFail()
+        assertContains(failure.output, "Overdub supports Kotlin 2.5.0 and 2.4.21")
+        assertContains(failure.output, "2.4.20")
+        app.delete()
+    }
+
+    @Test
+    fun `earlier Kotlin builds a store app and runs its update`() {
+        app.write("build.gradle.kts", build("1.10.2", kotlin = "2.4.21"))
+        app.write("src/commonMain/kotlin/App.kt", code("\"old\""))
+        app.write("src/desktopMain/kotlin/Main.kt", MAIN)
+        write(File(dir, "libs/plain.jar").also { it.parentFile.mkdirs() })
+        val build =
+            app.run(
+                "overdubRelease",
+                "classpath",
+                "dependencies",
+                "--configuration",
+                "kotlinCompilerPluginClasspathDesktopMain",
+            )
+        assertContains(build.output, "at.quickme.overdub:overdub-compiler-kotlin24:${app.version}")
+        assertContains(File(dir, "overdub/1.0/desktop.manifest").readText(), "kotlin 2.4.21")
+        app.write("src/commonMain/kotlin/App.kt", code("\"updated\""))
+        app.run("overdubUpdateDesktop", "-Poverdub.mode=patch")
+        val installed = File(dir, CLASSES)
+        assertEquals("old", start(installed))
+        assertEquals("updated", start(installed, "build/overdub/patch/desktop/update.ovd"))
+        app.delete()
+    }
+
+    @Test
     fun `store build, update and update with another library`() {
         app.write(
             "gradle.properties",
@@ -433,11 +475,11 @@ class OverdubPluginTest {
     private fun write(jar: File) =
         JarOutputStream(jar.outputStream()).use { it.putNextEntry(ZipEntry("nothing.txt")) }
 
-    private fun build(coroutines: String, library: String = "") =
+    private fun build(coroutines: String, library: String = "", kotlin: String = "2.5.0") =
         """
         plugins {
-            kotlin("multiplatform") version "2.5.0"
-            kotlin("plugin.compose") version "2.5.0"
+            kotlin("multiplatform") version "$kotlin"
+            kotlin("plugin.compose") version "$kotlin"
             id("at.quickme.overdub") version "${app.version}"
         }
         overdub { release = "1.0" }

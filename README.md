@@ -27,7 +27,7 @@ There is no JavaScript engine, no second heap and no downloaded native code. If 
 | Module | Content |
 |---|---|
 | [`overdub-gradle-plugin`](modules/gradle-plugin) | Gradle plugin that sets all of this up in an app |
-| [`overdub-compiler`](modules/compiler) | Kotlin compiler plugin: instruments the store build, writes updates |
+| [`overdub-compiler`](modules/compiler) and [`overdub-compiler-kotlin24`](modules/compiler-kotlin24) | Kotlin compiler plugins for 2.5.0 and 2.4.21. They instrument the store build and write updates |
 | [`overdub-runtime`](modules/runtime) | Interpreter, loader and stored updates for JVM, Android, iOS and macOS |
 | [`overdub-cli`](modules/cli) | Command line tool: building updates, keys, publishing, inspecting, hot reload |
 | [`overdub-dev`](modules/dev) | Hot reload and optional process diagnostics in debug builds |
@@ -36,6 +36,16 @@ There is no JavaScript engine, no second heap and no downloaded native code. If 
 [`samples/counter`](samples/counter) is a small app for the desktop, Android and iOS with all of it. [`docs`](docs/decisions/index.md) explains why things are the way they are, and [`benchmarks`](docs/benchmarks.md) shows how fast and how large they are.
 
 ## Use it in an app
+
+With a CLI built from this checkout, you can have Gradle find the app and check the setup. Make the matching plugin and dependencies available in your repositories first, as described below. The published beta.8 CLI predates these commands.
+
+```sh
+overdub init --dry-run --release 1.4.0
+overdub init --release 1.4.0
+overdub doctor
+```
+
+In a build with several Kotlin Multiplatform modules, add `--module :shared` to select the one that starts the app. [Project setup](docs/setup.md) explains what changes and how to diagnose a missing plugin or target.
 
 Apply the plugin to the module with your shared code, next to the Kotlin Multiplatform and Compose plugins:
 
@@ -129,6 +139,8 @@ Without the tool, `./gradlew overdubUpdate -Poverdub.mode=patch` builds the upda
 If your build generates code that depends on how you call Gradle, such as a debug flag, make sure an update build generates the same code as the store build. Otherwise that code counts as changed. `overdub update` passes on variables such as `ORG_GRADLE_PROJECT_debug=false`.
 
 ### Check pull requests
+
+For help with a refusal, see [compiler messages and fixes](docs/diagnostics.md).
 
 This says in every pull request whether it can go out as an update or needs a store release, and why:
 
@@ -386,7 +398,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 7
 - Code outside the module, such as Swift, can still call a constructor that an update changed. Such an object lacks the new fields, and reading one throws an exception that says so.
 - On the JVM and Android, the `val` fields of your classes are not `final` in the store build, because an update has to be able to set them. If threads share an object without any synchronization, they lose the guarantee that `final` gives.
 - Changed functions run slower than machine code: a calculation 14 to 40 times, a whole screen not at all on an iPhone and twice as slow on the JVM. [Benchmarks](docs/benchmarks.md) has the numbers.
-- Kotlin's compiler plugin API is unstable, so every Kotlin release needs a new version of Overdub. This one is for Kotlin 2.5.0.
+- The Gradle plugin in this checkout selects the compiler plugin for [Kotlin 2.5.0 or 2.4.21](docs/kotlin-versions.md). Beta.8 supports only 2.5.0. Changing the compiler requires a new store build.
 
 App stores have their own rules about downloaded code. Read them before you use this.
 

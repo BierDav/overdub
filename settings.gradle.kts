@@ -27,6 +27,7 @@ include(
     ":overdub-apk-tools",
     ":overdub-cli",
     ":overdub-compiler",
+    ":overdub-compiler-kotlin24",
     ":overdub-dev",
     ":overdub-scene",
     ":overdub-gradle-plugin",
