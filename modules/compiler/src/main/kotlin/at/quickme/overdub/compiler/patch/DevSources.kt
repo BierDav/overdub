@@ -23,8 +23,14 @@ internal class DevSources : IrGenerationExtension {
             if (!file.isFile) continue
             val text = file.readText().replace("\r\n", "\n")
             val ranges = mutableListOf<IntRange>()
+            val types = mutableListOf<String>()
             fun scan(d: IrDeclaration) {
                 if (d is IrClass) d.declarations.forEach(::scan)
+                // An expression body can change overload resolution in a different file.
+                // Keep type arguments, projections and nullability before Compose lowers them.
+                if (d is IrProperty && !d.isFakeOverride) {
+                    (d.getter?.returnType ?: d.backingField?.type)?.let { types += it.render() }
+                }
                 if (
                     d !is IrSimpleFunction ||
                         d.isInline ||
@@ -33,6 +39,7 @@ internal class DevSources : IrGenerationExtension {
                         d.correspondingPropertySymbol != null
                 )
                     return
+                types += d.returnType.render()
                 val b = d.body ?: return
                 if (b.startOffset >= 0 && b.endOffset in b.startOffset + 1..text.length)
                     ranges += b.startOffset until b.endOffset
@@ -47,7 +54,8 @@ internal class DevSources : IrGenerationExtension {
                 }
                 append(sha(text.substring(cursor)))
             }
-            outlines[file.absolutePath] = sha(outline)
+            outlines[file.absolutePath] =
+                sha(outline + types.joinToString("") { "${it.length}:$it" })
         }
     }
 }
