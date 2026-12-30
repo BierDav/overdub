@@ -4,6 +4,8 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+- [Refused updates](docs/diagnostics.md) now point to the helper that failed when its source is available, show the calls that led there and suggest how to change the code or the next store build.
+
 - [`overdub init`](docs/setup.md) adds the plugin and release to the app's Gradle Kotlin script and checks the result. `overdub doctor` shows Kotlin modules, targets and versions, and says whether a release has been recorded.
 
 ## 0.1.0-beta.8 (2026-12-29)

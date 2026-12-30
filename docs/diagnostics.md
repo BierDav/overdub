@@ -1,0 +1,57 @@
+# When Overdub refuses an update
+
+Run `overdub update --check` from the project root. Find the release and target marked
+**needs a store release**. The code compiled, but the installed app cannot run the change
+as written. The check can pass with this result. A Kotlin or Gradle error fails the check.
+
+The terminal and the pull request summary show up to five reasons per target. The app
+module keeps the full list in `build/overdub/updates/<release>/<target>.txt`. Each line
+describes one problem. After an edit, run the check again against the same release.
+
+## A new library call
+
+A screen calls `price()`, which uses a new helper in `Money.kt`. The app in the store
+has no entry point for `Currency.getInstance`. The JVM compiler reports this line.
+
+```text
+Money.kt:2: result -> price -> sample/currency():java.util.Currency?: native API not in this app build: call:java.util.Currency.getInstance(kotlin.String?):java.util.Currency?. Use an API already in this release or try overdub { api.add("java.util/Currency") } in the next store build
+```
+
+Open `Money.kt` at line 2. That is the declaration of `currency`. The arrows show how
+the compiler reached it from the changed function. A long path skips the middle with
+`…`. For code compiled in another module, the compiler may only know the module name
+and the location of the changed function that led to the helper.
+
+For this release, use a call the app already offers. If the screen just needs to show
+the currency code, it can display `"EUR"` directly. To make the library available to
+future updates, put this in the module's `build.gradle.kts` before the next store build.
+
+```kotlin
+overdub { api.add("java.util/Currency") }
+```
+
+This changes what the new app offers. Devices on the earlier release still need the
+original workaround. Some calls need a particular set of type arguments or omitted
+arguments. When the compiler asks for the exact call, include that call in the next
+store build. See [how Overdub selects library APIs](decisions/0003-packages-instead-of-a-function-list.md).
+
+## An inline function in another module
+
+The `core` module supplies `inline fun <reified T> matches(x: Any) = x is T`.
+Changing its body to `x !is T` affects the copy in the caller.
+
+```text
+App.kt:6: sample/result():kotlin.String changed or uses something that changed, but cannot be translated: matches with a reified type is in another module and has changed. Keep matches in 'core' unchanged and edit the caller, or ship a new store build
+```
+
+For this update, restore the original body in `core` and change the condition in
+`result` from `matches<String>("test")` to `!matches<String>("test")`. If every
+caller should change, check them all or ship the change to `core` in a store build.
+
+## Other reasons
+
+| Message | What to do |
+| --- | --- |
+| `is no longer @Synchronized` | Restore the annotation. The installed method still holds the lock while it runs the update. |
+| `built with another toolchain` | Compare the Kotlin version and plugin fingerprint under `App` and `now`. Restore the release's Kotlin and Overdub versions, including any local plugin changes. |
+| `start value depends on when it is computed` | Use a function if the value should be read each time, or `by lazy` if it should be computed on first use. If it must run at startup, ship a store build. |

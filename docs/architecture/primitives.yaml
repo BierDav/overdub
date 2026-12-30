@@ -75,6 +75,8 @@ primitives:
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/Safety.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/Link.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/codegen/
+    docs:
+      - docs/diagnostics.md
     adrs:
       - docs/decisions/0001-interpret-updates-on-the-apps-heap.md
 

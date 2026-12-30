@@ -140,6 +140,8 @@ If your build generates code that depends on how you call Gradle, such as a debu
 
 ### Check pull requests
 
+For help with a refusal, see [compiler messages and fixes](docs/diagnostics.md).
+
 This says in every pull request whether it can go out as an update or needs a store release, and why:
 
 ```yaml

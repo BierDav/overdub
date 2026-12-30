@@ -752,7 +752,10 @@ private fun FnGen.reifiedOfOther(
 ): Int {
     val content = g.others.function(fn).content
     if (!g.others.isUnchanged(fn))
-        no("${fn.name} with a reified type is in another module and has changed")
+        no(
+            "${fn.name} with a reified type is in another module and has changed. " +
+                "Keep ${fn.name} in '${g.others.moduleOf(fn)}' unchanged and edit the caller, or ship a new store build"
+        )
     val types = targs.map { it ?: no("unknown type argument") }
     for (t in types) {
         val c = t.classifierOrNull
