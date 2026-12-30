@@ -58,6 +58,8 @@ Seconds from starting a save to the modification time of `update.ovd`, with the 
 
 The first development build took 79 seconds before and 109 seconds after. That build fills the cache and is excluded from the five saves. Kotlin skipped both modules above `:ds` on all five saves there. The first changed the set of affected functions, so `:ui` checked its inputs once. The remaining four skipped that check too. The app still has to read and link the parts and write its universal update.
 
+A second run on the same machine after adding checks for inferred types and upstream declarations took 49 seconds for the first development build. Five saves in `:ds` took 3.009, 2.510, 2.366, 2.346 and 2.203 seconds (median 2.366, load 4.49 to 4.73). Kotlin skipped `:ui` and `:app` on all five. A separate run with `--info` showed that the first save compared 6 of 395 sources in `:ds`.
+
 Run `python3 -B benchmarks/reload-chain.py` from the checkout. Add `--full` for the original comparison. Each run creates a temporary Gradle project, builds its installed version, then uses a continuous build with the configuration cache and the same 30 ms quiet period as `overdub dev`.
 
 ## Building an update

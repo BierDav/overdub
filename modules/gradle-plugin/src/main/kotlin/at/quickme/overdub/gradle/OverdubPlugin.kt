@@ -353,6 +353,12 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 ComparisonRound::class.java,
             ) {}
         compilation.compileTaskProvider.configure {
+            // A changed non-file input forces Gradle to rebuild this task once, wherever
+            // the project keeps Kotlin's incremental state. Later saves use the same value.
+            inputs.property(
+                "overdub.retry",
+                project.providers.gradleProperty("overdub.retry.$path").orElse(""),
+            )
             // Complete IR rounds can compare immediately. Order them after the other parts
             // without making their bodies Kotlin compiler inputs.
             dependsOn(project.files(data))
