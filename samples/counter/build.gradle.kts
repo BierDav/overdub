@@ -9,6 +9,8 @@ plugins {
 
 val agentTools = providers.gradleProperty("agentTools").orNull == "true"
 
+val controls = !agentTools && providers.gradleProperty("controls").orNull == "true"
+
 overdub {
     release = "1.0.0"
     if (agentTools) sceneMain = "fixtures.FixturesKt"
@@ -28,7 +30,12 @@ kotlin {
 
     sourceSets {
         commonMain {
-            kotlin.srcDir(if (agentTools) "src/paired/kotlin" else "src/plain/kotlin")
+            val preview = when {
+                agentTools -> "paired"
+                controls -> "controls"
+                else -> "plain"
+            }
+            kotlin.srcDir("src/$preview/kotlin")
         }
         commonMain.dependencies {
             if (agentTools) implementation("org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
@@ -36,7 +43,8 @@ kotlin {
             implementation("org.jetbrains.compose.ui:ui:1.13.0")
             implementation("org.jetbrains.compose.components:components-resources:1.13.0")
             // Only for hot reload. A real app adds it to its debug build.
-            implementation("at.quickme.overdub:overdub-dev:0.1.0-SNAPSHOT")
+            val dev = if (controls) "overdub-dev-ui" else "overdub-dev"
+            implementation("at.quickme.overdub:$dev:0.1.0-SNAPSHOT")
         }
         named("desktopMain") {
             if (agentTools) kotlin.srcDir("src/agent/kotlin")

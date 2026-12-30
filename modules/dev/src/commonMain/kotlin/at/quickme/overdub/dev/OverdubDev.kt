@@ -11,13 +11,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.OverdubHost
-import at.quickme.overdub.PatchError
-import at.quickme.overdub.RequiresNewBuild
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Put this around the UI of a debug build: while `overdub dev` runs, every saved change to the
@@ -77,6 +70,33 @@ fun OverdubDev(
     tools: DevTools?,
     content: @Composable () -> Unit,
 ) {
+    DevContent(host, server, onStatus, tools, null, false, content)
+}
+
+/** A development UI can hold the running preview and observe every change, including recovery. */
+@Composable
+fun OverdubDevSession(
+    host: OverdubHost,
+    server: String?,
+    paused: Boolean = false,
+    onActivity: (DevActivity) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    DevContent(host, server, {}, null, onActivity, paused, content)
+}
+
+@Composable
+private fun DevContent(
+    host: OverdubHost,
+    server: String?,
+    onStatus: (DevStatus) -> Unit,
+    tools: DevTools?,
+    onActivity: ((DevActivity) -> Unit)?,
+    paused: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val activity by rememberUpdatedState(onActivity)
+    val hold by rememberUpdatedState(paused)
     require(
         tools == null ||
             (tools.host === host && tools.key == server?.removePrefix("overdub://dev/"))
@@ -92,9 +112,12 @@ fun OverdubDev(
         if (server == null) {
             // The previous wrapper can have been disposed after this one composed.
             if (reloader.restore() || rendered !== Overdub.active) start++
+            activity?.invoke(DevActivity(DevPhase.OFF))
             status(DevStatus.STOPPED)
             return@LaunchedEffect
         }
+        // A selected checkout must never inherit another checkout's live preview.
+        if (activity != null && reloader.restore()) start++
         val publicKey = server.removePrefix("overdub://dev/")
         val problem =
             when {
@@ -102,90 +125,22 @@ fun OverdubDev(
                 else -> whyNoIroh()
             }
         if (problem != null) {
+            activity?.invoke(DevActivity(DevPhase.UNAVAILABLE, reason = problem))
             status(DevStatus.REFUSED)
             println("[overdub] no hot reload: $problem")
             return@LaunchedEffect
         }
         status(DevStatus.CONNECTING)
-        val computer = Computer(publicKey)
-        val target =
-            if (host.updateTarget == host.hostId) host.hostId
-            else "${host.updateTarget}:${host.hostId}"
-        var result = DevStatus.CONNECTING
-        var reported = result
-        fun refuse(e: CrashedChange) {
-            result = DevStatus.REFUSED
-            tools?.crashed(e.cause ?: e)
-            println(
-                "[overdub] ${e.message}" + if (e.isBack) ". An earlier version is back." else ""
+        activity?.invoke(DevActivity(DevPhase.CONNECTING))
+        DevSession(
+                host,
+                publicKey,
+                reloader,
+                tools,
+                { status(it) },
+                if (onActivity == null) null else { event -> activity?.invoke(event) },
             )
-            e.cause?.printStackTrace()
-        }
-        // A change can also crash later, on a screen that was not open when it came.
-        val watching = launch {
-            reloader.watch {
-                refuse(it)
-                reported = result
-                status(result)
-            }
-        }
-        try {
-            var last = 0
-            while (isActive) {
-                val update =
-                    withContext(Dispatchers.Default) {
-                        computer.updateAfter(target, last, tools)
-                    }
-                // Losing the host or its build temporarily does not revoke the installed revision.
-                val current =
-                    when {
-                        update == null -> DevStatus.DISCONNECTED
-                        update.contentEquals(NEEDS_BUILD) -> {
-                            // A known build can get a cached refusal. Wait for the next save.
-                            last = computer.acknowledge(update)
-                            tools?.refused("requires_build")
-                            result = DevStatus.REQUIRES_NEW_BUILD
-                            result
-                        }
-                        update.isEmpty() -> result
-                        else -> {
-                            try {
-                                val module =
-                                    withContext(Dispatchers.Default) { computer.load(update, host) }
-                                if (module == null) {
-                                    delay(RETRY)
-                                    continue
-                                }
-                                reloader.show(module) { tools?.installed(it) }
-                                result = DevStatus.ACTIVE
-                            } catch (e: CrashedChange) {
-                                refuse(e)
-                            } catch (e: PatchError) {
-                                result =
-                                    if (e is RequiresNewBuild) DevStatus.REQUIRES_NEW_BUILD
-                                    else DevStatus.REFUSED
-                                tools?.refused(
-                                    if (e is RequiresNewBuild) "requires_build" else "refused"
-                                )
-                                println("[overdub] ${e.message}")
-                            }
-                            last = computer.acknowledge(update)
-                            result
-                        }
-                    }
-                if (reported != current) {
-                    status(current)
-                    reported = current
-                }
-                if (update == null) delay(RETRY)
-            }
-        } finally {
-            watching.cancel()
-            computer.close()
-        }
+            .run { hold }
     }
     key(start) { content() }
 }
-
-private val NEEDS_BUILD = "!requires-new-build".encodeToByteArray()
-private const val RETRY = 500L
