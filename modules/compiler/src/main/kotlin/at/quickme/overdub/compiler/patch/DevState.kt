@@ -87,7 +87,14 @@ private constructor(
                 keys.joinToString("") { "  ~ $it\n" }
         PartFile.write(saved, target, target.names, keys, direct, g::codeOf)
         state.write(index)
-        if (target.exports.name.isNotEmpty()) File(cache, "exports").writeText(callerInput(target))
+        if (target.exports.name.isNotEmpty()) {
+            // Gradle watches both lines. A new declaration requires a full comparison in
+            // callers, while an initializer graph change only needs a dependency check.
+            val declarations =
+                state.sources.toSortedMap().map { (path, file) -> "$path\t${file.outline}" }
+            File(cache, "exports")
+                .writeText(Manifest.idOf(declarations) + "\n" + callerInput(target))
+        }
         if (!partial) return false
         if (target.exports.name.isEmpty()) {
             if (!state.relink(PartFile.read(saved, part.installed), ext.devOptions)) return false

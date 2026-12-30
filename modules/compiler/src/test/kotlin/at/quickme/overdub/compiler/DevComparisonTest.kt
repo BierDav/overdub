@@ -3,6 +3,7 @@ package at.quickme.overdub.compiler
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class DevComparisonTest {
@@ -34,5 +35,16 @@ class DevComparisonTest {
         assertTrue(merged.delete())
         compare("fun items() = listOf(\"2\")", partial)
         assertFalse(merged.exists())
+    }
+
+    @Test
+    fun `callers see a change in the element type even with identical bodies`() {
+        val ints = "fun items(): List<Int> = emptyList()"
+        app.compile(app.host, "mode" to "host", *module, source = ints)
+        compare(ints)
+        val exports = File(cache, "exports")
+        val before = exports.readText()
+        compare(ints.replace("Int", "String"))
+        assertNotEquals(before, exports.readText())
     }
 }
