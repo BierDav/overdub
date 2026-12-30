@@ -67,6 +67,50 @@ class DevServerTest {
         }
 
     @Test
+    fun `timed polls follow the Gradle tasks without revealing their paths`() {
+        server.start()
+        val app = connect(key.port)
+        server.beginBuild()
+        server.buildLine("> Task :private:overdubModeDesktop")
+        val header = app.ask(0, suffix = "\nui/2\n-").decodeToString()
+        assertTrue(header.startsWith("ui/2 building:1:compile 0 "), header)
+        assertFalse("private" in header)
+        server.buildLine("> Task :private:overdubUpdateDesktop")
+        val next = app.ask(0, suffix = "\nui/2\nbuilding:1:compile").decodeToString()
+        assertTrue(next.startsWith("ui/2 building:1:package 0 "), next)
+    }
+
+    @Test
+    fun `a failed build reaches the UI without sending source or diagnostics`() {
+        server.start()
+        val app = connect(key.port)
+        server.beginBuild()
+        assertTrue(
+            app.ask(0, suffix = "\nui/2\nidle")
+                .decodeToString()
+                .startsWith("ui/2 building:1:prepare 0 ")
+        )
+        server.buildLine("e: private path")
+        server.buildLine("BUILD FAILED in 3s")
+        assertEquals(
+            "ui/2 failed 0 0 0\n",
+            app.ask(0, suffix = "\nui/2\nbuilding:1:prepare").decodeToString(),
+        )
+        server.buildLine("BUILD SUCCESSFUL in 1s")
+        assertEquals("ui/2 idle 0 0 0\n", app.ask(0, suffix = "\nui/2\nfailed").decodeToString())
+    }
+
+    @Test
+    fun `ui polls report the payload length while old clients receive the original bytes`() {
+        server.start()
+        val app = connect(key.port)
+        val change = "edit".encodeToByteArray()
+        server.offer("host", change)
+        assertEquals("ui/2 idle 4 0 0\nedit", app.ask(0, suffix = "\nui/2\n-").decodeToString())
+        assertContentEquals(change, app.ask(0))
+    }
+
+    @Test
     fun `only the selected APK feed is served over iroh`() {
         val root = kotlin.io.path.createTempDirectory().toFile()
         val feed = root.resolve("org.test.dev/staff").apply { mkdirs() }

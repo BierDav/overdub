@@ -35,6 +35,7 @@ class OverdubPluginTest {
         assertContains(host, "override val devServer: String get() = \"$public\"")
         assertFalse(secret in host)
         assertEquals(host, hostWith(dev))
+        assertEquals(host, hostWith(dev.replace("overdub-dev", "overdub-dev-ui")))
         assertFalse("devServer" in hostWith(""), "the key alone does not count")
     }
 

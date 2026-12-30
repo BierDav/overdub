@@ -1,0 +1,9 @@
+// The Android plugin is only on the classpath when building with the Android SDK.
+apply plugin: 'com.android.kotlin.multiplatform.library'
+kotlin {
+    android {
+        namespace = 'at.quickme.overdub.ui'
+        compileSdk { version = release(37) { minorApiLevel = 1 } }
+        minSdk = 26
+    }
+}

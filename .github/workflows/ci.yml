@@ -60,15 +60,18 @@ jobs:
             tasks: :overdub-gradle-plugin:test -Poverdub.pluginTests=resources
           - name: Runtime, plugin and CLI
             tasks: >-
-              :overdub-apk:test :overdub-apk-tools:test :overdub-runtime:jvmTest :overdub-cli:test :overdub-dev:jvmTest :overdub-cli:installDist
+              :overdub-apk:test :overdub-apk-tools:test :overdub-runtime:jvmTest :overdub-cli:test :overdub-dev:jvmTest :overdub-dev-ui:jvmTest :overdub-cli:installDist
               :overdub-gradle-plugin:test -Poverdub.pluginTests=other
           - name: Development APKs
             tasks: >-
-              -Poverdub.android=true -PsampleMode=SHIZUKU :overdub-dev-shizuku:assembleRelease :apk-sample:assembleDebug
+              -Poverdub.android=true -PsampleMode=SHIZUKU :overdub-dev-ui:compileAndroidMain :overdub-dev-shizuku:assembleRelease :apk-sample:assembleDebug
               :apk-sample:assembleDebugAndroidTest :apk-sample:assembleRelease :overdub-gradle-plugin:test --tests at.quickme.overdub.gradle.ApkPluginTest
           - name: Windows agent tools
             os: windows-latest
             tasks: :overdub-cli:installDist
+          - name: Counter with development controls
+            directory: samples/counter
+            tasks: -Pcontrols=true -Poverdub.android=true --no-configuration-cache :androidApp:assembleDebug
           - name: Sample
             directory: samples/counter
             tasks: compileKotlinDesktop overdubRelease :androidApp:assembleDebug
@@ -90,7 +93,8 @@ jobs:
             tasks: >-
               :overdub-runtime:macosArm64Test :overdub-runtime:compileKotlinIosArm64
               :overdub-runtime:compileKotlinIosSimulatorArm64 :overdub-dev:compileKotlinIosArm64
-              :overdub-dev:compileKotlinIosSimulatorArm64 :overdub-gradle-plugin:test
+              :overdub-dev:compileKotlinIosSimulatorArm64 :overdub-dev-ui:compileKotlinIosArm64
+              :overdub-dev-ui:compileKotlinIosSimulatorArm64 :overdub-gradle-plugin:test
               -Poverdub.pluginTests=apple-modules
     steps:
       - uses: actions/checkout@v7
