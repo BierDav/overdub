@@ -6,7 +6,12 @@ plugins {
 
 description = "Kotlin compiler plugin of Overdub: instruments the store build and writes updates"
 
+@OptIn(
+    org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi::class,
+    org.jetbrains.kotlin.buildtools.api.ExperimentalBuildToolsApi::class,
+)
 kotlin {
+    compilerVersion.set(libs.versions.kotlin)
     compilerOptions {
         optIn.add("org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi")
     }
@@ -29,16 +34,26 @@ configurations.consumable("templates") {
 
 val fixtureClasspath = configurations.create("fixtureClasspath")
 
+// The Gradle plugin adds its own scripting plugin even when the compiler version differs.
+// There are no scripts in this module and the 2.4 plugin cannot run in the 2.5 compiler.
+configurations
+    .matching { it.name.startsWith("kotlinCompilerPluginClasspath") }
+    .configureEach {
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-scripting-compiler-embeddable")
+    }
+
 dependencies {
+    implementation(kotlin("stdlib", libs.versions.kotlin.get()))
     compileOnly(libs.kotlin.compiler)
 
-    testImplementation(kotlin("test"))
+    testImplementation(kotlin("test", libs.versions.kotlin.get()))
     testImplementation(libs.kotlin.compiler)
     testImplementation(libs.r8)
     // The compiler loads its plugins anew every time, unless the test process has them already.
     testRuntimeOnly(libs.compose.compiler)
 
     // What the small apps in the tests are compiled against.
+    fixtureClasspath(kotlin("stdlib", libs.versions.kotlin.get()))
     fixtureClasspath(project(":overdub-dev"))
     fixtureClasspath(project(":overdub-runtime"))
     fixtureClasspath(libs.compose.runtime.desktop)

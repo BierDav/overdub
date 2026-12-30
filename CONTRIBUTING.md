@@ -26,7 +26,7 @@ An idea that is not decided yet belongs into [docs/proposals](docs/proposals).
 
 ## A new Kotlin version
 
-1. Change `kotlin` in `gradle/libs.versions.toml` and make it compile. The internals of the compiler change with every version.
+1. Follow [Kotlin versions](docs/kotlin-versions.md). Update the version catalog, the compiler selection table and any adapter needed by that compiler. Keep the shared libraries on the oldest supported compiler.
 2. Run `conformanceTest`. It downloads the tests of the new version.
 3. Go through the new failures: a bug of ours, a new language feature, or a program that never worked in this setup.
 4. Update the version in `README.md`, `samples/` and the tests of the Gradle plugin.
