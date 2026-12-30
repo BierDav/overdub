@@ -307,7 +307,11 @@ internal class InstalledApp(
 
     /** The normal build leaves its JVM classes here while updates use their own folder. */
     val localJvm
-        get() = release == null && File(module, "build/classes/kotlin/$target/main").isDirectory
+        get() =
+            release == null &&
+                File(module, "build/classes/kotlin/$target/main").walkTopDown().any {
+                    it.isFile && it.extension == "class"
+                }
 
     val sceneFile = File(manifest.parentFile, "$target.scene")
     val host: String?
