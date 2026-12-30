@@ -18,13 +18,12 @@ class Settings(private val environment: Map<String, String> = System.getenv()) {
     /** Signs in without a provider, and may do everything. */
     val adminToken = get("OVERDUB_ADMIN_TOKEN")
     val provider: Provider? = run {
-        val isQuickme = get("OAUTH_PROVIDER") == "quickme"
-        val issuer = get("OAUTH_ISSUER") ?: if (isQuickme) "https://auth.quickme.at/oidc" else null
+        val issuer = get("OAUTH_ISSUER")
         val client = get("OAUTH_CLIENT_ID")
         if (issuer == null || client == null) null
         else
             Provider(
-                name = get("OAUTH_PROVIDER_NAME") ?: if (isQuickme) "Quickme" else "single sign-on",
+                name = get("OAUTH_PROVIDER_NAME") ?: "single sign-on",
                 issuer = issuer.trimEnd('/'),
                 client = client,
                 secret = get("OAUTH_CLIENT_SECRET"),
@@ -41,7 +40,7 @@ class Settings(private val environment: Map<String, String> = System.getenv()) {
             .filter { it.isNotBlank() }
             .map { it.trim().toHttpUrl().origin }
             .toSet()
-    val gitea = (get("GITEA_URL") ?: "https://gitea.quickme.at").trimEnd('/')
+    val gitea = get("GITEA_URL")?.trimEnd('/')
 
     /**
      * Protects sessions. It has to stay the same over restarts, or everybody has to sign in again.
@@ -50,7 +49,7 @@ class Settings(private val environment: Map<String, String> = System.getenv()) {
         get("OAUTH_SESSION_SECRET")
             ?: adminToken
             ?: provider?.secret
-            ?: error("Set OVERDUB_ADMIN_TOKEN, or OAUTH_CLIENT_ID and OAUTH_SESSION_SECRET.")
+            ?: error("Set OVERDUB_ADMIN_TOKEN, or OAUTH_ISSUER, OAUTH_CLIENT_ID and OAUTH_SESSION_SECRET.")
 
     class Provider(
         val name: String,

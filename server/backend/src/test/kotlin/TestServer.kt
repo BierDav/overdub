@@ -71,7 +71,7 @@ internal abstract class TestServer {
             mapOf(
                 "OVERDUB_URL" to "https://overdub.test",
                 "OVERDUB_ADMIN_TOKEN" to "admin-token",
-                "OAUTH_PROVIDER" to "quickme",
+                "OAUTH_ISSUER" to "https://id.test/oidc",
                 "OAUTH_CLIENT_ID" to "overdub",
                 "OAUTH_CLIENT_SECRET" to "secret",
                 "OVERDUB_INTERNAL_HOOKS" to hook.origin,

@@ -246,7 +246,7 @@ primitives:
   - id: deployment-server
     group: delivery
     name: Deployment server
-    summary: Optional. Gives an update to more and more devices, pauses if it does badly, and shows how it goes in a console for the web and the desktop.
+    summary: Optional. Uses operator-configured identity and Git providers. Gives an update to more and more devices, pauses if it does badly, and shows how it goes in a console for the web and the desktop.
     code:
       - server/
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/DeploymentServer.kt

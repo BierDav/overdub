@@ -155,7 +155,7 @@ class Auth(
             val host =
                 when {
                     "github" in target.lowercase() -> "https://github.com"
-                    "gitea" in target.lowercase() -> settings.gitea
+                    "gitea" in target.lowercase() -> settings.gitea ?: return@mapNotNull null
                     else -> return@mapNotNull null
                 }
             val details = (identity as? JsonObject)?.get("details") as? JsonObject

@@ -44,11 +44,11 @@ The server uses OpenID Connect. With [Logto](https://logto.io) as the provider, 
 
 | Variable | |
 | --- | --- |
-| `OAUTH_PROVIDER` | `quickme` sets issuer and name |
-| `OAUTH_ISSUER`, `OAUTH_PROVIDER_NAME` | for another provider |
+| `OAUTH_ISSUER`, `OAUTH_PROVIDER_NAME` | issuer URL and optional sign-in label |
 | `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET` | of the application at the provider. Its redirect URI is `<OVERDUB_URL>/api/auth/callback` |
 | `OAUTH_SESSION_SECRET` | encrypts sessions. If it changes, everybody signs in again. Without it, the admin token is used |
-| `OAUTH_SCOPES`, `OAUTH_REDIRECT_URI`, `GITEA_URL` | if the defaults do not fit |
+| `OAUTH_SCOPES`, `OAUTH_REDIRECT_URI` | optional overrides |
+| `GITEA_URL` | set to your Gitea origin to enable linked Gitea accounts |
 
 The application at the provider needs the scope `identities` and refresh tokens, and the provider has to store the tokens of the Git accounts.
 
