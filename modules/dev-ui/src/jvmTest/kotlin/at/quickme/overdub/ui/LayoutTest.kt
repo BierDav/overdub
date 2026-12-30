@@ -22,6 +22,24 @@ import kotlin.test.*
 
 class LayoutTest {
     @Test
+    fun `the mobile frame keeps hot reload and the app in the root composition`() {
+        var sameComposition = false
+        val scene =
+            ImageComposeScene(520, 280, Density(1f)) {
+                val root = currentComposer.composition
+                OverdubDevFrame(Host) {
+                    sameComposition = currentComposer.composition === root
+                }
+            }
+        try {
+            scene.render(0).close()
+            assertTrue(sameComposition)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
     fun `a link received in picture in picture waits for visible review`() {
         var mode by mutableStateOf(DevTvMode.Hidden)
         var handled = 0
