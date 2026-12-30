@@ -281,30 +281,6 @@ internal object Interp {
 
     inline fun h(x: Any?): IO = if (x is IO) x else (x as IObj).overdubH()
 
-    fun gst(m: Module, i: Int): Any? {
-        val l = m.locks[i]
-        lockOn(
-            l
-        ) // other threads wait for the initializer, the running thread sees the half-built value
-        try {
-            val v = m.statics[i]
-            if (v is Busy) return v.v
-            if (v !== Uninit) return v
-            m.statics[i] = Busy()
-            val fn = m.fns[m.sInit[i]]
-            try {
-                val r = invokeA(fn, emptyArray())
-                m.statics[i] = r
-                return r
-            } catch (t: Throwable) {
-                m.statics[i] = Uninit
-                throw t
-            }
-        } finally {
-            lockOff(l)
-        }
-    }
-
     /** Class numbers are only valid inside one patch. */
     private fun sub(x: IO, m: Module, i: Int): Boolean = x.m === m && x.c.supers[i]
 
@@ -968,15 +944,12 @@ internal object Interp {
                 }
                 Op.GST -> {
                     f.pc = pc
-                    val i = c[pc + 2]
-                    val v = m.statics[i]
-                    o[c[pc + 1]] = if (v !== Uninit && v !is Busy) v else gst(m, i)
+                    val s = m.statics[c[pc + 2]]
+                    o[c[pc + 1]] = if (s.isReady) s.v else s.get()
                     pc += 3
                 }
                 Op.SST -> {
-                    val i = c[pc + 1]
-                    val v = m.statics[i]
-                    if (v is Busy) v.v = o[c[pc + 2]] else m.statics[i] = o[c[pc + 2]]
+                    m.statics[c[pc + 1]].set(o[c[pc + 2]])
                     pc += 3
                 }
                 Op.ISC -> {

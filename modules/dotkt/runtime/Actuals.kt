@@ -16,6 +16,9 @@ class Lock
 internal actual fun newLock(): Any = Lock()
 internal actual fun lockOn(l: Any) { Monitor.Enter(l) }
 internal actual fun lockOff(l: Any) { Monitor.Exit(l) }
+private class InitializerError(message: String, cause: Throwable) : Error(message, cause)
+internal actual fun failedNow(cause: Throwable): Throwable = cause as? Error ?: InitializerError("There was an error during class initialization", cause)
+internal actual fun failedBefore(name: String, cause: Throwable): Throwable = InitializerError("Could not initialize class $name", cause)
 private class KC(val c: ICls) : kotlin.reflect.KClass<Any> {
     override val members: Collection<kotlin.reflect.KCallable<*>> get() = emptyList()
     override val annotations: List<Annotation> get() = emptyList()

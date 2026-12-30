@@ -916,7 +916,7 @@ internal constructor(
         statics.getOrPut("enum" to c) {
             val s = GStatic("enum:" + Keys.cls(c))
             if (isOther(c)) return@getOrPut s.also { it.ext = Ext(it.key) }
-            val g = GFn("enum ${c.name}", emptyList(), 0, false)
+            val g = GFn("enum ${c.kotlinFqName}", emptyList(), 0, false)
             s.init = g
             val es = c.declarations.filterIsInstance<IrEnumEntry>()
             analyze(c, c)

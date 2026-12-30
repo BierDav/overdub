@@ -41,6 +41,19 @@ internal actual fun lockOff(l: Any) {
     (l as platform.Foundation.NSRecursiveLock).unlock()
 }
 
+/**
+ * Kotlin/Native has such errors, but each version has others, and all of them are internal. Code
+ * can only see that it is an [Error], and why.
+ */
+private class InitializerError(message: String, cause: Throwable?) : Error(message, cause)
+
+internal actual fun failedNow(cause: Throwable): Throwable =
+    cause as? Error
+        ?: InitializerError("There was an error during file or class initialization", cause)
+
+internal actual fun failedBefore(name: String, cause: Throwable): Throwable =
+    InitializerError("Could not initialize class $name", null)
+
 private class KC(val c: ICls) : kotlin.reflect.KClass<Any> {
     override val simpleName: String?
         get() = if (c.anon) null else c.qn.substringAfterLast('.')

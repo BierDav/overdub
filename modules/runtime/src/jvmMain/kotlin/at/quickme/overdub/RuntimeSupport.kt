@@ -18,6 +18,15 @@ internal actual fun lockOff(l: Any) {
     (l as java.util.concurrent.locks.ReentrantLock).unlock()
 }
 
+// As the JVM does for the static initializer of a class.
+internal actual fun failedNow(cause: Throwable): Throwable =
+    cause as? Error ?: ExceptionInInitializerError(cause)
+
+internal actual fun failedBefore(name: String, cause: Throwable): Throwable =
+    NoClassDefFoundError("Could not initialize class $name").apply {
+        initCause(ExceptionInInitializerError("Exception $cause"))
+    }
+
 @Suppress("UNCHECKED_CAST")
 private class KC(val c: ICls) :
     kotlin.reflect.KClass<Any> by (IO::class as kotlin.reflect.KClass<Any>) {
