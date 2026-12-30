@@ -11,6 +11,8 @@ fun main(args: Array<String>) = overdub().main(args)
 internal fun overdub(): CliktCommand =
     Main()
         .subcommands(
+            Init(),
+            Doctor(),
             Share(),
             Release(),
             Update(),

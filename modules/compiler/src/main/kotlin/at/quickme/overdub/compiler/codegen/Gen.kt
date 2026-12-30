@@ -839,7 +839,7 @@ internal constructor(
                             o.real().isJavaCollectionMember()
                     )
                         m.bad =
-                            "overrides a member that ${o.parentAsClass.name} inherits from a Java collection"
+                            "overrides a member that ${o.parentAsClass.name} inherits from a Java collection. Keep the inherited implementation or ship the override in the next store build"
                     val n = Keys.member(o)
                     if (n == "equals(kotlin.Any?)" || n == "hashCode()" || n == "toString()")
                         g.methods[n] = m

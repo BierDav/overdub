@@ -83,6 +83,10 @@ tasks.test {
 tasks.processResources {
     from(templateFiles) { into("templates") }
     val version = project.version.toString()
+    val compilers =
+        mapOf("kotlin" to libs.versions.kotlin.get(), "kotlin24" to libs.versions.kotlin24.get())
+    inputs.properties(compilers)
+    filesMatching("overdub-compilers.txt") { expand(compilers) }
     inputs.property("version", version)
     filesMatching("overdub-version.txt") { expand("version" to version) }
 }

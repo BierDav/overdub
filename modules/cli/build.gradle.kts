@@ -38,3 +38,14 @@ dependencies {
 configurations
     .matching { it.isCanBeResolved && it.name.endsWith("Classpath") }
     .configureEach { attributes { attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 21) } }
+
+tasks.processResources {
+    val version = project.version.toString()
+    // The setup preview must accept exactly the compiler versions the plugin will select.
+    val compilers =
+        mapOf("kotlin" to libs.versions.kotlin.get(), "kotlin24" to libs.versions.kotlin24.get())
+    inputs.properties(compilers)
+    from("../gradle-plugin/src/main/resources/overdub-compilers.txt") { expand(compilers) }
+    inputs.property("version", version)
+    filesMatching("overdub-cli-version.txt") { expand("version" to version) }
+}
