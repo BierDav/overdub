@@ -367,4 +367,5 @@ def main() -> None:
     globals()[arguments.what](Target(arguments.native), arguments.screens)
 
 
-main()
+if __name__ == "__main__":
+    main()
