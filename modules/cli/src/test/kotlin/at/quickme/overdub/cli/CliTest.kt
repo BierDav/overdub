@@ -27,6 +27,18 @@ class CliTest {
     private fun run(vararg arguments: String) = overdub().test(arguments.toList())
 
     @Test
+    fun `only local JVM classes prepare a preview`() {
+        File(dir, "build/classes/kotlin/iosArm64/main/klib").mkdirs()
+        assertFalse(InstalledApp(dir, dir, "iosArm64").localJvm)
+        File(dir, "build/classes/kotlin/custom/main/shop")
+            .apply { mkdirs() }
+            .resolve("AppKt.class")
+            .createNewFile()
+        assertTrue(InstalledApp(dir, dir, "custom").localJvm)
+        assertFalse(InstalledApp(dir, dir, "custom", "1.0").localJvm)
+    }
+
+    @Test
     fun `only signed development APKs can be published`() {
         val key = File(dir, "overdub.key")
         run("keygen", key.path)
