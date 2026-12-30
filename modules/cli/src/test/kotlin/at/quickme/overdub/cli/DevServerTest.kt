@@ -163,6 +163,31 @@ class DevServerTest {
     }
 
     @Test
+    fun `a successful repair can reuse the previous session's unchanged update`() {
+        val root = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val installed = InstalledApp(root, root, "desktop")
+            val file = root.resolve("build/overdub/dev/desktop/update.ovd")
+            file.parentFile.mkdirs()
+            val bytes = byteArrayOf(1, 2, 3)
+            file.writeBytes(bytes)
+            server.start(preparing = true)
+            val app = connect(key.port)
+            server.firstBuild("BUILD FAILED in 1s") { said += "waiting" }
+            assertContains(said, "waiting")
+            server.firstBuild("Waiting for changes to input files...") {}
+            assertFalse(server.isReady)
+            assertTrue(app.ask(0).isEmpty())
+            server.firstBuild("BUILD SUCCESSFUL in 1s") {}
+            assertTrue(server.isReady)
+            installed.poll()?.let { server.offer("host", it) }
+            assertContentEquals(bytes, app.ask(0))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `an app waits for the next update`() {
         server.start()
         val app = connect(key.port)

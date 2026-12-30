@@ -117,7 +117,7 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
             gradle.inputStream.bufferedReader().forEachLine {
                 agents?.revisions?.line(it)
                 log.line(it)
-                if (!server.isReady) firstBuild(it, server, waiting)
+                if (!server.isReady) server.firstBuild(it) { echo(waiting) }
             }
         }
         while (gradle.isAlive) {
@@ -125,18 +125,6 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
             Thread.sleep(POLL)
         }
         throw PrintMessage("Gradle has stopped", gradle.exitValue(), true)
-    }
-
-    /** Even a failed first build watches for a repair. Never send its predecessor. */
-    private fun firstBuild(line: String, server: DevServer, waiting: String) {
-        if (line.startsWith("BUILD FAILED")) apps.forEach { it.shown() }
-        else if (
-            !line.startsWith("BUILD SUCCESSFUL") &&
-                !line.startsWith("Waiting for changes to input files")
-        )
-            return
-        echo(waiting)
-        server.ready()
     }
 
     /**
@@ -373,3 +361,10 @@ internal fun installedApps(root: File): List<InstalledApp> =
             )
         }
         .toList()
+
+/** Gradle can reuse the previous update unchanged when the user repairs a failed first build. */
+internal fun DevServer.firstBuild(line: String, waiting: () -> Unit) {
+    if (line.startsWith("BUILD SUCCESSFUL")) ready()
+    else if (!line.startsWith("BUILD FAILED")) return
+    waiting()
+}
