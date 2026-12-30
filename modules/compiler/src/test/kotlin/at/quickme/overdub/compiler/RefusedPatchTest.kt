@@ -1,8 +1,10 @@
 package at.quickme.overdub.compiler
 
+import java.io.File
 import java.lang.reflect.InvocationTargetException
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -36,6 +38,79 @@ class RefusedPatchTest {
     }
 
     @Test
+    fun `refusal file points through new helpers to a missing API and the suggested store build works`() {
+        val old = "fun result(): String = \"a\""
+        val app = Build(old)
+        app.compileHost()
+        val changed =
+            """
+            fun result(): String = price()
+            fun price() = if (currency() != null) "EUR" else "?"
+            // FILE: Money.kt
+            package sample
+            fun currency() = java.util.Currency.getInstance("EUR") ?: java.util.Currency.getInstance("USD")
+            """
+        val refused = File(app.patch.parentFile, "refused.txt")
+        app.compile(
+            File(app.patch.parentFile, "ignored"),
+            "mode" to "patch",
+            "manifest" to app.manifest.path,
+            "out" to app.patch.path,
+            "refused" to refused.path,
+            source = changed,
+        )
+        val reason = refused.readLines().single()
+        assertContains(reason, "Money.kt:2")
+        assertContains(reason, "result -> price -> sample/currency()")
+        assertContains(
+            reason,
+            "native API not in this app build: call:java.util.Currency.getInstance",
+        )
+        val api = "java.util/Currency"
+        assertContains(reason, "overdub { api.add(\"$api\") }")
+        assertTrue(!app.patch.exists())
+        val next = Build(old, Build.API + api)
+        next.compileHost()
+        next.compilePatch(changed)
+        assertEquals("EUR", next.run(next.host, patched = true))
+    }
+
+    @Test
+    fun `a missing API in another module names the module that needs the call`() {
+        val old =
+            """
+            // MODULE: core
+            fun price() = "old"
+            // MODULE: app(core)
+            fun result() = price()
+            """
+        val message =
+            refusal(
+                old,
+                old.replace("\"old\"", "java.util.Currency.getInstance(\"EUR\").toString()"),
+            )
+        assertContains(message, "core Core.kt:6")
+        assertContains(message, "in the next store build of 'core'")
+        assertTrue("api.add(\"…\")" !in message)
+    }
+
+    @Test
+    fun `changed reified function names its module and the caller that copied it`() {
+        val old =
+            """
+            // MODULE: core
+            inline fun <reified T> matches(x: Any) = x is T
+            // MODULE: app(core)
+            fun result() = if (matches<String>("test")) "yes" else "no"
+            """
+        val message = refusal(old, old.replace("x is T", "x !is T"))
+        assertContains(message, "App.kt:6: sample/result()")
+        assertContains(message, "matches with a reified type is in another module and has changed")
+        assertEquals(1, message.lineSequence().count { "matches with a reified type" in it })
+        assertContains(message, "Keep matches in 'core' unchanged")
+    }
+
+    @Test
     fun `code that only the back end of the compiler refuses is an error`() {
         val app = Build("fun result(): String = \"a\"")
         app.compileHost()
@@ -62,6 +137,8 @@ class RefusedPatchTest {
                 expectSuccess = false,
             )
         assertContains(messages, "size")
+        assertContains(messages, "App.kt:7: names -> sample.Many")
+        assertContains(messages, "Keep the inherited implementation")
     }
 
     @Test
