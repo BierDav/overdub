@@ -1,0 +1,31 @@
+// Configuration only. Gradle resolves aliases, convention plugins and custom project directories.
+if (gradle.parent == null) {
+    gradle.projectsEvaluated {
+        gradle.rootProject.allprojects.each { p ->
+            def kmp = p.plugins.findPlugin("org.jetbrains.kotlin.multiplatform")
+            if (!kmp) return
+            def wrapper = kmp.class.classLoader.loadClass("org.jetbrains.kotlin.gradle.plugin.KotlinPluginWrapperKt")
+            def plugin = p.plugins.findPlugin("at.quickme.overdub")
+            def targets = p.extensions.getByName("kotlin").targets.findAll { it.platformType.name() != "common" }
+            def unsupported = targets.findAll { target ->
+                def platform = target.platformType.name()
+                if (platform == "native") {
+                    return !(target.konanTarget.name in ["ios_arm64", "ios_simulator_arm64", "macos_arm64"])
+                }
+                return !(platform in ["jvm", "androidJvm"])
+            }
+            def compose = ["commonMainImplementation", "commonMainApi"].collectMany { name ->
+                p.configurations.findByName(name)?.dependencies?.toList() ?: []
+            }.find { it.group in ["org.jetbrains.compose.runtime", "androidx.compose.runtime"] && it.name == "runtime" }
+            def info = [
+                path: p.path, build: p.buildFile.absolutePath, kotlin: wrapper.getKotlinPluginVersion(p),
+                targets: targets.collect { it.name }.join(", "),
+                unsupported: unsupported.collect { it.name }.join(", "),
+                compose: compose?.version,
+                version: plugin?.pluginArtifact?.version,
+                release: plugin ? p.extensions.getByName("overdub").release.orNull : null,
+            ]
+            println("overdub-project " + groovy.json.JsonOutput.toJson(info))
+        }
+    }
+}

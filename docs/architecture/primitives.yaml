@@ -213,13 +213,16 @@ primitives:
   - id: cli
     group: delivery
     name: Command line
-    summary: Records releases and builds their updates, makes keys, signs and publishes updates as static files, takes them back, looks into them, and runs hot reload. Also as a check for pull requests.
+    summary: Sets up an app, checks its Gradle configuration, records releases, builds and signs updates, publishes and withdraws static files, runs hot reload and checks pull requests.
     code:
       - modules/cli/
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Setup.kt
+      - modules/cli/src/main/resources/overdub-project.gradle
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Release.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Publication.kt
       - check/action.yml
     docs:
+      - docs/setup.md
       - README.md
       - docs/agent-tools.md
     adrs:
