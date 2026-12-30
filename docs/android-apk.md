@@ -11,7 +11,7 @@ This page is about debug builds in an app of their own. [Tracks](tracks.md) use 
 Run `overdub keygen dev.key` once. In the **Android application module**, next to the Android application and Kotlin Compose plugins, add the following. Use the same version as the other Overdub modules.
 
 ```kotlin
-plugins { id("at.quickme.overdub.apk") version "0.1.0-beta.8" }
+plugins { id("at.quickme.overdub.apk") version "0.1.0-beta.9" }
 
 overdubApk {
     server = "https://example.org/builds"
@@ -32,7 +32,7 @@ OverdubDev(OverdubApp, server = selectedLink, onStatus = updates::onStatus) { Ap
 OverdubUpdateDialog(updates)
 ```
 
-To use hot reload, also declare `debugImplementation("at.quickme.overdub:overdub-dev:0.1.0-beta.8")` explicitly. Only that dependency enables the checkout key and embedded inventories. Without hot reload, omit the `OverdubDev` wrapper and call `App()` directly. The updater checks on foreground entry at most once every 15 minutes. A native incompatibility triggers an earlier check. It can only offer what was published for this channel. Keep the channel aligned with the checkout your testers use. When the OS replaces the app, open it again.
+To use hot reload, also declare `debugImplementation("at.quickme.overdub:overdub-dev:0.1.0-beta.9")` explicitly. Only that dependency enables the checkout key and embedded inventories. Without hot reload, omit the `OverdubDev` wrapper and call `App()` directly. The updater checks on foreground entry at most once every 15 minutes. A native incompatibility triggers an earlier check. It can only offer what was published for this channel. Keep the channel aligned with the checkout your testers use. When the OS replaces the app, open it again.
 
 The default asks before downloading. Set `automatic = true` to download automatically and request unattended installation when the app is ready. Allow installation from this source in Android settings when prompted. On Android 12 and newer, [eligible self-updates](https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionParams#setRequireUserAction(int)) can finish without another confirmation. The OS may still ask.
 
