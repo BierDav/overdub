@@ -38,3 +38,9 @@ dependencies {
 configurations
     .matching { it.isCanBeResolved && it.name.endsWith("Classpath") }
     .configureEach { attributes { attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 21) } }
+
+tasks.processResources {
+    val version = project.version.toString()
+    inputs.property("version", version)
+    filesMatching("overdub-cli-version.txt") { expand("version" to version) }
+}

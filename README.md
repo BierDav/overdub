@@ -37,6 +37,16 @@ There is no JavaScript engine, no second heap and no downloaded native code. If 
 
 ## Use it in an app
 
+With a CLI built from this checkout, you can have Gradle find the app and check the setup. Make the matching plugin and dependencies available in your repositories first, as described below. The published beta.8 CLI predates these commands.
+
+```sh
+overdub init --dry-run --release 1.4.0
+overdub init --release 1.4.0
+overdub doctor
+```
+
+In a build with several Kotlin Multiplatform modules, add `--module :shared` to select the one that starts the app. [Project setup](docs/setup.md) explains what changes and how to diagnose a missing plugin or target.
+
 Apply the plugin to the module with your shared code, next to the Kotlin Multiplatform and Compose plugins:
 
 ```kotlin

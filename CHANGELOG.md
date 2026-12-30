@@ -4,6 +4,8 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+- [`overdub init`](docs/setup.md) adds the plugin and release to the app's Gradle Kotlin script and checks the result. `overdub doctor` shows Kotlin modules, targets and versions, and says whether a release has been recorded.
+
 ## 0.1.0-beta.8 (2026-12-29)
 
 - **[`overdub share`](docs/tracks.md#share-a-checkout) goes from a checkout to a link in one command.** It builds the app, uploads it and prints the link. Server and variant come from `overdubApk`, the title and the number from the pull request. The build leaves out R8 and lint by itself. `overdub share --live` shows every saved change in the installed app instead, also in a new checkout: `overdub publish-apk --release` gives the server the files that this needs. Update the server first.
