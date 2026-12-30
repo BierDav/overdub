@@ -80,7 +80,11 @@ internal class AppModules(private val project: Project) {
     }
 
     /** Offers [file] to the modules that use this one, next to its classes. */
-    fun offer(compilation: KotlinCompilation<*>, file: Provider<RegularFile>, compare: Provider<DevCompare>?) {
+    fun offer(
+        compilation: KotlinCompilation<*>,
+        file: Provider<RegularFile>,
+        compare: Provider<DevCompare>?,
+    ) {
         val target = compilation.target
         val name = target.name.replaceFirstChar(Char::uppercase)
         project.configurations.consumable("overdub${name}Elements") {

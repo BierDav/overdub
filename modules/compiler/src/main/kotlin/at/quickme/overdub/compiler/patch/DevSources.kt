@@ -25,8 +25,14 @@ internal class DevSources : IrGenerationExtension {
             val ranges = mutableListOf<IntRange>()
             fun scan(d: IrDeclaration) {
                 if (d is IrClass) d.declarations.forEach(::scan)
-                if (d !is IrSimpleFunction || d.isInline || d.isFakeOverride ||
-                    d.origin != IrDeclarationOrigin.DEFINED || d.correspondingPropertySymbol != null) return
+                if (
+                    d !is IrSimpleFunction ||
+                        d.isInline ||
+                        d.isFakeOverride ||
+                        d.origin != IrDeclarationOrigin.DEFINED ||
+                        d.correspondingPropertySymbol != null
+                )
+                    return
                 val b = d.body ?: return
                 if (b.startOffset >= 0 && b.endOffset in b.startOffset + 1..text.length)
                     ranges += b.startOffset until b.endOffset

@@ -23,7 +23,8 @@ import org.jetbrains.kotlin.ir.visitors.*
  * compilation. Replacing rows in place keeps entry numbers, reload groups and universal slices
  * independent of the order in which the user edited the files.
  */
-internal class DevState private constructor(
+internal class DevState
+private constructor(
     private val sources: Map<String, Source>,
     private val rows: List<Row>,
     private val bodies: Map<Int, String>,
@@ -31,6 +32,7 @@ internal class DevState private constructor(
     private val dependencies: String,
 ) {
     private class Source(val outline: String, val requires: Set<String>, val always: Boolean)
+
     private class Row(val file: String, val key: String, val hash: String, val id: Int)
 
     fun sourcesFor(dirty: Set<String>): Set<String> {
@@ -59,7 +61,10 @@ internal class DevState private constructor(
                 o.text(it.hash)
                 o.writeInt(it.id)
             }
-            o.many(bodies.entries) { (id, hash) -> o.writeInt(id); o.text(hash) }
+            o.many(bodies.entries) { (id, hash) ->
+                o.writeInt(id)
+                o.text(hash)
+            }
             o.many(sensitive) { o.text(it) }
             o.text(dependencies)
         }
@@ -67,8 +72,8 @@ internal class DevState private constructor(
 
     fun save(ext: OverdubExtension, part: Part, names: Map<String, Any>, g: Gen): Boolean {
         val cache = File(ext.o.getValue("comparison"))
-        val index = File(cache,"index")
-        val saved = File(cache,"part")
+        val index = File(cache, "index")
+        val saved = File(cache, "part")
         val partial = ext.o["subset"] != null
         val old = if (partial) read(index) else null
         val target = if (partial) PartFile.read(saved, part.installed) else part
@@ -77,10 +82,12 @@ internal class DevState private constructor(
         val patched = state.rows.filter { it.id >= 0 }.associateBy { it.id }
         val keys = target.entries.mapTo(linkedSetOf()) { patched.getValue(it.id).key }
         val direct = target.exports.functions.filterValues { it.sig == Gen.PATCH_ONLY }.keys
-        target.report = "changed ${keys.size}, new 0, extended classes 0, replaced classes 0, new classes 0, new/changed static properties 0\n" +
-            keys.joinToString("") { "  ~ $it\n" }
+        target.report =
+            "changed ${keys.size}, new 0, extended classes 0, replaced classes 0, new classes 0, new/changed static properties 0\n" +
+                keys.joinToString("") { "  ~ $it\n" }
         PartFile.write(saved, target, target.names, keys, direct, g::codeOf)
         state.write(index)
+        if (target.exports.name.isNotEmpty()) File(cache, "exports").writeText(callerInput(target))
         if (!partial) return false
         if (target.exports.name.isEmpty()) {
             if (!state.relink(PartFile.read(saved, part.installed), ext.devOptions)) return false
@@ -88,13 +95,16 @@ internal class DevState private constructor(
             saved.copyTo(File(ext.o.getValue("out")), overwrite = true)
             File(ext.o.getValue("report")).writeText(target.report)
         }
-        File(cache,"merged").writeText("ok")
+        File(cache, "merged").writeText("ok")
         return true
     }
 
     /** No new declarations, no changed effects, no initializer whose value might go stale. */
     private fun merge(all: Part, patch: Part, next: DevState): DevState? {
-        for ((path, file) in next.sources) if (sources[path]?.outline != file.outline) return null
+        for ((path, file) in next.sources) if (
+            MISSING in file.requires || sources[path]?.outline != file.outline
+        )
+            return null
         val old = rows.filter { it.file in next.sources }
         if (old.map { it.key } != next.rows.map { it.key }) return null
         val exports = all.exports.lines().toHashSet()
@@ -105,19 +115,26 @@ internal class DevState private constructor(
         val updated = next.rows.withIndex().associate { it.value.key to it.index }
         val changed = next.rows.filterIndexed { i, row -> row.hash != old[i].hash }
         if (changed.any { it.id < 0 || Keys.forAll("fn:" + it.key) in sensitive }) return null
-        if (patch.resources?.uses?.let { it.gifts.isNotEmpty() || it.addresses.isNotEmpty() || it.ownReader != null } == true)
+        if (
+            patch.resources?.uses?.let {
+                it.gifts.isNotEmpty() || it.addresses.isNotEmpty() || it.ownReader != null
+            } == true || patch.resources?.addressing?.isNotEmpty() == true
+        )
             return null
         val entries = (all.entries.filter { it.id !in ids } + patch.entries).associateBy { it.id }
         all.entries.clear()
         rows.mapNotNullTo(all.entries) { entries[it.id] }
-        all.reload = all.reload.mapIndexed { i, item ->
-            val n = rows.getOrNull(i)?.let { updated[it.key] }
-            if (n != null) patch.reload[n] else item
-        }
+        all.reload =
+            all.reload.mapIndexed { i, item ->
+                val n = rows.getOrNull(i)?.let { updated[it.key] }
+                if (n != null) patch.reload[n] else item
+            }
         val looks = (all.looks.filter { it.key !in updated } + patch.looks).associateBy { it.key }
         all.looks = rows.mapNotNull { looks[it.key] }
         all.content += patch.content.filterValues { it.now != null }
-        all.names = all.names.filterKeys { name -> !name.startsWith("fn:") || name.drop(3) !in updated } + patch.names
+        all.names =
+            all.names.filterKeys { name -> !name.startsWith("fn:") || name.drop(3) !in updated } +
+                patch.names
         return DevState(
             sources + next.sources,
             rows.map { row -> updated[row.key]?.let { next.rows[it] } ?: row },
@@ -130,9 +147,19 @@ internal class DevState private constructor(
     /** Link only serialized code. A new virtual dispatcher needs IR and takes the ordinary path. */
     fun relink(part: Part, options: Options): Boolean {
         val all = options.modules
-        if (all.any { it.versions.isNotEmpty() || it.errors.isNotEmpty() || it.isBroken }) return false
+        if (
+            all.any {
+                it.versions.isNotEmpty() ||
+                    it.errors.isNotEmpty() ||
+                    it.isBroken ||
+                    it.isCompileOnly
+            }
+        )
+            return false
+        if (FileProblems(listOf(part) + all).find().isNotEmpty()) return false
         val errs = linkedSetOf<String>()
-        val modules = neighborsOf(part, all, errs)
+        val java = File(options.main.getValue("contents")).useLines { it.any(::isJava) }
+        val modules = neighborsOf(part, all, errs, java)
         val clashes = Clashes(listOf(part) + all)
         if (errs.isNotEmpty() || clashes.changes().isNotEmpty()) return false
         val link = Link(null, part, modules)
@@ -140,46 +167,105 @@ internal class DevState private constructor(
         link.debugNames = options.main["names"] != "false"
         link.doubled = clashes.installed
         link.mixed = clashes.mixed
-        if (part.installed.family != null) link.universal = UniversalWriter(part.installed, bodies, emptyList())
+        if (part.installed.family != null)
+            link.universal = UniversalWriter(part.installed, bodies, emptyList())
         val bytes = link.write(options.main["label"] ?: "patch")
         if (link.errors.isNotEmpty()) return false
-        File(options.main.getValue("report")).writeText(
-            part.report + all.filter { it.isChanged }.joinToString("") { "module ${it.exports.name}: ${it.report}" } + link.dump()
-        )
+        File(options.main.getValue("report"))
+            .writeText(
+                part.report +
+                    all.filter { it.isChanged }
+                        .joinToString("") { "module ${it.exports.name}: ${it.report}" } +
+                    link.dump()
+            )
         File(options.main.getValue("out")).writeBytes(bytes)
         return true
     }
 
     companion object {
-        fun read(index: File): DevState = DataInputStream(index.inputStream().buffered()).use { i ->
-            DevState(
-                i.many { i.text() to Source(i.text(), i.many { i.text() }.toSet(), i.readBoolean()) }.toMap(),
-                i.many { Row(i.text(), i.text(), i.text(), i.readInt()) },
-                i.many { i.readInt() to i.text() }.toMap(),
-                i.many { i.text() }.toSet(),
-                i.text(),
-            )
+        private const val MISSING = "<missing source>"
+
+        fun read(index: File): DevState =
+            DataInputStream(index.inputStream().buffered()).use { i ->
+                DevState(
+                    i.many {
+                            i.text() to
+                                Source(i.text(), i.many { i.text() }.toSet(), i.readBoolean())
+                        }
+                        .toMap(),
+                    i.many { Row(i.text(), i.text(), i.text(), i.readInt()) },
+                    i.many { i.readInt() to i.text() }.toMap(),
+                    i.many { i.text() }.toSet(),
+                    i.text(),
+                )
+            }
+
+        /**
+         * Consumers need the export table and the graph for changed initializers. Only the linker
+         * needs the new bytecode and the actual hashes that make a Compose group dirty.
+         */
+        private fun callerInput(part: Part): String {
+            val graph =
+                part.reload.map { item ->
+                    listOf(item.reason != null, item.names, item.uses).joinToString("\t")
+                }
+            return Manifest.idOf(listOf(signature(listOf(part), emptySet())), graph)
         }
 
         private fun signature(parts: List<Part>, sensitive: Set<String>): String {
-            val affected = ReloadItem.affectedNames(parts).intersect(sensitive).sorted()
-            return Manifest.idOf(parts.flatMap { p ->
-                listOf(p.installed.hostId, p.isBroken.toString(), p.isCompileOnly.toString()) +
-                    p.exports.lines() + p.moreForJava.lines() + p.errors + p.files.map { it.name } +
-                    p.texts.map { sha(it.record) } + p.classes.keys
-            }, affected)
+            val affected =
+                if (sensitive.isEmpty()) emptyList()
+                else ReloadItem.affectedNames(parts).intersect(sensitive).sorted()
+            return Manifest.idOf(
+                parts.flatMap { p ->
+                    listOf(p.installed.hostId, p.isBroken.toString(), p.isCompileOnly.toString()) +
+                        p.exports.lines() +
+                        p.moreForJava.lines() +
+                        p.errors +
+                        p.files.map { it.name } +
+                        p.texts.map { sha(it.record) } +
+                        p.classes.keys +
+                        resourceSignature(p)
+                },
+                affected,
+            )
         }
 
-        fun capture(ext: OverdubExtension, module: IrModuleFragment, part: Part, items: List<Item>,
-            bodies: Map<Int,String>, safety: Safety): DevState {
-            val sources = module.files.associate { file ->
-                val path = file.fileEntry.name
-                val always = ext.skipFile(file) || "/generated/overdub/" in path
-                path to Source(ext.devSources.outlines.getValue(path), references(file), always)
-            }
+        private fun resourceSignature(part: Part): String {
+            val files = part.resources ?: return ""
+            val bytes = java.io.ByteArrayOutputStream()
+            DataOutputStream(bytes).use { files.write(it) }
+            return sha(bytes.toByteArray())
+        }
+
+        fun capture(
+            ext: OverdubExtension,
+            module: IrModuleFragment,
+            part: Part,
+            items: List<Item>,
+            bodies: Map<Int, String>,
+            safety: Safety,
+        ): DevState? {
+            val classes = ext.o["subset"]?.let { File(it).canonicalFile }
+            val sources =
+                module.files.associate { file ->
+                    val path = file.fileEntry.name
+                    val always =
+                        ext.skipFile(file) ||
+                            "/generated/overdub/" in path ||
+                            path.endsWith("/Res.kt")
+                    val outline = ext.devSources.outlines[path] ?: return null
+                    path to Source(outline, references(file, classes), always)
+                }
             val rows = items.map {
-                Row(it.owner.outerFile()!!.fileEntry.name, it.key, it.hash, part.installed.functions[it.key]?.first ?: -1)
+                Row(
+                    it.owner.outerFile()!!.fileEntry.name,
+                    it.key,
+                    it.hash,
+                    part.installed.functions[it.key]?.first ?: -1,
+                )
             }
+            if (rows.distinctBy { it.key }.size != rows.size) return null
             val sensitive = buildSet {
                 for (i in items) if (i.reinit()) {
                     val effect = safety.effect(i.e!!)
@@ -187,24 +273,45 @@ internal class DevState private constructor(
                     addAll(effect.defaultsOfOthers)
                 }
             }
-            return DevState(sources, rows, bodies, sensitive, signature(ext.others.parts, sensitive))
+            return DevState(
+                sources,
+                rows,
+                bodies,
+                sensitive,
+                signature(ext.others.parts, sensitive),
+            )
         }
 
-        private fun references(file: IrFile): Set<String> = buildSet {
+        private fun references(file: IrFile, classes: File?): Set<String> = buildSet {
+            val checked = hashSetOf<IrDeclaration>()
             fun addSource(owner: IrDeclaration?) {
-                val source = owner?.outerFile() ?: return
+                if (owner == null || !checked.add(owner)) return
+                val source = owner.outerFile()
+                if (source == null) {
+                    // A newly introduced call may point to a declaration outside the last
+                    // source closure. It must not be encoded as a library call.
+                    if (classes != null) {
+                        val place = origin(owner.outermost())?.place
+                        if (place != null && File(place).absoluteFile == classes) add(MISSING)
+                    }
+                    return
+                }
                 if (source !== file) add(source.fileEntry.name)
             }
-            file.acceptVoid(object : IrTypeVisitorVoid() {
-                override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
-                override fun visitType(container: IrElement, type: IrType) {
-                    addSource(type.classOrNull?.owner)
+            file.acceptVoid(
+                object : IrTypeVisitorVoid() {
+                    override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
+
+                    override fun visitType(container: IrElement, type: IrType) {
+                        addSource(type.classOrNull?.owner)
+                    }
+
+                    override fun visitDeclarationReference(expression: IrDeclarationReference) {
+                        addSource(expression.symbol.owner as? IrDeclaration)
+                        super.visitDeclarationReference(expression)
+                    }
                 }
-                override fun visitDeclarationReference(expression: IrDeclarationReference) {
-                    addSource(expression.symbol.owner as? IrDeclaration)
-                    super.visitDeclarationReference(expression)
-                }
-            })
+            )
         }
     }
 }
