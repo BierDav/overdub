@@ -7,6 +7,8 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.File
 import java.io.PrintStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import org.jetbrains.kotlin.cli.common.ExitCode
 import org.jetbrains.kotlin.cli.common.messages.MessageRenderer
@@ -16,126 +18,201 @@ import org.jetbrains.kotlin.config.Services
 
 /** Entry point in Gradle's isolated compiler class loader. Only JDK types cross the boundary. */
 object DevCompiler {
-    private const val PREFIX = "plugin:at.quickme.overdub:"
-
     @JvmStatic
     fun compare(arguments: File, output: File, cache: File, verbose: Boolean): String? {
-        val command = DataInputStream(arguments.inputStream().buffered()).use { input ->
-            buildList {
-                while (input.available() > 0) add(input.readNBytes(input.readInt()).decodeToString())
-            }.toTypedArray()
-        }
-        val compiler = K2JVMCompiler()
-        fun arguments() = compiler.createArguments().also { compiler.parseArguments(command, it) }
-        val args = arguments()
-        val options = Options()
-        for (x in args.pluginOptions.orEmpty()) if (x.startsWith(PREFIX)) {
-            val value = x.removePrefix(PREFIX)
-            options.main[value.substringBefore('=')] = value.substringAfter('=')
-        }
-        val o = options.main
-        val out = File(o.getValue("out"))
         output.mkdirs()
         cache.mkdirs()
-        val files = args.freeArgs.filter { it.endsWith(".kt") }.associateWith { digest(File(it)) }
-        val index = File(cache,"index")
-        val saved = File(cache,"part")
-        val sources = File(cache,"sources")
-        val stamp = File(cache,"stamp")
-        fun context(): String {
-            val digest = MessageDigest.getInstance("SHA-256")
-            fun put(value: String) {
-                digest.update(value.encodeToByteArray())
-                digest.update(0)
+        return Comparison(arguments, cache, verbose).run()
+    }
+}
+
+/**
+ * The ordinary Kotlin task has checked the sources, produced classes and maintained Kotlin's
+ * incremental caches. Replay its arguments up to IR for just the files Overdub needs. Never put the
+ * resulting classes on an app's classpath.
+ */
+private class Comparison(
+    private val arguments: File,
+    private val cache: File,
+    private val verbose: Boolean,
+) {
+    private val command =
+        DataInputStream(arguments.inputStream().buffered()).use { input ->
+            buildList {
+                while (input.available() > 0) add(
+                    input.readNBytes(input.readInt()).decodeToString()
+                )
             }
-            put(digest(arguments))
-            for (key in listOf("manifest","contents","modules","absent")) {
-                val file = File(o.getValue(key))
-                if (file.exists()) put(digest(file))
-            }
-            for (path in o["resources"].orEmpty().split(File.pathSeparator).filter { it.isNotEmpty() })
-                for (file in File(path).walk().filter { it.isFile }.sorted()) {
-                    put(file.path)
-                    put(digest(file))
-                }
-            for (file in listOf(index,saved,sources)) put(digest(file))
-            return digest.digest().toHexString()
+                .toTypedArray()
         }
-        val reusable = stamp.isFile && listOf(index,saved,sources).all { it.isFile } &&
-            stamp.readText() == context()
+    private val compiler = K2JVMCompiler()
+
+    private fun parse() = compiler.createArguments().also { compiler.parseArguments(command, it) }
+
+    private val args = parse()
+    private val options =
+        Options().apply {
+            for (x in args.pluginOptions) if (x.startsWith(PREFIX)) {
+                val value = x.removePrefix(PREFIX)
+                main[value.substringBefore('=')] = value.substringAfter('=')
+            }
+        }
+
+    private fun file(key: String) = File(options.main.getValue(key))
+
+    private val output = file("out")
+    private val pending = File(cache, "pending")
+    private val exports = File(cache, "exports")
+    private val files =
+        args.freeArgs.filter { it.endsWith(".kt") }.associateWith { digest(File(it)) }
+    private val index = File(cache, "index")
+    private val saved = File(cache, "part")
+    private val sources = File(cache, "sources")
+    private val stamp = File(cache, "stamp")
+    private val merged = File(cache, "merged")
+
+    private fun info(message: String) {
+        if (verbose) println("[overdub] $message")
+    }
+
+    /** Check all files together before reading any counts or paths from them. */
+    private fun context(): String {
+        val hash = MessageDigest.getInstance("SHA-256")
+        fun put(value: String) {
+            hash.update(value.encodeToByteArray())
+            hash.update(0)
+        }
+        put(digest(arguments))
+        put(digest(File(DevCompiler::class.java.protectionDomain.codeSource.location.toURI())))
+        for (key in listOf("manifest", "contents", "modules", "absent")) {
+            val file = file(key)
+            if (file.exists()) put(digest(file))
+        }
+        for (path in
+            options.main["resources"].orEmpty().split(File.pathSeparator).filter {
+                it.isNotEmpty()
+            }) for (file in File(path).walk().filter { it.isFile }.sorted()) {
+            put(file.path)
+            put(digest(file))
+        }
+        for (file in listOf(index, saved, sources)) put(digest(file))
+        if (exports.isFile) put(digest(exports))
+        return hash.digest().toHexString()
+    }
+
+    /** No valid stamp while a compiler, linker or interrupted build can leave partial output. */
+    fun run(): String? {
+        val reusable =
+            stamp.isFile &&
+                listOf(index, saved, sources).all { it.isFile } &&
+                stamp.readText() == context()
         stamp.delete()
-        val old = if (reusable) sources.readLines().associate { it.drop(65) to it.take(64) } else emptyMap()
+        merged.delete()
+        pending.delete()
+        options.main["out"] = pending.path
+        val old =
+            if (reusable) sources.readLines().associate { it.drop(65) to it.take(64) }
+            else emptyMap()
         val dirty = files.filter { (path, hash) -> hash != old[path] }.keys
-        fun info(message: String) { if (verbose) println("[overdub] $message") }
         val state = if (reusable && files.keys == old.keys) DevState.read(index) else null
         val eligible = state != null && state.dependenciesMatch(options.modules)
-        fun finish() {
-            if (index.isFile && saved.isFile) {
-                sources.writeText(files.entries.joinToString("") { (path, hash) -> "$hash $path\n" })
-                stamp.writeText(context())
-            }
-        }
-        if (eligible && dirty.isEmpty()) {
-            val part = PartFile.read(saved, Manifest(File(o.getValue("manifest")).readLines()))
-            if (part.exports.name.isNotEmpty()) {
-                info("unchanged exports, reusing ${part.exports.name}")
-                saved.copyTo(out, overwrite = true)
-                finish()
-                return null
-            }
-            if (state!!.relink(part, options)) {
-                info("linked new parts without compiling the app")
-                finish()
-                return null
-            }
-        }
-        fun compile(selected: Set<String>?): String? {
-            val a = arguments()
-            a.useMetadataOnIncrementalClasspath = false
-            a.pluginOptions = a.pluginOptions.orEmpty().filterNot { it == PREFIX + "comparison=classes" }
-                .plus(PREFIX + "comparison=" + cache.path)
-                .plus(if (selected == null) emptyList() else listOf(PREFIX + "subset=1")).toTypedArray()
-            if (selected != null) {
-                a.freeArgs = a.freeArgs.filter { it !in files || it in selected }
-                a.fragmentSources = a.fragmentSources.filter { it.substringAfter(':') in selected }.toTypedArray()
-                a.commonSources = a.commonSources.filter { it in selected }.toTypedArray()
-                a.classpath = a.classpath + File.pathSeparator + a.destination
-                a.friendPaths = (a.friendPaths.orEmpty().toList() + checkNotNull(a.destination)).toTypedArray()
-            }
-            val temp = File(cache,"classes")
-            a.destination = temp.path
-            val messages = ByteArrayOutputStream()
-            val collector = PrintingMessageCollector(PrintStream(messages), MessageRenderer.PLAIN_FULL_PATHS, false)
-            return try {
-                val code = compiler.exec(collector, Services.EMPTY, a)
-                if (code != ExitCode.OK) messages.toString() else null
-            } finally {
-                temp.deleteRecursively()
-            }
-        }
+        if (eligible && dirty.isEmpty() && reuse(checkNotNull(state))) return finish()
         if (eligible && dirty.isNotEmpty()) {
-            val selected = state!!.sourcesFor(dirty)
-            info("comparing ${selected.size} of ${files.size} sources, edited ${dirty.joinToString()}")
+            val selected = checkNotNull(state).sourcesFor(dirty)
+            info(
+                "comparing ${selected.size} of ${files.size} sources, edited ${dirty.joinToString()}"
+            )
             val result = compile(selected)
-            if (result == null && File(cache,"merged").delete()) {
-                finish()
-                return null
-            }
+            if (result == null && merged.delete()) return finish()
             if (result != null) info("partial comparison failed: " + result.take(500))
         }
-        info("full module comparison: " + when {
-            !reusable -> "no valid cache for these inputs"
-            state == null -> "source set changed"
-            !eligible -> "dependency changed"
-            else -> "cannot prove a body-only change"
-        })
+        info(
+            "full module comparison: " +
+                when {
+                    !reusable -> "no valid cache for these inputs"
+                    state == null -> "source set changed"
+                    !eligible -> "dependency changed"
+                    else -> "cannot prove a body-only change"
+                }
+        )
         index.delete()
-        File(cache,"merged").delete()
-        val result = compile(null)
-        if (result == null) finish()
-        return result
+        merged.delete()
+        exports.delete()
+        pending.delete()
+        return compile(null) ?: finish()
+    }
+
+    private fun finish(): String? {
+        if (index.isFile && saved.isFile) {
+            sources.writeText(files.entries.joinToString("") { (path, hash) -> "$hash $path\n" })
+            stamp.writeText(context())
+        }
+        if ("part" in options.main) {
+            val view = File(output.parentFile, "exports")
+            if (index.isFile && exports.isFile) exports.copyTo(view, overwrite = true)
+            else view.writeText(digest(pending))
+        }
+        // The CLI watches the update while Gradle runs. Never expose a speculative comparison.
+        Files.move(
+            pending.toPath(),
+            output.toPath(),
+            StandardCopyOption.ATOMIC_MOVE,
+            StandardCopyOption.REPLACE_EXISTING,
+        )
+        return null
+    }
+
+    private fun reuse(state: DevState): Boolean {
+        if ("part" in options.main) {
+            info("unchanged exports, reusing " + options.main["part"])
+            saved.copyTo(file("out"), overwrite = true)
+            return true
+        }
+        val part = PartFile.read(saved, Manifest(file("manifest").readLines()))
+        if (!state.relink(part, options)) return false
+        info("linked new parts without compiling the app")
+        return true
+    }
+
+    private fun compile(selected: Set<String>?): String? {
+        val a = parse()
+        // The metadata tracker belongs to Kotlin's incremental runner. This pass only reads IR.
+        a.useMetadataOnIncrementalClasspath = false
+        a.pluginOptions =
+            a.pluginOptions
+                .filterNot { it == PREFIX + "comparison=classes" || it.startsWith(PREFIX + "out=") }
+                .plus(PREFIX + "out=" + pending.path)
+                .plus(PREFIX + "comparison=" + cache.path)
+                .plus(
+                    if (selected == null) emptyList()
+                    else listOf(PREFIX + "subset=" + a.destination)
+                )
+                .toTypedArray()
+        if (selected != null) {
+            a.freeArgs = a.freeArgs.filter { it !in files || it in selected }
+            a.fragmentSources =
+                a.fragmentSources.filter { it.substringAfter(':') in selected }.toTypedArray()
+            a.commonSources = a.commonSources.filter { it in selected }.toTypedArray()
+            a.classpath = a.classpath + File.pathSeparator + a.destination
+            a.friendPaths = (a.friendPaths.toList() + checkNotNull(a.destination)).toTypedArray()
+        }
+        val temp = File(cache, "classes")
+        a.destination = temp.path
+        val messages = ByteArrayOutputStream()
+        val collector =
+            PrintingMessageCollector(PrintStream(messages), MessageRenderer.PLAIN_FULL_PATHS, false)
+        return try {
+            val code = compiler.exec(collector, Services.EMPTY, a)
+            if (code != ExitCode.OK) messages.toString() else null
+        } finally {
+            temp.deleteRecursively()
+        }
     }
 
     private fun digest(file: File) =
         MessageDigest.getInstance("SHA-256").digest(file.readBytes()).toHexString()
+
+    private companion object {
+        const val PREFIX = "plugin:at.quickme.overdub:"
+    }
 }

@@ -643,13 +643,26 @@ internal fun OverdubExtension.patch(
             part.affectedUses = part.reload.flatMapTo(linkedSetOf()) { it.uses }.intersect(affected)
     }
     if (o["comparison"] != null) {
-        val state = DevState.capture(this, m, part, its, bodies, t)
-        val simple = errs.isEmpty() && fresh.isEmpty() && extended.isEmpty() && interp.isEmpty() &&
-            np.isEmpty() && newMembers.isEmpty() && direct.isEmpty() && part.versions.isEmpty() &&
-            part.reinit.isEmpty() && part.files.isEmpty() && part.texts.isEmpty() &&
-            others.parts.none { it.isCompileOnly || it.isBroken || it.errors.isNotEmpty() } &&
-            its.all { it.key in fns } && keepRe == null
-        if (simple && state.save(this, part, exporter.names, g)) return
+        val simple =
+            listOf(
+                    errs,
+                    fresh,
+                    extended.keys,
+                    interp,
+                    np,
+                    newMembers,
+                    direct,
+                    part.versions,
+                    part.reinit,
+                    part.files,
+                    part.texts,
+                )
+                .all { it.isEmpty() }
+        val known = others.parts.none { it.isCompileOnly || it.isBroken || it.errors.isNotEmpty() }
+        if (simple && known && keepRe == null && its.all { it.key in fns }) {
+            val state = DevState.capture(this, m, part, its, bodies, t)
+            if (state?.save(this, part, exporter.names, g) == true) return
+        }
         if (o["subset"] != null) return
     }
     val rep =
