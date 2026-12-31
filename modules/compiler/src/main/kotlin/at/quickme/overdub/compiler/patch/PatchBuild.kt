@@ -14,6 +14,7 @@ import at.quickme.overdub.compiler.codegen.Extended
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
+import at.quickme.overdub.compiler.codegen.ONLY_REAL_ENUMS
 import at.quickme.overdub.compiler.codegen.allOverridden
 import at.quickme.overdub.compiler.codegen.constant
 import at.quickme.overdub.compiler.codegen.create
@@ -998,6 +999,13 @@ private fun look(i: Item, id: Int): Look? {
                 val c = expression.argument.type.classOrNull?.owner
                 types.add(if (c == null || c.isAny()) Look.ANY else c.kotlinFqName.asString())
                 super.visitGetClass(expression)
+            }
+
+            // `x is Enum<*>` does not find the entries of the update
+            override fun visitTypeOperator(expression: IrTypeOperatorCall) {
+                val name = expression.typeOperand.classFqName?.asString()
+                if (name in ONLY_REAL_ENUMS) types.add("kotlin.Enum")
+                super.visitTypeOperator(expression)
             }
         }
     )

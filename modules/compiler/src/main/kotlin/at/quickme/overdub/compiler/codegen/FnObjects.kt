@@ -59,6 +59,7 @@ fun FnGen.isType(r: Int, t0: IrType, d: Int) {
         emit(Op.LDI, d, 0)
         mark(y)
     } else {
+        noEnumCheck(o)
         val b = tmp()
         emit(Op.MOVO, b, r)
         native(Native("is:" + Keys.cls(o), if (g.isApp(o)) o.outerFile() else null, "is", o), b)
@@ -314,6 +315,7 @@ internal fun FnGen.vararg(e: IrVararg, w: Int): Int {
     val isMixed =
         e.varargElementType.classFqName?.asString() == "java.io.Serializable" &&
             e.elements.any { x -> (x as? IrExpression)?.type.enumOfUpdate(g) != null }
+    for (x in e.elements) noRealEnum("vararg", e.varargElementType, x as? IrExpression)
     val et = if (isMixed) g.builtIns.anyNType else subst(e.varargElementType)
     val ak = kindOf(e.varargElementType).let { if (e.type.isPrimArray()) it else 0 }
     val els = e.elements
@@ -546,6 +548,7 @@ internal fun FnGen.setAdded(o: Int, x: Extended, fl: IrField, v: Int) =
 
 internal fun FnGen.setField(e: IrSetField) {
     val fl = e.symbol.owner
+    noRealEnumIn(fl, e.value)
     val c = fieldOwner(fl)
     val k = kindOf(fl.type)
     val p = fl.correspondingPropertySymbol?.owner
@@ -623,6 +626,7 @@ private fun FnGen.bounds(l: List<IrExpression>, fn: IrSimpleFunction) = l.mapInd
 
 internal fun FnGen.richFn(e: IrRichFunctionReference, w: Int): Int {
     val fn = e.invokeFunction
+    noEnumReference(fn)
     val d = d(w)
     val br = bounds(e.boundValues, fn)
     val sam =
@@ -732,6 +736,7 @@ internal fun FnGen.lambda(
     suspends: Boolean = e.function.isSusp,
 ): Int {
     val fn = e.function
+    noEnumReference(fn)
     val m = top
     val c = child(fn, suspends)
     closure(d, c, capRegs(c.capsList), fn.parameters.size, suspends, null)
@@ -764,6 +769,7 @@ internal fun FnGen.localFn(fn: IrFunction): GFn {
 
 internal fun FnGen.fnRef(e: IrFunctionReference, w: Int): Int {
     val fn = e.symbol.owner
+    noEnumReference(fn)
     val n = fn.parameters.size
     val bound = (0 until n).filter { e.arguments.getOrNull(it) != null }
     val br = bound.map { i ->

@@ -147,6 +147,7 @@ private fun FnGen.openSeg(c: TryCtx) {
 }
 
 internal fun FnGen.doReturn(e: IrReturn) {
+    (e.returnTargetSymbol.owner as? IrFunction)?.let { noRealEnumFrom(it, e.value) }
     val t = targets[e.returnTargetSymbol]
     val own = (node as? IrFunction)?.symbol === e.returnTargetSymbol
     if (t != null) {

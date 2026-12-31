@@ -154,7 +154,7 @@ class RefusedPatchTest {
             mapOf(
                 "EnumMap" to "java.util.EnumMap<Mode, Int>(all)",
                 "of" to "java.util.EnumSet.of(Mode.A)",
-                "Holder" to "Holder(Mode.A).value",
+                "Holder" to "Holder(Mode.A)",
             )
         for ((name, use) in uses) {
             val app = Build(app("A, B", use), Build.DEFAULTS)
@@ -166,6 +166,28 @@ class RefusedPatchTest {
             // the enum itself is as before
             app.compilePatch(app("A, B", "$use + 1"))
         }
+    }
+
+    /** Here the build cannot see what the value is, so it must not leave the result to luck. */
+    @Test
+    fun `code for any enum refuses the entries of an update`() {
+        fun app(entries: String) =
+            """
+            enum class Mode { $entries }
+            fun kind(x: Any?) = if (x is Enum<*>) "enum" else "other"
+            fun show(x: Enum<*>) = x.name
+            val some: Enum<*> = Mode.A
+            fun current(): Enum<*> = Mode.A
+            fun result() = kind(Mode.A) + Mode.entries.map(::show) + some + current()
+            """
+        val app = Build(app("A, B"), Build.DEFAULTS)
+        app.compileHost()
+        val messages = app.compilePatch(app("A, B, C"), expectSuccess = false)
+        val onlyInUpdate = "exists only in the update or is replaced by it"
+        assertContains(messages, "a check for Enum does not find the entries of an enum")
+        assertContains(messages, "show needs a real enum, and an enum $onlyInUpdate")
+        assertContains(messages, "current needs a real enum, and Mode $onlyInUpdate")
+        assertContains(messages, "some needs a real enum, and Mode $onlyInUpdate")
     }
 
     @Test

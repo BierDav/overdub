@@ -214,11 +214,13 @@ private fun FnGen.call0(e: IrCall, w: Int): Pair<Int, Int> {
         pcn != null && fn0.parentClassOrNull?.let { g.isInterp(it) } == true ||
             rc?.kotlinFqName?.asString() == "kotlin.Enum" &&
                 a.isNotEmpty() &&
-                a[0]?.type?.classOrNull?.owner?.let { g.isInterp(it) } == true
+                a[0]?.type?.let(::subst)?.classOrNull?.owner?.let { g.isInterp(it) } == true
     ) {
-        if (rc?.kotlinFqName?.asString() == "kotlin.Enum") {
+        val isSuper = e.superQualifierSymbol != null
+        if (rc?.kotlinFqName?.asString() == "kotlin.Enum" && (isSuper || ofAny(fr) == null)) {
             val o = ev(a[0]!!)
             when (n) {
+                "toString",
                 "<get-name>" -> {
                     val r = d(w)
                     emit(Op.GFO, r, o, 0)
@@ -260,40 +262,6 @@ private fun FnGen.call0(e: IrCall, w: Int): Pair<Int, Int> {
     )
 }
 
-/**
- * The entries of an enum in an update are objects of the interpreter, not of `java.lang.Enum`. They
- * cannot go where [fn] of the installed app takes only those, as in `EnumMap` or `putSerializable`.
- */
-private fun FnGen.noRealEnum(
-    fn: IrFunction,
-    targs: List<IrType?>,
-    peek: ((Int) -> IrExpression?)?,
-) {
-    fun IrType?.isEnum() =
-        this?.makeNotNull()?.classOrNull?.owner?.kotlinFqName?.asString() in ONLY_REAL_ENUMS
-    val types = (fn as? IrConstructor)?.parentAsClass?.typeParameters.orEmpty() + fn.typeParameters
-    val c =
-        types.zip(targs).firstNotNullOfOrNull { (p, t) ->
-            t.enumOfUpdate(g)?.takeIf { p.superTypes.any { it.isEnum() } }
-        }
-            ?: fn.parameters.indices.firstNotNullOfOrNull { i ->
-                if (fn.parameters[i].type.isEnum()) peek?.invoke(i)?.type.enumOfUpdate(g) else null
-            }
-            ?: return
-    val name =
-        if (fn.kotlinFqName.asString().startsWith("kotlinx.serialization.")) "its serializer"
-        else (fn as? IrConstructor)?.parentAsClass?.name ?: fn.name
-    no("$name needs a real enum, and ${c.name} exists only in the update or is replaced by it")
-}
-
-/** The class if the values of this type are entries that the interpreter has made. */
-internal fun IrType?.enumOfUpdate(g: Gen): IrClass? =
-    this?.classOrNull?.owner?.takeIf {
-        (it.kind == ClassKind.ENUM_CLASS || it.kind == ClassKind.ENUM_ENTRY) && g.isInterp(it)
-    }
-
-private val ONLY_REAL_ENUMS = setOf("kotlin.Enum", "java.lang.Enum", "java.io.Serializable")
-
 /** What asks for the `java.lang.Class` of a class or an object. */
 private val JAVA_CLASS =
     listOf("java", "javaClass", "javaObjectType", "javaPrimitiveType").mapTo(HashSet()) {
@@ -325,6 +293,11 @@ internal fun FnGen.invoke(
     peek: ((Int) -> IrExpression?)? = null,
     arg: (Int, Int, Int) -> Boolean,
 ): Pair<Int, Int> {
+    ofAny(fn0)
+        ?.takeIf { superQ == null }
+        ?.let {
+            return invoke(it, emptyList(), null, peek, arg)
+        }
     if (fn0 is IrConstructor) {
         val c = fn0.parentAsClass
         if (g.isInterp(c) && !g.isOther(c)) return newObjA(c, fn0, arg) to 0
@@ -1164,6 +1137,7 @@ internal fun FnGen.inlineLambda(l: LamArg, args: List<IrExpression>, w: Int, rk:
     val fn = l.e.function
     val res = tmp()
     val regs = args.mapIndexed { i, a ->
+        noRealEnum("a lambda", fn.parameters[i].type, a)
         val k = kindOf(fn.parameters[i].type)
         val r = tmp()
         evTo(a, r, k)

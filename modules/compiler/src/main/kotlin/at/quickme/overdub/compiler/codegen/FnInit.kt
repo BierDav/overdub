@@ -186,6 +186,7 @@ private fun FnGen.nativeFieldInit(fl: IrField) {
     val i = fl.initializer?.expression ?: return
     if (fl.isEmptyAtFirst(native = g.added(fl) == null)) return
     if (fl.isStatic || fl.correspondingPropertySymbol?.owner?.isConst == true) return
+    noRealEnumIn(fl, i)
     val k = kindOf(fl.type)
     val b = alloc(2)
     emit(Op.MOVO, b, thisReg)
@@ -245,6 +246,7 @@ fun FnGen.create(c: IrConstructor) {
 private fun FnGen.fieldInit(fl: IrField, k: IrClass) {
     val i = fl.initializer?.expression ?: return
     if (fl.isEmptyAtFirst(native = false)) return
+    noRealEnumIn(fl, i)
     val t = tmp()
     val kk = kindOf(fl.type)
     evTo(i, t, kk)
@@ -260,6 +262,7 @@ private fun FnGen.delegating(s: IrFunctionAccessExpression, k: IrClass) {
     } else if (g.isInterp(tc)) callCtorOn(thisReg, t) { s.arguments.getOrNull(it) }
     else {
         val ps = t.parameters
+        noRealEnum(t, s.typeArguments.toList()) { s.arguments[it] }
         val b = alloc(ps.size + 1)
         emit(Op.MOVO, b, thisReg)
         val mask =

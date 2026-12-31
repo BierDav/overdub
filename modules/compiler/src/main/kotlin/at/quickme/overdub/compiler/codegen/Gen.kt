@@ -109,6 +109,12 @@ internal constructor(
     fun isInterp(c: IrClass): Boolean =
         c in interp || (isApp(c) && c.isInsideCode()) || others.replaced(c)
 
+    /** Whether the update has an enum, whose entries are then no objects of `kotlin.Enum`. */
+    val hasEnums by lazy {
+        interp.any { it.kind == ClassKind.ENUM_CLASS } ||
+            others.parts.any { p -> p.classes.values.any { "kotlin.Enum" in it } }
+    }
+
     /** Whether there is code to call, also if only another module has it. */
     fun hasBody(f: IrSimpleFunction): Boolean =
         if (isOther(f)) f.modality != Modality.ABSTRACT
@@ -488,6 +494,9 @@ internal constructor(
             x.initClass?.let { if (params.isNotEmpty() && loadsItself(it)) x.loadThis(it, e) }
             x.withNlr {
                 if (e is IrExpression) {
+                    ((owner as? IrProperty)?.backingField ?: owner as? IrField)?.let {
+                        x.noRealEnumIn(it, e)
+                    }
                     val d = x.tmp()
                     x.evTo(e, d, ret)
                     x.emit(if (ret == 0) Op.RTO else Op.RTP, d)
@@ -680,8 +689,13 @@ internal constructor(
             g.flags = other.flags
         } else fields(g, c)
         // The object that native code sees instead of an entry has to be comparable as well.
-        if (g.flags and ENUM != 0 && nativeSup.isNotEmpty())
-            nativeSup.add(builtIns.comparableClass.owner)
+        if (g.flags and ENUM != 0 && nativeSup.isNotEmpty()) {
+            val all = nativeSup.toList() + builtIns.comparableClass.owner
+            // Only an enum of the installed app has such a class there. The entries of a new one
+            // can then not go where native code compares them, see `noRealEnum`.
+            if (have?.invoke(bridgeOf(null, mostDerived(all))) != false)
+                nativeSup.add(builtIns.comparableClass.owner)
+        }
         if (
             c.kind != ClassKind.INTERFACE &&
                 c.kind != ClassKind.ANNOTATION_CLASS &&
@@ -823,10 +837,20 @@ internal constructor(
                     else -> emptyList()
                 }
             }
-        if (g.flags and ENUM != 0 && g.nativeBridge != null) ofEntry(g)
+        val ofEntry = if (g.flags and ENUM != 0 && g.sup == null) ofEntry(g) else emptyMap()
         for (f in fs) {
             val r = f.real()
             if (r.dispatchReceiverParameter == null) continue
+            // An interface can have a `name`, too. An enum has these without any code.
+            val own = ofEntry[r.name.asString()]
+            if (own != null && r.parentAsClass.kotlinFqName.asString() == "kotlin.Enum") {
+                for (o in f.allOverridden() - r) {
+                    if (isInterp(o.parentAsClass) || isNewMember(o))
+                        g.methods.getOrPut(Keys.member(o)) { adapt(own.value, o) }
+                    else if (isInBridge(g, o)) g.bridge["bm:" + Keys.fn(o)] = own.value
+                }
+                continue
+            }
             if (!hasBody(r)) continue
             if (!isInterp(r.parentAsClass)) {
                 // a function of a native base class can be the version for an interface of the
@@ -870,33 +894,46 @@ internal constructor(
         }
     }
 
-    /** What native code gets from an entry, unless the enum has its own version. */
-    private fun ofEntry(g: GCls) {
-        val name = GFn("name of ${g.name}", listOf(0), 0, false)
-        FnGen(this, name, name, null, null).apply {
-            val r = tmp()
-            emit(Op.GFO, r, r, 0)
-            emit(Op.RTO, r)
-            finish()
+    /** A new enum may have to do without `Comparable` there. */
+    private fun isInBridge(g: GCls, o: IrSimpleFunction): Boolean {
+        val (_, interfaces) = bridgeInfo[g.nativeBridge ?: return false] ?: return false
+        val c = o.parentAsClass
+        return c.isAny() || interfaces.any { it.isSubclassOf(c) }
+    }
+
+    /** The members that every entry has, unless the enum has its own version. */
+    private fun ofEntry(g: GCls): Map<String, Lazy<GFn>> {
+        fun field(what: String, kind: Int, op: Int, at: Int) = lazy {
+            GFn("$what of ${g.name}", listOf(0), kind, false).also {
+                FnGen(this, it, it, null, null).apply {
+                    val r = tmp()
+                    emit(op, r, r, at)
+                    emit(if (kind == 0) Op.RTO else Op.RTP, r)
+                    finish()
+                }
+            }
         }
-        val order = GFn("order of ${g.name}", listOf(0, 0), kindOf(builtIns.intType), false)
-        FnGen(this, order, order, null, null).apply {
-            val a = tmp()
-            val b = tmp()
-            emit(Op.GFP, a, a, 1)
-            emit(Op.GFP, b, b, 1)
-            emit(Op.SUB, a, a, b)
-            emit(Op.RTP, a)
-            finish()
+        val int = kindOf(builtIns.intType)
+        val name = field("name", 0, Op.GFO, 0)
+        val order = lazy {
+            GFn("order of ${g.name}", listOf(0, 0), int, false).also {
+                FnGen(this, it, it, null, null).apply {
+                    val a = tmp()
+                    val b = tmp()
+                    emit(Op.GFP, a, a, 1)
+                    emit(Op.GFP, b, b, 1)
+                    emit(Op.SUB, a, a, b)
+                    emit(Op.RTP, a)
+                    finish()
+                }
+            }
         }
-        for ((c, member, version) in
-            listOf(
-                Triple(builtIns.anyClass.owner, "toString", name),
-                Triple(builtIns.comparableClass.owner, "compareTo", order),
-            )) {
-            val f = c.functions.single { it.name.asString() == member }
-            g.bridge["bm:" + Keys.fn(f)] = version
-        }
+        return mapOf(
+            "<get-name>" to name,
+            "toString" to name,
+            "<get-ordinal>" to field("ordinal", int, Op.GFP, 1),
+            "compareTo" to order,
+        )
     }
 
     /** Calls the native [r] where [o] is expected. */
