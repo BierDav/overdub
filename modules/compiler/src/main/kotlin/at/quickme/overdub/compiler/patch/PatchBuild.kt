@@ -630,12 +630,12 @@ internal fun OverdubExtension.patch(
     val universal = !isOther && (installed.family != null || o["universal"] != null)
     val bodies = HashMap<Int, String>()
     val mustBeSame = LinkedHashMap<String, String>()
+    val annotated by lazy { AnnotatedObjects(g, its) { it in offered }.makers() }
     if (universal) {
         if (installed.family == null)
             return refuse(
                 listOf("this release has no link information. Rebuild it with the current plugin")
             )
-        val annotated = AnnotatedObjects(g, its) { it in offered }.makers()
         // A body unchanged on this machine may differ on the phone. Keep entries that the
         // safety checks forced even when their own hash did not change.
         for (i in its) {
@@ -653,7 +653,7 @@ internal fun OverdubExtension.patch(
         if (named.isNotEmpty() || others.parts.any { it.classes.isNotEmpty() })
             for (look in looks) {
                 bodies.remove(look.id)
-                its.first { it.key == look.key }.let(fromUpdate::add)
+                changed.find { it.key == look.key }?.let(fromUpdate::add)
             }
     }
     o["also"]?.let { r ->
@@ -663,6 +663,43 @@ internal fun OverdubExtension.patch(
             bodies.remove(i.id)
         }
     } // benchmark: unchanged functions that shall run interpreted
+    if (reload == null) {
+        // An update cannot make a reference that is equal to one of the installed app, but two of
+        // its own are equal.
+        val references =
+            References(interp, { it.outerFile()?.module === m }, isApp = others.name == "")
+        val open =
+            its.filterTo(LinkedHashSet()) { i ->
+                i.fn != null &&
+                    i !in fromUpdate &&
+                    (fns[i.key]?.first ?: -1) >= 0 &&
+                    i.g != null &&
+                    i.why == null &&
+                    !kept(i.owner) &&
+                    canComeAlong(i)
+            }
+        val stuck =
+            references.unchanged(
+                its.filter { it !in fromUpdate && it !in open && staticProp(it) !in np },
+                its.filter { it.key in fns }.mapNotNull { it.fn },
+                own,
+                extended,
+            )
+        val more =
+            references.partners(
+                references.inUpdate(fromUpdate, np, extended.values),
+                stuck,
+                open,
+            ) { group ->
+                val problems = linkProblems(g, its, { it in offered }, roots = group.toList())
+                group.all { problems[it.g!!] == null && it !in annotated }
+            }
+        for (i in more) {
+            add(i)
+            bodies.remove(i.id)
+            fromUpdate += i
+        }
+    }
     refresh.forget(its)
     changed.sortBy { its.indexOf(it) }
     // nothing may be left out: every difference has to be in the patch, or the patch is refused
@@ -829,7 +866,8 @@ internal fun OverdubExtension.patch(
     val (warnings, minor) =
         if (reload != null) emptyList<String>() to emptyList()
         else {
-            val references = References(interp)
+            val references =
+                References(interp, { it.outerFile()?.module === m }, isApp = others.name == "")
             val inUpdate = references.inUpdate(fromUpdate, np, extended.values)
             if (inUpdate.isEmpty()) emptyList<String>() to emptyList()
             else
@@ -837,6 +875,7 @@ internal fun OverdubExtension.patch(
                     inUpdate,
                     references.unchanged(
                         its.filter { it !in fromUpdate && staticProp(it) !in np },
+                        its.filter { it.key in fns }.mapNotNull { it.fn },
                         own,
                         extended,
                     ),
@@ -1016,6 +1055,13 @@ internal fun neighborsOf(
     )
     return modules.filter { it.exports.name in places }
 }
+
+/**
+ * Whether an update may have its own version of [i] although nothing in it has changed. An app
+ * calls its `main` before it loads the update.
+ */
+private fun canComeAlong(i: Item) =
+    i.fn?.let { anon(it.returnType) || it.parent is IrFile && it.name.asString() == "main" } != true
 
 private fun javaIn(module: String) =
     "Java code in the module ${if (module == "") "that starts the app" else "'$module'"} would keep the old version. An update cannot change Java code: undo the change or ship it with the next store build"

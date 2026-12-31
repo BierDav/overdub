@@ -10,12 +10,12 @@ import kotlin.test.assertFalse
  */
 class ReferencesTest {
     /**
-     * Each program leaves something behind if one of its two sides changes. The build has to warn
-     * exactly if the app with the update does something else than a native build.
+     * Each program leaves something behind if only one of its two sides runs from the update. The
+     * build has to warn exactly if the app does something else than a native build.
      *
      * @param old in [app], what [new] takes the place of
      */
-    private fun assertWarns(app: String, old: String, new: String, warns: Boolean = true) {
+    private fun assertEqual(app: String, old: String, new: String, warns: Boolean = false) {
         val a = "$BUS\n$app"
         val b = "$BUS\n${app.replace(old, new)}"
         val build = Build(a)
@@ -23,7 +23,8 @@ class ReferencesTest {
         // like the Gradle plugin, which makes an update for all builds of a target
         val report = build.compilePatch(b, options = arrayOf(UNIVERSAL))
         assertEquals(warns, "warning: " in report, "$app\n$report")
-        build.compilePatch(b)
+        val ofOne = build.compilePatch(b)
+        assertEquals(warns, "warning: " in ofOne, "$app\n$ofOne")
         val native =
             Build(b).run {
                 compile(host)
@@ -31,6 +32,10 @@ class ReferencesTest {
             }
         assertEquals(warns, native != build.run(build.host, patched = true), app)
     }
+
+    /** The installed app makes one of the two where the update has no part in it. */
+    private fun assertWarns(app: String, old: String, new: String) =
+        assertEqual(app, old, new, warns = true)
 
     @Test
     fun `a listener that only one side changes`() {
@@ -50,9 +55,9 @@ class ReferencesTest {
                 }
                 fun result() = Screen().run { start() + stop() + all.size + keys.size }
                 """
-            assertWarns(app, "\"b\"", "\"c\"")
-            assertWarns(app, "\"a\"", "\"c\"")
-            assertWarns(app, "return \"", "return \"x", warns = false)
+            assertEqual(app, "\"b\"", "\"c\"")
+            assertEqual(app, "\"a\"", "\"c\"")
+            assertEqual(app, "return \"", "return \"x")
         }
     }
 
@@ -67,12 +72,12 @@ class ReferencesTest {
             fun result() = start() + stop() + all.size
             """
         val inline = "inline fun reg() { all.add(::on) }\ninline fun unreg() { all.remove(::on) }"
-        assertWarns(app(inline), "\"b\"", "\"c\"")
-        assertWarns(app(inline), "return \"", "return \"x", warns = false)
+        assertEqual(app(inline), "\"b\"", "\"c\"")
+        assertEqual(app(inline), "return \"", "return \"x")
         val default =
             "fun reg(l: () -> Unit = ::on) { all.add(l) }\nfun unreg(l: () -> Unit = ::on) { all.remove(l) }"
-        assertWarns(app(default, "all.remove(::on)"), "\"b\"", "\"c\"")
-        assertWarns(app(inline), "{ all.add(::on) }", "{ all.size; all.add(::on) }")
+        assertEqual(app(default, "all.remove(::on)"), "\"b\"", "\"c\"")
+        assertEqual(app(inline), "{ all.add(::on) }", "{ all.size; all.add(::on) }")
     }
 
     @Test
@@ -87,9 +92,18 @@ class ReferencesTest {
             """
         val enum = app("enum class E(val f: () -> Unit) { A(::on) }", "E.A.f")
         val parent = app("open class P(val f: () -> Unit)\nclass Q : P(::on)", "Q().f")
-        val default = app("class Q(val f: () -> Unit = ::on)", "Q().f")
-        for (it in listOf(enum, parent, default)) assertWarns(it, "\"b\"", "\"c\"")
-        assertWarns(
+        for (it in listOf(enum, parent)) assertWarns(it, "\"b\"", "\"c\"")
+        val default = "val f: () -> Unit = ::on"
+        assertEqual(app("class Q(val n: Int, $default)", "Q(1).f"), "\"b\"", "\"c\"")
+        assertEqual(
+            app("class Q(val n: Int, $default)\nfun make(m: (Int) -> Q) = m(1)", "make(::Q).f"),
+            "\"b\"",
+            "\"c\"",
+        )
+        // Java code and reflection can leave out all of them
+        val reflected = "Class.forName(\"sample.Q\").getDeclaredConstructor().newInstance() as Q"
+        assertWarns(app("class Q($default)", "($reflected).f"), "\"b\"", "\"c\"")
+        assertEqual(
             app("val handler: (() -> Unit)? = ::on", "handler!!"),
             "handler: (() -> Unit)?",
             "handler: () -> Unit",
@@ -122,8 +136,8 @@ class ReferencesTest {
         }
         // the field gets its value from the update and is compared there
         val field = app("class Q { val f = ::on; val n = 1 }", "Q().f")
-        assertWarns(field, field, both(field), warns = false)
-        assertWarns(field, more.first, more.second)
+        assertEqual(field, field, both(field))
+        assertEqual(field, more.first, more.second)
     }
 
     @Test
@@ -138,7 +152,7 @@ class ReferencesTest {
             """
         val new =
             app.replace("(() -> Unit)?", "() -> Unit").replace("!!", "").replace("\"b\"", "\"c\"")
-        assertWarns(app, app, new, warns = false)
+        assertEqual(app, app, new)
     }
 
     /**
@@ -159,7 +173,7 @@ class ReferencesTest {
         val build = Build(app("fun more() = 1"))
         build.compileHost(UNIVERSAL)
         val new = app("class New(val y: Int)\nfun more() = New(1).y")
-        assertContains(build.compilePatch(new, options = arrayOf(UNIVERSAL)), "warning: ")
+        assertFalse("warning: " in build.compilePatch(new, options = arrayOf(UNIVERSAL)))
     }
 
     @Test
@@ -181,7 +195,264 @@ class ReferencesTest {
                 app(inline, "all.add(ref)", "all.remove(ref)"),
                 app("", "map.putIfAbsent(::on, 1)", "map.putIfAbsent(::on, 1)"),
                 app("", "keys.addAll(listOf(::on))", "keys.addAll(listOf(::on))"),
-            )) assertWarns(it, "\"b\"", "\"c\"")
+                app("", "map.getOrPut(::on) { 1 }", "map.getOrPut(::on) { 2 }"),
+                app("", "map.computeIfAbsent(::on) { 1 }", "map.computeIfAbsent(::on) { 2 }"),
+                app(
+                    "",
+                    "map.merge(::on, 1) { a, b -> a + b }",
+                    "map.merge(::on, 2) { a, b -> a + b }",
+                ),
+            )) assertEqual(it, "\"b\"", "\"c\"")
+    }
+
+    @Test
+    fun `a function that comes along brings the next one`() {
+        val app =
+            """
+            fun on() {}
+            fun off() {}
+            fun one(): String { all.remove(::on); return "b" }
+            fun two(): String { all.add(::on); keys.add(::off); return "a" }
+            fun three(): String { keys.remove(::off); return "c" }
+            fun result() = two() + one() + three() + all.size + keys.size
+            """
+        assertEqual(app, "\"b\"", "\"d\"")
+    }
+
+    /** If one of them came along, the reference of the other module would be equal to none. */
+    @Test
+    fun `what another module can see stays`() {
+        val (a, b) =
+            versions(
+                """
+                // MODULE: core
+                val all = ArrayList<Any>()
+                fun on() {}
+                fun leave() { all.remove(::on) }
+                // MODULE: app(core)
+                fun start(): String { all.add(::on); return "a" }
+                fun stop(): String { all.remove(::on); return "<<b|c>>" }
+                fun result(): String { start(); leave(); return "" + all.size + "<<x|y>>" }
+                """
+            )
+        assertContains(assertUpdateMatchesNative(a, b), "warning: App.kt:")
+    }
+
+    /** The function with it has a second one, and that worked before. */
+    @Test
+    fun `a function whose other reference another module can see stays`() {
+        val (a, b) =
+            versions(
+                """
+                // MODULE: core
+                val all = ArrayList<Any>()
+                fun shared() {}
+                fun leave() { all.remove(::shared) }
+                // MODULE: app(core)
+                fun on() {}
+                fun start(more: Boolean): String { if (more) all.add(::on); all.add(::shared); return "a" }
+                fun stop(): String { all.remove(::on); return "<<b|c>>" }
+                fun result(): String { start(false); leave(); return "" + all.size + stop() + all.size }
+                """
+            )
+        assertContains(assertUpdateMatchesNative(a, b), "warning: App.kt:")
+    }
+
+    /** The code of another module calls it with the default value of the installed app. */
+    @Test
+    fun `a default value that another module uses`() {
+        for (code in
+            listOf(
+                """
+                private fun on() {}
+                fun reg(l: () -> Unit = ::on) { all.add(l) }
+                fun stop(): String { all.remove(::on); return "<<b|c>>" + all.size }
+                // MODULE: app(core)
+                fun result(): String { reg(); return stop() }
+                """,
+                """
+                class Bus {
+                    private fun on() {}
+                    fun reg(l: () -> Unit = this::on) { all.add(l) }
+                    fun stop(): String { all.remove(this::on); return "<<b|c>>" + all.size }
+                }
+                // MODULE: app(core)
+                fun result(): String = Bus().run { reg(); stop() }
+                """,
+            )) {
+            val (a, b) = versions("// MODULE: core\nprivate val all = ArrayList<Any>()\n$code")
+            val app = Modules(a)
+            app.compileHost()
+            assertContains(app.compileUpdate(b), "warning: Core.kt:")
+        }
+    }
+
+    /** `close()` works, and only would not if it came along without the initializer. */
+    @Test
+    fun `nothing comes along if one of the others has to stay`() {
+        val app =
+            """
+            class Screen {
+                fun on() {}
+                init { all.add(this::on) }
+                fun close(): String { all.remove(this::on); return "x" }
+                fun pause(): String { all.remove(this::on); return "b" }
+            }
+            fun result(): String { val s = Screen(); s.close(); return "" + all.size + "1" }
+            """
+        for (code in
+            listOf(
+                app,
+                app.replace("init { all.add(this::on) }", "enum class E(val f: Any) { A(::top) }")
+                    .replace("this::on", "::top")
+                    .replace("val s = Screen()", "val s = Screen(); all.add(Screen.E.A.f)") +
+                    "\nfun top() {}",
+            )) {
+            val build = Build("$BUS\n$code")
+            build.compileHost(UNIVERSAL)
+            val new = "$BUS\n${code.replace("\"b\"", "\"c\"")}"
+            assertContains(build.compilePatch(new, options = arrayOf(UNIVERSAL)), "warning: ")
+            assertEquals("01", build.run(build.host, patched = true))
+        }
+    }
+
+    /** With a new class, functions with `x::class` run from the update, but no initializer does. */
+    @Test
+    fun `an initializer that stays although it asks for a class`() {
+        val start =
+            "$BUS\nsealed interface Event\nclass Open : Event\nopen class Page { fun title() = \"p\" }"
+        for (code in
+            listOf(
+                """
+                class Screen(e: Event) {
+                    val name: String
+                    fun on() {}
+                    init { all.add(this::on); name = if (e::class == Open::class) "o" else "x" }
+                    fun close(): String { all.remove(this::on); return name }
+                }
+                fun result() = Screen(Open()).close() + all.size
+                """,
+                """
+                class Screen(e: Event) {
+                    fun on() {}
+                    val listener = this::on.also { all.add(it); all.add(e::class) }
+                    fun close(): String { all.remove(this::on); return "d" }
+                }
+                fun result() = Screen(Open()).close() + all.size
+                """,
+                """
+                annotation class Js
+                interface Bridge { fun call(): String }
+                class Web {
+                    fun on() {}
+                    fun attach(e: Event): Bridge {
+                        all.add(this::on)
+                        val name = if (e::class == Open::class) "o" else "x"
+                        return object : Bridge { @Js override fun call() = name }
+                    }
+                    fun detach(): String { all.remove(this::on); return "d" }
+                }
+                fun result() = Web().run { attach(Open()).call() + detach() } + all.size
+                """,
+            )) {
+            val page = "fun page() = <<Page()|Settings()>>.title() + <<1|2>>"
+            val (a, b) =
+                versions(
+                    "$start\n<<|class Settings : Page()>>\n$page\n" +
+                        code.replace("+ all.size", "+ all.size + page()")
+                )
+            val build = Build(a)
+            build.compileHost(UNIVERSAL)
+            assertFalse("warning: " in build.compilePatch(b, options = arrayOf(UNIVERSAL)), code)
+            val native =
+                Build(b).run {
+                    compile(host)
+                    run(host, patched = false)
+                }
+            assertEquals(native, build.run(build.host, patched = true), code)
+        }
+    }
+
+    @Test
+    fun `the other references of a function that comes along`() {
+        val app =
+            """
+            class Bus {
+                val l = LinkedHashMap<String, () -> Unit>()
+                fun subscribe(k: String, f: () -> Unit) { l[k] = f }
+                fun owns(k: String, f: () -> Unit) = l[k] == f
+                fun unsubscribe(f: () -> Unit) { l.values.remove(f) }
+            }
+            class Screen(val bus: Bus) {
+                fun onKey() {}
+                fun onTouch() {}
+                fun open() { bus.subscribe("key", this::onKey); bus.subscribe("touch", this::onTouch) }
+                fun isActive() = bus.owns("touch", this::onTouch)
+                fun close(): String { bus.unsubscribe(this::onKey); return "b" }
+            }
+            fun result() = Screen(Bus()).run { open(); "" + isActive() + close() + bus.l.keys }
+            """
+        assertEqual(app, "\"b\"", "\"c\"")
+    }
+
+    @Test
+    fun `a function that a library module keeps for itself`() {
+        val (a, b) =
+            versions(
+                """
+                // MODULE: core
+                private val all = ArrayList<Any>()
+                private fun on() {}
+                fun start(): String { all.add(::on); return "a" }
+                fun stop(): String { all.remove(::on); return "<<b|c>>" + all.size }
+                // MODULE: app(core)
+                fun result() = start() + stop()
+                """
+            )
+        assertFalse("warning: " in assertUpdateMatchesNative(a, b))
+    }
+
+    /** A caller that does not change expects the class that the installed app has. */
+    @Test
+    fun `an anonymous object without a type stays`() {
+        val app =
+            """
+            class Screen {
+                fun on() {}
+                private fun start() = object { val n = 5; init { all.add(this@Screen::on) } }
+                fun go(): Int = start().n
+                fun stop(): String { all.remove(this::on); return "b" }
+            }
+            fun result() = Screen().run { "" + go() + stop() } + all.size
+            """
+        assertWarns(app, "\"b\"", "\"c\"")
+        val annotated =
+            """
+            annotation class Get(val path: String)
+            interface Api { fun load(): String }
+            fun on() {}
+            fun start(): Api { all.add(::on); return object : Api { @Get("x") override fun load() = "l" } }
+            fun stop(): String { all.remove(::on); return "b" }
+            fun result() = start().load() + stop() + all.size
+            """
+        assertWarns(annotated, "\"b\"", "\"c\"")
+    }
+
+    @Test
+    fun `a function that a list only asks`() {
+        val app =
+            """
+            class Item(val done: Boolean) { fun isBig() = done }
+            val items = arrayListOf(Item(true), Item(false))
+            fun one() = items.filter(Item::done).size
+            fun two() = items.any(Item::isBig)
+            fun stop(): String { items.removeAll(Item::done); return "b" + items.indexOfFirst(Item::isBig) }
+            fun result() = "" + one() + two() + stop()
+            """
+        val build = Build("$BUS\n$app")
+        build.compileHost()
+        val report = build.compilePatch("$BUS\n${app.replace("\"b\"", "\"c\"")}")
+        assertFalse("warning: " in report || "one()" in report, report)
     }
 
     @Test
@@ -193,7 +464,7 @@ class ReferencesTest {
             fun stop(x: Boolean): String { if (x) all.add(::on) else all.remove(::on); return "b" }
             fun result() = start() + stop(false) + all.size
             """
-        assertWarns(app, "\"b\"", "\"c\"")
+        assertEqual(app, "\"b\"", "\"c\"")
     }
 
     /** A replaced object does not take the classes in it along. */
@@ -212,12 +483,11 @@ class ReferencesTest {
                 "val x: Int; init { x = 1 }",
                 "val x: Int; val y: String; init { x = 1; y = \"\" }",
             )
-        assertWarns(more(app), "\"b\"", "\"c\"")
-        assertWarns(
+        assertEqual(more(app), "\"b\"", "\"c\"")
+        assertEqual(
             app,
             "val x: Int; init { x = 1 }",
             "val x: Int; val y: String; init { x = 1; y = \"\" }",
-            warns = false,
         )
     }
 
@@ -228,10 +498,10 @@ class ReferencesTest {
             class Box
             class Screen {
                 fun on() {}
-                fun start(): String { all.add(this::on); return "a" }
+                init { all.add(this::on) }
                 fun stop(): String { all.remove(this::on); return "b" }
             }
-            fun result() = Screen().run { start() + stop() + all.size }
+            fun result() = Screen().run { stop() + all.size }
             """
         val build = Build("$BUS\n$app")
         build.compileHost()

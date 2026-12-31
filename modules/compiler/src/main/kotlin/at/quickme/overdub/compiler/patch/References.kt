@@ -20,20 +20,28 @@ import org.jetbrains.kotlin.name.FqName
  * @param place as "File.kt:12"
  * @param isCompared whether it goes to something like `remove` or `==`, which looks for an equal
  *   one
+ * @param isOwn whether no other module can have a reference to the same
  */
 internal data class Reference(
     val key: String,
     val name: String,
     val place: String,
     val isCompared: Boolean,
+    val isOwn: Boolean,
 )
 
 /**
  * Finds the references that are both in the update and in code that it does not change.
  *
  * @param classes those that exist only in the update
+ * @param isInModule whether the module declares it
+ * @param isApp whether no other module uses this one
  */
-internal class References(private val classes: Set<IrClass>) {
+internal class References(
+    private val classes: Set<IrClass>,
+    private val isInModule: (IrDeclaration) -> Boolean,
+    private val isApp: Boolean,
+) {
     /** Of inline functions and default values, which belong to each caller. */
     private val shared = HashMap<IrElement, List<Reference>>()
 
@@ -72,35 +80,114 @@ internal class References(private val classes: Set<IrClass>) {
             else -> emptyList()
         }
 
-    /** The app calls the super constructor, then the update goes on. */
+    /**
+     * The app calls the super constructor, then the update goes on. Default values belong to the
+     * callers, also those of other constructors.
+     */
     private fun partsOf(c: IrConstructor, ofApp: Boolean) =
-        c.body?.statements.orEmpty().filter { (it is IrDelegatingConstructorCall) == ofApp } +
-            if (ofApp) c.parameters.mapNotNull { it.defaultValue } else emptyList()
+        c.body?.statements.orEmpty().filter { (it is IrDelegatingConstructorCall) == ofApp }
 
-    /** @param own the classes of the module */
+    /**
+     * The unchanged functions that have to run from the update as well, because something looks for
+     * an equal reference. They can have more references, so the functions with those have to come,
+     * too. If one of all these references can also be made where an update has no part, nothing
+     * comes along for it: something that works would find no equal one any more.
+     *
+     * @param stuck those in code that has to stay
+     * @param open the functions, without initializers, that can come along
+     * @param able whether these can come along together
+     */
+    fun partners(
+        inUpdate: List<Reference>,
+        stuck: List<Reference>,
+        open: Collection<Item>,
+        able: (Set<Item>) -> Boolean,
+    ): Set<Item> {
+        val start = inUpdate.mapTo(LinkedHashSet()) { it.key }
+        if (start.isEmpty()) return emptySet()
+        val inOpen =
+            open.filter { it.owner.parentClassOrNull !in classes }.associateWith { of(listOf(it)) }
+        val makers = HashMap<String, MutableList<Item>>()
+        for ((i, all) in inOpen) for (x in all) makers.getOrPut(x.key) { ArrayList() }.add(i)
+        val all = inUpdate + stuck + inOpen.values.flatten()
+        val compared = all.filter { it.isCompared }.mapTo(HashSet()) { it.key }
+        val outside = (stuck + all.filter { !it.isOwn }).mapTo(HashSet()) { it.key }
+
+        fun group(key: String): Set<Item>? {
+            val group = LinkedHashSet<Item>()
+            val seen = hashSetOf(key)
+            val next = ArrayDeque(seen)
+            while (next.isNotEmpty()) {
+                val k = next.removeLast()
+                if (k in outside) return null
+                // A comparison that has worked can be in a function with any name.
+                for (i in makers[k].orEmpty()) if (group.add(i))
+                    for (x in inOpen.getValue(i)) if (seen.add(x.key)) next.addLast(x.key)
+            }
+            return group.takeIf { it.isNotEmpty() && able(it) }
+        }
+        return start.filter { it in compared }.flatMapTo(LinkedHashSet()) { group(it).orEmpty() }
+    }
+
+    /**
+     * @param own the classes of the module
+     * @param functions those that the installed app has, changed or not
+     */
     fun unchanged(
         items: Collection<Item>,
+        functions: Collection<IrFunction>,
         own: Collection<IrClass>,
         extended: Map<IrClass, Extended>,
     ): List<Reference> =
         of(items.filter { it.owner.parentClassOrNull !in classes }) +
+            functions
+                .filter { it.parentClassOrNull !in classes }
+                .flatMap { f -> forOthers(f).flatMap { of(it, f) } } +
             own.filter { it !in classes }
                 .flatMap { c ->
                     c.declarations.flatMap { d ->
                         when (d) {
                             // these have no check for an update
                             is IrConstructor ->
-                                when {
-                                    c !in extended -> of(d, d)
-                                    d in extended.getValue(c).entered ->
-                                        partsOf(d, ofApp = true).flatMap { of(it, d) }
-                                    else -> emptyList()
-                                }
+                                forOthers(d).flatMap { of(it, d) } +
+                                    when {
+                                        c !in extended -> d.body?.let { of(it, d) }.orEmpty()
+                                        d in extended.getValue(c).entered ->
+                                            partsOf(d, ofApp = true).flatMap { of(it, d) }
+                                        else -> emptyList()
+                                    }
+                            is IrSimpleFunction ->
+                                if (d.body != null || d.isFakeOverride) emptyList()
+                                else forOthers(d).flatMap { of(it, d) }
                             is IrEnumEntry -> d.initializerExpression?.let { of(it, d) }.orEmpty()
                             else -> emptyList()
                         }
                     }
                 }
+
+    /**
+     * The default values for callers that the build does not see: other modules, Java code and
+     * reflection. Each caller in this module has its own.
+     */
+    private fun forOthers(f: IrFunction): List<IrElement> {
+        val all = f.parameters.mapNotNull { it.defaultValue }
+        val isVisible =
+            !isOwn(f) ||
+                f.hasAnnotation(OVERLOADS) ||
+                f is IrConstructor && all.size == f.parameters.size
+        return if (isVisible) all else emptyList()
+    }
+
+    /** Whether no other module can make a reference to it. */
+    private fun isOwn(d: IrDeclaration) =
+        isInModule(d) &&
+            (isApp ||
+                generateSequence(d) { it.parentClassOrNull }
+                    .any {
+                        it is IrDeclarationWithVisibility &&
+                            !it.visibility.isPublicAPI &&
+                            !it.hasAnnotation(PUBLISHED)
+                    })
 
     private inner class Finder(private val file: IrFile) : IrVisitorVoid() {
         val found = ArrayList<Reference>()
@@ -118,7 +205,7 @@ internal class References(private val classes: Set<IrClass>) {
             val line =
                 if (x.startOffset < 0) "" else ":${file.fileEntry.getLineNumber(x.startOffset) + 1}"
             val place = file.fileEntry.name.substringAfterLast('/') + line
-            found += Reference(key, name.asString(), place, isCompared)
+            found += Reference(key, name.asString(), place, isCompared, isOwn(d))
         }
 
         private inline fun with(compared: Boolean, block: () -> Unit) {
@@ -161,6 +248,8 @@ internal class References(private val classes: Set<IrClass>) {
             if (target == null) return with(compared = false) { visitElement(expression) }
             if (!expression.type.isJava()) add(expression, target)
             expression.boundValues.forEach { it.acceptVoid(this) }
+            // the default values that `::Screen` fills in as a `() -> Screen`
+            with(compared = false) { expression.invokeFunction.body?.acceptVoid(this) }
         }
 
         override fun visitRichPropertyReference(expression: IrRichPropertyReference) {
@@ -204,12 +293,24 @@ private fun compares(call: IrFunctionAccessExpression): Boolean {
     // a button with `onClick = ::close` can be called `CancelButton` or `removeButton`
     if (f.hasAnnotation(COMPOSABLE)) return false
     val name = f.name.asString()
-    if (COMPARES.matches(name)) return true
-    val owner = call.arguments.firstOrNull()?.type?.classOrNull?.owner ?: return false
-    return name in OF_COLLECTIONS &&
-        (listOf(owner) + owner.getAllSuperclasses()).any { it.kotlinFqName.asString() in WITH_KEYS }
+    val owner = call.arguments.firstOrNull()?.type?.classOrNull?.owner
+    if (name in OF_COLLECTIONS && owner != null) {
+        val all = listOf(owner) + owner.getAllSuperclasses()
+        if (all.any { it.kotlinFqName.asString() in WITH_KEYS }) return true
+    }
+    // `removeAll(Item::isDone)` asks the function and does not look for it
+    val library = f.getPackageFragment().packageFqName.asString().substringBefore('.')
+    if (library in LIBRARIES && f.parameters.any { it.type.isCode() }) return false
+    return COMPARES.matches(name)
 }
 
+private fun IrType.isCode() =
+    isFunctionOrKFunction() ||
+        classOrNull?.owner?.kotlinFqName?.asString().orEmpty().startsWith("java.util.function.")
+
+private val LIBRARIES = setOf("kotlin", "java")
+private val OVERLOADS = FqName("kotlin.jvm.JvmOverloads")
+private val PUBLISHED = FqName("kotlin.PublishedApi")
 private val COMPOSABLE = FqName("androidx.compose.runtime.Composable")
 
 private val COMPARES =
