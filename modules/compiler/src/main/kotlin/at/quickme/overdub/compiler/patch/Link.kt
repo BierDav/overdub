@@ -189,8 +189,11 @@ internal class Link(
             val all = parts.firstOrNull { p -> known.all { it.isIn(p) } }
             if (all == null && needsObject.isNotEmpty()) {
                 val keys = known.map { it.key }.distinct().joinToString()
+                // the other modules do not say where their code is
+                val uses = needsObject + known
+                val use = uses.firstOrNull { it.home === own } ?: uses[0]
                 errors.add(
-                    "${needsObject[0].where}: the installed app has what this needs from the base class only in different modules, which do not work together: $keys. Ship this change in the next store build"
+                    "${use.where}: the installed app has what this needs from the base class only in different modules, which do not work together: $keys. Ship this change in the next store build"
                 )
             } else
                 for (u in known) u.f.code[u.fix.pos] =

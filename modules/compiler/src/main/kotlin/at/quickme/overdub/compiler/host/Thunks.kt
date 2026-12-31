@@ -533,7 +533,7 @@ class Thunks(
                 writeO(e, x)
             }
             "bridge" -> {
-                val br = bridge(n, file)
+                val br = bridgeFor(n, file)
                 val c = irCall(br.constructors.single().symbol)
                 c.arguments[0] = read(e, 0, ioType)
                 (n.target as IrConstructor?)?.let { ct ->
@@ -549,16 +549,13 @@ class Thunks(
             "superB",
             "protA",
             "protB" -> {
-                // Each constructor of the class above has a bridge class of its own.
-                val classes =
-                    (n.extra as? IrClass)?.let(::listOf)
-                        ?: bridges.filterKeys { it.substringBefore('#') == n.extra }.values.toList()
+                val classes = (n.extra as? IrClass)?.let { listOf(it to n.sup) } ?: bridgesWith(n)
                 if (classes.isEmpty()) no("bridge missing for ${n.key}")
-                val calls = classes.map { c ->
+                val calls = classes.map { (c, sup) ->
                     val m =
                         when (val t = n.target) {
                             is IrField -> fieldFn(c, t, n.mask != 0L)
-                            else -> superFn(c, t as IrSimpleFunction, n.sup)
+                            else -> superFn(c, t as IrSimpleFunction, sup)
                         }
                     irCall(m.symbol).also { x ->
                         for (i in m.parameters.indices) x.arguments[i] =
@@ -571,8 +568,8 @@ class Thunks(
                     else
                         irWhen(
                             type,
-                            classes.zip(calls).dropLast(1).map { (c, call) ->
-                                irBranch(irIs(read(e, 0, b.anyNType), c.defaultType), call)
+                            classes.zip(calls).dropLast(1).map { (of, call) ->
+                                irBranch(irIs(read(e, 0, b.anyNType), of.first.defaultType), call)
                             } + irElseBranch(calls.last()),
                         )
                 if (n.suspend) x else write(e, type, x)
@@ -687,21 +684,24 @@ class Thunks(
     private val supers = HashMap<Triple<IrClass, IrDeclaration, Any?>, IrSimpleFunction>()
 
     /**
+     * What stands before `super` in [c] for a call of [fn] in [sup]. That can be below a class that
+     * only the update has, with a library class above it. Only that one is above [c], too.
+     */
+    private fun above(c: IrClass, fn: IrSimpleFunction, sup: IrClassSymbol?): IrClassSymbol? {
+        if (sup == null || c.isSubclassOf(sup.owner)) return sup
+        return c.superTypes
+            .mapNotNull { it.classOrNull }
+            .firstOrNull {
+                fn.parentAsClass.isAny() || it.owner.isSubclassOf(fn.parentAsClass)
+            } ?: no("${sup.owner.name} is not above the class for ${fn.name}")
+    }
+
+    /**
      * A public function of [c] that calls [fn] of this object: the version of [above], or the
      * overridden one if [above] is null.
      */
     private fun superFn(c: IrClass, fn: IrSimpleFunction, above: IrClassSymbol?): IrSimpleFunction {
-        // The call can come from below a class that only the update has, with a library class above
-        // it. Only that one is above the bridge class, too.
-        val sup =
-            above?.takeIf { c.isSubclassOf(it.owner) }
-                ?: above?.let {
-                    c.superTypes
-                        .mapNotNull { t -> t.classOrNull }
-                        .firstOrNull { s ->
-                            fn.parentAsClass.isAny() || s.owner.isSubclassOf(fn.parentAsClass)
-                        } ?: no("${it.owner.name} is not above the class for ${fn.name}")
-                }
+        val sup = above(c, fn, above)
         return supers.getOrPut(Triple(c, fn, sup)) {
             val f =
                 c.addFunction(
@@ -771,339 +771,425 @@ class Thunks(
         c.kotlinFqName.asString() == "kotlinx.cinterop.ObjCObject" ||
             c.superTypes.any { t -> t.classOrNull?.owner?.let { objc(it) } == true }
 
-    private fun bridge(n: Native, file: IrFile): IrClass =
+    /**
+     * The bridge classes whose objects the entry point [n] can get, and what stands before `super`
+     * in them.
+     */
+    private fun bridgesWith(n: Native): List<Pair<IrClass, IrClassSymbol?>> {
+        // Each constructor of the class above has one of its own.
+        val own = bridges.filterKeys { it.substringBefore('#') == n.extra }.values.toList()
+        val fn = n.target as? IrSimpleFunction
+        if (own.isEmpty() || fn == null) return own.map { it to n.sup }
+        val sup = above(own[0], fn, n.sup)
+        if (sup?.owner?.isInterface != true) return own.map { it to sup }
+        // A class below the one with the call can have more interfaces, but not fewer. With a
+        // library class above it, it has the same ones.
+        val all = own[0].superTypes.mapNotNull { it.classOrNull?.owner }.filter { it.isInterface }
+        val more =
+            if (!(n.extra as String).startsWith(ONLY_INTERFACES)) emptyList()
+            else
+                bridges
+                    .filterKeys { it.startsWith(ONLY_INTERFACES) }
+                    .values
+                    .filter { c ->
+                        c !in own && all.all { c.isSubclassOf(it) }
+                    }
+        val classes = own + more
+        for (c in classes) if (!c.names(sup)) checkNameable(sup.owner, c.getPackageFragment())
+        for (c in classes) name(c, sup)
+        return classes.map { it to sup }
+    }
+
+    private fun IrClass.names(x: IrClassSymbol) = superTypes.any { it.classOrNull == x }
+
+    /** The JVM only allows a super call to an interface that the class [c] names itself. */
+    private fun name(c: IrClass, x: IrClassSymbol) {
+        if (c.names(x)) return
+        c.superTypes += checkNotNull(typeAbove(c.superTypes, x))
+        permit(c, x.owner)
+    }
+
+    /** The type that [x] has above [types]. */
+    private fun typeAbove(types: List<IrType>, x: IrClassSymbol): IrType? =
+        types.firstOrNull { it.classOrNull == x }
+            ?: types.firstNotNullOfOrNull { t ->
+                val c = t.classOrNull?.owner ?: return@firstNotNullOfOrNull null
+                val args =
+                    c.typeParameters
+                        .zip((t as IrSimpleType).arguments) { p, a ->
+                            p.symbol to (a.typeOrNull ?: bound(p))
+                        }
+                        .toMap()
+                typeAbove(c.superTypes.map { it.substitute(args) }, x)
+            }
+
+    /** The JVM does not load a class that extends one it may not see. */
+    private fun checkNameable(x: IrClass, from: IrPackageFragment) {
+        if (
+            jvm &&
+                !x.visibility.isPublicAPI &&
+                x.visibility != DescriptorVisibilities.INTERNAL &&
+                x.getPackageFragment().packageFqName != from.packageFqName
+        )
+            no("${x.name} is only visible in its package")
+    }
+
+    /** The JVM only loads a class below a sealed one that is in its list. */
+    private fun permit(c: IrClass, above: IrClass) {
+        if (above.modality == Modality.SEALED) above.sealedSubclasses += c.symbol
+    }
+
+    private fun bridgeFor(n: Native, file: IrFile): IrClass =
         bridges.getOrPut(n.key) {
-            @Suppress("UNCHECKED_CAST") val info = n.extra as Pair<IrClass?, List<IrClass>>
-            val sc = n.target as IrConstructor?
-            val root = info.first
-            if (!jvm && (listOfNotNull(root) + info.second).any { objc(it) })
-                no(
-                    "bridge for an Objective-C class or protocol"
-                ) // a Kotlin/Native class cannot have Kotlin and Objective-C supertypes (from
-            // verify-realapp)
-            val c =
-                ctx.irFactory.buildClass {
-                    name = Name.identifier("OverdubBridge${bridges.size}$tag")
-                    kind = ClassKind.CLASS
-                    modality = Modality.FINAL
-                    visibility = DescriptorVisibilities.PUBLIC
-                }
-            c.parent = file
-            file.declarations.add(c)
-            c.createThisReceiverParameter()
-            fun inst(i: IrClass) =
-                if (i.typeParameters.isEmpty()) i.defaultType
-                else i.symbol.typeWith(i.typeParameters.map { bound(it) })
-            c.superTypes =
-                listOf(root?.let { inst(it) } ?: b.anyType) +
-                    info.second.map { inst(it) } +
-                    iobj.owner.defaultType
-            if (root != null && root.modality == Modality.SEALED) root.sealedSubclasses += c.symbol
-            for (i in info.second) if (i.modality == Modality.SEALED) i.sealedSubclasses += c.symbol
-            val h = c.addField("overdub\$h", ioType, DescriptorVisibilities.PRIVATE)
-            val ct = c.addConstructor {
-                isPrimary = true
-                returnType = c.defaultType
+            val before = file.declarations.size
+            try {
+                bridge(n, file)
+            } catch (e: Exception) {
+                // The next one gets the same name.
+                val failed = file.declarations.drop(before)
+                file.declarations.removeAll(failed)
+                val info = n.extra as Pair<*, *>
+                for (x in listOf(info.first) + info.second as List<*>) if (x is IrClass)
+                    x.sealedSubclasses =
+                        x.sealedSubclasses.filter { s -> failed.none { it.symbol == s } }
+                throw e
+            }
+        }
+
+    private fun bridge(n: Native, file: IrFile): IrClass {
+        @Suppress("UNCHECKED_CAST") val info = n.extra as Pair<IrClass?, List<IrClass>>
+        val sc = n.target as IrConstructor?
+        val root = info.first
+        if (!jvm && (listOfNotNull(root) + info.second).any { objc(it) })
+            no(
+                "bridge for an Objective-C class or protocol"
+            ) // a Kotlin/Native class cannot have Kotlin and Objective-C supertypes (from
+        // verify-realapp)
+        for (x in listOfNotNull(root) + info.second) checkNameable(x, file)
+        val c =
+            ctx.irFactory.buildClass {
+                name = Name.identifier("OverdubBridge${bridges.size}$tag")
+                kind = ClassKind.CLASS
+                modality = Modality.FINAL
                 visibility = DescriptorVisibilities.PUBLIC
             }
-            val hp = ct.addValueParameter("h", ioType)
-            val sp =
-                sc?.parameters
-                    ?.withIndex()
-                    ?.filter { n.mask and (1L shl it.index) == 0L }
-                    ?.map { (i, p) -> i to ct.addValueParameter("p$i", erase(p.type)) }
-                    .orEmpty()
-            ct.body =
-                DeclarationIrBuilder(ctx, ct.symbol).irBlockBody {
-                    +irSetField(irGet(c.thisReceiver!!), h, irGet(hp))
-                    val sup = sc ?: b.anyClass.owner.constructors.single()
-                    val d = irDelegatingConstructorCall(sup)
-                    for (i in 0 until d.typeArguments.size) d.typeArguments[i] =
-                        root!!.typeParameters.getOrNull(i)?.let { bound(it) } ?: b.anyNType
-                    for ((i, p) in sp) d.arguments[i] = irGet(p)
-                    +d
-                    +IrInstanceInitializerCallImpl(-1, -1, c.symbol, b.unitType)
-                }
-            val oh = iobj.owner.functions.single { it.name.asString() == "overdubH" }
-            c.addFunction("overdubH", ioType, Modality.FINAL, DescriptorVisibilities.PUBLIC).also {
-                f ->
-                f.overriddenSymbols = listOf(oh.symbol)
-                f.body =
-                    DeclarationIrBuilder(ctx, f.symbol).irBlockBody {
-                        +irReturn(irGetField(irGet(f.dispatchReceiverParameter!!), h))
-                    }
+        c.parent = file
+        file.declarations.add(c)
+        c.createThisReceiverParameter()
+        fun inst(i: IrClass) =
+            if (i.typeParameters.isEmpty()) i.defaultType
+            else i.symbol.typeWith(i.typeParameters.map { bound(it) })
+        c.superTypes =
+            listOf(root?.let { inst(it) } ?: b.anyType) +
+                info.second.map { inst(it) } +
+                iobj.owner.defaultType
+        for (x in listOfNotNull(root) + info.second) permit(c, x)
+        val h = c.addField("overdub\$h", ioType, DescriptorVisibilities.PRIVATE)
+        val ct = c.addConstructor {
+            isPrimary = true
+            returnType = c.defaultType
+            visibility = DescriptorVisibilities.PUBLIC
+        }
+        val hp = ct.addValueParameter("h", ioType)
+        val sp =
+            sc?.parameters
+                ?.withIndex()
+                ?.filter { n.mask and (1L shl it.index) == 0L }
+                ?.map { (i, p) -> i to ct.addValueParameter("p$i", erase(p.type)) }
+                .orEmpty()
+        ct.body =
+            DeclarationIrBuilder(ctx, ct.symbol).irBlockBody {
+                +irSetField(irGet(c.thisReceiver!!), h, irGet(hp))
+                val sup = sc ?: b.anyClass.owner.constructors.single()
+                val d = irDelegatingConstructorCall(sup)
+                for (i in 0 until d.typeArguments.size) d.typeArguments[i] =
+                    root!!.typeParameters.getOrNull(i)?.let { bound(it) } ?: b.anyNType
+                for ((i, p) in sp) d.arguments[i] = irGet(p)
+                +d
+                +IrInstanceInitializerCallImpl(-1, -1, c.symbol, b.unitType)
             }
-            // collect overridable members, most derived declaration first
-            val groups = LinkedHashMap<String, ArrayList<IrSimpleFunction>>()
-            val seen = HashSet<IrClass>()
-            fun walk(x: IrClass) {
-                if (!seen.add(x)) return
-                for (d in x.declarations) {
-                    val fs =
+        val oh = iobj.owner.functions.single { it.name.asString() == "overdubH" }
+        c.addFunction("overdubH", ioType, Modality.FINAL, DescriptorVisibilities.PUBLIC).also { f ->
+            f.overriddenSymbols = listOf(oh.symbol)
+            f.body =
+                DeclarationIrBuilder(ctx, f.symbol).irBlockBody {
+                    +irReturn(irGetField(irGet(f.dispatchReceiverParameter!!), h))
+                }
+        }
+        // collect overridable members, most derived declaration first
+        val groups = LinkedHashMap<String, ArrayList<IrSimpleFunction>>()
+        val seen = HashSet<IrClass>()
+        fun walk(x: IrClass) {
+            if (!seen.add(x)) return
+            for (d in x.declarations) {
+                val fs =
+                    when (d) {
+                        is IrSimpleFunction -> listOf(d)
+                        is IrProperty -> listOfNotNull(d.getter, d.setter)
+                        else -> emptyList()
+                    }
+                for (f in fs) if (
+                    !f.isFakeOverride &&
+                        f.dispatchReceiverParameter != null &&
+                        f.visibility != DescriptorVisibilities.PRIVATE
+                )
+                    groups.getOrPut(memKey(f)) { ArrayList() }.add(f)
+            }
+            for (s in x.superTypes) s.classOrNull?.owner?.let { walk(it) }
+        }
+        (listOfNotNull(root) + info.second).forEach { walk(it) }
+        if (root == null) walk(b.anyClass.owner)
+        // A member that one of the others overrides leads there already. A method of its own
+        // would be the second one with the signature that the compiler generates for that.
+        val below = groups.values.flatten().associateWith { it.allOverridden().toSet() - it }
+        val led = below.values.flatMapTo(HashSet()) { it }
+        val sigs = LinkedHashMap<String, ArrayList<IrSimpleFunction>>()
+        for (l in groups.values) {
+            val tops = l.filter { it !in led }
+            // Two members can look the same without their type arguments although only one of
+            // them is overridden by a member of another group.
+            val own = l.filter { f -> f in tops || tops.any { f in below.getValue(it) } }
+            if (own.isEmpty()) continue
+            val r = own[0]
+            sigs
+                .getOrPut(
+                    r.name.asString() +
+                        r.parameters.drop(1).joinToString(",", "(", ")") {
+                            Keys.ty(erase(it.type))
+                        } +
+                        r.isSuspend
+                ) {
+                    ArrayList()
+                }
+                .addAll(own)
+        }
+        // Kotlin compiles a call of `getOrDefault` through an interface below `Map<String, Int>`
+        // to a method that does not exist.
+        val maps =
+            listOf(b.mapClass, b.mutableMapClass)
+                .map { it.owner }
+                .filter { jvm && c.isSubclassOf(it) && root?.isSubclassOf(it) != true }
+        for (x in maps) name(c, x.symbol)
+        // members the direct supertypes only inherit: they must count as overridden too,
+        // otherwise the class gets the same method a second time
+        val inherited =
+            (listOfNotNull(root) + info.second + maps)
+                .flatMap { x ->
+                    x.declarations.flatMap { d ->
                         when (d) {
                             is IrSimpleFunction -> listOf(d)
                             is IrProperty -> listOfNotNull(d.getter, d.setter)
                             else -> emptyList()
                         }
-                    for (f in fs) if (
-                        !f.isFakeOverride &&
-                            f.dispatchReceiverParameter != null &&
-                            f.visibility != DescriptorVisibilities.PRIVATE
-                    )
-                        groups.getOrPut(memKey(f)) { ArrayList() }.add(f)
-                }
-                for (s in x.superTypes) s.classOrNull?.owner?.let { walk(it) }
-            }
-            (listOfNotNull(root) + info.second).forEach { walk(it) }
-            if (root == null) walk(b.anyClass.owner)
-            // A member that one of the others overrides leads there already. A method of its own
-            // would be the second one with the signature that the compiler generates for that.
-            val below = groups.values.flatten().associateWith { it.allOverridden().toSet() - it }
-            val led = below.values.flatMapTo(HashSet()) { it }
-            val sigs = LinkedHashMap<String, ArrayList<IrSimpleFunction>>()
-            for (l in groups.values) {
-                val tops = l.filter { it !in led }
-                // Two members can look the same without their type arguments although only one of
-                // them is overridden by a member of another group.
-                val own = l.filter { f -> f in tops || tops.any { f in below.getValue(it) } }
-                if (own.isEmpty()) continue
-                val r = own[0]
-                sigs
-                    .getOrPut(
-                        r.name.asString() +
-                            r.parameters.drop(1).joinToString(",", "(", ")") {
-                                Keys.ty(erase(it.type))
-                            } +
-                            r.isSuspend
-                    ) {
-                        ArrayList()
                     }
-                    .addAll(own)
+                }
+                .filter { it.isFakeOverride }
+        val javaNames =
+            sigs.values
+                .filter { fs -> fs.any { it.isJavaCollectionMember() } }
+                .mapNotNullTo(HashSet()) {
+                    JAVA_NAMES[it[0].correspondingPropertySymbol?.owner?.name?.asString()]
+                }
+        for ((_, fs) in sigs) {
+            fun fixed() =
+                fixedMembers
+                    .getOrPut(n.key.substringBefore('#')) { LinkedHashSet() }
+                    .addAll(fs.map { "bm:" + Keys.fn(it) })
+            // Without a super class the most derived version decides, not the one of Any.
+            // With one, its code counts before an interface: `AbstractMutableList` has `add`
+            // from both `MutableList` and the class of Java.
+            val rep =
+                if (root == null) fs.first { it !in led }
+                else
+                    fs.takeIf { fs[0].parentAsClass.isInterface }
+                        ?.firstOrNull {
+                            !it.parentAsClass.isInterface && it.modality != Modality.ABSTRACT
+                        } ?: fs[0]
+            if (fs.any { it.modality == Modality.FINAL }) continue
+            // Kotlin/JVM generates `toArray` for the first Kotlin class that is a collection.
+            // It
+            // asks the members that a class of the update can override.
+            val generated = jvm && rep.isToArray() && (root == null || root.isJavaClass())
+            // `Hashtable` has both `size()` and the property. It is one method for Java.
+            val twice =
+                jvm &&
+                    rep.correspondingPropertySymbol == null &&
+                    rep.parameters.size == 1 &&
+                    rep.name.asString() in javaNames
+            if (generated || twice || jvm && root != null && isOfApp(root) && root.keeps(rep)) {
+                fixed()
+                continue
             }
-            // members the direct supertypes only inherit: they must count as overridden too,
-            // otherwise the class gets the same method a second time
-            val inherited =
-                (listOfNotNull(root) + info.second)
-                    .flatMap { x ->
-                        x.declarations.flatMap { d ->
-                            when (d) {
-                                is IrSimpleFunction -> listOf(d)
-                                is IrProperty -> listOfNotNull(d.getter, d.setter)
-                                else -> emptyList()
-                            }
+            val over =
+                (fs + inherited.filter { x -> x.allOverridden().any { it in fs } }).distinct()
+            // Java shares its protected members with the package.
+            val vis =
+                if (rep.visibility.name == "protected_and_package") DescriptorVisibilities.PROTECTED
+                else rep.visibility
+            if (
+                vis != DescriptorVisibilities.PUBLIC &&
+                    vis != DescriptorVisibilities.PROTECTED &&
+                    !g.isApp(rep)
+            ) {
+                if (rep.modality == Modality.ABSTRACT) no("abstract internal member ${rep.name}")
+                fixed()
+                continue
+            }
+            val key = "bm:" + Keys.fn(rep)
+            val id = bmIds.getOrPut(key) { bmIds.size }
+            for (f in fs) bmIds.getOrPut("bm:" + Keys.fn(f)) { id }
+            // the direct supertype may fix type parameters: a Map<String, Int> has
+            // remove(String)
+            val like =
+                over.firstOrNull { o ->
+                    o.parentAsClass === root || o.parentAsClass in info.second
+                } ?: rep
+            val prop = rep.correspondingPropertySymbol?.owner
+            val f =
+                if (prop == null)
+                    c.addFunction {
+                        name = rep.name
+                        returnType = erase(like.returnType)
+                        modality = Modality.OPEN
+                        visibility = vis
+                        isSuspend = rep.isSuspend
+                        isOperator = rep.isOperator
+                        isInfix = rep.isInfix
+                    }
+                else {
+                    val getter = prop.getter === rep
+                    val pr =
+                        c.declarations.filterIsInstance<IrProperty>().firstOrNull {
+                            it.name == prop.name
                         }
-                    }
-                    .filter { it.isFakeOverride }
-            val javaNames =
-                sigs.values
-                    .filter { fs -> fs.any { it.isJavaCollectionMember() } }
-                    .mapNotNullTo(HashSet()) {
-                        JAVA_NAMES[it[0].correspondingPropertySymbol?.owner?.name?.asString()]
-                    }
-            for ((_, fs) in sigs) {
-                fun fixed() =
-                    fixedMembers
-                        .getOrPut(n.key.substringBefore('#')) { LinkedHashSet() }
-                        .addAll(fs.map { "bm:" + Keys.fn(it) })
-                // Without a super class the most derived version decides, not the one of Any.
-                // With one, its code counts before an interface: `AbstractMutableList` has `add`
-                // from both `MutableList` and the class of Java.
-                val rep =
-                    if (root == null) fs.first { it !in led }
-                    else
-                        fs.takeIf { fs[0].parentAsClass.isInterface }
-                            ?.firstOrNull {
-                                !it.parentAsClass.isInterface && it.modality != Modality.ABSTRACT
-                            } ?: fs[0]
-                if (fs.any { it.modality == Modality.FINAL }) continue
-                // Kotlin/JVM generates `toArray` for the first Kotlin class that is a collection.
-                // It
-                // asks the members that a class of the update can override.
-                val generated = jvm && rep.isToArray() && (root == null || root.isJavaClass())
-                // `Hashtable` has both `size()` and the property. It is one method for Java.
-                val twice =
-                    jvm &&
-                        rep.correspondingPropertySymbol == null &&
-                        rep.parameters.size == 1 &&
-                        rep.name.asString() in javaNames
-                if (generated || twice || jvm && root != null && isOfApp(root) && root.keeps(rep)) {
-                    fixed()
-                    continue
-                }
-                val over =
-                    (fs + inherited.filter { x -> x.allOverridden().any { it in fs } }).distinct()
-                // Java shares its protected members with the package.
-                val vis =
-                    if (rep.visibility.name == "protected_and_package")
-                        DescriptorVisibilities.PROTECTED
-                    else rep.visibility
-                if (
-                    vis != DescriptorVisibilities.PUBLIC &&
-                        vis != DescriptorVisibilities.PROTECTED &&
-                        !g.isApp(rep)
-                ) {
-                    if (rep.modality == Modality.ABSTRACT)
-                        no("abstract internal member ${rep.name}")
-                    fixed()
-                    continue
-                }
-                val key = "bm:" + Keys.fn(rep)
-                val id = bmIds.getOrPut(key) { bmIds.size }
-                for (f in fs) bmIds.getOrPut("bm:" + Keys.fn(f)) { id }
-                // the direct supertype may fix type parameters: a Map<String, Int> has
-                // remove(String)
-                val like =
-                    over.firstOrNull { o ->
-                        o.parentAsClass === root || o.parentAsClass in info.second
-                    } ?: rep
-                val prop = rep.correspondingPropertySymbol?.owner
-                val f =
-                    if (prop == null)
-                        c.addFunction {
+                            ?: c.addProperty {
+                                    name = prop.name
+                                    isVar = prop.isVar
+                                    modality = Modality.OPEN
+                                    visibility = prop.visibility
+                                }
+                                .also {
+                                    it.overriddenSymbols =
+                                        over
+                                            .mapNotNull { o -> o.correspondingPropertySymbol }
+                                            .distinct()
+                                }
+                    ctx.irFactory
+                        .buildFun {
                             name = rep.name
                             returnType = erase(like.returnType)
                             modality = Modality.OPEN
                             visibility = vis
-                            isSuspend = rep.isSuspend
-                            isOperator = rep.isOperator
-                            isInfix = rep.isInfix
+                            origin = IrDeclarationOrigin.DEFINED
                         }
-                    else {
-                        val getter = prop.getter === rep
-                        val pr =
-                            c.declarations.filterIsInstance<IrProperty>().firstOrNull {
-                                it.name == prop.name
-                            }
-                                ?: c.addProperty {
-                                        name = prop.name
-                                        isVar = prop.isVar
-                                        modality = Modality.OPEN
-                                        visibility = prop.visibility
-                                    }
-                                    .also {
-                                        it.overriddenSymbols =
-                                            over
-                                                .mapNotNull { o -> o.correspondingPropertySymbol }
-                                                .distinct()
-                                    }
-                        ctx.irFactory
-                            .buildFun {
-                                name = rep.name
-                                returnType = erase(like.returnType)
-                                modality = Modality.OPEN
-                                visibility = vis
-                                origin = IrDeclarationOrigin.DEFINED
-                            }
-                            .also {
-                                it.parent = c
-                                it.correspondingPropertySymbol = pr.symbol
-                                if (getter) pr.getter = it else pr.setter = it
-                            }
+                        .also {
+                            it.parent = c
+                            it.correspondingPropertySymbol = pr.symbol
+                            if (getter) pr.getter = it else pr.setter = it
+                        }
+                }
+            if (rep.typeParameters.isNotEmpty())
+                f.typeParameters =
+                    rep.typeParameters.map { tp ->
+                        tp.copyToWithoutSuperTypes(f).also {
+                            it.superTypes = tp.superTypes.map { s -> erase(s) }
+                        }
                     }
-                if (rep.typeParameters.isNotEmpty())
-                    f.typeParameters =
-                        rep.typeParameters.map { tp ->
-                            tp.copyToWithoutSuperTypes(f).also {
-                                it.superTypes = tp.superTypes.map { s -> erase(s) }
-                            }
+            // The type arguments have to be those of the supertypes above: Kotlin/Native
+            // compares them, and Kotlin/JVM generates a second `iterator` next to one for
+            // other elements.
+            val exact =
+                if (like.parentAsClass !== root && like.parentAsClass !in info.second) null
+                else
+                    like.parentAsClass.typeParameters.associate { it.symbol to bound(it) } +
+                        like.typeParameters.zip(f.typeParameters) { x, y ->
+                            x.symbol to y.defaultType
                         }
-                // The type arguments have to be those of the supertypes above: Kotlin/Native
-                // compares them, and Kotlin/JVM generates a second `iterator` next to one for
-                // other elements.
-                val exact =
-                    if (like.parentAsClass !== root && like.parentAsClass !in info.second) null
-                    else
-                        like.parentAsClass.typeParameters.associate { it.symbol to bound(it) } +
-                            like.typeParameters.zip(f.typeParameters) { x, y ->
-                                x.symbol to y.defaultType
-                            }
-                fun type(t: IrType) =
-                    exact?.let { t.substitute(it).removeAnnotations() } ?: erase(t)
-                f.returnType = type(like.returnType)
-                f.parameters =
-                    listOf(f.createDispatchReceiverParameterWithClassParent()) +
-                        like.parameters.drop(1).map { p ->
-                            p.copyTo(
-                                f,
-                                type = type(p.type),
-                                defaultValue = null,
-                                varargElementType = p.varargElementType?.let { type(it) },
-                            )
+            fun type(t: IrType) = exact?.let { t.substitute(it).removeAnnotations() } ?: erase(t)
+            f.returnType = type(like.returnType)
+            f.parameters =
+                listOf(f.createDispatchReceiverParameterWithClassParent()) +
+                    like.parameters.drop(1).map { p ->
+                        p.copyTo(
+                            f,
+                            type = type(p.type),
+                            defaultValue = null,
+                            varargElementType = p.varargElementType?.let { type(it) },
+                        )
+                    }
+            f.overriddenSymbols = over.map { it.symbol }
+            f.body =
+                DeclarationIrBuilder(ctx, f.symbol).irBlockBody {
+                    fun hh() = irGetField(irGet(f.parameters[0]), h)
+                    val run =
+                        irCall(rt(if (f.isSuspend) "overdubBridgeS" else "overdubBridge")).also {
+                            it.arguments[0] = hh()
+                            it.arguments[1] = irMember(id)
+                            it.arguments[2] =
+                                irVararg(b.anyNType, f.parameters.map { p -> irGet(p) })
                         }
-                f.overriddenSymbols = over.map { it.symbol }
-                f.body =
-                    DeclarationIrBuilder(ctx, f.symbol).irBlockBody {
-                        fun hh() = irGetField(irGet(f.parameters[0]), h)
-                        val run =
-                            irCall(rt(if (f.isSuspend) "overdubBridgeS" else "overdubBridge"))
-                                .also {
-                                    it.arguments[0] = hh()
-                                    it.arguments[1] = irMember(id)
-                                    it.arguments[2] =
-                                        irVararg(b.anyNType, f.parameters.map { p -> irGet(p) })
+                    fun res() = if (f.returnType.isUnit()) run else castTo(run, f.returnType)
+                    // An interface can declare `equals` again. Every object still has one.
+                    val ofAny =
+                        fs.firstOrNull { it.parentAsClass.isAny() }
+                            ?.takeIf { rep.modality == Modality.ABSTRACT }
+                    if (rep.modality == Modality.ABSTRACT && ofAny == null) {
+                        if (f.returnType.isUnit()) {
+                            +run
+                        } else +irReturn(res())
+                    } else {
+                        +irIfThen(
+                            b.unitType,
+                            irCall(rt("overdubHas")).also {
+                                it.arguments[0] = hh()
+                                it.arguments[1] = irMember(id)
+                            },
+                            if (f.returnType.isUnit())
+                                irBlock {
+                                    +run
+                                    +irReturn(irUnit())
                                 }
-                        fun res() = if (f.returnType.isUnit()) run else castTo(run, f.returnType)
-                        // An interface can declare `equals` again. Every object still has one.
-                        val ofAny =
-                            fs.firstOrNull { it.parentAsClass.isAny() }
-                                ?.takeIf { rep.modality == Modality.ABSTRACT }
-                        if (rep.modality == Modality.ABSTRACT && ofAny == null) {
-                            if (f.returnType.isUnit()) {
-                                +run
-                            } else +irReturn(res())
-                        } else {
-                            +irIfThen(
-                                b.unitType,
-                                irCall(rt("overdubHas")).also {
-                                    it.arguments[0] = hh()
-                                    it.arguments[1] = irMember(id)
-                                },
-                                if (f.returnType.isUnit())
-                                    irBlock {
-                                        +run
-                                        +irReturn(irUnit())
-                                    }
-                                else irReturn(res()),
+                            else irReturn(res()),
+                        )
+                        // Kotlin 2.5 compiles `super.size` to an endless recursion if a
+                        // Kotlin class is between this one and the Java collection.
+                        val getter =
+                            if (
+                                jvm &&
+                                    root?.isJavaClass() == false &&
+                                    prop != null &&
+                                    rep.isJavaCollectionMember()
                             )
-                            // Kotlin 2.5 compiles `super.size` to an endless recursion if a
-                            // Kotlin class is between this one and the Java collection.
-                            val getter =
-                                if (
-                                    jvm &&
-                                        root?.isJavaClass() == false &&
-                                        prop != null &&
-                                        rep.isJavaCollectionMember()
-                                )
-                                    getterOf(root, prop.name.asString(), f.returnType)
-                                else null
-                            val up =
-                                getter
-                                    ?: ofAny
-                                    ?: over.firstOrNull { o ->
-                                        (o.parentAsClass === root ||
-                                            o.parentAsClass in info.second) &&
-                                            (o === rep || o.real() === rep)
-                                    }
-                                    ?: like.takeIf {
-                                        it.parentAsClass === root &&
-                                            it.modality != Modality.ABSTRACT
-                                    }
-                                    ?: rep // super call through the direct supertype
-                            val x = irCall(up.symbol, f.returnType) as IrCall
-                            x.superQualifierSymbol = up.parentAsClass.symbol
-                            for (i in rep.typeParameters.indices) x.typeArguments[i] =
-                                bound(rep.typeParameters[i])
-                            for (i in f.parameters.indices) x.arguments[i] = irGet(f.parameters[i])
-                            if (f.returnType.isUnit()) +x else +irReturn(x)
-                        }
+                                getterOf(root, prop.name.asString(), f.returnType)
+                            else null
+                        val ofMap = rep.takeIf { it.parentAsClass in maps }
+                        val up =
+                            getter
+                                ?: ofAny
+                                ?: ofMap
+                                ?: over.firstOrNull { o ->
+                                    (o.parentAsClass === root || o.parentAsClass in info.second) &&
+                                        (o === rep || o.real() === rep)
+                                }
+                                ?: like.takeIf {
+                                    it.parentAsClass === root && it.modality != Modality.ABSTRACT
+                                }
+                                ?: rep // super call through the direct supertype
+                        val x = irCall(up.symbol, f.returnType) as IrCall
+                        x.superQualifierSymbol = up.parentAsClass.symbol
+                        for (i in rep.typeParameters.indices) x.typeArguments[i] =
+                            bound(rep.typeParameters[i])
+                        for (i in f.parameters.indices) x.arguments[i] = irGet(f.parameters[i])
+                        if (f.returnType.isUnit()) +x else +irReturn(x)
                     }
-            }
-            c.addFakeOverrides(IrTypeSystemContextImpl(b))
-            // This also adds the fields of a Java class. The class would get new ones with the same
-            // names, which stay empty.
-            c.declarations.removeAll { it is IrProperty && it.isFakeOverride && it.getter == null }
-            c
+                }
         }
+        c.addFakeOverrides(IrTypeSystemContextImpl(b))
+        // This also adds the fields of a Java class. The class would get new ones with the same
+        // names, which stay empty.
+        c.declarations.removeAll { it is IrProperty && it.isFakeOverride && it.getter == null }
+        return c
+    }
 
     /**
      * The number of a member of bridge classes. An update has to tell those of two modules apart.
@@ -1168,6 +1254,9 @@ class Thunks(
                             n.file.declarations.none { it is IrFunction || it is IrProperty }
                         })
         val groups = ns.groupBy { Triple(it.file ?: hostFile, it.suspend, inHolder(it)) }
+        // All of them, because a super call can be in another file. If one fails, see below.
+        for ((k, l) in groups) for (n in l) if (n.kind == "bridge")
+            runCatching { bridgeFor(n, k.first) }
         val parts = ArrayList<Pair<Int, IrSimpleFunction>>()
         var hostParts = 0
         val hostHolders = HashMap<Int, IrClass>()
@@ -1419,6 +1508,9 @@ class Thunks(
     private fun IrBuilderWithScope.irReturnTo(f: IrSimpleFunction, v: IrExpression) =
         IrReturnImpl(-1, -1, b.nothingType, f.symbol, v)
 }
+
+/** The start of the names of bridge classes without a base class. */
+private const val ONLY_INTERFACES = "bridge:|"
 
 /**
  * Cast without two extra checks of the JVM. Function arity: composable lambda objects implement

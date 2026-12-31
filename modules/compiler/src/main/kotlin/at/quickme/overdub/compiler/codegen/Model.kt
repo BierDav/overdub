@@ -149,15 +149,16 @@ class GCls(val name: String, val ir: IrClass?) {
      * Says which code works with the bridge class of the same objects. Several modules can have one
      * with this name, each with other constructors, so the constructors and all that needs an
      * object of it have to come from the same module. Subclasses go through the constructor of the
-     * class directly below the native one.
+     * class directly below the native one. Below an interface they can have another bridge class,
+     * and the super calls of the classes above have to work with that as well.
      */
     val bridgeOwner: String
         get() {
             var c = this
-            while (c.sup?.nativeBridge == nativeBridge) c = c.sup!!
+            while (c.sup?.nativeBridge != null) c = c.sup!!
             // all anonymous objects of a function have the same name
             val place = c.ir?.takeIf { it.isInsideCode() }?.startOffset
-            return listOfNotNull(c.name, place, nativeBridge).joinToString("|")
+            return listOfNotNull(c.name, place, c.nativeBridge).joinToString("|")
         }
 
     /** Not an anonymous object or a class inside of a function. */
