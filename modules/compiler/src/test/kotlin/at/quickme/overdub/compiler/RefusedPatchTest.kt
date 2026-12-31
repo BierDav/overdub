@@ -141,6 +141,95 @@ class RefusedPatchTest {
         assertContains(messages, "Keep the inherited implementation")
     }
 
+    /** An entry of the update would end in a `ClassCastException` there. */
+    @Test
+    fun `a library that needs a real enum refuses a changed one`() {
+        fun app(entries: String, use: String) =
+            """
+            enum class Mode { $entries }
+            class Holder<T : Enum<T>>(val value: T)
+            fun result(): String { val all = mutableMapOf(Mode.A to 1); return "" + $use }
+            """
+        val uses =
+            mapOf(
+                "EnumMap" to "java.util.EnumMap<Mode, Int>(all)",
+                "of" to "java.util.EnumSet.of(Mode.A)",
+                "Holder" to "Holder(Mode.A)",
+            )
+        for ((name, use) in uses) {
+            val app = Build(app("A, B", use), Build.DEFAULTS)
+            app.compileHost()
+            assertContains(
+                app.compilePatch(app("A, B, C", use), expectSuccess = false),
+                "$name needs a real enum, and Mode exists only in the update or is replaced by it",
+            )
+            // the enum itself is as before
+            app.compilePatch(app("A, B", "$use + 1"))
+        }
+    }
+
+    /** Here the build cannot see what the value is, so it must not leave the result to luck. */
+    @Test
+    fun `code for any enum refuses the entries of an update`() {
+        fun app(entries: String) =
+            """
+            enum class Mode { $entries }
+            fun kind(x: Any?) = if (x is Enum<*>) "enum" else "other"
+            fun show(x: Enum<*>) = x.name
+            val some: Enum<*> = Mode.A
+            data class Pick(val mode: Mode, val any: Enum<*>)
+            fun pick() = Pick(Mode.A, Mode.A).any.name
+            fun current(): Enum<*> = Mode.A
+            fun result() = kind(Mode.A) + Mode.entries.map(::show) + some + current() + pick()
+            """
+        val app = Build(app("A, B"), Build.DEFAULTS)
+        app.compileHost()
+        val messages = app.compilePatch(app("A, B, C"), expectSuccess = false)
+        val onlyInUpdate = "exists only in the update or is replaced by it"
+        assertContains(messages, "a check for Enum does not find the entries of an enum")
+        assertContains(messages, "map needs a real enum, and Mode $onlyInUpdate")
+        assertContains(messages, "current needs a real enum, and Mode $onlyInUpdate")
+        assertContains(messages, "Pick needs a real enum, and Mode $onlyInUpdate")
+        assertContains(messages, "some needs a real enum, and Mode $onlyInUpdate")
+    }
+
+    @Test
+    fun `an enum of the update does not affect code for others`() {
+        fun app(entries: String) =
+            """
+            enum class Mode { $entries }
+            enum class Other { X, Y }
+            fun <T : Enum<T>> names(l: List<T>) = l.joinToString { it.name.lowercase() }
+            val label: (Enum<*>) -> String = { it.name }
+            fun keep(x: ArrayList<String>): Any = x as java.io.Serializable
+            inline fun <T : Enum<T>> T.or(o: T?): T { val me = this; return o ?: me }
+            fun result() = names(Other.entries) + label(Other.X) + keep(arrayListOf("k")) + Mode.A.or(Mode.entries.last()) + Mode.entries.size
+            """
+        assertPatchMatchesNative(app("A, B"), app("A, B, C"), Build.DEFAULTS)
+    }
+
+    /** The installed app has no class for an object with this interface that it can compare. */
+    @Test
+    fun `a new enum cannot be sorted if no installed one has its interface`() {
+        fun app(enum: String, use: String) =
+            """
+            interface Priced { val price: Int }
+            $enum
+            fun isOrdered(x: Any) = x is Comparable<*>
+            fun result(): Any = $use
+            """
+        val app = Build(app("", "isOrdered(1)"), Build.DEFAULTS)
+        app.compileHost()
+        val fruit = "enum class Fruit(override val price: Int) : Priced { PEAR(5), APPLE(1) }"
+        fun refused(use: String) = app.compilePatch(app(fruit, use), expectSuccess = false)
+        assertContains(refused("isOrdered(Fruit.PEAR)"), "a check for Comparable needs a real enum")
+        assertContains(refused("java.util.TreeSet(Fruit.entries)"), "TreeSet needs a real enum")
+        assertContains(
+            refused("Fruit.entries.sortedWith(compareByDescending { it })"),
+            "needs a real enum, and Fruit exists only in the update",
+        )
+    }
+
     @Test
     fun `changed resource with a rewritten accessor refuses the patch build`() {
         fun app(hash: Int, position: String) =

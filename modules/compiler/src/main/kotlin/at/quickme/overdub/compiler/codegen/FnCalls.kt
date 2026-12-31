@@ -99,6 +99,10 @@ private fun FnGen.call0(e: IrCall, w: Int): Pair<Int, Int> {
     }
     if (n == "invoke" && pcn != null && isFn(fn0.parentAsClass)) {
         val rc = a[0]
+        val inputs = (rc?.type as? IrSimpleType)?.arguments.orEmpty()
+        for ((given, type) in a.drop(1).zip(inputs)) type.typeOrNull?.let {
+            noRealEnum("a lambda", it, given)
+        }
         val lam = (rc as? IrGetValue)?.let { vars[it.symbol] as? LamArg }
         if (lam != null)
             return inlineLambda(lam, a.drop(1).map { it!! }, w, kindOf(e.type)) to kindOf(e.type)
@@ -214,11 +218,13 @@ private fun FnGen.call0(e: IrCall, w: Int): Pair<Int, Int> {
         pcn != null && fn0.parentClassOrNull?.let { g.isInterp(it) } == true ||
             rc?.kotlinFqName?.asString() == "kotlin.Enum" &&
                 a.isNotEmpty() &&
-                a[0]?.type?.classOrNull?.owner?.let { g.isInterp(it) } == true
+                a[0]?.type?.let(::subst)?.classOrNull?.owner?.let { g.isInterp(it) } == true
     ) {
-        if (rc?.kotlinFqName?.asString() == "kotlin.Enum") {
+        val isSuper = e.superQualifierSymbol != null
+        if (rc?.kotlinFqName?.asString() == "kotlin.Enum" && (isSuper || ofAny(fr) == null)) {
             val o = ev(a[0]!!)
             when (n) {
+                "toString",
                 "<get-name>" -> {
                     val r = d(w)
                     emit(Op.GFO, r, o, 0)
@@ -236,7 +242,8 @@ private fun FnGen.call0(e: IrCall, w: Int): Pair<Int, Int> {
                     val s = tmp()
                     emit(Op.GFP, s, q, 1)
                     val r = d(w)
-                    emit(Op.CMPJ, r, p, s)
+                    // not only which one comes first, but also how far they are apart
+                    emit(Op.SUB, r, p, s)
                     return r to 5
                 }
             }
@@ -290,8 +297,14 @@ internal fun FnGen.invoke(
     peek: ((Int) -> IrExpression?)? = null,
     arg: (Int, Int, Int) -> Boolean,
 ): Pair<Int, Int> {
+    ofAny(fn0)
+        ?.takeIf { superQ == null }
+        ?.let {
+            return invoke(it, emptyList(), null, peek, arg)
+        }
     if (fn0 is IrConstructor) {
         val c = fn0.parentAsClass
+        noRealEnum(fn0, targs, peek)
         if (g.isInterp(c) && !g.isOther(c)) return newObjA(c, fn0, arg) to 0
         val ps = fn0.parameters
         val b = alloc(maxOf(1, ps.size))
@@ -397,6 +410,7 @@ internal fun FnGen.invoke(
     if (
         pc != null && ps.firstOrNull()?.kind == IrParameterKind.DispatchReceiver && g.isInterp(pc)
     ) { // method of a patch class
+        noRealEnum(fn, targs, peek)
         val b = alloc(ps.size)
         args(fn, b, arg)
         val direct =
@@ -430,6 +444,7 @@ internal fun FnGen.invoke(
         return b to rk
     }
     if (fn.isLocalFn()) {
+        noRealEnum(fn, targs, peek)
         val lf = localFn(fn)
         val n = ps.size + lf.capsList.size
         val b = alloc(maxOf(1, n))
@@ -441,6 +456,7 @@ internal fun FnGen.invoke(
         return b to rk
     }
     val b = alloc(maxOf(1, ps.size))
+    noRealEnum(fn, targs, peek)
     val other = g.isOther(fn)
     if (other && fn.isInline && fn.typeParameters.any { it.isReified })
         return reifiedOfOther(fn, targs, b, peek, arg) to rk
@@ -641,6 +657,7 @@ internal fun FnGen.args(fn: IrFunction, b: Int, arg: (Int, Int, Int) -> Boolean)
             if (owner != null && g.isOther(owner)) defaultOfOther(owner, i, ps, b, mask)
             else if (owner != null)
                 fromElsewhere {
+                    if (owner !== fn) bindInherited(owner, ps, b, saved)
                     val value = owner.parameters[i].defaultValue!!.expression
                     evTo(value, b + i, kindOf(ps[i].type))
                 }
@@ -740,6 +757,23 @@ private fun FnGen.suspendingCall(
     }
     op(Op.CALIS, 'I', g.suspending(fn), b)
     for (i in fn.parameters.indices) leaves(peek(i))
+}
+
+/** A default value that an override inherits uses the parameters of [owner]. */
+private fun FnGen.bindInherited(
+    owner: IrFunction,
+    ps: List<IrValueParameter>,
+    b: Int,
+    saved: MutableMap<Any, Any?>,
+) {
+    for ((j, p) in owner.parameters.withIndex()) {
+        val k = kindOf(p.type)
+        val given = kindOf(ps[j].type)
+        // `T` of the base can be an `Int` here
+        val at = if (k == given) b + j else tmp().also { conv(b + j, given, it, k) }
+        if (p.symbol !in saved) saved[p.symbol] = vars[p.symbol]
+        vars[p.symbol] = Loc(at, k, false)
+    }
 }
 
 /** Lets the module of [owner] compute the argument [i] that is left out. */
@@ -1050,6 +1084,7 @@ private fun FnGen.inline(t: IrSimpleFunction, e: IrFunctionAccessExpression, w: 
     for ((i, p) in
         t.parameters.withIndex().sortedBy { if (e.arguments[it.index] != null) 0 else 1 }) {
         val a = e.arguments[i] // defaults run after all given arguments
+        noRealEnum(nameOf(t), p.type.substitute(nt), a)
         if (g.inlinableParam(t, i)) {
             if (a is IrFunctionExpression) {
                 binds.add(p.symbol to LamArg(a, saved, sT, source))
@@ -1127,6 +1162,7 @@ internal fun FnGen.inlineLambda(l: LamArg, args: List<IrExpression>, w: Int, rk:
     val fn = l.e.function
     val res = tmp()
     val regs = args.mapIndexed { i, a ->
+        noRealEnum("a lambda", fn.parameters[i].type, a)
         val k = kindOf(fn.parameters[i].type)
         val r = tmp()
         evTo(a, r, k)

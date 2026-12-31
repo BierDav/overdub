@@ -303,7 +303,23 @@ internal fun OverdubExtension.hostBuild(
                         extra = Pair(null as IrClass?, listOf(c)),
                     )
                 )
-            else if (c.kind == ClassKind.CLASS && c.modality != Modality.FINAL)
+            // for a new version of the enum, whose entries exist only in the update
+            else if (c.kind == ClassKind.ENUM_CLASS) {
+                val interfaces =
+                    c.superTypes.mapNotNull { it.classOrNull?.owner }.filter { it.isInterface }
+                if (interfaces.isNotEmpty()) {
+                    val all = Gen.mostDerived(interfaces + g.builtIns.comparableClass.owner)
+                    reg(
+                        Native(
+                            Gen.bridgeOf(null, all),
+                            file(c),
+                            "bridge",
+                            null,
+                            extra = Pair(null as IrClass?, all),
+                        )
+                    )
+                }
+            } else if (c.kind == ClassKind.CLASS && c.modality != Modality.FINAL)
                 for (ct in c.declarations.filterIsInstance<IrConstructor>()) if (
                     ct.visibility != DescriptorVisibilities.PRIVATE
                 )

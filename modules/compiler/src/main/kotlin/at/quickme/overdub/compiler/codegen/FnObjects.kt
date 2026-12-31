@@ -33,7 +33,7 @@ private fun FnGen.opType(t: IrType): IrType =
     if (((t as? IrSimpleType)?.classifier as? IrTypeParameterSymbol)?.owner?.isReified == false) t
     else subst(t)
 
-fun FnGen.isType(r: Int, t0: IrType, d: Int) {
+fun FnGen.isType(r: Int, t0: IrType, d: Int, of: IrType? = null) {
     val t = opType(t0) as? IrSimpleType ?: no("dynamic")
     val nul = t.isMarkedNullable()
     val end = Label()
@@ -44,7 +44,7 @@ fun FnGen.isType(r: Int, t0: IrType, d: Int) {
             emit(Op.LDI, d, 1)
             return
         }
-        return isType(r, if (t.isMarkedNullable()) b.makeNullable() else b, d)
+        return isType(r, if (t.isMarkedNullable()) b.makeNullable() else b, d, of)
     }
     if (nul) {
         emit(Op.LDI, d, 1)
@@ -59,6 +59,7 @@ fun FnGen.isType(r: Int, t0: IrType, d: Int) {
         emit(Op.LDI, d, 0)
         mark(y)
     } else {
+        of?.let { noEnumCheck(o, it) }
         val b = tmp()
         emit(Op.MOVO, b, r)
         native(Native("is:" + Keys.cls(o), if (g.isApp(o)) o.outerFile() else null, "is", o), b)
@@ -105,7 +106,7 @@ internal fun FnGen.typeOp(e: IrTypeOperatorCall, w: Int): Int {
             val t = tmp()
             evTo(a, t, 0)
             val r = tmp()
-            isType(t, e.typeOperand, r)
+            isType(t, e.typeOperand, r, a.type)
             if (e.operator == IrTypeOperator.NOT_INSTANCEOF) emit(Op.NOT, r, r)
             return r
         }
@@ -130,7 +131,7 @@ internal fun FnGen.typeOp(e: IrTypeOperatorCall, w: Int): Int {
                 return r
             }
             val b = tmp()
-            isType(t, to, b)
+            isType(t, to, b, a.type)
             val ok = Label()
             jmp(ok, Op.JNZ, b)
             val p = f.n
@@ -146,7 +147,7 @@ internal fun FnGen.typeOp(e: IrTypeOperatorCall, w: Int): Int {
             val t = tmp()
             evTo(a, t, 0)
             val b = tmp()
-            isType(t, e.typeOperand, b)
+            isType(t, e.typeOperand, b, a.type)
             val ok = Label()
             jmp(ok, Op.JNZ, b)
             emit(Op.NUL, t)
@@ -309,7 +310,13 @@ internal fun FnGen.unsigned(kind: Int, elements: List<IrVarargElement>): Int {
 internal fun FnGen.vararg(e: IrVararg, w: Int): Int {
     val un = unsignedArray(e.type)
     if (un >= 0) return unsigned(un, e.elements)
-    val et = subst(e.varargElementType)
+    // Entries of an enum in an update are not Serializable. Whoever takes both an entry and a text
+    // takes everything.
+    val isMixed =
+        e.varargElementType.classFqName?.asString() == "java.io.Serializable" &&
+            e.elements.any { x -> (x as? IrExpression)?.type.enumOfUpdate(g) != null }
+    for (x in e.elements) noRealEnum("vararg", e.varargElementType, x as? IrExpression)
+    val et = if (isMixed) g.builtIns.anyNType else subst(e.varargElementType)
     val ak = kindOf(e.varargElementType).let { if (e.type.isPrimArray()) it else 0 }
     val els = e.elements
     val arr = tmp()
@@ -541,6 +548,7 @@ internal fun FnGen.setAdded(o: Int, x: Extended, fl: IrField, v: Int) =
 
 internal fun FnGen.setField(e: IrSetField) {
     val fl = e.symbol.owner
+    noRealEnumIn(fl, e.value)
     val c = fieldOwner(fl)
     val k = kindOf(fl.type)
     val p = fl.correspondingPropertySymbol?.owner

@@ -14,6 +14,7 @@ import at.quickme.overdub.compiler.codegen.Extended
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
+import at.quickme.overdub.compiler.codegen.UNORDERED
 import at.quickme.overdub.compiler.codegen.allOverridden
 import at.quickme.overdub.compiler.codegen.constant
 import at.quickme.overdub.compiler.codegen.create
@@ -23,7 +24,9 @@ import at.quickme.overdub.compiler.codegen.instanceFields
 import at.quickme.overdub.compiler.codegen.isAny
 import at.quickme.overdub.compiler.codegen.isDefaultAccessor
 import at.quickme.overdub.compiler.codegen.isInsideCode
+import at.quickme.overdub.compiler.codegen.isOrdered
 import at.quickme.overdub.compiler.codegen.loc
+import at.quickme.overdub.compiler.codegen.missingEnums
 import at.quickme.overdub.compiler.codegen.outerFile
 import at.quickme.overdub.compiler.codegen.real
 import at.quickme.overdub.compiler.parts.Clashes
@@ -550,7 +553,23 @@ internal fun OverdubExtension.patch(
         add(i)
     // `x::class` in unchanged native code would show the bridge class of an object that exists
     // only in the patch
-    val named = interp.filter { it.isDeclared() }.associate { Keys.cls(it) to superNames(it) }
+    val named =
+        interp
+            .filter { it.isDeclared() }
+            .associate {
+                val unordered = it.kind == ClassKind.ENUM_CLASS && !g.isOrdered(it)
+                Keys.cls(it) to superNames(it) + if (unordered) setOf(UNORDERED) else emptySet()
+            }
+    // Native code casts to the old class what it takes out of a list. A parameter with the class
+    // itself has another key instead.
+    if (interp.isNotEmpty() || others.parts.any { it.classes.isNotEmpty() })
+        for (i in its) if (i.fn?.isInline != true && usesReplaced(i, g)) {
+            if (o["full"] != "1" && kept(i.owner))
+                errs.add(
+                    "${i.loc}: ${i.key} always stays native because of `keep`, but it uses a class that the update replaces. Ship this in the next store build"
+                )
+            else add(i)
+        }
     // the code of an inline function belongs to its callers
     val looks =
         its.filter { it.fn?.isInline != true }.mapNotNull { i -> look(i, fns[i.key]?.first ?: -1) }
@@ -985,6 +1004,57 @@ private fun OverdubExtension.changedFiles(installed: Manifest): List<String> {
 
 private fun IrClass.isDeclared() = kind != ClassKind.ANNOTATION_CLASS
 
+/**
+ * Whether [i] has values of a class that the update replaces. The code of an inline function and
+ * the default values that a call leaves out run in the caller or from there, so they count, too.
+ */
+private fun usesReplaced(i: Item, g: Gen): Boolean {
+    var found = false
+    val inside = HashSet<IrElement>()
+    fun isReplaced(t: IrType): Boolean {
+        val c = t.classOrNull?.owner ?: return false
+        return (g.isInterp(c) && !c.isInsideCode()) ||
+            (t.isArray() &&
+                (t as IrSimpleType).arguments.single().typeOrNull?.let(::isReplaced) == true)
+    }
+    fun mentions(t: IrType): Boolean =
+        isReplaced(t) ||
+            (t as? IrSimpleType)?.arguments.orEmpty().any { it.typeOrNull?.let(::mentions) == true }
+    (i.fn ?: i.e)!!.acceptVoid(
+        object : IrVisitorVoid() {
+            override fun visitElement(element: IrElement) {
+                if (!found) element.acceptChildrenVoid(this)
+            }
+
+            override fun visitExpression(expression: IrExpression) {
+                if (isReplaced(expression.type)) found = true
+                super.visitExpression(expression)
+            }
+
+            override fun visitValueParameter(declaration: IrValueParameter) {
+                if (isReplaced(declaration.type)) found = true
+                super.visitValueParameter(declaration)
+            }
+
+            private fun lookInto(code: IrElement) {
+                if (inside.add(code)) code.acceptVoid(this)
+            }
+
+            override fun visitFunctionAccess(expression: IrFunctionAccessExpression) {
+                val f = expression.symbol.owner
+                val left = f.parameters.indices.filter { expression.arguments[it] == null }
+                left.mapNotNull { g.defaultOf(f, it) }.forEach(::lookInto)
+                if (f.isInline) f.body?.let(::lookInto)
+                // Nobody sees this code in another module.
+                val isHidden = g.isOther(f) && (f.isInline || left.isNotEmpty())
+                if (isHidden && f.parameters.any { mentions(it.type) }) found = true
+                super.visitFunctionAccess(expression)
+            }
+        }
+    )
+    return found
+}
+
 /** Set if [i] contains `x::class`, see [Look]. */
 private fun look(i: Item, id: Int): Look? {
     val types = LinkedHashSet<String>()
@@ -998,6 +1068,12 @@ private fun look(i: Item, id: Int): Look? {
                 val c = expression.argument.type.classOrNull?.owner
                 types.add(if (c == null || c.isAny()) Look.ANY else c.kotlinFqName.asString())
                 super.visitGetClass(expression)
+            }
+
+            // `x is Enum<*>` does not find the entries of the update
+            override fun visitTypeOperator(expression: IrTypeOperatorCall) {
+                expression.typeOperand.missingEnums(expression.argument.type)?.let(types::add)
+                super.visitTypeOperator(expression)
             }
         }
     )

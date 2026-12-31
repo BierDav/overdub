@@ -12,6 +12,7 @@ import at.quickme.overdub.compiler.codegen.args
 import at.quickme.overdub.compiler.codegen.created
 import at.quickme.overdub.compiler.codegen.fill
 import at.quickme.overdub.compiler.codegen.hasInit
+import at.quickme.overdub.compiler.codegen.isAny
 import at.quickme.overdub.compiler.codegen.isInterop
 import at.quickme.overdub.compiler.codegen.isJavaCollectionMember
 import at.quickme.overdub.compiler.codegen.isNativePointed
@@ -978,7 +979,11 @@ class Thunks(
                                         irVararg(b.anyNType, f.parameters.map { p -> irGet(p) })
                                 }
                         fun res() = if (f.returnType.isUnit()) run else castTo(run, f.returnType)
-                        if (rep.modality == Modality.ABSTRACT) {
+                        // An interface can declare `equals` again. Every object still has one.
+                        val ofAny =
+                            fs.firstOrNull { it.parentAsClass.isAny() }
+                                ?.takeIf { rep.modality == Modality.ABSTRACT }
+                        if (rep.modality == Modality.ABSTRACT && ofAny == null) {
                             if (f.returnType.isUnit()) {
                                 +run
                             } else +irReturn(res())
@@ -997,10 +1002,12 @@ class Thunks(
                                 else irReturn(res()),
                             )
                             val up =
-                                over.firstOrNull { o ->
-                                    (o.parentAsClass === root || o.parentAsClass in info.second) &&
-                                        (o === rep || o.real() === rep)
-                                }
+                                ofAny
+                                    ?: over.firstOrNull { o ->
+                                        (o.parentAsClass === root ||
+                                            o.parentAsClass in info.second) &&
+                                            (o === rep || o.real() === rep)
+                                    }
                                     ?: like.takeIf {
                                         it.parentAsClass === root &&
                                             it.modality != Modality.ABSTRACT

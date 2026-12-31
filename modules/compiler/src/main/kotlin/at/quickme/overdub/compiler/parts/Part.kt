@@ -29,8 +29,8 @@ internal class Version(
 internal class Entry(val id: Int, val code: GFn, val where: String)
 
 /**
- * Code with `x::class`. An object that exists only in the update has a class that native code does
- * not know, so this code has to be in the update if [types] can stand for one.
+ * Code with `x::class` or `x is Enum<*>`. An object that exists only in the update has a class that
+ * native code does not know, so this code has to be in the update if [types] can stand for one.
  *
  * @param why why it cannot be translated, null if it can
  */
@@ -42,10 +42,15 @@ internal class Look(
     val types: Set<String>,
 ) {
     /** @param supers the names of a class and of all above it */
-    fun sees(supers: Set<String>) = types.any { it == ANY || it in supers }
+    fun sees(supers: Set<String>) = types.any {
+        it == ANY || it.split(AND).all { name -> name in supers }
+    }
 
     companion object {
         const val ANY = "kotlin.Any"
+
+        /** Between two names: only a class with both of them matters. */
+        const val AND = "&"
     }
 }
 

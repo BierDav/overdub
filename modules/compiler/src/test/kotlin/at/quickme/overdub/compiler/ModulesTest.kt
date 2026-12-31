@@ -351,6 +351,23 @@ class ModulesTest {
         }
     }
 
+    /** The caller does not change, and nobody sees there what takes the entry out of the list. */
+    @Test
+    fun `an enum with a new entry in inline functions and default values of another module`() {
+        fun app(entries: String) =
+            """
+            // MODULE: core
+            enum class Mode { $entries }
+            inline fun List<Mode>.firstText() = first().toString()
+            fun title(l: List<Mode>, s: String = l.first().toString()) = s + l.size
+            // MODULE: app(core)
+            fun show(l: List<Mode>) = l.firstText()
+            fun showTitle(l: List<Mode>) = title(l)
+            fun result() = show(Mode.entries) + showTitle(Mode.entries)
+            """
+        assertUpdateMatchesNative(app("A, B"), app("A, B, C"))
+    }
+
     @Test
     fun `a removed function and changes in all modules at once`() {
         assertUpdateMatchesNative(

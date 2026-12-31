@@ -413,6 +413,7 @@ class FnGen(
 
     private fun setVar(s: IrValueSymbol, e: IrExpression) {
         val l = lookup(s) as? Loc ?: no("assign to lambda")
+        noRealEnum(s.owner.name, s.owner.type, e)
         if (l.ref) {
             val m = top
             val t = tmp()
@@ -423,6 +424,7 @@ class FnGen(
     }
 
     private fun declare(v: IrVariable) {
+        noRealEnum(v.name, v.type, v.initializer)
         val k = kindOf(v.type)
         if (v.symbol in g.an.refs) {
             val r = tmp()

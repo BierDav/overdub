@@ -409,7 +409,7 @@ internal class IOC(c: ICls, m: Module) : IO(c, m), Comparable<Any?> {
     override fun compareTo(other: Any?): Int {
         val fn = c.vt[m.kCmp]
         return if (fn != null) Interp.invoke(fn, this, other) as Int
-        else q[1].compareTo((other as IO).q[1])
+        else (q[1] - (other as IObj).overdubH().q[1]).toInt()
     }
 }
 
