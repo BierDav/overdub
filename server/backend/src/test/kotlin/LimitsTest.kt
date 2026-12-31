@@ -185,6 +185,13 @@ internal class LimitsTest : TestServer() {
                 (SELECT content FROM files LIMIT 1) c WHERE id LIKE 'x%'"""
             )
         }
+        // what nobody gets is not lost behind them
+        db.use {
+            run("UPDATE rollouts SET number = ?, key_since = NULL WHERE id = 'x7'", 1L shl 57)
+        }
+        val last = ask<App>("GET", "/apps/shop").rollouts.last()
+        assertEquals("x7", last.id)
+        assertContains(last.reason.orEmpty(), "Nobody gets it")
         newKey()
         number = update + 1_000_000
         withdraw()

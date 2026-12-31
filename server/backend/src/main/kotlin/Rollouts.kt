@@ -778,17 +778,21 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         }
     }
 
-    /** Without those of the [Tracks] of branches. */
+    /**
+     * Without those of the [Tracks] of branches. At the end are those that nobody gets, see
+     * `Database.PLACE`, however many there are before them: the owner has to see them.
+     */
     suspend fun all(app: String): List<Rollout> = db.use {
-        query(
-                """SELECT * FROM rollouts WHERE app = ?
+        fun some(which: String, limit: Int) =
+            query(
+                """SELECT * FROM rollouts WHERE app = ? AND $which
                 AND track NOT IN (SELECT name FROM tracks WHERE app = ?)
-                ORDER BY place DESC, number DESC LIMIT 50""",
+                ORDER BY place DESC, number DESC LIMIT $limit""",
                 app,
                 app,
                 row = ::Row,
             )
-            .map { summary(it, now()) }
+        (some("place >= 0", 50) + some("place < 0", 10)).map { summary(it, now()) }
     }
 
     companion object {
