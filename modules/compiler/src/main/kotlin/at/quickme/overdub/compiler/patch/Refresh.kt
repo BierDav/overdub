@@ -354,7 +354,8 @@ internal class Refresh(
     }
 
     private fun callers(items: List<Item>, graph: List<ReloadItem>): Set<String> {
-        val names = ReloadItem.callers(graph).flatMapTo(HashSet()) { it.names }
+        // the first name is its own, the others are those of what it overrides
+        val names = ReloadItem.callers(graph).mapTo(HashSet()) { it.names.first() }
         return items
             .filter { it.fn != null && Keys.forAll("fn:" + Keys.fn(it.fn)) in names }
             .filter(::canPrepare)

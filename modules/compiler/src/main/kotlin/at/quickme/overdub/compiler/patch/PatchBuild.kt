@@ -572,6 +572,7 @@ internal fun OverdubExtension.patch(
             }
             .forEach(::add)
     }
+    val reallyChanged = (changed - refreshed.toSet() + fresh).toSet()
     val universal = installed.family != null || o["universal"] != null
     val bodies = HashMap<Int, String>()
     if (universal) {
@@ -698,6 +699,7 @@ internal fun OverdubExtension.patch(
                 (changed - refreshed.toSet() + fresh).toSet(),
                 { fns[it.key]?.first ?: -1 },
                 code.mapNotNull { (k, f) -> (f as? GFn)?.let { k to it } }.toMap(),
+                reallyChanged,
             )
         if (others.name.isNotEmpty() && others.parts.any { it.isCompileOnly })
             part.affectedUses = part.reload.flatMapTo(linkedSetOf()) { it.uses }.intersect(affected)

@@ -260,11 +260,12 @@ private constructor(
         fun missesSite(target: Part, others: List<Part>): Boolean {
             val items = target.reload
             val all = others.flatMap { it.reload } + items
-            val ids = target.entries.mapTo(HashSet()) { it.id }
             val callers = ReloadItem.callers(all)
             for (i in items) {
-                if (i in callers && !i.isStuck && i.group!!.entry !in ids) return true
-                if (i.refreshed >= 0 && i !in callers && i.sites.none { it.isPrepared }) return true
+                val isIn = i.refreshed >= 0
+                if (i in callers) {
+                    if (!isIn && !i.isChanged && !i.isStuck) return true
+                } else if (isIn && i.sites.none { it.isPrepared }) return true
             }
             val reached = ReloadItem.reached(all)
             return items.unprepared().any { site -> site.uses.any { it in reached } }

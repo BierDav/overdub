@@ -302,6 +302,7 @@ internal class SiteUse(val name: Int, val isPrepared: Boolean, val uses: Set<Str
  * @param refreshed its number in the installed app if it is in the update only because of sites, or
  *   -1
  * @param isStuck whether the update cannot contain it because of sites
+ * @param isChanged false if the [reason] is only that it can be another one on another phone
  */
 internal class ReloadItem(
     val names: Set<String>,
@@ -311,6 +312,7 @@ internal class ReloadItem(
     val sites: List<SiteUse> = emptyList(),
     val refreshed: Int = -1,
     val isStuck: Boolean = false,
+    val isChanged: Boolean = false,
 ) {
     val keepsForCallers
         get() = group == null && sites.any { it.isPrepared }
@@ -326,6 +328,7 @@ internal class ReloadItem(
         }
         o.writeInt(refreshed)
         o.writeBoolean(isStuck)
+        o.writeBoolean(isChanged)
         o.writeBoolean(group != null)
         if (group == null) return
         o.writeInt(group.key)
@@ -348,15 +351,16 @@ internal class ReloadItem(
             }
             val refreshed = i.readInt()
             val isStuck = i.readBoolean()
+            val isChanged = i.readBoolean()
             if (!i.readBoolean())
-                return ReloadItem(names, uses, reason, null, sites, refreshed, isStuck)
+                return ReloadItem(names, uses, reason, null, sites, refreshed, isStuck, isChanged)
             val key = i.readInt()
             val entry = i.readInt()
             val shape = i.text()
             val installedShape = i.text().ifEmpty { null }
             val (calls, installedCalls) = List(2) { i.many { i.readInt() to i.readInt() }.toMap() }
             val group = DirtyGroup(key, entry, "", shape, installedShape, calls, installedCalls)
-            return ReloadItem(names, uses, reason, group, sites, refreshed, isStuck)
+            return ReloadItem(names, uses, reason, group, sites, refreshed, isStuck, isChanged)
         }
 
         /** An unchanged helper in a dependency can still call an edited function. */
@@ -383,7 +387,7 @@ internal class ReloadItem(
          */
         fun reached(items: List<ReloadItem>): Set<String> {
             val own = items.filter { it.group == null }
-            val open = own.filter { it.reason != null }.flatMapTo(ArrayDeque()) { it.names }
+            val open = own.filter { it.isChanged }.flatMapTo(ArrayDeque()) { it.names }
             val reached = HashSet<String>()
             if (open.isEmpty()) return reached
             val callers = HashMap<String, MutableList<ReloadItem>>()
@@ -523,11 +527,13 @@ internal class HotReload(
      * @param different the changed and the new ones
      * @param at the number of a function in the installed app, -1 for a new one
      * @param more code that other modules use, by name
+     * @param changed those of [different] that are not there only for another phone
      */
     fun items(
         different: Set<Item>,
         at: (Item) -> Int,
         more: Map<String, GFn>,
+        changed: Set<Item> = different,
     ): List<ReloadItem> {
         fun Set<String>.forAll() = mapTo(LinkedHashSet(), Keys::forAll)
         return items.map { i ->
@@ -547,6 +553,7 @@ internal class HotReload(
                     },
                 if (refresh.isOnlyRefreshed(i)) i.id else -1,
                 isStuck = i.fn != null && !refresh.canPrepare(i),
+                isChanged = i in changed,
             )
         } + more.map { (name, f) -> ReloadItem(setOf(name).forAll(), uses(f).forAll(), null, null) }
     }
