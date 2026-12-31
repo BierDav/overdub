@@ -80,8 +80,22 @@ internal fun OverdubExtension.force(
 
 /** Translation can succeed even when a native call was left out of the app, e.g. compileOnly. */
 internal fun linkProblems(g: Gen, its: List<Item>, th: Thunks): Map<Any, String?> {
-    val prob = HashMap<Any, String?>()
     val offered = g.others.parts.flatMapTo(HashSet()) { it.offered }
+    return linkProblems(g, its, { it in th.ids || it in offered }, { th.failed[it] })
+}
+
+/**
+ * @param has whether the installed app has this entry point
+ * @param roots the only ones to look at, with all that they use
+ */
+internal fun linkProblems(
+    g: Gen,
+    its: List<Item>,
+    has: (String) -> Boolean,
+    failed: (String) -> String? = { null },
+    roots: List<Item> = its,
+): Map<Any, String?> {
+    val prob = HashMap<Any, String?>()
     fun p(f: GFn): String? {
         if (f in prob) return prob[f]
         prob[f] = null
@@ -111,14 +125,11 @@ internal fun linkProblems(g: Gen, its: List<Item>, th: Thunks): Map<Any, String?
         for (x in f.fixes) {
             val r =
                 when (x.kind) {
-                    'N' ->
-                        if (x.v !in th.ids && x.v !in offered)
-                            "thunk failed: ${x.v} ${th.failed[x.v]}"
-                        else null
+                    'N' -> if (has(x.v as String)) null else "thunk failed: ${x.v} ${failed(x.v)}"
                     'I' -> p(x.v as GFn)
                     'C' -> pc(x.v as GCls)
                     'V' -> (x.v as GStatic).init?.let { p(it) }
-                    'F' -> callProblem(x.v, g, th, its, ::p)
+                    'F' -> callProblem(x.v, g, has, failed, its, ::p)
                     else -> null
                 }
             if (r != null) {
@@ -132,7 +143,7 @@ internal fun linkProblems(g: Gen, its: List<Item>, th: Thunks): Map<Any, String?
         val old = prob.filterValues { it != null }
         prob.clear()
         prob.putAll(old)
-        for (i in its) i.g?.let { p(it) }
+        for (i in roots) i.g?.let { p(it) }
     }
     return prob
 }
@@ -140,7 +151,8 @@ internal fun linkProblems(g: Gen, its: List<Item>, th: Thunks): Map<Any, String?
 private fun callProblem(
     target: Any,
     g: Gen,
-    th: Thunks,
+    has: (String) -> Boolean,
+    failed: (String) -> String?,
     items: List<Item>,
     check: (GFn) -> String?,
 ): String? {
@@ -156,10 +168,10 @@ private fun callProblem(
             e.message
         }
     val key = Keys.fn(target)
-    if ("call:$key" in th.ids) return null
+    if (has("call:$key")) return null
     val item =
         items.firstOrNull { it.fn === target }
-            ?: return "no thunk $key ${th.failed["call:$key"] ?: ""}"
+            ?: return "no thunk $key ${failed("call:$key").orEmpty()}"
     return item.bad ?: item.g?.let(check)
 }
 

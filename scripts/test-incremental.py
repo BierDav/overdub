@@ -56,6 +56,7 @@ class Product : First
 import shop.*
 fun show() = total() + twice(price()) + TAX
 fun title() = "title"
+fun label() = "label"
 fun read() = initial()
 fun other() = label(more().first())
 fun optionLabel() = option(1)
@@ -72,6 +73,16 @@ val top = read()
     return title() + (show() + count + top)
 }
 """,
+    # What hot reload makes again when a function behind it changes, without the function itself.
+    APP + "Kept.kt": """package client
+import androidx.compose.runtime.*
+import card.*
+@Composable fun keptHere(): String = remember { hint() }
+@Composable fun keptFromAfar(): String = remember { label() }
+@Composable fun Frame(content: @Composable () -> Unit) { content() }
+@Composable fun Moved() { Frame { val text = remember { movedHint() }; SideEffect { println(text) } } }
+""",
+    APP + "Hint.kt": 'package client\nfun hint() = "hint"\nfun movedHint() = "moved"\n',
     APP + "Badge.kt": 'package client\nfun badge() = "new"\n',
     RESOURCE: '<resources><string name="hello">Hello</string></resources>',
 }
@@ -172,6 +183,11 @@ def exercise(directory):
     screen = APP + "Screen.kt"
     badge = APP + "Badge.kt"
 
+    def reports():
+        """What both updates contain, by name."""
+        a, b = [(root / UPDATE).with_name("report.txt").read_text() for root in roots]
+        return "\n".join(line for line in a.splitlines() if line in b)
+
     def edit(path, before, after):
         assert before in BASE[path]
         put(path, BASE[path].replace(before, after))
@@ -220,6 +236,33 @@ def exercise(directory):
         check(label)
         put(path, BASE[path])
         check("revert " + label)
+
+    # A remembered value keeps its place in the update, so that undoing the edit shows, too.
+    hint = APP + "Hint.kt"
+    for label, path, before in [("same module", hint, '"hint"'), ("another module", card, '"label"')]:
+        for n, new in enumerate(('"b"', '"c"')):
+            edit(path, before, new)
+            log = check(f"remembered value, function in {label}, edit {n + 1}")
+            # The first edit has to look at functions in files that did not change.
+            if KOTLIN == "2.5.0":
+                assert ("[overdub] full module comparison" in log) == (n == 0), (label, n)
+            assert "keptHere" in reports() if path == hint else "keptFromAfar" in reports()
+        edit(screen, "count + top", "count + top + 1")
+        check("edit next to it")
+        put(screen, BASE[screen])
+        put(path, BASE[path])
+        check("undo")
+        assert "keptHere" in reports()
+    edit(hint, '"hint"', '"lost"')
+    shutil.rmtree(fast / "app/build/overdub/incremental")
+    assert WHOLE in check("remembered value after a lost cache")
+    edit(hint, '"moved"', '"b"')
+    check("remembered value in moved content")
+    edit(card, '"title"', '"t"')
+    check("edit next to moved content")
+    for path in (hint, card):
+        put(path, BASE[path])
+    check("undo in moved content")
 
     added = UI + "Added.kt"
     put(added, "package card\nfun added() = 42")

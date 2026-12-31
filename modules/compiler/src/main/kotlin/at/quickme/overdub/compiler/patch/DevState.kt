@@ -79,6 +79,8 @@ private constructor(
         val target = if (partial) PartFile.read(saved, part.installed) else part
         part.names = names
         val state = old?.merge(target, part, this) ?: if (partial) return false else this
+        // The function around it can be in a file that this comparison did not see.
+        if (partial && missesSite(target.reload, ext.others.parts)) return false
         val patched = state.rows.filter { it.id >= 0 }.associateBy { it.id }
         val keys = target.entries.mapTo(linkedSetOf()) { patched.getValue(it.id).key }
         val direct = target.exports.functions.filterValues { it.sig == Gen.PATCH_ONLY }.keys
@@ -238,6 +240,20 @@ private constructor(
             )
         }
 
+        private fun List<ReloadItem>.unprepared() = flatMap { it.sites }.filter { !it.isPrepared }
+
+        /** What must not change without another look at all sites. */
+        private fun behindSites(items: List<ReloadItem>): Set<String> {
+            val uses = items.unprepared().flatMapTo(HashSet()) { it.uses }
+            for (i in ReloadItem.behind(uses, ReloadItem.byName(items))) uses += i.uses
+            return uses
+        }
+
+        private fun missesSite(items: List<ReloadItem>, others: List<Part>): Boolean {
+            val reached = ReloadItem.reached(others.flatMap { it.reload } + items)
+            return items.unprepared().any { site -> site.uses.any { it in reached } }
+        }
+
         private fun resourceSignature(part: Part): String {
             val files = part.resources ?: return ""
             val bytes = java.io.ByteArrayOutputStream()
@@ -274,6 +290,7 @@ private constructor(
             }
             if (rows.distinctBy { it.key }.size != rows.size) return null
             val sensitive = buildSet {
+                addAll(behindSites(part.reload))
                 for (i in items) if (i.reinit()) {
                     val effect = safety.effect(i.e!!)
                     effect.calls.mapTo(this) { Keys.forAll("fn:" + Keys.fn(it)) }

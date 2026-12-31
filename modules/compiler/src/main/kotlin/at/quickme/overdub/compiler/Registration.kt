@@ -104,6 +104,7 @@ class OverdubCommandLineProcessor : CommandLineProcessor {
                 option("initial", "JVM class build comparison directory"),
                 option("comparison", "JVM dev comparison state directory"),
                 option("subset", "compare a subset of the sources"),
+                option("refreshed", "file that remembers what hot reload has made again"),
                 option("clr", "1 for the dotkt CLR backend"),
                 option("host", "name of the host object"),
                 option("manifest", "file the store build writes and an update build reads"),
