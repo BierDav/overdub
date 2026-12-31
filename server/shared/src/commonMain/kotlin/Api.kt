@@ -123,8 +123,7 @@ data class App(
  *
  * @property publicKeys of the keys that it should have
  */
-@Serializable
-data class KeyCopy(val createdAt: Long, val who: String, val publicKeys: List<String>)
+@Serializable data class KeyCopy(val createdAt: Long, val who: String, val publicKeys: List<String>)
 
 /** Copies of an app that was disconnected. They stay for 30 days. */
 @Serializable
