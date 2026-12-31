@@ -10,6 +10,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -121,6 +122,25 @@ internal class AccessTest : TestServer() {
         assertEquals("[]", send("GET", "/apps").bodyAsText())
     }
 
+    @Test
+    fun `an app stays in the list after its repository got another name`() = test {
+        connect()
+        db.use { run("UPDATE apps SET repository = 'github.com/jane/old-name'") }
+        pusher = "joe"
+        signIn("joe")
+        assertEquals("shop", ask<List<App>>("GET", "/apps").single().id)
+    }
+
+    /** The console asks every few seconds. */
+    @Test
+    fun `while Gitea does not answer, GitHub is not asked again and again`() = test {
+        linked = listOf("github", "gitea")
+        connect()
+        val before = asked
+        repeat(20) { assertEquals(1, ask<List<App>>("GET", "/apps").size) }
+        assertTrue(asked - before < 10, "it was asked ${asked - before} times")
+    }
+
     /** Whoever the server lets in can connect as many as they like. */
     @Test
     fun `nobody hides the apps of others behind their own`() = test {
@@ -137,12 +157,17 @@ internal class AccessTest : TestServer() {
         signIn("jane")
         val before = asked
         assertEquals(listOf("shop"), ask<List<App>>("GET", "/apps").map { it.id })
-        assertTrue(asked - before < 10, "GitHub was asked ${asked - before} times")
+        // about 20 names of others, because one can be the old name of a repository
+        assertTrue(asked - before < 30, "GitHub was asked ${asked - before} times")
+        val after = asked
+        ask<List<App>>("GET", "/apps")
+        assertEquals(after, asked, "the answers are known for some minutes")
         time += 1.hours.inWholeMilliseconds
         isDown = true
         assertEquals(HttpStatusCode.ServiceUnavailable, send("GET", "/apps").status)
         isDown = false
-        assertEquals(1, ask<List<App>>("GET", "/apps").size, "a failure is not remembered")
+        time += 2.minutes.inWholeMilliseconds
+        assertEquals(1, ask<List<App>>("GET", "/apps").size, "a failure counts for a minute")
     }
 
     @Test

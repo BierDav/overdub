@@ -112,6 +112,7 @@ private fun Download(client: Client, path: String) {
 @Composable
 fun RemovedKeyCopies(client: Client) {
     val removed by read(client, "removed-keys") { removedKeys() }
+    removed?.failure?.let { Trouble(it) }
     for (app in removed?.value.orEmpty()) Card {
         Heading("Keys of ${app.app}, which was disconnected")
         Soft(

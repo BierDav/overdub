@@ -71,36 +71,36 @@ class Git(
     }
 
     /**
+     * What an account can push to.
+     *
      * @property names in lower case, because GitHub does not care
-     * @property isAll if not, there may be more that the user can push to
-     * @property problem if something did not answer
+     * @property problem if it did not answer
      */
-    class Pushable(val names: Set<String>, val isAll: Boolean, val problem: String?)
+    class Pushable(val host: String, val names: Set<String>, val problem: String?)
 
-    /** The same as [repositories], but without a look into them. */
-    suspend fun pushable(user: User, cookie: String?): Pushable = coroutineScope {
-        pushable[user.id]
+    /**
+     * For each account of the user. The same as [repositories], but without a look into them. The
+     * console asks every few seconds, so a failure counts for a minute, and only for its account.
+     */
+    suspend fun pushable(user: User, cookie: String?): List<Pushable> = coroutineScope {
+        user.accounts.map { async { pushable(user, it, cookie) } }.awaitAll()
+    }
+
+    private suspend fun pushable(user: User, account: GitAccount, cookie: String?): Pushable {
+        val host = URI(account.host).host
+        val key = "${user.id} $host"
+        pushable[key]
             ?.takeIf { it.until > now() }
             ?.let {
-                return@coroutineScope it.value
+                return it.value
             }
-        val lists =
-            user.accounts
-                .map { account ->
-                    async {
-                        val host = URI(account.host).host
-                        val token = auth.gitToken(cookie, account)
-                        host to (token?.let { listed(host, it) } ?: refusedBy(host))
-                    }
-                }
-                .awaitAll()
-        val names = lists.flatMap { (host, list) ->
-            list.items.filter(::canPush).map { "$host/${it.text("full_name")}".lowercase() }
-        }
-        val problem = lists.firstOrNull { it.second.isFailed }?.second?.problem
-        Pushable(names.toSet(), lists.all { it.second.problem == null }, problem).also {
-            if (problem == null) pushable[user.id] = known(it)
-        }
+        val list = auth.gitToken(cookie, account)?.let { listed(host, it) } ?: refusedBy(host)
+        val names = list.items.filter(::canPush).map { "$host/${it.text("full_name")}".lowercase() }
+        val found = Pushable(host, names.toSet(), list.problem.takeIf { list.isFailed })
+        pushable[key] =
+            if (found.problem == null) known(found)
+            else Known(found, now() + 1.minutes.inWholeMilliseconds)
+        return found
     }
 
     /** @return the repositories of one account, and what went wrong */

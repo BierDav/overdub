@@ -70,24 +70,24 @@ class Apps(
         // their own ones first, then the oldest
         val connected = db.use {
             query(
-                """SELECT lower(repository) AS name, max(CASE WHEN owner = ? THEN 1 ELSE 0 END) AS is_own
+                """SELECT lower(repository) AS name
                 FROM (SELECT repository, created_by AS owner, created_at AS since FROM apps
                 UNION ALL SELECT repository, owner, app_since FROM key_copies WHERE app IS NULL) a
-                WHERE repository IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, min(since) LIMIT 1000""",
+                WHERE repository IS NOT NULL GROUP BY 1
+                ORDER BY max(CASE WHEN owner = ? THEN 1 ELSE 0 END) DESC, min(since) LIMIT 1000""",
                 user.id,
             ) {
-                it.getString(1) to (it.getInt(2) == 1)
+                it.getString(1)
             }
         }
         if (connected.isEmpty()) return emptyList<String>() to null
-        val listed = git.pushable(user, cookie)
-        val names = listed.names.toMutableSet()
-        var problem = listed.problem
-        // The list has the present name of each, and may not have all.
-        val others = connected.filter { (name, isOwn) ->
-            name !in names && (isOwn || !listed.isAll)
-        }
-        for ((name, _) in others.take(MAX_ASKED)) try {
+        val accounts = git.pushable(user, cookie)
+        val names = accounts.flatMap { it.names }.toMutableSet()
+        var problem = accounts.firstNotNullOfOrNull { it.problem }
+        // a list has the present name of each, and at most the 1,000 with the newest changes
+        val answering = accounts.filter { it.problem == null }.map { it.host }
+        val others = connected.filter { it !in names && it.substringBefore('/') in answering }
+        for (name in others.take(MAX_ASKED)) try {
             if (git.canPush(user, cookie, name)) names += name
         } catch (e: Refused) {
             problem = e.message
@@ -417,7 +417,7 @@ class Apps(
         /** Anybody can make up devices, and somebody with a token more tokens. */
         const val MAX_SHOWN = 200
         /** Each costs a request to GitHub or Gitea. */
-        const val MAX_ASKED = 50
+        const val MAX_ASKED = 20
         /** How many names are in one query. */
         const val AT_ONCE = 500
         const val MAX_ID = 40

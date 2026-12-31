@@ -119,7 +119,7 @@ internal abstract class TestServer {
     val messages = messages()
 
     var pusher = "jane"
-    /** How often the server has asked others. */
+    /** How often the server has asked GitHub, which has a limit for each user. */
     @Volatile var asked = 0
     var isDown = false
 
@@ -163,7 +163,7 @@ internal abstract class TestServer {
     private val outside =
         HttpClient(
             MockEngine { request ->
-                asked++
+                if (request.url.host == "api.github.com") asked++
                 page(request.url)?.let {
                     return@MockEngine it
                 }
@@ -192,7 +192,8 @@ internal abstract class TestServer {
                             """{"access_token": "git-$who"}"""
                         isDown -> return@MockEngine respond("", HttpStatusCode.BadGateway)
                         path == "/user/repos" -> "[$shop]"
-                        path == "/repos/jane/shop" -> shop
+                        // GitHub leads from an old name to the new one
+                        path in listOf("/repos/jane/shop", "/repos/jane/old-name") -> shop
                         path.startsWith("/repos/jane/shop/git/trees/") ->
                             """{"tree": [{"path": "README.md"}, {"path": "app/overdub/1.4/android.manifest"}]}"""
                         path == "/repos/jane/shop/contents/app/overdub/1.4/android.manifest" ->

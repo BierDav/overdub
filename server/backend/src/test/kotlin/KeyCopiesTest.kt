@@ -189,7 +189,11 @@ internal class KeyCopiesTest : TestServer() {
         junk("other", 1_500, "'github.com/a/' || i", "'mallory'")
         val before = asked
         assertEquals(listOf(left), ask<List<RemovedKeys>>("GET", "/removed-keys"))
-        assertTrue(asked - before < 10, "GitHub was asked ${asked - before} times")
+        // about 20 names of others, because one can be the old name of a repository
+        assertTrue(asked - before < 30, "GitHub was asked ${asked - before} times")
+        val after = asked
+        ask<List<RemovedKeys>>("GET", "/removed-keys")
+        assertEquals(after, asked, "the answers are known for some minutes")
         junk("same", 1_100, "repository", "owner", isLater = true)
         assertContains(ask<List<RemovedKeys>>("GET", "/removed-keys"), left)
         assertContains(send("GET", "/removed-keys/${left.id}").bodyAsText(), "FIRST")
