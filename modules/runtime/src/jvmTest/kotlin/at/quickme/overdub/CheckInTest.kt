@@ -132,6 +132,17 @@ class CheckInTest {
     }
 
     @Test
+    fun `an old version that is still open does not speak for the new one`() {
+        val old = start()
+        old.signal("opened")
+        start("newer").signal("done")
+        assertFalse(old.download(address))
+        assertEquals(emptyList(), said)
+        start("newer").download(address)
+        assertEquals(listOf("- 1 done"), lines("signal"))
+    }
+
+    @Test
     fun `a crash is told once, without its message, as soon as the server listens`() {
         // the ID is random, so it can look like a part of the message
         java.io.File(directory, "id").writeText("5678".repeat(8))

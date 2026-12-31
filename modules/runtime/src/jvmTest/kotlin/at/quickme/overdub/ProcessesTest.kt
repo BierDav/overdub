@@ -62,6 +62,9 @@ class ProcessesTest {
         directory.deleteRecursively()
     }
 
+    /** Runs that end without a word. */
+    private fun badStarts(count: Int) = repeat(count) { start(isPhone = true).kill() }
+
     private fun start(withUi: Boolean = true, host: String = "host", isPhone: Boolean = false) =
         App(host, isPhone).also { it.ask("start $withUi") }
 
@@ -127,18 +130,57 @@ class ProcessesTest {
         app.ask("worked")
         push.ask("crashed")
         assertStrikes(1)
-        app.ask("worked")
         late.ask("crashed")
+        assertStrikes(2)
+    }
+
+    @Test
+    fun `bad runs before one that worked are over for every process`() {
+        history(1)
+        badStarts(2)
+        val push = start(withUi = false, isPhone = true)
+        start(isPhone = true).ask("worked")
+        push.ask("crashed")
         assertStrikes(1)
+    }
+
+    @Test
+    fun `the UI of a second process counts next to one that is still starting`() {
+        history(1)
+        start().apply { ask("accept 2") }.kill()
+        val both = listOf(start(), start(withUi = false).apply { ask("opened") })
+        both.forEach { it.kill() }
+        assertEquals("1.4.1", start().ask("running"))
+    }
+
+    @Test
+    fun `one crash is enough for a new update, also while another process tries it`() {
+        history(1)
+        start().apply { ask("accept 2") }.kill()
+        start(isPhone = true)
+        start(withUi = false, isPhone = true).ask("crashed")
+        assertEquals("1.4.1", start(isPhone = true).ask("running"))
+    }
+
+    @Test
+    fun `a window that works is not on trial any more, even after an exception`() {
+        history(1)
+        val first = start()
+        start().ask("worked")
+        first.ask("crashed")
+        first.ask("worked")
+        first.ask("accept 2")
+        repeat(2) { start().kill() }
+        assertEquals("1.4.1", start().ask("running"))
     }
 
     @Test
     fun `a crash does not take back what other processes have counted`() {
         history(1)
         val push = start(withUi = false, isPhone = true)
-        repeat(2) { start(isPhone = true).kill() }
+        badStarts(2)
         push.ask("crashed")
-        assertStrikes(2)
+        assertStrikes(3)
     }
 
     @Test

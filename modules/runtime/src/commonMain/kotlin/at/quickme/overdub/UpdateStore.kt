@@ -37,8 +37,11 @@ internal class UpdateStore(
     /** An exception is about to end the app, which may take a moment. */
     @Volatile private var isEnding = false
 
-    /** Bad runs in a row before this one, without a start elsewhere that may still work. */
-    private var strikes = 0
+    /**
+     * What a crash has to add to the bad runs in the memory: 1 if this run is not one of them yet,
+     * and after [worked] those that it has taken away.
+     */
+    private var missing = 1
 
     private val isDownloading = AtomicBoolean(false)
 
@@ -84,9 +87,7 @@ internal class UpdateStore(
         memory = remembered()
         isReady = true
         isAlone = processes.enter()
-        val tried = memory.current?.number
-        val undecided = if (processes.tries()) 0 else 1
-        giveUpOnBadUpdate(undecided)
+        giveUpOnBadUpdate(undecided = if (processes.tries()) 0 else 1)
         takeNext()
         val module = firstGood() ?: return null
         val update = checkNotNull(memory.current)
@@ -94,8 +95,8 @@ internal class UpdateStore(
             report("cannot write the fonts of update ${update.number}, so the app runs as shipped")
             return null
         }
-        strikes = maxOf(0, update.strikes - if (update.number == tried) undecided else 0)
         isOpened = withUi
+        if (withUi) missing = 0
         // An update may only run if the next start is sure to know about it.
         if (!note(if (withUi) update.strikes + 1 else update.strikes)) {
             report("cannot write to the folder for updates, so the app runs as shipped")
@@ -120,16 +121,20 @@ internal class UpdateStore(
         isOpened = true
         change {
             processes.tries()
-            it.copy(strikes = withThisRun(it))
+            it.copy(strikes = it.strikes + missing).also { missing = 0 }
         }
     }
 
     fun worked() {
         val update = running
         if (update == null || isEnding) return
-        if (update.worked && update.strikes == 0) return
-        isOpened = true
-        change { it.copy(worked = true, strikes = 0) }
+        if (!update.worked || update.strikes != 0) {
+            isOpened = true
+            change {
+                missing += it.strikes
+                it.copy(worked = true, strikes = 0)
+            }
+        }
         processes.decided()
     }
 
@@ -146,9 +151,6 @@ internal class UpdateStore(
             save()
         }
     }
-
-    /** The bad runs in a row if this is one, too. Another process may have noted more of them. */
-    private fun withThisRun(update: Current) = maxOf(strikes + 1, update.strikes)
 
     /** Does nothing if the files are not for this process any more, or cannot be read. */
     private fun inFolder(action: () -> Unit) {
@@ -179,8 +181,10 @@ internal class UpdateStore(
         isEnding = UNCAUGHT_ENDS_APP
         change {
             when {
-                !it.worked -> it.copy(strikes = LIMIT_NEW)
-                UNCAUGHT_ENDS_APP -> it.copy(strikes = withThisRun(it))
+                // also if the next start takes one away, because another process is still trying it
+                !it.worked -> it.copy(strikes = LIMIT_NEW + 1)
+                // at least 1: another process may have called `worked` since this run was counted
+                UNCAUGHT_ENDS_APP -> it.copy(strikes = maxOf(1, it.strikes + missing))
                 else -> it
             }
         }
@@ -212,6 +216,8 @@ internal class UpdateStore(
         if (!isReady || !isDownloading.compareAndSet(expectedValue = false, newValue = true))
             return false
         return try {
+            // the check-in, too, is only about our own version of the app
+            if (!processes.oneAtATime(writes = false) { refresh() }) return false
             if (isPassing) problem = null
             fetch(server.trimEnd('/'), groups)
             processes.oneAtATime(writes = false) {
@@ -226,7 +232,8 @@ internal class UpdateStore(
     }
 
     private fun fetch(server: String, groups: Set<String>) {
-        val source = UpdateSource(host, reports, ::running, ::offline)
+        val source =
+            UpdateSource(host, reports, ::running, { inFolder { reports.arrived(it) } }, ::offline)
         val update = source.fetch(server, groups, folder.read(LATEST)?.decodeToString()) ?: return
         if (check(update.body, update.piece) == Answers.REFUSED) isPassing = true
         else
