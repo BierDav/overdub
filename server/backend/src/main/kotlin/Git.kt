@@ -51,6 +51,7 @@ class Git(
 
     private val access = ConcurrentHashMap<String, Known<Boolean>>()
     private val pushable = ConcurrentHashMap<String, Known<Pushable>>()
+    private val singles = ConcurrentHashMap<String, Asked>()
     private val manifests = ConcurrentHashMap<String, Known<List<Manifest>>>()
 
     private class Found(val repository: Repository, val changed: Instant)
@@ -88,19 +89,64 @@ class Git(
 
     private suspend fun pushable(user: User, account: GitAccount, cookie: String?): Pushable {
         val host = URI(account.host).host
-        val key = "${user.id} $host"
+        val key = "${user.id} $host ${account.target}"
         pushable[key]
             ?.takeIf { it.until > now() }
             ?.let {
                 return it.value
             }
-        val list = auth.gitToken(cookie, account)?.let { listed(host, it) } ?: refusedBy(host)
+        // not remembered: the next sign-in may have one
+        val token =
+            auth.gitToken(cookie, account)
+                ?: return Pushable(host, emptySet(), refusedBy(host).problem)
+        val list = listed(host, token)
         val names = list.items.filter(::canPush).map { "$host/${it.text("full_name")}".lowercase() }
         val found = Pushable(host, names.toSet(), list.problem.takeIf { list.isFailed })
         pushable[key] =
             if (found.problem == null) known(found)
             else Known(found, now() + 1.minutes.inWholeMilliseconds)
         return found
+    }
+
+    /** What was asked one by one for a user, and whether they can push there. */
+    private class Asked(val until: Long) {
+        val answers = ConcurrentHashMap<String, Boolean>()
+        @Volatile var problem: String? = null
+    }
+
+    /**
+     * Which of the [names] the user can push to. Others may have chosen these, and can change them
+     * all the time. So it asks only for the first [MAX_ASKED] in five minutes, and also remembers
+     * if there was no answer.
+     *
+     * @param kind has a limit of its own
+     */
+    suspend fun pushable(
+        user: User,
+        cookie: String?,
+        names: List<String>,
+        kind: String,
+    ): Pair<Set<String>, String?> {
+        val asked =
+            checkNotNull(
+                singles.compute("${user.id} $kind") { _, old ->
+                    old?.takeIf { it.until > now() } ?: Asked(now() + 5.minutes.inWholeMilliseconds)
+                }
+            )
+        // taken before anything is asked, because two requests can come at the same time
+        val mine =
+            synchronized(asked) {
+                names
+                    .filterNot { asked.answers.containsKey(it) }
+                    .take(MAX_ASKED - asked.answers.size)
+                    .onEach { asked.answers[it] = false }
+            }
+        for (name in mine) try {
+            asked.answers[name] = canPush(user, cookie, name)
+        } catch (e: Refused) {
+            asked.problem = e.message
+        }
+        return names.filter { asked.answers[it] == true }.toSet() to asked.problem
     }
 
     /** @return the repositories of one account, and what went wrong */
@@ -342,6 +388,7 @@ class Git(
         /** Without anything that makes one repository look like many. */
         val NAME = Regex("[A-Za-z0-9.:-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
         private const val UNAVAILABLE = 503
+        private const val MAX_ASKED = 20
         val BUILD = Regex("[0-9a-f]{16}")
         private val MANIFEST = Regex("(?:^|/)overdub/([^/]+)/([^/]+)\\.manifest$")
         private const val PARALLEL = 8

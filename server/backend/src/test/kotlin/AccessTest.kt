@@ -141,6 +141,31 @@ internal class AccessTest : TestServer() {
         assertTrue(asked - before < 10, "it was asked ${asked - before} times")
     }
 
+    /** Mallory connects others all the time, or GitHub answers with an error. */
+    @Test
+    fun `nobody uses up the requests of others`() = test {
+        connect()
+        db.use {
+            run(
+                """WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400)
+                INSERT INTO apps (id, name, public_key, plan, repository, created_by, created_at)
+                SELECT 'm' || i, 'A', public_key, plan, 'github.com/' || CASE WHEN i % 2 = 0 THEN 'a' ELSE 'down' END || '/' || i,
+                'mallory', i FROM n, apps WHERE id = 'shop'"""
+            )
+        }
+        val before = asked
+        repeat(10) {
+            assertEquals(1, ask<List<App>>("GET", "/apps").size)
+            db.use {
+                run(
+                    "DELETE FROM apps WHERE created_by = 'mallory' AND created_at <= ?",
+                    20L * (it + 1),
+                )
+            }
+        }
+        assertTrue(asked - before < 30, "GitHub was asked ${asked - before} times")
+    }
+
     /** Whoever the server lets in can connect as many as they like. */
     @Test
     fun `nobody hides the apps of others behind their own`() = test {

@@ -190,7 +190,8 @@ internal abstract class TestServer {
                             """{"sub": "$who", "name": "${who.replaceFirstChar(Char::uppercase)}", "identities": {${linked.joinToString { """"$it": {"details": {"rawData": {"login": "$who"}}}""" }}}}"""
                         path.startsWith("/api/my-account/identities/") ->
                             """{"access_token": "git-$who"}"""
-                        isDown -> return@MockEngine respond("", HttpStatusCode.BadGateway)
+                        isDown || path.startsWith("/repos/down/") ->
+                            return@MockEngine respond("", HttpStatusCode.BadGateway)
                         path == "/user/repos" -> "[$shop]"
                         // GitHub leads from an old name to the new one
                         path in listOf("/repos/jane/shop", "/repos/jane/old-name") -> shop

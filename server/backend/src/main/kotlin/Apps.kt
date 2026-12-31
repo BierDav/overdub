@@ -67,17 +67,16 @@ class Apps(
      * chosen those, and can have connected thousands.
      */
     private suspend fun pushable(user: User, cookie: String?): Pair<List<String>, String?> {
-        // their own ones first, then the oldest
+        // the oldest first
         val connected = db.use {
             query(
-                """SELECT lower(repository) AS name
+                """SELECT lower(repository) AS name, max(CASE WHEN owner = ? THEN 1 ELSE 0 END) AS is_own
                 FROM (SELECT repository, created_by AS owner, created_at AS since FROM apps
                 UNION ALL SELECT repository, owner, app_since FROM key_copies WHERE app IS NULL) a
-                WHERE repository IS NOT NULL GROUP BY 1
-                ORDER BY max(CASE WHEN owner = ? THEN 1 ELSE 0 END) DESC, min(since) LIMIT 1000""",
+                WHERE repository IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, min(since) LIMIT 1000""",
                 user.id,
             ) {
-                it.getString(1)
+                it.getString(1) to (it.getInt(2) == 1)
             }
         }
         if (connected.isEmpty()) return emptyList<String>() to null
@@ -85,12 +84,15 @@ class Apps(
         val names = accounts.flatMap { it.names }.toMutableSet()
         var problem = accounts.firstNotNullOfOrNull { it.problem }
         // a list has the present name of each, and at most the 1,000 with the newest changes
-        val answering = accounts.filter { it.problem == null }.map { it.host }
-        val others = connected.filter { it !in names && it.substringBefore('/') in answering }
-        for (name in others.take(MAX_ASKED)) try {
-            if (git.canPush(user, cookie, name)) names += name
-        } catch (e: Refused) {
-            problem = e.message
+        val hosts = accounts.map { it.host }
+        val missing = connected.filter { (name, _) ->
+            name !in names && name.substringBefore('/') in hosts
+        }
+        val (own, others) = missing.partition { it.second }
+        for ((kind, some) in listOf("own" to own, "others" to others)) {
+            val (found, failure) = git.pushable(user, cookie, some.map { it.first }, kind)
+            names += found
+            problem = problem ?: failure
         }
         return names.toList() to problem
     }
@@ -416,8 +418,6 @@ class Apps(
         const val MAX_NAME = 80
         /** Anybody can make up devices, and somebody with a token more tokens. */
         const val MAX_SHOWN = 200
-        /** Each costs a request to GitHub or Gitea. */
-        const val MAX_ASKED = 20
         /** How many names are in one query. */
         const val AT_ONCE = 500
         const val MAX_ID = 40
