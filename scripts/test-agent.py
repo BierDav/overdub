@@ -23,7 +23,7 @@ def check(folder):
     shutil.copytree(ROOT / "samples/counter", app, ignore=shutil.ignore_patterns(
         ".gradle", ".kotlin", "build", "overdub", "local.properties"))
     source = app / "src/commonMain/kotlin/App.kt"
-    source.write_text(source.read_text() + "\nval welcome = greeting(1)\n")
+    source.write_text(source.read_text() + "\nval welcome = greeting(1)\nval port = \"1\".toInt()\n")
     fixtures = app / "src/agent/kotlin/Fixtures.kt"
     shutil.copy(ROOT / "scripts/AgentFixtures.kt", fixtures.parent)
     fixtures.write_text(fixtures.read_text().replace("args, OverdubApp,",
@@ -190,10 +190,26 @@ def check(folder):
         assert "Not a single tap" in labels(session(b, "snapshot"))
         assert session(a, "events")["cursor"] >= 3
         assert session(phone, "events")["cursor"] >= 3
-        session(phone, "revoke")
-        session(phone, "status", error="no_session")
         session(a, "scene stop", "--control", three)
         session(b, "scene stop", "--control", two)
+
+        def save(text):
+            known = {r["id"] for r in agent("revisions")["revisions"]}
+            source.write_text(text)
+            return until(lambda: next((r["id"] for r in agent("revisions")["revisions"]
+                                       if r["id"] not in known), None))
+
+        good = source.read_text()
+        broken = save(good.replace('"1".toInt()', '"x".toInt()'))
+        until(lambda: session(phone, "status").get("refused") == broken)
+        assert session(phone, "status")["installed"] == revision, "the version before it goes on"
+        events = session(phone, "events")["events"]
+        assert any("NumberFormatException" in e.get("trace", "") for e in events), events
+        repaired = save(good.replace("Tapped once", "Tapped one time"))
+        until(lambda: session(phone, "status").get("rendered") == repaired)
+        assert session(phone, "status").get("refused") is None
+        session(phone, "revoke")
+        session(phone, "status", error="no_session")
         assert not agent("list")["sessions"]
         if os.environ.get("OVERDUB_AGENT_EVIDENCE"):
             for name in ("initial.png", "updated.png"):

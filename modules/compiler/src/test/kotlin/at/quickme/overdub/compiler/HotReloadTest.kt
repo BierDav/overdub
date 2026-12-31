@@ -6,6 +6,9 @@ import kotlin.test.assertEquals
 
 /** Changes a running app several times and looks at its screen after every change. */
 class HotReloadTest {
+    /** Why changes did not stay. */
+    internal val problems = ArrayList<String>()
+
     @Test
     fun `an edit keeps the state of the function`() {
         val app = { text: String ->
@@ -638,8 +641,8 @@ class HotReloadTest {
             @Suppress("UNCHECKED_CAST")
             loader
                 .loadClass("sample.AppKt")
-                .getMethod("screens", List::class.java)
-                .invoke(null, updates) as List<String>
+                .getMethod("screens", List::class.java, MutableList::class.java)
+                .invoke(null, updates, problems) as List<String>
         }
 
     internal companion object {
@@ -669,7 +672,7 @@ class HotReloadTest {
             }
             fun Node.texts(): List<String> = (if (text in setOf("root", "nested")) emptyList() else listOf(text)) + children.flatMap { it.texts() }
 
-            fun screens(updates: List<ByteArray>): List<String> = runBlocking {
+            fun screens(updates: List<ByteArray>, problems: MutableList<String>): List<String> = runBlocking {
                 val clock = BroadcastFrameClock()
                 val root = Node()
                 val recomposer = Recomposer(coroutineContext + clock)
@@ -706,7 +709,7 @@ class HotReloadTest {
                 for (update in updates) {
                     val showing = launch(clock) {
                         try { reloader.show(at.quickme.overdub.Overdub.parse(update, Host)) }
-                        catch (_: at.quickme.overdub.dev.CrashedChange) {}
+                        catch (e: at.quickme.overdub.dev.CrashedChange) { problems += e.message!! }
                     }
                     var waited = 0
                     while (!showing.isCompleted) { frames(); check(++waited < 50) { "the update never finished after ${'$'}screens" } }

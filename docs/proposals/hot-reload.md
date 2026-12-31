@@ -41,6 +41,7 @@ React Fast Refresh and Vite set the bar for how it should feel: a component keep
 4. If the update replaces a class, objects of the old one may be anywhere. Then the whole UI starts again.
 5. An error in the code appears in the terminal. The app keeps running with the last version that worked.
 6. If the UI crashes with a change, at once or later on another screen, the version before it comes back, and the app says why in its log. A crash at once can also come from values that another version had saved with `rememberSaveable`, so Overdub tries the change a second time first. The next save is compared with the version on the screen. `overdub dev` does not know about the crash yet and says that the change is on the screen.
+7. If a top-level value throws while it starts, such as `val port = "x".toInt()`, the UI has not seen the change yet. The version before it goes on with all of its state, and the app reports the change as refused. Overdub does not try it a second time.
 
 Gradle ends together with `overdub dev`. If something kills `overdub dev` so hard that it cannot do that, the next start in the same checkout ends that Gradle first and says so. `.gradle/overdub/gradle.pid` remembers which process it is. If there is any doubt that it is still the same one, it stays. The Gradle daemon and the builds of other checkouts are left alone.
 
@@ -248,7 +249,7 @@ Two things about glass that have nothing to do with hot reload:
 - **A changed route** of the open page brings `NavHost` back to its start page, also if a function behind the route changed. Other edits keep the open pages.
 - **It can also start anew** if you go back to exactly what the installed app has.
 - **Changing how an argument is passed** can start the calling function anew. This includes switching between a constant and a computed value, passing on a parameter and using a default argument.
-- **Top-level values.** In development, Overdub recomputes a top-level `val` when it calls a changed function and its initializer is safe to repeat. It refreshes dependencies first, including across source files and modules. Values with side effects can require a new process.
+- **Top-level values.** In development, Overdub recomputes a top-level `val` when it calls a changed function and its initializer is safe to repeat. It refreshes dependencies first, including across source files and modules. Values with side effects can require a new process. If one of them throws, what the others did before stays done. If a value of the version before cannot start a second time, the installed app comes back.
 - **Put what you edit into a function of its own**, such as `OverdubDev(…) { App() }`. A change to content that stands directly in `setContent { … }` shows after a restart of the app.
 - **Rows of lazy lists** and everything else with a composition of its own start anew, too.
 - **The whole UI starts anew** if a class gets another supertype or an existing field gets another type.

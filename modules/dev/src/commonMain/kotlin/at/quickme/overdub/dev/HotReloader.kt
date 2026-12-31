@@ -16,6 +16,7 @@ import at.quickme.overdub.Module
 import at.quickme.overdub.NeedsRestart
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.OverdubHost
+import at.quickme.overdub.PatchError
 import at.quickme.overdub.Seen
 import at.quickme.overdub.overdubFresh
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -72,14 +73,21 @@ internal constructor(
 
     /**
      * On the UI thread, with a frame clock. The [update] has to come from the mode `dev`. If the UI
-     * crashes with it, the version before it comes back and this throws [CrashedChange].
+     * crashes with it or a top-level value cannot start, the version before it comes back and this
+     * throws [CrashedChange].
      */
     suspend fun show(update: Module) = show(update) {}
 
     internal suspend fun show(update: Module, installed: (Boolean) -> Unit) = turn.withLock {
+        val first = attempt(update, installed) ?: return@withLock
+        // A second attempt would only repeat what the start values did before one of them failed.
+        if (first.isStartValue) throw first
         // State that an older version saved can be the reason. It is gone after one attempt.
-        attempt(update, installed) ?: return@withLock
-        attempt(update, installed)?.let { throw it }
+        val second = attempt(update, installed) ?: return@withLock
+        // An initializer that failed in the first attempt, or can run only once, now says only
+        // that.
+        val isRepeat = second.isStartValue || first.crash is Error && second.crash is Error
+        throw CrashedChange(if (isRepeat) first.crash else second.crash, second.isBack)
     }
 
     private suspend fun attempt(update: Module, installed: (Boolean) -> Unit): CrashedChange? {
@@ -88,7 +96,13 @@ internal constructor(
         val crashed = crash() != null
         // Also makes Compose keep the next crash instead of ending the app.
         if (crashed) clearCompositionErrors() else rerunCrashed()
-        switch(update, installed)
+        try {
+            switch(update, installed)
+        } catch (e: StartValueFailed) {
+            val isBack = undo(before)
+            val isKept = isBack && Overdub.active === before
+            return CrashedChange(e.reason, isBack, isStartValue = true, isKept)
+        }
         // Compose drops what it had to run when it crashes, and a changed group that is not on the
         // screen does not bring it back.
         if (crashed) composition.invalidateAll()
@@ -123,12 +137,32 @@ internal constructor(
         return true
     }
 
+    /**
+     * The UI has not seen the version whose start value failed, so it can go on with everything
+     * that Compose keeps. False if it crashes.
+     */
+    private suspend fun undo(before: Module?): Boolean {
+        try {
+            install(before, force = true)
+        } catch (_: StartValueFailed) {
+            // It worked once. A library may allow that only one time.
+            return goBack(base)
+        }
+        composition.invalidateAll()
+        return drawn() == null || goBack(before)
+    }
+
     /** False if the UI crashes with every version. [to] can have the same mistake. */
     private suspend fun goBack(to: Module?): Boolean {
         val versions = listOf(to, base).distinct()
         for (version in versions) {
             clearCompositionErrors()
-            switch(version) {}
+            try {
+                switch(version) {}
+            } catch (_: StartValueFailed) {
+                // Compose still has what the version that crashed remembers.
+                break
+            }
             clearCompositionErrors()
             composition.invalidateAll()
             if (drawn() == null) return true
@@ -137,16 +171,34 @@ internal constructor(
         // tap, so it comes last.
         for (version in versions) {
             clearCompositionErrors()
-            install(version, force = true)
+            try {
+                install(version, force = true)
+            } catch (_: StartValueFailed) {
+                continue
+            }
             restart()
             if (drawn() == null) return true
         }
         return false
     }
 
+    /**
+     * The code of the app ran and threw. The version is active, but only with some of its values.
+     */
+    private class StartValueFailed(val reason: Throwable) : Exception(reason)
+
     private fun install(version: Module?, force: Boolean) {
-        if (version == null) Overdub.uninstall(force)
-        else Overdub.install(version, live = true, force = force)
+        try {
+            if (version == null) Overdub.uninstall(force)
+            else Overdub.install(version, live = true, force = force)
+        } catch (e: NeedsRestart) {
+            throw e
+        } catch (e: PatchError) {
+            throw e
+        } catch (e: Throwable) {
+            // An initializer that fails throws an Error.
+            throw StartValueFailed(e)
+        }
         showing = version.takeIf { it !== base }
     }
 
@@ -233,12 +285,29 @@ internal constructor(
 }
 
 /**
- * The UI cannot run with this change.
+ * The UI cannot run with this change, or a top-level value threw while it started.
  *
  * @property isBack an earlier version is on the screen again. If not, the UI crashes with that, too
  */
-class CrashedChange(crash: Throwable, val isBack: Boolean) :
-    Exception("the UI crashed with the change: $crash", crash)
+class CrashedChange
+internal constructor(
+    internal val crash: Throwable,
+    val isBack: Boolean,
+    internal val isStartValue: Boolean,
+    /** The version before it never left the screen. */
+    internal val isKept: Boolean,
+) :
+    Exception(
+        (if (isStartValue) "a start value failed" else "the UI crashed") +
+            // An initializer that failed wraps the reason in an Error without a text.
+            " with the change: ${if (crash is Error) crash.cause ?: crash else crash}",
+        crash,
+    ) {
+    constructor(
+        crash: Throwable,
+        isBack: Boolean,
+    ) : this(crash, isBack, isStartValue = false, isKept = false)
+}
 
 /**
  * For everything that is composed after this call at the same place.

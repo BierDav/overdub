@@ -26,16 +26,26 @@ internal class DevSession(
         result = DevStatus.REFUSED
         val phase =
             when {
+                error.isKept -> DevPhase.REFUSED
                 !error.isBack -> DevPhase.CRASHED
                 reloader.hasPreview -> DevPhase.RESTORED
                 else -> DevPhase.BASE_RESTORED
             }
         screen = DevActivity(phase, reason = error.message)
-        tools?.crashed(error.cause ?: error)
-        println(
-            "[overdub] ${error.message}" + if (error.isBack) ". An earlier version is back." else ""
-        )
-        error.cause?.printStackTrace()
+        if (error.isStartValue) {
+            // The version that failed was never installed, unlike one that crashes.
+            tools?.failure(error.crash)
+            tools?.refused("refused")
+            if (!error.isKept) tools?.restored()
+        } else tools?.crashed(error.crash)
+        val now =
+            when {
+                error.isKept -> ". The version before it goes on."
+                error.isBack -> ". An earlier version is back."
+                else -> ""
+            }
+        println("[overdub] ${error.message}$now")
+        error.crash.printStackTrace()
     }
 
     suspend fun run(paused: () -> Boolean) = coroutineScope {
