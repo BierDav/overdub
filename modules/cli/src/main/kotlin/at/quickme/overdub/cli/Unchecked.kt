@@ -34,9 +34,12 @@ internal class Unchecked(private val root: File) {
         return releases.map { (changed, since) ->
             val more = if (changed.size > SHOWN) " and ${changed.size - SHOWN} more" else ""
             "Not in any update, because only a store release can contain them. Changed since " +
-                "${since.joinToString()}: ${changed.take(SHOWN).joinToString()}$more"
+                "${since.joinToString()}: ${changed.take(SHOWN).joinToString().printable()}$more"
         }
     }
+
+    /** A line break in the name of a file could start a command for GitHub Actions. */
+    private fun String.printable() = map { if (it.isISOControl()) '?' else it }.joinToString("")
 
     /** Each target has a manifest of its own, which can come from another computer and commit. */
     private fun changed(app: KeptApp): List<String> {
@@ -61,13 +64,19 @@ internal class Unchecked(private val root: File) {
             else -> null
         }
 
-    /** The folders with an Xcode project, but not one that has everything else in it, too. */
+    /** The folders with an Xcode project, but not one that has Gradle modules in it, too. */
     private val xcodeFolders by lazy {
         files
             .filter { XCODE_PROJECT in it }
             .map { it.substringBefore(XCODE_PROJECT).substringBeforeLast('/', "") }
             .distinct()
-            .filter { it.isNotEmpty() && !root.startsWith(File(top, it)) }
+            .filter { folder ->
+                folder.isNotEmpty() &&
+                    !root.startsWith(File(top, folder)) &&
+                    files.none {
+                        it.startsWith("$folder/") && it.substringAfterLast('/') in BUILD_FILES
+                    }
+            }
     }
 
     private fun isOfXcode(path: String) =

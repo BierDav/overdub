@@ -170,8 +170,8 @@ class UpdateTest {
         commit()
         write("androidApp/src/test/Test.kt", "b".toByteArray())
         run("--check").output.let { assertFalse("Changed since 2" in it, it) }
-        write("androidApp/New.kt", "b".toByteArray())
-        assertContains(run("--check").output, since("2, 3", listOf("androidApp/New.kt")))
+        write("androidApp/New\n.kt", "b".toByteArray())
+        assertContains(run("--check").output, since("2, 3", listOf("androidApp/New?.kt")))
 
         val head = ProcessBuilder("git", "rev-parse", "HEAD").directory(dir).start()
         write(".git/shallow", head.inputStream.readBytes())
