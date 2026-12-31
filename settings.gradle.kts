@@ -17,6 +17,12 @@ dependencyResolutionManagement {
             }
         }
         google()
+        // Versions of Overdub that are out: the ZIP with the Maven repository of each.
+        ivy("https://github.com/BierDav/overdub/releases/download") {
+            patternLayout { artifact("v[revision]/[module]-[revision].[ext]") }
+            metadataSources { artifact() }
+            content { includeGroup("at.quickme.overdub.released") }
+        }
     }
 }
 

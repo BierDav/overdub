@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     alias(libs.plugins.kotlin.jvm)
     id("overdub.kotlin")
@@ -65,6 +67,34 @@ dependencies {
     fixtureClasspath(libs.serialization.core.jvm)
 }
 
+// A version that apps in the store were built with. It makes the apps in `src/test/frozen`, and all
+// store builds of the tests with `-Poverdub.otherPlugin=released`.
+val releasedVersion = "0.1.0-beta.10"
+val releasedChecksum = "7e1198363e961b51248cee833b531575bd2e532f09f644fbf15e8a25f793b955"
+val released = configurations.create("released")
+
+dependencies { released("at.quickme.overdub.released:overdub-maven:$releasedVersion@zip") }
+
+val unpackReleased =
+    tasks.register<Sync>("unpackReleased") {
+        description = "Unpacks the plugin and the runtime of the version that is out."
+        val zip: FileCollection = released
+        val checksum = releasedChecksum
+        inputs.property("checksum", checksum)
+        from(provider { zipTree(zip.singleFile) }) {
+            include("**/overdub-compiler-$releasedVersion.jar")
+            include("**/overdub-runtime-jvm-$releasedVersion.jar")
+            eachFile { path = name.replace("-$releasedVersion", "") }
+            includeEmptyDirs = false
+        }
+        into(layout.buildDirectory.dir("released"))
+        doFirst {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val found = digest.digest(zip.singleFile.readBytes()).toHexString()
+            check(found == checksum) { "${zip.singleFile} has the checksum $found, not $checksum" }
+        }
+    }
+
 /** What the test harness needs to know, see `Compiler.kt`. */
 fun Test.useHarness(classpath: FileCollection) {
     val plugin = tasks.jar.flatMap { it.archiveFile }
@@ -85,7 +115,13 @@ tasks.test {
     val otherPlugin = providers.gradleProperty("overdub.otherPlugin").orElse("false")
     inputs.property("otherPlugin", otherPlugin)
     systemProperty("overdub.otherPlugin", otherPlugin.get())
-    systemProperty("overdub.freeze", providers.gradleProperty("overdub.freeze").getOrElse("false"))
+    val freeze = providers.gradleProperty("overdub.freeze").getOrElse("false")
+    systemProperty("overdub.freeze", freeze)
+    if (freeze == "true" || otherPlugin.get() == "released") {
+        inputs.files(unpackReleased)
+        val folder = layout.buildDirectory.dir("released").get().asFile
+        systemProperty("overdub.released", folder.path)
+    }
     // The test would otherwise be up to date with another app.
     inputs.dir("src/test/frozen").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("overdub.frozen", file("src/test/frozen").path)
