@@ -625,6 +625,8 @@ internal fun OverdubExtension.patch(
             .forEach(::add)
     }
     val reallyChanged = (changed - refreshed.toSet() + fresh).toSet()
+    // what no device ever takes from the installed app
+    val fromUpdate = reallyChanged.toMutableSet()
     // A device compares the bodies of a universal update with what the plugin of its app wrote.
     val universal = !isOther && (installed.family != null || o["universal"] != null)
     val bodies = HashMap<Int, String>()
@@ -644,7 +646,10 @@ internal fun OverdubExtension.patch(
         // A class in this or another module may exist only in the update. A native
         // x::class would see its bridge, even when the body has the right hash.
         if (named.isNotEmpty() || others.parts.any { it.classes.isNotEmpty() })
-            for (look in looks) bodies.remove(look.id)
+            for (look in looks) {
+                bodies.remove(look.id)
+                its.first { it.key == look.key }.let(fromUpdate::add)
+            }
     }
     o["also"]?.let { r ->
         val re = Regex(r)
@@ -822,12 +827,16 @@ internal fun OverdubExtension.patch(
         if (reload != null) emptyList<String>() to emptyList()
         else {
             val references = References(interp)
-            val inUpdate = references.inUpdate(reallyChanged, np, extended.keys)
+            val inUpdate = references.inUpdate(fromUpdate, np, extended.values)
             if (inUpdate.isEmpty()) emptyList<String>() to emptyList()
             else
                 unequal(
                     inUpdate,
-                    references.unchanged(its.filter { it !in reallyChanged }, own, extended),
+                    references.unchanged(
+                        its.filter { it !in fromUpdate && staticProp(it) !in np },
+                        own,
+                        extended,
+                    ),
                 )
         }
     for (x in notes + minor) rep.append("  note: $x\n")

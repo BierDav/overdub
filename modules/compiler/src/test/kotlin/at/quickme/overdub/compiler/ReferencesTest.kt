@@ -5,7 +5,9 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
-/** References such as `this::onEvent` that are in the update and in code that it does not change. */
+/**
+ * References such as `this::onEvent` that are in the update and in code that it does not change.
+ */
 class ReferencesTest {
     /**
      * Each program leaves something behind if one of its two sides changes. The build has to warn
@@ -22,7 +24,11 @@ class ReferencesTest {
         val report = build.compilePatch(b, options = arrayOf(UNIVERSAL))
         assertEquals(warns, "warning: " in report, "$app\n$report")
         build.compilePatch(b)
-        val native = Build(b).run { compile(host); run(host, patched = false) }
+        val native =
+            Build(b).run {
+                compile(host)
+                run(host, patched = false)
+            }
         assertEquals(warns, native != build.run(build.host, patched = true), app)
     }
 
@@ -90,6 +96,94 @@ class ReferencesTest {
         )
     }
 
+    /**
+     * The installed app calls the super constructor of an extended class, the update does the rest.
+     */
+    @Test
+    fun `an extended class`() {
+        fun app(classes: String, value: String) =
+            """
+            fun on() {}
+            open class P(val f: () -> Unit)
+            $classes
+            fun start(): String { all.add($value); return "a" }
+            fun stop(): String { all.remove(::on); return "b" }
+            fun result() = start() + stop() + all.size
+            """
+        val more = "val n = 1" to "val n = 1; val m = 2"
+        fun both(s: String) = s.replace("\"b\"", "\"c\"").replace(more.first, more.second)
+        for (classes in
+            listOf(
+                "class Q : P(::on) { val n = 1 }",
+                "class Q : P(::on) { val f2 = ::on; val n = 1 }",
+            )) {
+            val old = app(classes, "Q().f")
+            assertWarns(old, old, both(old))
+        }
+        // the field gets its value from the update and is compared there
+        val field = app("class Q { val f = ::on; val n = 1 }", "Q().f")
+        assertWarns(field, field, both(field), warns = false)
+        assertWarns(field, more.first, more.second)
+    }
+
+    @Test
+    fun `a property that gets another type`() {
+        val app =
+            """
+            fun on() {}
+            val handler: (() -> Unit)? = ::on
+            fun start(): String { all.add(handler!!); return "a" }
+            fun stop(): String { all.remove(::on); return "b" }
+            fun result() = start() + stop() + all.size
+            """
+        val new =
+            app.replace("(() -> Unit)?", "() -> Unit").replace("!!", "").replace("\"b\"", "\"c\"")
+        assertWarns(app, app, new, warns = false)
+    }
+
+    /**
+     * With a new class in the update, each function with `x::class` runs from it on every device.
+     * Here the type shows that it cannot meet the new class, so nothing else has changed it.
+     */
+    @Test
+    fun `a function that always runs from an update for all builds`() {
+        fun app(more: String) =
+            """
+            $BUS
+            fun on() {}
+            $more
+            fun start(n: Number): String { all.add(::on); return "a" + (n::class == Int::class) }
+            fun stop(): String { all.remove(::on); return "b" }
+            fun result() = start(1) + stop() + all.size + more()
+            """
+        val build = Build(app("fun more() = 1"))
+        build.compileHost(UNIVERSAL)
+        val new = app("class New(val y: Int)\nfun more() = New(1).y")
+        assertContains(build.compilePatch(new, options = arrayOf(UNIVERSAL)), "warning: ")
+    }
+
+    @Test
+    fun `other ways to look for an equal one`() {
+        fun app(helpers: String, start: String, stop: String) =
+            """
+            fun on() {}
+            val map = HashMap<Any, Int>()
+            $helpers
+            fun start(): String { $start; return "a" }
+            fun stop(): String { $stop; return "b" }
+            fun result() = start() + stop() + all.size + keys.size + map.size
+            """
+        val default = "fun remove(l: () -> Unit = ::on) { all.remove(l) }"
+        val inline = "inline val ref: () -> Unit get() = ::on"
+        for (it in
+            listOf(
+                app(default, "all.add(::on)", "remove()"),
+                app(inline, "all.add(ref)", "all.remove(ref)"),
+                app("", "map.putIfAbsent(::on, 1)", "map.putIfAbsent(::on, 1)"),
+                app("", "keys.addAll(listOf(::on))", "keys.addAll(listOf(::on))"),
+            )) assertWarns(it, "\"b\"", "\"c\"")
+    }
+
     @Test
     fun `two references on one line`() {
         val app =
@@ -113,9 +207,18 @@ class ReferencesTest {
             fun stop(): String { all.remove(::on); return "b" }
             fun result(): String { O.In().start(); return stop() + O.x + all.size }
             """
-        fun more(s: String) = s.replace("val x: Int; init { x = 1 }", "val x: Int; val y: String; init { x = 1; y = \"\" }")
+        fun more(s: String) =
+            s.replace(
+                "val x: Int; init { x = 1 }",
+                "val x: Int; val y: String; init { x = 1; y = \"\" }",
+            )
         assertWarns(more(app), "\"b\"", "\"c\"")
-        assertWarns(app, "val x: Int; init { x = 1 }", "val x: Int; val y: String; init { x = 1; y = \"\" }", warns = false)
+        assertWarns(
+            app,
+            "val x: Int; init { x = 1 }",
+            "val x: Int; val y: String; init { x = 1; y = \"\" }",
+            warns = false,
+        )
     }
 
     @Test
@@ -133,7 +236,10 @@ class ReferencesTest {
         val build = Build("$BUS\n$app")
         build.compileHost()
         val report = build.compilePatch("$BUS\n${app.replace("\"b\"", "\"c\"")}")
-        val text = Regex("warning: App.kt:(\\d+): the reference to on is not equal to the one at App.kt:(\\d+), ")
+        val text =
+            Regex(
+                "warning: App.kt:(\\d+): the reference to on is not equal to the one at App.kt:(\\d+), "
+            )
         val (changed, unchanged) = checkNotNull(text.find(report), { report }).destructured
         assertEquals(1, changed.toInt() - unchanged.toInt())
     }

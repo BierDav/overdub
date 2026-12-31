@@ -328,11 +328,7 @@ internal class KeptApp(root: File, val module: File, val release: String, val ta
     private fun warnings(linked: UpdateFile?): List<String> {
         val report = File(built, "report.txt")
         if (linked != null || !report.exists()) return emptyList()
-        return report
-            .readLines()
-            .map { it.trim() }
-            .filter { it.startsWith(WARNING) }
-            .distinct()
+        return report.readLines().map { it.trim() }.filter { it.startsWith(WARNING) }.distinct()
     }
 
     private fun keep(file: File, type: String): File {
@@ -371,8 +367,8 @@ internal enum class Kind {
 }
 
 /**
- * @property reasons why it needs a store release, from the compiler plugin and the library check, or
- *   warnings about an update
+ * @property reasons why it needs a store release, from the compiler plugin and the library check,
+ *   or warnings about an update
  * @property build only if nothing changed
  */
 internal class Result(
