@@ -8,6 +8,12 @@ inputs:
   project:
     description: Folder of the Gradle project
     default: .
+  store-files:
+    description: Files of your app that only a store release can contain, a pattern such as config/** in each line
+    default: ''
+  fail-on-store-files:
+    description: "true: fail if a file has changed that only a store release can contain, or if Git cannot say. Code that needs a store release is still no error"
+    default: 'false'
   version:
     description: Version of Overdub. Only needed if `uses` names a commit and not a version such as v0.1.0
     default: ''
@@ -40,6 +46,13 @@ runs:
       env:
         PROJECT: ${{ inputs.project }}
         CLI: ${{ inputs.cli }}
+        STORE_FILES: ${{ inputs.store-files }}
+        FAIL_ON_STORE_FILES: ${{ inputs.fail-on-store-files }}
       run: |
         cli="${CLI:-$(find "$RUNNER_TEMP/overdub-cli" -path '*/bin/overdub' -type f)}"
-        "$cli" update --check --project="$PROJECT"
+        options=(--check "--project=$PROJECT")
+        if [[ "$FAIL_ON_STORE_FILES" == true ]]; then options+=(--fail-on-store-files); fi
+        while IFS= read -r file; do
+          if [[ -n "$file" ]]; then options+=("--store-file=$file"); fi
+        done <<< "$STORE_FILES"
+        "$cli" update "${options[@]}"

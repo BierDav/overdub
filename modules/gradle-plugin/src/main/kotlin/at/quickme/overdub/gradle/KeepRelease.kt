@@ -1,6 +1,7 @@
 package at.quickme.overdub.gradle
 
 import java.io.File
+import java.io.IOException
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
@@ -62,6 +63,7 @@ abstract class KeepRelease : DefaultTask() {
             )
         (modules.get().values + new).forEach(::checkPlugin)
         keepKeys(File(dir, "keys"))
+        val isNew = !kept.exists()
         dir.mkdirs()
         // `overdub share --live` may have been here before, and Git would not see the files.
         File(dir, ".gitignore").delete()
@@ -73,6 +75,25 @@ abstract class KeepRelease : DefaultTask() {
             File(dir, "${AppModules.folderOf(path)}/${file.name}"),
             overwrite = true,
         )
+        // The same build again, from a later commit, does not change what is in the store.
+        val commit = commitOf(dir)
+        val source = File(dir, "${target.get()}.commit")
+        if (isNew) {
+            if (commit == null) {
+                source.delete()
+                logger.warn(
+                    "Overdub: something is not committed, or Git gives no answer, so " +
+                        "${release.get()} does not know the commit of this build. `overdub update` " +
+                        "can then miss a change in the Xcode project or the Android app. If this " +
+                        "build goes to the store, commit everything, delete $kept and run this " +
+                        "task again."
+                )
+            } else source.writeText(commit + "\n")
+        } else if (commit != null && source.isFile && source.readText().trim() != commit)
+            logger.lifecycle(
+                "Overdub: $source still has the commit of the first build. If this one is in the " +
+                    "store instead, write $commit into it."
+            )
         logger.lifecycle("Overdub: keep $dir in Git, updates of ${release.get()} need it")
     }
 
@@ -110,6 +131,31 @@ abstract class KeepRelease : DefaultTask() {
                     "those is in the store, it will never trust the new ones: set a new " +
                     "`release`. If nobody has it, delete the file and run this task again."
             )
+    }
+
+    /**
+     * The commit that this build is from. `overdub update` names what has changed since then in the
+     * parts of the app that no update can change.
+     *
+     * @return null without Git, or if something is not committed
+     */
+    private fun commitOf(folder: File): String? {
+        fun git(vararg words: String): String? =
+            try {
+                val process =
+                    ProcessBuilder("git", *words)
+                        .directory(folder)
+                        .redirectError(ProcessBuilder.Redirect.DISCARD)
+                        .start()
+                val text = process.inputStream.bufferedReader().readText().trim()
+                text.takeIf { process.waitFor() == 0 }
+            } catch (_: IOException) {
+                null
+            }
+        // This task has just written the files in the folder itself.
+        val others = arrayOf("--", ":/", ":(exclude).")
+        if (git("status", "--porcelain", "--untracked-files=no", *others) != "") return null
+        return git("rev-parse", "HEAD")
     }
 
     /** The first line of a manifest names the build. */

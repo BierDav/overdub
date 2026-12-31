@@ -31,6 +31,7 @@ private class Track : NoOpCliktCommand(name = "track") {
 
 private const val SERVER = "address of the app on the deployment server"
 private const val MAX_NAME = 100
+private val HASH = Regex("[0-9a-f]{40,64}")
 private const val MB = 1024L * 1024
 private const val BRANCH = "by default the one that is checked out"
 
@@ -77,15 +78,35 @@ internal class Checkout(private val folder: File) {
      */
     fun lastChangeOf(file: File) = git("log", "-1", "--format=%H", "--", file.path)
 
-    /** Paths below [top] that are different now, also if that is not committed. */
-    fun changedSince(commit: String) =
-        paths("diff", "--name-only", "--no-renames", "--no-relative", "-z", commit) +
+    /** Whether this [commit] is here. Another branch or a squash can have lost it. */
+    fun knows(commit: String) =
+        HASH.matches(commit) && git("rev-parse", "--verify", "--quiet", "$commit^{commit}") != ""
+
+    /**
+     * Paths below [top] that are different now, also if that is not committed.
+     *
+     * @return null if Git cannot say
+     */
+    fun changedSince(commit: String): List<String>? {
+        val changed =
+            paths("diff", "--name-only", "--no-renames", "--no-relative", "-z", commit)
+                ?: return null
+        val new =
             paths("ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", ":/")
+        return new?.let { changed + it }
+    }
 
     /** All paths below [top]. */
-    fun files() = paths("ls-files", "--full-name", "-z", "--", ":/")
+    fun files() = paths("ls-files", "--full-name", "-z", "--", ":/").orEmpty()
 
-    private fun paths(vararg words: String) = git(*words).split('\u0000').filter { it.isNotEmpty() }
+    /** What was in the file at [path] below [top] before it was deleted. */
+    fun deleted(path: String): String {
+        val commit = git("log", "-1", "--diff-filter=D", "--format=%H", "--", ":/$path")
+        return git("show", (if (commit.isEmpty()) "HEAD" else "$commit^") + ":$path")
+    }
+
+    private fun paths(vararg words: String) =
+        answer("git", *words)?.split('\u0000')?.filter { it.isNotEmpty() }
 
     fun change(branch: String, title: String) =
         listOf(
@@ -131,7 +152,9 @@ internal class Checkout(private val folder: File) {
     private fun git(vararg words: String) = say("git", *words)
 
     /** Empty if there is no such program, or no answer. */
-    private fun say(vararg words: String): String {
+    private fun say(vararg words: String): String = answer(*words).orEmpty()
+
+    private fun answer(vararg words: String): String? {
         val process =
             try {
                 ProcessBuilder(*words)
@@ -139,10 +162,10 @@ internal class Checkout(private val folder: File) {
                     .redirectError(ProcessBuilder.Redirect.DISCARD)
                     .start()
             } catch (_: java.io.IOException) {
-                return ""
+                return null
             }
         val text = process.inputStream.bufferedReader().readText().trim()
-        return if (process.waitFor() == 0) text else ""
+        return text.takeIf { process.waitFor() == 0 }
     }
 }
 
