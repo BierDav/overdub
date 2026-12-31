@@ -14,5 +14,5 @@ patches are produced or interpreted, check both sides of the format.
 - A change to the package `codegen`, `Thunks.kt`, `Interp.kt` or the opcodes needs the whole conformance suite, not only the unit tests.
 - A new test counts once you have seen it fail without your change.
 - Never add an entry to a detekt baseline. If code moves to another file, its entry moves along. Add an entry to `known-failures.txt` only with a reason.
-- Update docs, the map of parts and `CHANGELOG.md` in the same change. `python3 scripts/check-docs.py` finds what is missing.
+- Update docs and the map of parts in the same change. Describe what users notice in [a new file in `changelog`](changelog/README.md), never in `CHANGELOG.md`. `python3 scripts/check-docs.py` finds what is missing.
 - If the same review comment comes twice, turn it into a check.

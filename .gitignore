@@ -12,3 +12,4 @@ local.properties
 
 /modules/dotkt/**/bin/
 /modules/dotkt/**/obj/
+__pycache__/

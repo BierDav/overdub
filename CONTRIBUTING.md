@@ -33,7 +33,7 @@ An idea that is not decided yet belongs into [docs/proposals](docs/proposals).
 
 ## Release a version
 
-1. In `CHANGELOG.md`, rename *Unreleased* to the version with the date, and put a new, empty *Unreleased* above it. Change the version in "Use it in an app" in `README.md`, and remove the hint there about what is newer than the last version. Before a version that people should ship in a store, decide about the warning at the top of the README, too. Merge that.
+1. Run `python3 scripts/changelog.py 0.1.0`. It moves everything new, also from the files in [`changelog`](changelog/README.md), under a heading with the version and the date. Read the result and put what matters most first. Change the version in "Use it in an app" in `README.md`, and remove the hint there about what is newer than the last version. Before a version that people should ship in a store, decide about the warning at the top of the README, too. Merge that.
 2. Wait until CI has passed on `main`. Then push a tag on that commit: `git tag v0.1.0 && git push origin v0.1.0`. A version for trying out looks like `v0.2.0-beta.1`.
 
 [`release.yml`](.github/workflows/release.yml) runs the plugin jobs of CI with the tagged version and at the same time builds the CLI and Maven repository on a Mac. It publishes only if both succeed. It publishes the same two ZIPs to GitHub Releases and GHCR. A tag like `v0.2.0-beta.1` skips Maven Central entirely. Only a stable tag like `v0.2.0` runs the Central job.
@@ -67,7 +67,7 @@ Keep a copy of the key and the password in a safe place.
 
 ## Pull requests
 
-- One topic each, with a line in `CHANGELOG.md` if users notice it.
+- One topic each. If users notice it, add a file to [`changelog`](changelog/README.md) and leave `CHANGELOG.md` alone, so that a merge does not send the other pull requests back into CI.
 - Open it as a draft. Mark it as ready when it is reviewed and next to be merged: that starts the [Mac jobs](docs/testing.md#running-a-ci-job-locally).
 - New tests have to fail without your change. Say in the pull request that you saw it.
 - Entries in `config/detekt/baseline-*.xml` may only be removed, or get another file name when their code moves.

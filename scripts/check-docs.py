@@ -5,12 +5,15 @@
 - Every module in settings.gradle.kts belongs to a primitive, and so does every ADR.
 - docs/decisions/index.md lists every ADR with the title and date in the file.
 - Every relative link in a Markdown file leads somewhere.
+- Every file in `changelog` fits into the list of a version.
 """
 
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+import changelog
 
 ROOT = Path(__file__).resolve().parent.parent
 MAP = ROOT / "docs/architecture/primitives.yaml"
@@ -111,6 +114,7 @@ def check_links() -> None:
 check_map()
 check_decisions()
 check_links()
+errors.extend(changelog.problems())
 for error in sorted(errors):
     print(error, file=sys.stderr)
 print(f"{len(errors)} problems" if errors else "documentation and repository agree")

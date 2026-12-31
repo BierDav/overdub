@@ -15,6 +15,8 @@ An update has to behave exactly like a new native version. These are the tests t
 | `python3 scripts/test-incremental.py [2.4.21]` | Checks that the first dev build compiles each module once, then compares successive JVM dev updates byte for byte against a separate full build after each edit, revert, failed compilation and cache loss. Includes remembered values behind an edited function and overload selection across files and modules when a generic return type, getter, annotation or nullability changes. | several minutes |
 | `python3 scripts/test-release.py` | Checks that prereleases stop before Central credentials are read and verifies the ZIPs and version tags in a temporary local registry. Requires crane, zip and jq. | seconds |
 
+`python3 scripts/test-changelog.py` joins changelog files in a temporary folder.
+
 The times are from an Apple laptop with a warm Gradle daemon.
 
 ## Running a CI job locally
@@ -25,7 +27,7 @@ Linux runs the portable plugin tests. Five Mac jobs, as many as GitHub runs at t
 
 A draft pull request runs everything except the five Mac jobs, and its `Verify` fails on purpose, so that it never looks ready to merge. Marking it as ready starts the complete run, and only that one counts for a merge. Keep a pull request a draft until it is reviewed and next in line, because all of them share the five Macs.
 
-Several pull requests that build on each other are merged as a train. Mark only the last one as ready. Its complete run counts for all below it, as long as nothing else is merged in between. Then mark and merge them in order; a merge cancels the run that marking started. At the end, `git rev-parse main^{tree}` has to be the same as for the tested commit.
+Several pull requests that build on each other are merged as a train. Mark only the last one as ready. Its complete run counts for all below it, as long as nothing else is merged in between. Then mark and merge them in order; a merge cancels the run that marking started. After a push, wait until its run shows up before you mark a pull request as ready. In the same second, GitHub may start only the run of the draft. `Verify` then says "Still a draft"; turn it into a draft and mark it again. At the end, `git rev-parse main^{tree}` has to be the same as for the tested commit.
 
 CI should answer in five minutes ([ADR 0021](decisions/0021-one-cache-for-ci.md)). All jobs read the caches that [`cache.yml`](../.github/workflows/cache.yml) writes on `main`. In the log of a job, `FROM-CACHE` marks what was not compiled again. If a group of tests takes much longer than the others, move a class to another group in the build file of its module.
 
@@ -39,7 +41,7 @@ Follow the [DotKt build and test instructions](../modules/dotkt/README.md). The 
 
 ## The public API
 
-What apps and build files are compiled against is written down in `modules/*/api`. `./gradlew :overdub-gradle-plugin:checkKotlinAbi` compares it, and on a Mac `./gradlew :overdub-runtime:checkKotlinAbi`. After a change on purpose, run `updateKotlinAbi` of the same module and put the difference into the changelog. What has `@OverdubInternalApi` is not in there.
+What apps and build files are compiled against is written down in `modules/*/api`. `./gradlew :overdub-gradle-plugin:checkKotlinAbi` compares it, and on a Mac `./gradlew :overdub-runtime:checkKotlinAbi`. After a change on purpose, run `updateKotlinAbi` of the same module and put the difference into [the changelog](../changelog/README.md). What has `@OverdubInternalApi` is not in there.
 
 A change in how a start counts needs a look at a real phone or an emulator, because no test on the JVM has the main thread of Android: wake the app up without its UI twice while a new update runs, and check that it is still there.
 
