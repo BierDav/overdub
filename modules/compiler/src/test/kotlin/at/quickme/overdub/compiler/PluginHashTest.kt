@@ -17,6 +17,9 @@ class PluginHashTest {
     fun `the code of the plugin is not there`() {
         assertFailsWith<IOException> { hashOf(File(dir, "plugin.jar")) }
         assertFailsWith<IOException> { hashOf(dir) }
+        val empty = File(dir, "empty.jar").apply { createNewFile() }
+        assertFailsWith<IOException> { hashOf(empty) }
+        assertFailsWith<IOException> { hashOf(dir) }
     }
 
     @Test

@@ -29,6 +29,7 @@ import at.quickme.overdub.compiler.patch.Hash
 import at.quickme.overdub.compiler.patch.Safety
 import at.quickme.overdub.compiler.patch.patch
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import org.jetbrains.kotlin.backend.common.extensions.*
 import org.jetbrains.kotlin.cli.common.messages.*
@@ -642,6 +643,13 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
             log.report(CompilerMessageSeverity.ERROR, "[overdub] $early")
             return
         }
+        try {
+            toolchain
+        } catch (e: IOException) {
+            val problem = "Overdub cannot read its own code, which every update is compared with"
+            log.report(CompilerMessageSeverity.ERROR, "[overdub] $problem: $e. Build again")
+            return
+        }
         others.locate(pluginContext)
         Keys.others = others
         val classes = appClasses(m)
@@ -695,7 +703,8 @@ private val plugin by lazy {
 internal fun hashOf(code: File): String {
     val hash = MessageDigest.getInstance("SHA-256")
     val files = code.walk().onFail { _, e -> throw e }.filter { it.isFile }.sorted().toList()
-    if (files.isEmpty()) throw NoSuchFileException(code, reason = "the code of Overdub is gone")
+    if (files.all { it.length() == 0L })
+        throw NoSuchFileException(code, reason = "nothing is there")
     for (file in files) hash.update(file.readBytes())
     return hash.digest().take(8).joinToString("") { "%02x".format(it) }
 }
