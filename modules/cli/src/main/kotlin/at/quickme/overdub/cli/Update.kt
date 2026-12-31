@@ -72,7 +72,12 @@ internal class Update : CliktCommand(name = "update") {
         echo(verdict(results))
         val back = takeBack(results)
         if (back != null) echo(back)
-        val text = listOfNotNull(verdict(results), back?.let(::escaped), asMarkdown(results))
+        val unchecked = Unchecked(root).notes(apps)
+        unchecked.forEach { echo(it) }
+        val text =
+            listOfNotNull(verdict(results), back?.let(::escaped)) +
+                unchecked.map(::escaped) +
+                asMarkdown(results)
         summary(text.joinToString("\n\n"))
         if (results.all { it.kind == Kind.NOT_BUILT })
             throw PrintMessage("none of the targets was built", 1, true)
@@ -336,7 +341,7 @@ internal fun verdict(results: List<Result>): String {
             "This can go out as an update for some apps. The others need a store release."
         Kind.REFUSED in kinds -> "This needs a store release."
         Kind.UPDATE in kinds -> "This can go out as an update."
-        Kind.NOTHING in kinds -> "Nothing changed in the app."
+        Kind.NOTHING in kinds -> "Nothing changed in the code that updates can contain."
         else -> "Nothing was built."
     } + rest
 }

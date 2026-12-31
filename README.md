@@ -172,6 +172,7 @@ jobs:
     runs-on: macos-15 # or ubuntu-24.04, without the targets for iOS
     steps:
       - uses: actions/checkout@v7
+        with: { fetch-depth: 0 } # to see what else changed since the release
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 21 }
       - uses: BierDav/overdub/check@v0.1.0-beta.9
@@ -179,7 +180,7 @@ jobs:
 
 The answer is on the page of the run. The check fails if the code does not compile, but not because a change needs a store release. It needs no secret, so it also works for forks. If your Gradle project is in a folder, add `with: { project: app }`. Everywhere else, `overdub update --check` does the same.
 
-The check sees the modules with the plugin, with their Java sources and resources, and everything that they use. A change in the Xcode project or in the Android app around it needs a store release, too, but the check does not notice it.
+The check sees the modules with the plugin, with their Java sources and resources, and everything that they use. A change in the Xcode project or in the module of the Android app needs a store release, too. The check cannot tell what such a change means, so it only names the files that changed since you committed the release, such as `Info.plist`. It does not see what your build gets from elsewhere, such as a server address from a variable of the CI.
 
 ### Bring it to the app
 

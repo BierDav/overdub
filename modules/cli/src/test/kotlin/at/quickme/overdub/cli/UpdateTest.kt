@@ -114,6 +114,47 @@ class UpdateTest {
         assertEquals(1, run().statusCode)
     }
 
+    /** Overdub does not compare them, so it must not say that nothing changed. */
+    @Test
+    fun `files that only a store build can contain are named`() {
+        fun git(vararg words: String) {
+            val name =
+                arrayOf("-c", "user.name=a", "-c", "user.email=a", "-c", "commit.gpgsign=false")
+            val process = ProcessBuilder("git", *name, *words).directory(dir).start()
+            assertEquals(0, process.waitFor(), process.errorStream.bufferedReader().readText())
+        }
+        fun commit() = git("add", ".").also { git("commit", "--quiet", "--message", "a") }
+        val files = listOf("iosApp/iosApp/Info.plist", "iosApp/Wrap Über.swift")
+        val android = "androidApp/src/main/AndroidManifest.xml"
+        for (path in files + android + "shared/App.kt") write(path, "a".toByteArray())
+        write("build.gradle.kts", "id(\"com.android.application\") apply false".toByteArray())
+        write("androidApp/build.gradle.kts", "alias(libs.plugins.androidApplication)".toByteArray())
+        release("1", "iosArm64", "update.ovd", Overdub.nothing("a"))
+        val note = "Only a store release can contain these files"
+        git("init", "--quiet")
+        assertFalse(note in run("--check").output, "the release is not in Git yet")
+        commit()
+        assertFalse(note in run("--check").output, "nothing has changed")
+        write("shared/App.kt", "b".toByteArray())
+        assertFalse(note in run("--check").output, "Overdub compares this one")
+
+        for (path in files + android) write(path, "b".toByteArray())
+        val named = "$note, and they changed since 1: "
+        assertContains(run("--check").output, named + files.sorted().joinToString() + "\n")
+        assertContains(summary.readText(), "Info&#46;plist")
+        commit()
+        release("2", "android", "update.ovd", Overdub.nothing("b"))
+        commit()
+        assertFalse(note in run("--check", "--release", "2").output)
+        write(android, "c".toByteArray())
+        assertContains(run("--check", "--release", "2").output, "changed since 2: $android\n")
+
+        write(".git/shallow", "".toByteArray())
+        val commit = ProcessBuilder("git", "rev-parse", "HEAD").directory(dir).start()
+        write(".git/shallow", commit.inputStream.readBytes())
+        assertContains(run("--check").output, "set fetch-depth: 0")
+    }
+
     @Test
     fun `a build inside of the app uses the wrapper of the app`() {
         File(dir, ".git").mkdirs()
