@@ -90,6 +90,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 devServer.set(devKey)
                 publicKeys.set(overdub.publicKeys)
                 server.set(overdub.server)
+                installed.from(manifestsFor(target, overdub))
                 output.set(target.layout.buildDirectory.dir("generated/overdub/commonMain/kotlin"))
             }
         target.plugins.withId("org.jetbrains.kotlin.multiplatform") {
@@ -130,6 +131,21 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 parameters.file.set(target.rootDir.resolve(".gradle/overdub/dev.key"))
             }
         return hasDev.flatMap { if (it) key else target.provider { null } }
+    }
+
+    /** Of the app that an update is for, see [InstalledFiles]. A normal build has none. */
+    private fun manifestsFor(project: Project, overdub: OverdubExtension): Provider<List<Any>> {
+        val folder =
+            when {
+                // Only the module that starts the app has a release.
+                project.isForRelease -> project.keptReleases.dir(releaseOf(project, overdub))
+                project.overdubMode.get() == OverdubMode.DEV ->
+                    project.layout.buildDirectory.dir("overdub/installed")
+                else -> project.provider { null }
+            }
+        return folder
+            .map { listOf<Any>(it.asFileTree.matching { include("*.manifest") }) }
+            .orElse(emptyList())
     }
 
     /** `-Poverdub.release=1.3.0` goes before the build file, for updates of older versions. */

@@ -82,6 +82,45 @@ class OverdubPluginTest {
         app.delete()
     }
 
+    /** Such as a secret that only the build for the store gets, or keys that are newer. */
+    @Test
+    fun `an update reads the keys of the installed app`() {
+        val keys =
+            "publicKeys = providers.gradleProperty(\"keys\").map { it.split(',') }.orElse(emptyList())"
+        app.write("build.gradle.kts", build("1.10.2") + "\noverdub { $keys }")
+        val count = "at.quickme.overdub.app.OverdubApp.publicKeys.size"
+        app.write("src/commonMain/kotlin/App.kt", code("\"old\" + $count"))
+        app.write("src/desktopMain/kotlin/Main.kt", MAIN)
+        app.run("overdubRelease", "classpath", "-Pkeys=${BuildFileTest.KEY}")
+        val update = arrayOf("overdubUpdateDesktop", "-Poverdub.mode=patch")
+        app.write("src/commonMain/kotlin/App.kt", code("\"updated\" + $count"))
+        val installed = File(dir, CLASSES)
+        assertEquals("old1", start(installed))
+        for (now in listOf("", "-Pkeys=${BuildFileTest.KEY},${BuildFileTest.OTHER_KEY}")) {
+            app.run(*update, *listOf(now).filter { it != "" }.toTypedArray())
+            assertEquals("updated1", start(installed, "build/overdub/patch/desktop/update.ovd"))
+        }
+
+        // hot reload of the last normal build, without the keys that it had
+        app.run("overdubUpdateDesktop", "-Poverdub.mode=dev")
+        assertEquals("updated1", start(installed, "build/overdub/patch/desktop/update.ovd"))
+
+        // a store build of 0.1.0-beta.10
+        val manifest = File(dir, "overdub/1.0/desktop.manifest")
+        manifest.writeText(
+            manifest
+                .readLines()
+                .filter { "ublicKeys" !in it && "keysOfInstalledApp" !in it }
+                .joinToString("") { "$it\n" }
+        )
+        val refused = app.runner(*update).buildAndFail()
+        assertContains(
+            refused.output,
+            "build the update with the overdub { publicKeys } of its store build",
+        )
+        app.delete()
+    }
+
     /** The order in `plugins` is the one in which the compiler would run them. */
     @Test
     fun `an app can apply the serialization plugin after Overdub`() {

@@ -234,6 +234,8 @@ internal class Link(
     private val asked = HashMap<String, Part>()
 
     private fun missing(key: String, home: Part): String {
+        if (key.startsWith("call:at.quickme.overdub.OverdubHost.<get-publicKeys>"))
+            return "OverdubApp.publicKeys: the installed app cannot say which keys it has. For OverdubApp.publicKeys and OverdubApp.start, build the update with the overdub { publicKeys } of its store build. Everything else that reads them needs a new store build"
         val module = if (home === own) "" else " of '${home.exports.name}'"
         val api = if (home === own) g?.libraryEntry(key) else null
         val fix =

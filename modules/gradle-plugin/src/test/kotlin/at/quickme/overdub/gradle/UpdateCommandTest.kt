@@ -142,6 +142,36 @@ class UpdateCommandTest {
         app.delete()
     }
 
+    /** Versions with the same code, or of the same family, get one update. */
+    @Test
+    fun `each version keeps its own keys`() {
+        build(coroutines = "1.10.2")
+        val keys = "providers.gradleProperty(\"keys\").map { it.split(',') }.orElse(emptyList())"
+        app.append("build.gradle.kts", "\noverdub { publicKeys = $keys }\n")
+        val count = "at.quickme.overdub.app.OverdubApp.publicKeys.size.toString()"
+        val both = "${BuildFileTest.KEY},${BuildFileTest.OTHER_KEY}"
+        fun release(name: String, keys: String) {
+            app.run("overdubRelease", "classpath", "-Poverdub.release=$name", "-Pkeys=$keys")
+            install(name)
+        }
+        source(text = "first", price = count)
+        release("1.0", BuildFileTest.KEY)
+        release("1.1", both)
+        source(text = "second", price = count)
+        release("1.2", both)
+        assertContains(update("--check").output, "1.2      desktop  nothing changed")
+
+        source(text = "now", price = "$count + \"!\"")
+        val result = update()
+        assertEquals(0, result.exit, result.output)
+        assertContains(result.output, "1.1      desktop  same app as desktop 1.0, same update")
+        val first = File(updates, "1.0/desktop.ovd")
+        assertEquals("now 1!", start("1.0", first))
+        assertEquals("now 2!", start("1.1", first))
+        assertEquals("now 2!", start("1.2", File(updates, "1.2/desktop.ovd")))
+        app.delete()
+    }
+
     /** As if a mistake in the compiler plugin had been fixed since the app went to the store. */
     @Test
     fun `an app that another version of Overdub has built gets updates`() {
