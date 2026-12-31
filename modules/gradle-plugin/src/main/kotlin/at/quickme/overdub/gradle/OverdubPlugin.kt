@@ -30,7 +30,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
     private lateinit var androidFiles: FileCollection
 
     /** The version of the compiler plugin: ours, or the one that has built the release. */
-    private lateinit var pluginVersion: String
+    private lateinit var pluginVersion: Provider<String>
 
     @OptIn(
         org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi::class,
@@ -41,10 +41,12 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         compilerVersion = target.provider {
             target.extensions.getByType(KotlinProjectExtension::class.java).compilerVersion.get()
         }
-        pluginVersion =
+        // An included build has its `release`, and with it the mode, only after its build script.
+        pluginVersion = target.provider {
             target.releaseBuiltWith.takeIf {
                 target.overdubMode.get() == OverdubMode.HOST && target.describe != Describe.THIS
             } ?: VERSION
+        }
         val overdub = target.extensions.create("overdub", OverdubExtension::class.java)
         androidFiles = androidFiles(target)
         target.requireMultiplatform()
@@ -196,7 +198,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
     override fun getCompilerPluginId() = GROUP
 
     override fun getPluginArtifact() =
-        SubpluginArtifact(GROUP, artifactFor(compilerVersion.get()), pluginVersion)
+        SubpluginArtifact(GROUP, artifactFor(compilerVersion.get()), pluginVersion.get())
 
     private fun artifactFor(kotlin: String) =
         COMPILERS[kotlin]
@@ -337,7 +339,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             optionsOf(project, overdub, module, output.get(), target.name) +
                 SubpluginOption("resources", resources.get().values.joinToString(pathSeparator)) +
                 SubpluginOption("manifest", manifest.get().asFile.path) +
-                SubpluginOption("version", pluginVersion) +
+                SubpluginOption("version", pluginVersion.get()) +
                 descriptions(project, described) +
                 SubpluginOption("contents", contents.get().asFile.path) +
                 if (incrementalDev) listOf(SubpluginOption("initial", initial.get().asFile.path))
