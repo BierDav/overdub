@@ -18,6 +18,7 @@ import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.parts.Part
 import at.quickme.overdub.compiler.parts.many
 import at.quickme.overdub.compiler.parts.text
+import at.quickme.overdub.compiler.parts.textOrNull
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.util.IdentityHashMap
@@ -41,6 +42,8 @@ internal class Slots(
     val calls: List<ComposableCall>,
     /** Flags of an argument that became a constant only after Compose had looked at it. */
     val folded: List<IrConst>,
+    /** As [shape], but without the code of values that can be made again, see [Site]. */
+    val layout: String,
 ) {
     val arguments
         get() = calls.flatMap { it.arguments.entries }.associate { it.key to it.value }
@@ -88,6 +91,11 @@ internal fun slotsWithin(
     val count = HashMap<String, Int>()
     val self = Keys.forAll(Keys.fn(f))
     val shape = StringBuilder()
+    val layout = StringBuilder()
+    fun keeps(what: String) {
+        shape.append(what)
+        layout.append(what)
+    }
     val moved = HashSet<IrElement>()
     /** The source of an argument, also of a lambda that Compose has moved into an object. */
     fun source(e: IrExpression): String =
@@ -105,17 +113,15 @@ internal fun slotsWithin(
                 flags.add(a?.staticFlags())
                 // A computed argument can take a comparison slot before the first remember.
                 // Forwarded arguments get their flags from the caller, so keep the whole mask.
-                if (a != null && a !is IrConst)
-                    shape.append("flags $callee $n $name ").append(text(a))
+                if (a != null && a !is IrConst) keeps("flags $callee $n $name " + text(a))
             } else if (name.startsWith("\$default")) {
-                if (a is IrConst && a.value != 0)
-                    shape.append("default $callee $n $name ").append(a.value)
+                if (a is IrConst && a.value != 0) keeps("default $callee $n $name ${a.value}")
             } else if (name != "\$composer") {
                 sources.add(a?.let(::source).orEmpty())
                 values.add(a)
             }
             // UIKitView, AndroidView and the like call this once and keep the view
-            if (name == "factory" && a != null) shape.append('f').append(source(a))
+            if (name == "factory" && a != null) keeps("f" + source(a))
         }
         // Compose has its own place for receivers, so there all arguments count as one
         val single = t.parameters.all { it.kind == IrParameterKind.Regular }
@@ -130,7 +136,7 @@ internal fun slotsWithin(
             // A call with only constants needs no comparison slots. Adding or removing one
             // should leave the other remembered values alone.
             val size = (sources.size - i * 10).coerceIn(0, 10)
-            if (static.size < size) shape.append("compare $call $static")
+            if (static.size < size) keeps("compare $call $static")
             val arguments = static.associate { bit ->
                 val source = if (single) sources.getOrNull(i * 10 + bit / 3) else null
                 call + bit to (source ?: "$sources").hashCode()
@@ -156,17 +162,20 @@ internal fun slotsWithin(
                 when {
                     // a remembered value with another calculation starts again, like in React
                     t.isCache() -> {
-                        shape.append('r').append(text(expression))
-                        expression.usedByCalculation().forEach { shape.append(text(it)) }
+                        val made = (listOf(expression) + expression.usedByCalculation()).map(text)
+                        shape.append('r')
+                        made.forEach(shape::append)
+                        layout.append('r')
+                        if (!expression.keepsOnlyValue()) made.forEach(layout::append)
                     }
                     owner == "Composer" && name.startsWith("start") && constant != null -> {
                         keys.add(constant)
-                        shape.append('(').append(name.length)
+                        keeps("(${name.length}")
                     }
-                    owner == "Composer" && name.startsWith("end") -> shape.append(')')
+                    owner == "Composer" && name.startsWith("end") -> keeps(")")
                     "omposableLambda" in name && constant != null -> {
                         keys.add(constant)
-                        shape.append('L')
+                        keeps("L")
                     }
                     t.isComposable() -> composable(expression)
                     else -> t.movedLambda()?.takeIf(moved::add)?.acceptVoid(this)
@@ -175,7 +184,7 @@ internal fun slotsWithin(
             }
         }
     )
-    return Slots(keys, sha(shape.toString()), calls, foldedFlags)
+    return Slots(keys, sha(shape.toString()), calls, foldedFlags, layout.toString())
 }
 
 /** What Compose makes of `remember` and of a lambda that captures something. */
@@ -302,6 +311,8 @@ internal class SiteUse(val name: Int, val isPrepared: Boolean, val uses: Set<Str
  * @param refreshed its number in the installed app if it is in the update only because of sites, or
  *   -1
  * @param isStuck whether the update cannot contain it because of sites
+ * @param layout without a group: [Slots.layout] if it is another one than in the installed app,
+ *   empty if it is the same, null if nobody knows
  * @param isChanged false if the [reason] is only that it can be another one on another phone
  */
 internal class ReloadItem(
@@ -313,6 +324,7 @@ internal class ReloadItem(
     val refreshed: Int = -1,
     val isStuck: Boolean = false,
     val isChanged: Boolean = false,
+    val layout: String? = null,
 ) {
     val keepsForCallers
         get() = group == null && sites.any { it.isPrepared }
@@ -329,6 +341,7 @@ internal class ReloadItem(
         o.writeInt(refreshed)
         o.writeBoolean(isStuck)
         o.writeBoolean(isChanged)
+        o.textOrNull(layout)
         o.writeBoolean(group != null)
         if (group == null) return
         o.writeInt(group.key)
@@ -352,15 +365,17 @@ internal class ReloadItem(
             val refreshed = i.readInt()
             val isStuck = i.readBoolean()
             val isChanged = i.readBoolean()
-            if (!i.readBoolean())
-                return ReloadItem(names, uses, reason, null, sites, refreshed, isStuck, isChanged)
+            val layout = i.textOrNull()
+            fun item(group: DirtyGroup?) =
+                ReloadItem(names, uses, reason, group, sites, refreshed, isStuck, isChanged, layout)
+            if (!i.readBoolean()) return item(null)
             val key = i.readInt()
             val entry = i.readInt()
             val shape = i.text()
             val installedShape = i.text().ifEmpty { null }
             val (calls, installedCalls) = List(2) { i.many { i.readInt() to i.readInt() }.toMap() }
             val group = DirtyGroup(key, entry, "", shape, installedShape, calls, installedCalls)
-            return ReloadItem(names, uses, reason, group, sites, refreshed, isStuck, isChanged)
+            return item(group)
         }
 
         /** An unchanged helper in a dependency can still call an edited function. */
@@ -463,10 +478,21 @@ internal class ReloadItem(
             // The runtime asks the function with the group, so the others need it in the update.
             val more = if (isInUpdate) behind.filter { it.keepsForCallers } else emptyList()
             val sites =
-                (item.sites + more.flatMap { it.sites }).associate { site ->
-                    val code = if (site.isPrepared) behind(site.uses, byName) else emptySet()
-                    site.name to code.mapNotNull { it.reason }.sorted()
-                }
+                (more + item)
+                    .flatMap { i -> i.sites.map { i to it } }
+                    .associate { (i, site) ->
+                        val code = if (site.isPrepared) behind(site.uses, byName) else emptySet()
+                        // An edit in a function without a group cannot start that function anew.
+                        val own = if (site.isPrepared && i.layout == "") setOf(i) else emptySet()
+                        site.name to (code + own).mapNotNull { it.reason }.sorted()
+                    }
+            // Compose keeps it all in one row, so another number of values moves those of the
+            // caller.
+            val moved =
+                behind.filterNot { it.layout.isNullOrEmpty() }.map { it.names.first() + it.layout }
+            val shape =
+                if (moved.isEmpty()) own.shape
+                else sha(own.shape + moved.sorted().joinToString("\n"))
             val reasons = (behind.mapNotNull { it.reason } + sites.values.flatten()).distinct()
             // An argument already has a hash of its own source.
             val calls =
@@ -480,7 +506,7 @@ internal class ReloadItem(
                     own.key,
                     if (own.entry < 0) -1 else part.at(own.entry),
                     sha(reasons.sorted().joinToString("\n")),
-                    own.shape,
+                    shape,
                     own.installedShape,
                     calls,
                     // the installed app knows nothing of a new argument
@@ -554,6 +580,7 @@ internal class HotReload(
                 if (refresh.isOnlyRefreshed(i)) i.id else -1,
                 isStuck = i.fn != null && !refresh.canPrepare(i),
                 isChanged = i in changed,
+                layout = if (group == null) refresh.layoutOf(i) else null,
             )
         } + more.map { (name, f) -> ReloadItem(setOf(name).forAll(), uses(f).forAll(), null, null) }
     }

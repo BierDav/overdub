@@ -276,6 +276,11 @@ def exercise(directory):
     check("a caller is not needed any more")
     put(kept, BASE[kept])
     check("and needed again")
+    for n, new in enumerate(("far() + 1", "far() + 2")):
+        edit(kept, "remember { far() }", "remember { " + new + " }")
+        check(f"remembered value itself, edit {n + 1}")
+    put(kept, BASE[kept])
+    check("undo of the value itself")
     for n, new in enumerate(('"b"', '"c"')):
         edit(UI + "Row.kt", '"row"', new)
         log = check(f"row of a list, edit {n + 1}")

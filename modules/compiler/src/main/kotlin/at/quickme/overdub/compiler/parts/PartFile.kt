@@ -451,12 +451,12 @@ internal fun DataOutputStream.text(s: String) {
 
 internal fun DataInputStream.text() = ByteArray(readInt()).also(::readFully).decodeToString()
 
-private fun DataOutputStream.textOrNull(s: String?) {
+internal fun DataOutputStream.textOrNull(s: String?) {
     writeBoolean(s != null)
     if (s != null) text(s)
 }
 
-private fun DataInputStream.textOrNull() = if (readBoolean()) text() else null
+internal fun DataInputStream.textOrNull() = if (readBoolean()) text() else null
 
 internal fun <T> DataOutputStream.many(all: Collection<T>, one: (T) -> Unit) {
     writeInt(all.size)

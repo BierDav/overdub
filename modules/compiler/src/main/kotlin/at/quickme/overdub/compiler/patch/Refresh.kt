@@ -6,6 +6,7 @@ import at.quickme.overdub.compiler.Item
 import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.allOverridden
 import at.quickme.overdub.compiler.codegen.isInsideCode
+import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.parts.Manifest
 import java.io.File
 import java.util.IdentityHashMap
@@ -126,7 +127,7 @@ private fun lambdasIn(code: IrElement?): List<IrFunctionExpression> = buildList 
  * Whether what this `cache` call keeps is only a value, so that nobody misses the old one. In doubt
  * it is not: an old value is better than lost state.
  */
-private fun IrCall.keepsOnlyValue(): Boolean {
+internal fun IrCall.keepsOnlyValue(): Boolean {
     val body = (arguments.last() as? IrFunctionExpression)?.function?.body ?: return false
     val code = body.statements
     val made = code.lastOrNull().let { if (it is IrReturn) it.value else it as? IrExpression }
@@ -258,6 +259,9 @@ private fun IrSimpleFunction.movedProperties(): Set<IrProperty> {
  *
  * A site that was prepared once stays prepared for as long as the same app is [installed]: only
  * then can undoing the change bring the old value back. [file] remembers them.
+ *
+ * It also remembers the [Slots.layout] of functions without a group while they are as in the
+ * installed app. A direct edit of one can only make its values again if they stay in their places.
  */
 internal class Refresh(
     private val file: File?,
@@ -277,6 +281,8 @@ internal class Refresh(
     /** Properties whose lambda has to come from the update. */
     val moved = HashSet<IrProperty>()
     private val prepared = HashSet<Int>()
+    private val layouts = HashMap<String, String>()
+    private val ownLayouts = HashMap<String, String>()
 
     /** They would need a property that cannot get a new value. */
     private val stuckSites = HashSet<Int>()
@@ -301,10 +307,19 @@ internal class Refresh(
         slots.getOrPut(i.fn!!) {
             val all = slotsWithin(i.fn, installed.slots[i.key]?.calls.orEmpty(), text)
             val sites = if (all == null || i.fn.isInline) emptyList() else sites(i.fn, all.calls)
+            if (all != null && all.keys.isEmpty() && !i.fn.isInline)
+                ownLayouts[i.key] = sha(all.layout)
             all?.takeIf { it.keys.isNotEmpty() } to sites
         }
 
     fun isPrepared(s: Site) = s.name in prepared
+
+    /** See [ReloadItem.layout]. */
+    fun layoutOf(i: Item): String? {
+        val now = ownLayouts[i.key] ?: return null
+        val old = layouts[i.key] ?: return null
+        return if (now == old) "" else now
+    }
 
     fun canPrepare(i: Item, s: Site) = s.name !in stuckSites && canPrepare(i)
 
@@ -332,10 +347,14 @@ internal class Refresh(
         val sites =
             items.filter { it.fn != null }.flatMap { i -> slotsOf(i).second.map { i to it } }
         val before = read()
+        val known = layouts.size
+        for ((key, layout) in ownLayouts) if (key in same.orEmpty()) layouts[key] = layout
         val all = graph()
         val reached = ReloadItem.reached(all)
         for ((i, s) in sites) if (
-            (s.name in before || s.uses.any { Keys.forAll(it) in reached }) && canPrepare(i)
+            (s.name in before ||
+                i in changed && layoutOf(i) == "" ||
+                s.uses.any { Keys.forAll(it) in reached }) && canPrepare(i)
         ) {
             if (s.moved.isNotEmpty() && !fits(s.moved)) {
                 stuckSites += s.name
@@ -349,7 +368,7 @@ internal class Refresh(
         }
         calling = callers(items, if (prepared.isEmpty()) all else graph())
         // A partial comparison does not see the others.
-        if (!before.containsAll(prepared)) write(before + prepared)
+        if (!before.containsAll(prepared) || layouts.size != known) write(before + prepared)
         return prepared.isNotEmpty()
     }
 
@@ -430,13 +449,16 @@ internal class Refresh(
     private fun read(): Set<Int> {
         val lines = file?.takeIf { it.isFile }?.readLines().orEmpty()
         if (lines.firstOrNull() != installed.hostId) return emptySet()
+        for (line in lines) if ('\t' in line)
+            layouts[line.substringAfter('\t')] = line.substringBefore('\t')
         return lines.drop(1).mapNotNullTo(HashSet()) { it.toIntOrNull() }
     }
 
     private fun write(names: Set<Int>) {
         val file = file ?: return
         file.absoluteFile.parentFile.mkdirs()
-        file.writeText((listOf(installed.hostId) + names.sorted()).joinToString("\n"))
+        val places = layouts.toSortedMap().map { (key, layout) -> "$layout\t$key" }
+        file.writeText((listOf(installed.hostId) + names.sorted() + places).joinToString("\n"))
     }
 
     private companion object {

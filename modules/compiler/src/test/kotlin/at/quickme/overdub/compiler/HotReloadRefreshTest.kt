@@ -311,6 +311,48 @@ class HotReloadRefreshTest {
         )
     }
 
+    private fun title(title: String, app: String) =
+        """
+        @Composable fun drawn(draw: () -> String) = remember(draw) { draw() }
+        @Composable fun rememberTitle() = $title
+        @Composable fun Title() { var own by remember { mutableStateOf("") }; Text(rememberTitle() + own) }
+        @Composable fun App() {
+            $app
+            var taps by remember { mutableStateOf(0) }
+            tap = { taps++ }
+            Text("${'$'}taps")
+        }
+        """
+
+    /** The first update is like the installed app, as at the start of `overdub dev`. */
+    private fun direct(app: String, vararg titles: String) =
+        HotReloadTest()
+            .screens(*(listOf(titles[0]) + titles).map { title(it, app) }.toTypedArray())
+            .map { it.replace(",", " ") }
+
+    @Test
+    fun `an edit of a value in a function without a group`() {
+        for (app in listOf("Text(rememberTitle())", "Title()")) for (value in
+            listOf<(String) -> String>(
+                { "remember { \"$it\" }" },
+                { "drawn { \"$it\" }" },
+                { "remember { \"$it\".take(9) } + remember { \"\" }" },
+            )) assertEquals(
+            steps("a", "a", "b", "c", "a"),
+            direct(app, value("a"), value("b"), value("c"), value("a")),
+        )
+    }
+
+    @Test
+    fun `an edit of what a function without a group keeps only starts its caller anew`() {
+        val one = "remember { \"a\" }"
+        for (two in
+            listOf("$one + remember { \"b\" }", "remember { mutableStateOf(\"ab\") }.value")) {
+            assertEquals(steps("a", "a", "ab", "a"), direct("Title()", one, two, one))
+            assertEquals(steps("ab", "ab", "a", "ab"), direct("Title()", two, one, two))
+        }
+    }
+
     @Test
     fun `an added call with a constant can go away again`() {
         val app = { header: String ->
