@@ -351,6 +351,8 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     ): Rollout {
         val id = UUID.randomUUID().toString()
         val time = now()
+        // on its own, before this holds anything
+        if (withdrawal != null) db.use { countAgain() }
         db.use {
             // so that a second one waits here until this one is done, also with PostgreSQL
             run("UPDATE apps SET id = id WHERE id = ?", app)

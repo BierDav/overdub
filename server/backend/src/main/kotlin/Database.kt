@@ -45,13 +45,13 @@ class Database(url: String) : AutoCloseable {
 
     init {
         pool.connection.use { connection ->
+            connection.shorten()
             connection.migrate()
             for (table in SCHEMA.split(";").map(String::trim).filter(String::isNotEmpty)) {
                 connection.createStatement().use {
                     it.execute(dialect(table))
                 }
             }
-            Transaction(connection).shorten()
             connection.commit()
         }
     }
@@ -60,21 +60,46 @@ class Database(url: String) : AutoCloseable {
      * beta.9 has taken a name and a build of any length, and SQLite reads all of a text whenever a
      * query touches it. So somebody could slow everything down. At every start, because an earlier
      * server may have run in between. No app has such a build.
+     *
+     * One rollout at a time: it can be gigabytes, and a start that was stopped goes on there.
+     * Before the tables get a new index, which would only copy the builds.
      */
-    private fun Transaction.shorten() {
-        run("DELETE FROM files WHERE octet_length(build) > $MAX_BUILD")
-        run(
-            "UPDATE files SET label = substr(label, 1, $MAX_LABEL) WHERE octet_length(label) > ${4 * MAX_LABEL}"
-        )
+    private fun Connection.shorten() {
+        if (!has("files", "build")) return
+        val isTooLong = "octet_length(build) > $MAX_BUILD OR octet_length(label) > ${4 * MAX_LABEL}"
+        val transaction = Transaction(this)
+        do {
+            val rollouts =
+                transaction.query(
+                    "SELECT DISTINCT rollout FROM files WHERE $isTooLong LIMIT 1000"
+                ) {
+                    it.getString(1)
+                }
+            for (id in rollouts) {
+                transaction.run(
+                    "DELETE FROM files WHERE rollout = ? AND octet_length(build) > $MAX_BUILD",
+                    id,
+                )
+                // never empty: that is the name of the shipped app
+                transaction.run(
+                    """UPDATE files SET label = coalesce(nullif(substr(label, 1, $MAX_LABEL), ''), 'without a name')
+                    WHERE rollout = ? AND octet_length(label) > ${4 * MAX_LABEL}""",
+                    id,
+                )
+                commit()
+            }
+        } while (rollouts.isNotEmpty())
+        commit()
     }
+
+    private fun Connection.has(table: String, column: String) =
+        metaData.getColumns(null, schema, table, column).use { it.next() }
 
     /**
      * Tables from before there were tracks. The way back to an older server needs a backup: it
      * wants its index on [ONE_AT_A_TIME] again, and that fails as soon as two tracks are active.
      */
     private fun Connection.migrate() {
-        fun has(table: String, column: String) =
-            metaData.getColumns(null, schema, table, column).use { it.next() }
         fun execute(sql: String) = createStatement().use { it.execute(sql) }
         if (!has("rollouts", "id")) return
         if (!has("rollouts", "track")) {
@@ -282,17 +307,24 @@ class Transaction(private val connection: Connection) {
      * many rows since then, it still expects one, and compares all rollouts with all files. That
      * takes minutes. Counting again takes less than a second. SQLite does not plan like that.
      *
-     * @param rows only if it has counted fewer in one of the tables
+     * Nobody may wait for it who holds a row that others want.
+     *
+     * @param ifBelow only if it has counted fewer rows in one of the tables, and nobody else is
+     *   counting right now
      */
-    fun countAgain(rows: Int = Int.MAX_VALUE) {
+    fun countAgain(ifBelow: Int? = null) {
         if (connection.metaData.databaseProductName != "PostgreSQL") return
+        if (ifBelow == null) {
+            run("ANALYZE rollouts, files")
+            return
+        }
         val old =
             count(
                 """SELECT count(*) FROM pg_class
                 WHERE oid IN ('rollouts'::regclass, 'files'::regclass) AND reltuples < ?""",
-                rows,
+                ifBelow,
             )
-        if (old > 0) run("ANALYZE rollouts, files")
+        if (old > 0) run("ANALYZE (SKIP_LOCKED) rollouts, files")
     }
 
     private fun prepared(sql: String, values: Array<out Any?>) =

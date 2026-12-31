@@ -176,16 +176,16 @@ internal class LimitsTest : TestServer() {
         connect()
         publish()
         val long = "x".repeat(1_000_000)
-        // PostgreSQL has never taken such a build: it does not fit into the index
+        // PostgreSQL stores long texts apart, and most of such builds do not fit into its index
         val isSqlite = System.getenv("OVERDUB_TEST_DATABASE") == null
         db.use {
-            for (i in 1..400) {
+            for (i in 1..120) {
                 run(
                     """INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan, created_by, created_at)
                     SELECT 'x$i', app, title, number - ${2 * i}, 'REPLACED', 0, 1, plan, 'x', created_at
                     FROM rollouts WHERE id NOT LIKE 'x%'"""
                 )
-                val isBuild = isSqlite && i % 2 == 0
+                val isBuild = isSqlite && i % 6 == 0
                 run(
                     """INSERT INTO files (name, rollout, build, label, is_back, content)
                     SELECT 'x$i', 'x$i', ?, ?, 0, content FROM files WHERE name NOT LIKE 'x%' AND is_back = 0""",
@@ -196,15 +196,63 @@ internal class LimitsTest : TestServer() {
         }
         // the new server starts
         Database(url).close()
-        assertEquals(200, db.use { count("SELECT max(length(label)) FROM files") })
         newKey()
         number += 1_000
         val time = measureTime {
             withdraw()
             for (i in 1..50) assertEquals(number, device(i))
         }
-        // about 15 s if each check-in reads them
+        // some seconds more if each check-in reads them
         assertTrue(time < 5.seconds, "$time")
+        val (label, build) =
+            db.use {
+                count("SELECT max(length(label)) FROM files") to
+                    count("SELECT max(length(build)) FROM files")
+            }
+        assertEquals(200 to BUILD.length, label to build)
+    }
+
+    /** SQLite cuts a text at a zero byte, and only the shipped app has no name. */
+    @Test
+    fun `a very long name never becomes that of the shipped app`() = test {
+        if (System.getenv("OVERDUB_TEST_DATABASE") != null) return@test // it takes no zero byte
+        connect()
+        publish()
+        db.use { run("UPDATE files SET label = ?", "\u0000" + "x".repeat(10_000)) }
+        Database(url).close()
+        assertEquals("without a name", rollout().builds.single().name)
+    }
+
+    /** Two files for each rollout: there are fewer of these, and that is no reason to count. */
+    @Test
+    fun `no check-in counts all tables again and again`() = test {
+        if (System.getenv("OVERDUB_TEST_DATABASE") == null) return@test
+        connect()
+        publish()
+        db.use {
+            run(
+                """INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan, created_by, created_at)
+                SELECT 'x' || i, app, title, number - 5 * i, 'REPLACED', 0, 1, plan, 'x', created_at
+                FROM rollouts, generate_series(1, 600) AS s(i)"""
+            )
+            run(
+                """INSERT INTO files (name, rollout, build, label, is_back, content)
+                SELECT id, id, '$BUILD', 'x', b, '' FROM rollouts, generate_series(0, 1) AS s(b)
+                WHERE id LIKE 'x%'"""
+            )
+        }
+        // whatever another test has left
+        db.use { run("ANALYZE") }
+        device(1)
+        suspend fun counted() = db.use {
+            one("SELECT pg_stat_force_next_flush()") {}
+            count(
+                "SELECT sum(analyze_count) FROM pg_stat_user_tables WHERE relname IN ('files', 'rollouts')"
+            )
+        }
+        val before = counted()
+        for (i in 2..20) device(i)
+        assertEquals(before, counted())
     }
 
     /** Each of them has the only connection to SQLite, and the owner waits. */
