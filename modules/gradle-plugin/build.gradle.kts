@@ -57,6 +57,7 @@ tasks.test {
         when (group) {
             "apple-resources",
             "apple-modules",
+            "apple-kotlin24",
             "apple-apps" -> useJUnitPlatform { includeTags(group) }
             "other" -> groups.values.flatten().forEach { filter.excludeTestsMatching(it) }
             else -> groups.getValue(group).forEach { filter.includeTestsMatching(it) }
@@ -72,6 +73,9 @@ tasks.test {
     systemProperty("junit.jupiter.execution.parallel.config.fixed.parallelism", 2)
     // Without a limit JUnit starts another test whenever one waits for Gradle, so all at once.
     systemProperty("junit.jupiter.execution.parallel.config.fixed.max-pool-size", 2)
+
+    // The times in the log of CI show which group has room for another test.
+    testLogging { events("passed") }
 
     // It uses the other modules through a repository, which Gradle does not know as an input.
     outputs.upToDateWhen { false }

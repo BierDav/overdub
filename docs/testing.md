@@ -21,7 +21,7 @@ The times are from an Apple laptop with a warm Gradle daemon.
 
 The commands above run the full suites for your platform. To repeat one job, copy its Gradle tasks and properties from [CI](../.github/workflows/ci.yml). For example, run `./gradlew :overdub-gradle-plugin:test -Poverdub.pluginTests=updates` for the update commands. The `other` groups include any new compiler or plugin test class until you assign it to a group.
 
-Linux runs the portable plugin tests. Four Mac jobs build the iOS sample, run both Compose resource executables, check several modules and the Apple publications, and link an app with both [Kotlin compilers](kotlin-versions.md). Tag each new Mac-only test with `apple-resources`, `apple-modules` or `apple-apps` alongside `@EnabledOnOs(OS.MAC)`.
+Linux runs the portable plugin tests. Five Mac jobs, as many as GitHub runs at the same time, build the iOS sample, run both Compose resource executables, check several modules and the Apple publications, and link an app with both [Kotlin compilers](kotlin-versions.md). Tag each new Mac-only test with `apple-resources`, `apple-modules`, `apple-apps` or `apple-kotlin24` alongside `@EnabledOnOs(OS.MAC)`. The log of each job has the time of every test, so choose the one with the most room.
 
 CI should answer in five minutes ([ADR 0021](decisions/0021-one-cache-for-ci.md)). All jobs read the caches that [`cache.yml`](../.github/workflows/cache.yml) writes on `main`. In the log of a job, `FROM-CACHE` marks what was not compiled again. If a group of tests takes much longer than the others, move a class to another group in the build file of its module.
 

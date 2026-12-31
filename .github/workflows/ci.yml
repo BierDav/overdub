@@ -112,6 +112,9 @@ jobs:
           - name: Native modules
             tests: apple-modules
             os: macos-15
+          - name: Native apps with Kotlin 2.4
+            tests: apple-kotlin24
+            os: macos-15
           - name: Native apps
             tests: apple-apps
             os: macos-15

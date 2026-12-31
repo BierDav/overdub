@@ -26,22 +26,31 @@ runs:
     - if: runner.os != 'macOS'
       uses: actions/setup-java@v6
       with: { distribution: temurin, java-version: 21 }
+    # setup-gradle would move it there too, but only after the caches are restored.
+    - shell: bash
+      run: |
+        if [ "$RUNNER_OS" = Windows ]; then
+          echo 'GRADLE_USER_HOME=D:/a/.gradle' >> "$GITHUB_ENV"
+          echo 'GRADLE_FILES=D:/a/.gradle' >> "$GITHUB_ENV"
+        else
+          echo 'GRADLE_FILES=~/.gradle' >> "$GITHUB_ENV"
+        fi
     - id: dependencies
       uses: actions/cache/restore@v6
       with:
         path: |
-          ~/.gradle/wrapper/dists
-          ~/.gradle/caches/modules-2
-          ~/.gradle/caches/jars-9
-          ~/.gradle/caches/*/generated-gradle-jars
-          ~/.gradle/caches/*/kotlin-dsl
-          !~/.gradle/caches/**/*.lock
+          ${{ env.GRADLE_FILES }}/wrapper/dists
+          ${{ env.GRADLE_FILES }}/caches/modules-2
+          ${{ env.GRADLE_FILES }}/caches/jars-9
+          ${{ env.GRADLE_FILES }}/caches/*/generated-gradle-jars
+          ${{ env.GRADLE_FILES }}/caches/*/kotlin-dsl
+          !${{ env.GRADLE_FILES }}/caches/**/*.lock
         key: gradle-${{ inputs.cache }}-${{ hashFiles('gradle/libs.versions.toml', '**/gradle-wrapper.properties', '**/*.gradle.kts', '**/*.gradle') }}
         restore-keys: gradle-${{ inputs.cache }}-
     - uses: actions/cache/restore@v6
       if: inputs.results == 'true'
       with:
-        path: ~/.gradle/caches/build-cache-1
+        path: ${{ env.GRADLE_FILES }}/caches/build-cache-1
         key: build-${{ inputs.cache }}-${{ github.sha }}
         restore-keys: build-${{ inputs.cache }}-
     # Only what Kotlin/Native has compiled of the libraries. Its own files are faster to load anew.
@@ -58,7 +67,8 @@ runs:
     - name: Use Google's Maven Central mirror
       shell: bash
       run: |
-        mkdir -p "$HOME/.m2" "$HOME/.gradle"
+        gradle="${GRADLE_USER_HOME:-$HOME/.gradle}"
+        mkdir -p "$HOME/.m2" "$gradle"
         cat > "$HOME/.m2/settings.xml" <<'EOF'
         <settings><mirrors><mirror>
           <id>google-central</id>
@@ -66,4 +76,4 @@ runs:
           <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
         </mirror></mirrors></settings>
         EOF
-        echo 'org.gradle.mirror.maven.settings=true' >> "$HOME/.gradle/gradle.properties"
+        echo 'org.gradle.mirror.maven.settings=true' >> "$gradle/gradle.properties"
