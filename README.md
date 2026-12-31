@@ -349,7 +349,7 @@ Android and native targets still compile entire modules. Gradle also runs the pr
 
 ## Compiler options
 
-The Gradle plugin sets these. Plugin ID `at.quickme.overdub`, ordered after `androidx.compose.compiler.plugins.kotlin`:
+The Gradle plugin sets these. Plugin ID `at.quickme.overdub`, ordered after `androidx.compose.compiler.plugins.kotlin` and `org.jetbrains.kotlinx.serialization`:
 
 | Option | Meaning |
 |---|---|
