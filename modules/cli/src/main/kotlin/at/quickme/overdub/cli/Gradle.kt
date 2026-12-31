@@ -6,7 +6,7 @@ import java.io.File
 import java.io.IOException
 import kotlin.concurrent.thread
 
-private val windows = System.getProperty("os.name").startsWith("Windows")
+internal val windows = System.getProperty("os.name").startsWith("Windows")
 
 /**
  * Starts the wrapper of the project, or the Gradle of this computer. It ends with this command. A
@@ -40,6 +40,12 @@ internal fun startGradle(root: File, arguments: List<String>): Process {
  * child.
  */
 internal fun Process.endGradle() {
+    if (windows) children().forEach { it.destroy() }
+    destroy()
+}
+
+/** The same for one that another `overdub dev` has started. */
+internal fun ProcessHandle.endGradle() {
     if (windows) children().forEach { it.destroy() }
     destroy()
 }
