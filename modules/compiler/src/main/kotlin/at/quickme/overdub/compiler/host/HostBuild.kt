@@ -535,7 +535,7 @@ internal fun OverdubExtension.hostBuild(
                 i.fn?.origin == IrDeclarationOrigin.DEFAULT_PROPERTY_ACCESSOR &&
                 i.fn?.parentClassOrNull?.isValue == true)
     )
-        if (i !in tooLarge) i.id = n++
+        if (i !in tooLarge && !kept(i.owner)) i.id = n++
     val nativeN = g.natives.size
     th.generate(g.natives.values.toList(), host, n, neighbors.hosts)
     val slots = its.mapNotNull { i ->

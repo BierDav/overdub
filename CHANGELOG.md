@@ -85,6 +85,10 @@ when (Updates.check().kind) {
 **Also:**
 
 - An update can turn a lambda into a `fun interface` or a Java interface such as `Comparator` if the app does the same with a function reference, as in `Comparator(::compare)`. Before, it crashed with a `ClassCastException`. This needs a new store build.
+- **Android: an update is refused if a resource, an asset, a native library, a rule for R8 or a manifest has changed, whatever folder it is in.** Before, Overdub only looked into `src/androidMain`. A changed string in `src/main/res` or in generated resources gave an update without it, and nobody said so.
+- The build fails if the plugin is in a module that Overdub cannot update, such as one with `com.android.library`, `com.android.application` or `kotlin("jvm")`. If a `subprojects { … }` applies it to all modules, leave these out. Before, nothing happened there, and the app never got an update.
+- An included build can use the plugin, too. Before, every update of the app was refused, because "project ':lib' has other code".
+- `overdub { keep = … }` works in the store build: what it names has no check for updates, and an update that changes, replaces or adds it is refused. Before, it only had an effect on full updates.
 - **Updates have [format 6](docs/decisions/0020-format-6.md).** Apps built with an earlier version need a new store build before they can get updates from this one.
 - Interpreted functions let go of objects that they do not need any more, like native code. A function that waited in `delay` or `collect`, or ran a long loop, kept everything it had ever used in memory.
 - `@Volatile` works in classes that exist only in an update and on fields that an update adds. If an update adds or removes the annotation on a field of the app, that takes effect as well. Before, it was ignored without a word.

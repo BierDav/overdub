@@ -27,6 +27,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompileTool
 /** Adds runtime, generated sources and compiler plugin to a Kotlin Multiplatform module. */
 class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
     private lateinit var compilerVersion: Provider<String>
+    private lateinit var androidFiles: FileCollection
 
     @OptIn(
         org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi::class,
@@ -38,6 +39,8 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             target.extensions.getByType(KotlinProjectExtension::class.java).compilerVersion.get()
         }
         val overdub = target.extensions.create("overdub", OverdubExtension::class.java)
+        androidFiles = androidFiles(target)
+        target.requireMultiplatform()
         val devKey = devServerFor(target)
         overdub.embedInventory.convention(
             target.providers
@@ -125,7 +128,12 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
      * What the package of the generated code ends with. Empty for the module that starts the app.
      */
     private fun moduleOf(project: Project, overdub: OverdubExtension) =
-        if (overdub.release.isPresent) "" else AppModules.packageOf(project.path)
+        when {
+            overdub.release.isPresent -> ""
+            project.gradle.parent == null -> AppModules.packageOf(project.path)
+            // The app can have a module with the same path.
+            else -> AppModules.packageOf("included:" + project.buildTreePath)
+        }
 
     /** A module without coroutines could not compile the template for them. */
     private fun addCoroutines(compilation: KotlinCompilation<*>, overdub: OverdubExtension) {
@@ -224,7 +232,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         val compileOnly = compileOnly(kotlinCompilation)
         val used = modules.usedBy(kotlinCompilation)
         val onlyToCompile = modules.onlyToCompile(kotlinCompilation)
-        val checkStarter = CheckStarter(project.path, modules.otherStarters(kotlinCompilation))
+        val checkStarter = checkStarter(kotlinCompilation, modules)
         val users = modules.users(kotlinCompilation)
         val moduleList = build.file("overdub/modules/${target.name}.txt")
         val incrementalDev = incrementalDev(target, mode)
@@ -245,7 +253,8 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                     doFirst(writeModules)
                 }
             else null
-        if (!isApp) {
+        if (isApp) modules.offerStart(kotlinCompilation, manifest)
+        else {
             modules.offer(
                 kotlinCompilation,
                 if (mode == OverdubMode.HOST) manifest else patch,
@@ -326,6 +335,13 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 else emptyList()
         }
     }
+
+    private fun checkStarter(compilation: KotlinCompilation<*>, modules: AppModules) =
+        CheckStarter(
+            compilation.target.project.path,
+            modules.otherStarters(compilation),
+            modules.startersOfOthers(compilation),
+        )
 
     private fun Task.declareOutputs(
         mode: OverdubMode,
@@ -625,12 +641,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                     }
                 }
             )
-        if (compilation.platformType == KotlinPlatformType.androidJvm)
-            files.from(
-                project.fileTree("src/${compilation.defaultSourceSet.name}").apply {
-                    include("AndroidManifest.xml", "assets/**", "jniLibs/**", "res/**")
-                }
-            )
+        if (compilation.platformType == KotlinPlatformType.androidJvm) files.from(androidFiles)
         return files
     }
 

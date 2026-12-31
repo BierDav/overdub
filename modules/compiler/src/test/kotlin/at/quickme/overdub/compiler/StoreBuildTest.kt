@@ -75,6 +75,69 @@ class StoreBuildTest {
     }
 
     @Test
+    fun `what keep names stays native`() {
+        fun app(kept: Int, other: Int) =
+            """
+            class Fast { val start = $kept; fun step() = start * $kept }
+            fun hot() = $kept
+            fun result() = "" + Fast().step() + hot() + $other
+            """
+        val app = Build(app(1, 1))
+        app.compileHost("keep" to "sample.Fast|hot")
+        for (line in app.manifestLines()) if (line.startsWith("F\t") && "result" !in line)
+            assertContains(line, "F\t-1\t")
+        app.compilePatch(app(1, 2), options = arrayOf("keep" to "sample.Fast|hot"))
+        assertEquals("112", app.run(app.host, patched = true))
+        // also if the build file no longer names them
+        val messages = app.compilePatch(app(2, 2), expectSuccess = false)
+        for (name in listOf("hot", "step")) assertContains(
+            messages,
+            Regex("$name\\(.*installed app has no entry"),
+        )
+    }
+
+    @Test
+    fun `an update cannot replace or add what keep names`() {
+        fun app(more: String, start: Int = 1) =
+            """
+            fun build(n: Int) = listOf(n)
+            val table = build($start)
+            $more
+            fun result() = "" + table + Fast().step() + hot(1)
+            """
+        val fast = "class Fast { fun step() = 1 }"
+        val hot = "fun hot(n: Int) = n"
+        val keep = "keep" to "sample.Fast|hot|table"
+        val app = Build(app("$fast\n$hot"), Build.DEFAULTS)
+        app.compileHost(keep)
+        val changes =
+            mapOf(
+                "hot" to app("$fast\nfun hot(n: Long) = n"),
+                "step" to
+                    app(
+                        "class Fast : Comparable<Fast> { fun step() = 1; override fun compareTo(other: Fast) = 0 }\n$hot"
+                    ),
+                "more" to app("class Fast { fun step() = 1; fun more() = 1 }\n$hot"),
+                "table" to app("$fast\n$hot", start = 2),
+            )
+        for ((name, changed) in changes) assertContains(
+            app.compilePatch(changed, expectSuccess = false, options = arrayOf(keep)),
+            "always stays native because of `keep`",
+            message = name,
+        )
+        app.compilePatch(app("$fast\n$hot").replace("\"\" +", "\"new\" +"), options = arrayOf(keep))
+    }
+
+    @Test
+    fun `a data class with very many colors`() {
+        val tint = "@JvmInline value class Tint(val value: ULong)\n"
+        for (count in listOf(70, 76, 80, 109)) {
+            val fields = (1..count).joinToString { "val c$it: Tint" }
+            store(tint + "data class Row($fields)")
+        }
+    }
+
+    @Test
     fun `constructors that only the checks make too large`() {
         for (count in listOf(60, 80, 88, 110)) store(
             "data class Row(${(1..count).joinToString { "val c$it: Int" }})"

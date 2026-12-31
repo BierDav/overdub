@@ -92,17 +92,25 @@ internal class Build(
 
     fun manifestLines(): List<String> = manifest.readLines()
 
-    fun compileHost() =
-        compile(host, "mode" to "host", "manifest" to manifest.path, "absent" to absent.path)
+    fun compileHost(vararg options: Pair<String, String>) =
+        compile(
+            host,
+            "mode" to "host",
+            "manifest" to manifest.path,
+            "absent" to absent.path,
+            *options,
+        )
 
     fun compilePatch(
         changed: String,
         expectSuccess: Boolean = true,
         mode: String = "patch",
         full: Boolean = false,
+        options: Array<Pair<String, String>> = emptyArray(),
     ): String =
         compile(
             File(dir, "ignored"),
+            *options,
             "mode" to mode,
             "full" to if (full) "1" else "0",
             "manifest" to manifest.path,
