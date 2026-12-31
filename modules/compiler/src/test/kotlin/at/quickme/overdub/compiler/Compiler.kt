@@ -16,9 +16,18 @@ internal object Compiler {
 
     /**
      * Another version of the plugin. None of its hashes is like one of ours, because it computes
-     * them in another way.
+     * them in another way. With `-Poverdub.otherPlugin=released` it is a version that is out.
      */
     val OTHER_PLUGIN: String by lazy {
+        if (System.getProperty("overdub.otherPlugin") == "released") released("overdub-compiler")
+        else withOtherHashes()
+    }
+
+    /** A JAR of the version that is out, see `unpackReleased` in the build script. */
+    fun released(name: String): String =
+        File(System.getProperty("overdub.released"), "$name.jar").path
+
+    private fun withOtherHashes(): String {
         val other = File.createTempFile("overdub-other", ".jar").also { it.deleteOnExit() }
         var changed = 0
         JarFile(PLUGIN).use { jar ->
@@ -35,11 +44,11 @@ internal object Compiler {
             }
         }
         check(changed == 1) { "the hash function is somewhere else now" }
-        other.path
+        return other.path
     }
 
     /** Lets another plugin make all store builds. Every update has to be the same as without. */
-    val hasOtherPlugin: Boolean = System.getProperty("overdub.otherPlugin") == "true"
+    val hasOtherPlugin: Boolean = System.getProperty("overdub.otherPlugin", "false") != "false"
     val TEMPLATES: String = System.getProperty("overdub.templates")
     private val CLASSPATH: String = System.getProperty("overdub.classpath")
     private val COMPOSE_PLUGIN: String =

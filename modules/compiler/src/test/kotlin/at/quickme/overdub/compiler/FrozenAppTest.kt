@@ -15,14 +15,16 @@ import kotlin.test.assertTrue
 
 /**
  * Apps with everything that they were built with, as they are in the store: their classes, their
- * manifest and the runtime of that day. Every later version of Overdub with the same format has to
- * make an update for them, see ADR 0024. Nothing else notices if an entry point suddenly expects
- * its arguments somewhere else, or if the plugin needs a function that this runtime does not have.
+ * manifest and the runtime of that day. They were made with beta.10. Every later version of Overdub
+ * with the same format has to make an update for them, see ADR 0024. Nothing else notices if an
+ * entry point suddenly expects its arguments somewhere else, or if the plugin needs a function that
+ * this runtime does not have.
  *
  * If this fails, the change breaks every app that is in the store. Do without it, or raise
  * `Op.FORMAT`. Only then, or for a new version of Kotlin, delete the files and make them again:
- * `./gradlew :overdub-compiler:test --tests '*FrozenAppTest*' -Poverdub.freeze=true`. To test more
- * kinds of code, add another app and leave those that are there: they have the older runtime.
+ * `./gradlew :overdub-compiler:test --tests '*FrozenAppTest*' -Poverdub.freeze=true`. This takes
+ * the version in the build script, which has to be one that is out. To test more kinds of code, add
+ * another app and leave those that are there: they have the older runtime.
  */
 class FrozenAppTest {
     private val dir = kotlin.io.path.createTempDirectory("overdub-frozen").toFile()
@@ -179,16 +181,16 @@ class FrozenAppTest {
         }
     }
 
-    /** With another plugin, so that this is not the same one even on the day it is made. */
+    /** With the plugin and the runtime of a version that is out. */
     private fun freeze(app: App) {
-        val library = Compiler.LIBRARIES.single(::isRuntime)
-        library.copyTo(runtime, overwrite = true)
-        describe(app.old, manifest, classes, Compiler.OTHER_PLUGIN)
+        val plugin = Compiler.released("overdub-compiler")
+        File(Compiler.released("overdub-runtime-jvm")).copyTo(runtime, overwrite = true)
+        describe(app.old, manifest, classes, plugin)
         describe(
             app.new,
             File(described, "release.manifest"),
             File(dir, "ignored"),
-            Compiler.OTHER_PLUGIN,
+            plugin,
         )
         app.file.parentFile.mkdirs()
         ZipOutputStream(app.file.outputStream().buffered()).use { zip ->
