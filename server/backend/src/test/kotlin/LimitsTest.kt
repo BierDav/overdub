@@ -175,24 +175,34 @@ internal class LimitsTest : TestServer() {
     fun `very long names of a thief slow nothing down`() = test {
         connect()
         publish()
+        val long = "x".repeat(1_000_000)
+        // PostgreSQL has never taken such a build: it does not fit into the index
+        val isSqlite = System.getenv("OVERDUB_TEST_DATABASE") == null
         db.use {
-            for (i in 1..200) {
+            for (i in 1..400) {
                 run(
                     """INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan, created_by, created_at)
                     SELECT 'x$i', app, title, number - ${2 * i}, 'REPLACED', 0, 1, plan, 'x', created_at
                     FROM rollouts WHERE id NOT LIKE 'x%'"""
                 )
+                val isBuild = isSqlite && i % 2 == 0
                 run(
                     """INSERT INTO files (name, rollout, build, label, is_back, content)
-                    SELECT 'x$i', 'x$i', build, ?, 0, content FROM files WHERE name NOT LIKE 'x%' AND is_back = 0""",
-                    "x".repeat(1_000_000),
+                    SELECT 'x$i', 'x$i', ?, ?, 0, content FROM files WHERE name NOT LIKE 'x%' AND is_back = 0""",
+                    if (isBuild) "$BUILD$i$long" else BUILD,
+                    if (isBuild) "x" else long,
                 )
             }
         }
+        // the new server starts
+        Database(url).close()
+        assertEquals(200, db.use { count("SELECT max(length(label)) FROM files") })
         newKey()
         number += 1_000
-        withdraw()
-        val time = measureTime { for (i in 1..50) assertEquals(number, device(i)) }
+        val time = measureTime {
+            withdraw()
+            for (i in 1..50) assertEquals(number, device(i))
+        }
         // about 15 s if each check-in reads them
         assertTrue(time < 5.seconds, "$time")
     }
@@ -202,6 +212,8 @@ internal class LimitsTest : TestServer() {
     fun `very many updates of a thief slow nothing down`() = test {
         connect()
         val update = publish()
+        // PostgreSQL does that by itself now and then. From here on it expects one of everything.
+        if (System.getenv("OVERDUB_TEST_DATABASE") != null) db.use { run("ANALYZE") }
         val many = 20_000
         db.use {
             run(
@@ -224,6 +236,9 @@ internal class LimitsTest : TestServer() {
         val last = ask<App>("GET", "/apps/shop").rollouts.last()
         assertEquals("x7", last.id)
         assertContains(last.reason.orEmpty(), "Nobody gets it")
+        // before the owner knows anything
+        val before = measureTime { for (i in 151..170) device(i) }
+        assertTrue(before < 20.seconds, "$before")
         newKey()
         number = update + 1_000_000
         withdraw()

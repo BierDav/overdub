@@ -51,8 +51,21 @@ class Database(url: String) : AutoCloseable {
                     it.execute(dialect(table))
                 }
             }
+            Transaction(connection).shorten()
             connection.commit()
         }
+    }
+
+    /**
+     * beta.9 has taken a name and a build of any length, and SQLite reads all of a text whenever a
+     * query touches it. So somebody could slow everything down. At every start, because an earlier
+     * server may have run in between. No app has such a build.
+     */
+    private fun Transaction.shorten() {
+        run("DELETE FROM files WHERE octet_length(build) > $MAX_BUILD")
+        run(
+            "UPDATE files SET label = substr(label, 1, $MAX_LABEL) WHERE octet_length(label) > ${4 * MAX_LABEL}"
+        )
     }
 
     /**
@@ -142,6 +155,8 @@ class Database(url: String) : AutoCloseable {
 
     private companion object {
         const val ONE_AT_A_TIME = "one_rollout_at_a_time"
+        /** The feed of an APK is the longest. */
+        const val MAX_BUILD = 1_000
 
         /**
          * Apps compare the keys of two updates first and their numbers only after that, and so does
@@ -261,6 +276,24 @@ class Transaction(private val connection: Connection) {
     /** @return how many rows changed */
     fun run(sql: String, vararg values: Any?): Int =
         prepared(sql, values).use { it.executeUpdate() }
+
+    /**
+     * PostgreSQL plans with what it has counted in a table some time ago. If somebody has left very
+     * many rows since then, it still expects one, and compares all rollouts with all files. That
+     * takes minutes. Counting again takes less than a second. SQLite does not plan like that.
+     *
+     * @param rows only if it has counted fewer in one of the tables
+     */
+    fun countAgain(rows: Int = Int.MAX_VALUE) {
+        if (connection.metaData.databaseProductName != "PostgreSQL") return
+        val old =
+            count(
+                """SELECT count(*) FROM pg_class
+                WHERE oid IN ('rollouts'::regclass, 'files'::regclass) AND reltuples < ?""",
+                rows,
+            )
+        if (old > 0) run("ANALYZE rollouts, files")
+    }
 
     private fun prepared(sql: String, values: Array<out Any?>) =
         connection.prepareStatement(sql).also { statement ->

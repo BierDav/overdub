@@ -13,6 +13,7 @@ class Withdrawal(val leavesOthers: Boolean)
 
 /** Stops if the owner has mistyped a build or forgotten one. */
 internal fun Transaction.check(withdrawal: Withdrawal, app: String, builds: List<String>) {
+    countAgain()
     val unknown = builds.filter { !knows(app, it) }
     if (unknown.isNotEmpty())
         throw Refused(
@@ -119,6 +120,7 @@ internal fun Transaction.updatesOf(build: String): String? {
             "SELECT count(*) FROM (SELECT 1 FROM files WHERE build = ? ORDER BY name LIMIT $FEW) f",
             build,
         )
+    if (files == FEW) countAgain(FEW)
     val some = "SELECT f.rollout, f.name, f.is_back, $IS_SHIPPED FROM files f WHERE f.build = ?"
     return when (files) {
         0 -> null
