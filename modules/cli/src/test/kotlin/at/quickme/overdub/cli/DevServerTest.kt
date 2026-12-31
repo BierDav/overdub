@@ -28,6 +28,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 
 /** Without any other computer: no relays, and nobody who knows addresses. */
 class DevServerTest {
@@ -36,6 +38,7 @@ class DevServerTest {
     private var endpoint: Endpoint? = null
     private val said = CopyOnWriteArrayList<String>()
     private val root = File("/work/my app")
+    private val events = Events()
     private val server =
         DevServer(
             key,
@@ -44,6 +47,7 @@ class DevServerTest {
             isPublic = false,
             wait = 300,
             known = mapOf("old" to lazy { null }),
+            events = events,
             root = root,
         ) {
             said += it
@@ -294,6 +298,102 @@ class DevServerTest {
         assertContentEquals(second, app.ask(0), "the app was started after the change")
         app.ask(second.contentHashCode())
         assertEquals(1, said.count { "on the screen after" in it }, "nobody waited for it")
+    }
+
+    /** What `overdub-dev` says before it asks for the next update. */
+    private fun Connection.tell(
+        update: ByteArray,
+        name: String,
+        reason: String = "",
+        build: String = "host",
+    ) = ask(update.contentHashCode(), "result/1\n$build", "\n$name\n$reason")
+
+    private fun Connection.isShownAfter(update: ByteArray): Boolean {
+        ask(update.contentHashCode())
+        return said.any { "on the screen" in it }
+    }
+
+    @Test
+    fun `an update that was refused or crashed is never on the screen`() {
+        server.start()
+        val app = connect(key.port)
+        app.ask(0)
+        val outcomes =
+            mapOf(
+                "refused" to "refused, the version before stays: Oops\n    in Screen",
+                "needs_build" to "needs a new build, the version before stays: Oops\n    in Screen",
+                "restored" to "crashed, an earlier version is back:\nOops\n    in Screen",
+                "base_restored" to "crashed, an earlier version is back:\nOops\n    in Screen",
+                "crashed" to
+                    "crashed, and no earlier version works. Start the app again:\nOops\n    in Screen",
+            )
+        for ((name, text) in outcomes) {
+            val update = name.encodeToByteArray()
+            server.offer("host", update, "revision of $name")
+            assertContentEquals(update, app.ask(1))
+            assertTrue(app.tell(update, name, "Oops\n    in Screen").isEmpty())
+            assertFalse(app.isShownAfter(update), name)
+            assertEquals(text, said.last())
+        }
+        val told = events.after(obj())["events"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(
+            listOf("refused", "requires_build", "crashed", "crashed", "crashed"),
+            told.map { it.str("type") },
+        )
+        assertEquals(listOf(null, null, "true", "true", "false"), told.map { it.str("restored") })
+        assertEquals("revision of refused", told.first().str("revision"))
+        assertEquals("Oops\n    in Screen", told.last().str("reason"))
+
+        // The same update again, after another one that the app has missed.
+        val again = "refused".encodeToByteArray()
+        server.offer("host", again)
+        assertFalse(app.isShownAfter(again), "it still has the refusal")
+        // this time it works
+        app.ask(1)
+        app.tell(again, "restarted")
+        assertTrue(app.isShownAfter(again))
+        assertEquals(1, said.count { "on the screen after" in it })
+        assertEquals(
+            "shown",
+            events.after(obj())["events"]!!.jsonArray.last().jsonObject.str("type"),
+        )
+    }
+
+    @Test
+    fun `an earlier update that crashes later says nothing about the newest`() {
+        server.start()
+        val app = connect(key.port)
+        app.ask(0)
+        val (first, second) = listOf("first", "second").map { it.encodeToByteArray() }
+        server.offer("host", first)
+        app.ask(1)
+        app.tell(first, "shown")
+        assertEquals(1, said.count { "on the screen after" in it })
+        server.offer("host", second)
+        app.ask(first.contentHashCode())
+        app.tell(first, "restored")
+        assertEquals("crashed, an earlier version is back", said.last())
+        app.tell(second, "shown")
+        assertContains(said.last(), "on the screen after")
+        app.tell(second, "shown")
+        assertEquals(2, said.count { "on the screen after" in it }, "once for each save")
+    }
+
+    @Test
+    fun `only an app that got the update can say something about it`() {
+        server.start()
+        val app = connect(key.port)
+        app.ask(0)
+        val update = "update".encodeToByteArray()
+        server.offer("host", update)
+        app.tell(update, "crashed", "too early")
+        app.ask(1)
+        app.tell("another".encodeToByteArray(), "crashed", "unknown")
+        app.tell(update, "crashed", "unknown", build = "other")
+        app.tell(update, "exploded", "a newer app")
+        assertEquals(listOf("an app is connected"), said.toList())
+        app.tell(update, "refused", "\u001b[2J\u009b1mred\r\u0007\nnext")
+        assertEquals("refused, the version before stays: [2J1mred\nnext", said.last())
     }
 
     @Test

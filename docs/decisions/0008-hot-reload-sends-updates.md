@@ -5,6 +5,7 @@
 - **Changed:** 2026-12-28: it can also compare with a kept release.
 - **Changed** 2026-12-30. JVM development builds reuse the last comparison.
 - **Changed** 2026-12-31. A single remembered value or lambda is made again when a function behind it changes.
+- **Changed** 2026-12-31. The app says what became of an update.
 
 ## Context
 
@@ -41,6 +42,7 @@ There is no second mechanism. Whatever hot reload shows is what users will get, 
 - Kotlin 2.5 can report mismatched actual declarations or an internal compiler failure after a common source edit. For these diagnostics in a failed local JVM build, the CLI restarts Gradle once with a changed input on the failed Kotlin task. Gradle recompiles that module in full, using its configured build directory. The input stays fixed on later saves. If the retry also fails, the preview waits for another edit.
 - A local preview with JVM class files opens its port immediately. A Kotlin/Native output directory alone keeps the existing native startup sequence. It answers polls during the first build without offering any old update. It announces readiness and serves the app only after Gradle reports success. A failed first build keeps watching for a repair, which may reuse the previous update without rewriting it. Kept releases, shared links and agent sessions retain their own startup sequence.
 - The first edit of a function behind a remembered value compares the whole module once, because the value can be in any file. If the value is inside of content without captured variables, which Compose moves into an object, every later save does that, as for a direct edit there.
+- The app says what became of each update: shown, refused or crashed, with the reason. That is a question of its own on the same connection, because older versions of `overdub dev` read the question for updates by its lines and would ask in a loop if it had one more.
 - Android and native targets, store builds and shipping updates still compile whole modules.
 - `overdub-dev` runs any code that the server sends, without a signature. It must never be part of a store build.
 - The status was *proposed* until 2026-12-24, when it was tried on an iPhone, the main reason to have it.

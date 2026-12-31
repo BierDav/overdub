@@ -21,8 +21,17 @@ internal class DevSession(
     private var reported = result
     private var last = 0
     private var screen = DevActivity(DevPhase.WAITING)
+    private val target =
+        if (host.updateTarget == host.hostId) host.hostId else "${host.updateTarget}:${host.hostId}"
 
-    private fun refuse(error: CrashedChange) {
+    // The update on the screen and the one before it. Either can crash later on.
+    private var shown = 0
+    private var previous = 0
+
+    private fun report(update: Int, reason: String = "") =
+        computer.report(outcome(target, update, screen.phase, reason))
+
+    private fun refuse(error: CrashedChange, update: Int) {
         result = DevStatus.REFUSED
         val phase =
             when {
@@ -32,6 +41,9 @@ internal class DevSession(
                 else -> DevPhase.BASE_RESTORED
             }
         screen = DevActivity(phase, reason = error.message)
+        // Without the message of the exception, which can have what somebody typed.
+        val what = if (error.isStartValue) "a start value failed\n" else ""
+        report(update, what + error.trace)
         if (error.isStartValue) {
             // The version that failed was never installed, unlike one that crashes.
             tools?.failure(error.crash)
@@ -51,12 +63,11 @@ internal class DevSession(
     suspend fun run(paused: () -> Boolean) = coroutineScope {
         val ui = coroutineContext.minusKey(Job)
         val transfer = activity?.let { send -> DevTransfer { withContext(ui) { send(it) } } }
-        val target =
-            if (host.updateTarget == host.hostId) host.hostId
-            else "${host.updateTarget}:${host.hostId}"
         val watching = launch {
             reloader.watch {
-                refuse(it)
+                refuse(it, shown)
+                shown = previous
+                previous = 0
                 reported = result
                 status(result)
                 activity?.invoke(screen)
@@ -133,10 +144,14 @@ internal class DevSession(
             }
             result = DevStatus.ACTIVE
             screen = DevActivity(if (restarted) DevPhase.RESTARTED else DevPhase.APPLIED)
+            previous = shown
+            shown = update.contentHashCode()
+            report(shown)
         } catch (e: CrashedChange) {
-            refuse(e)
+            refuse(e, update.contentHashCode())
         } catch (e: PatchError) {
             rejected(e is RequiresNewBuild, e.message)
+            report(update.contentHashCode(), e.message.orEmpty())
             println("[overdub] ${e.message}")
         }
         return true

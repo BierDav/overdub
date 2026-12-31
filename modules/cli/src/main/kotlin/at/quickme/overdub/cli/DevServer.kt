@@ -35,6 +35,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * @param isCurrent whether an app of this build gets the updates, or is an older one
  * @param releaseOf which kept release has exactly this build
+ * @param events also gets what became of every update in the apps
  * @param root the project whose compiler errors an app may show, or null
  * @param isPublic whether apps in other networks find it, with the help of the servers of iroh
  */
@@ -46,6 +47,7 @@ internal class DevServer(
     private val wait: Long = WAIT,
     private val known: Map<String, Lazy<BuildInventory?>> = emptyMap(),
     private val phones: Phones? = null,
+    private val events: Events? = null,
     private val apkFeed: File? = null,
     root: File? = null,
     private val log: (String) -> Unit,
@@ -90,6 +92,12 @@ internal class DevServer(
 
     /** When an update was ready that no app has shown yet, by build. */
     private val waiting = HashMap<String, Long>()
+
+    /** The updates that apps got, by the first line of their question and the hash. */
+    private val given = HashMap<Pair<String, Int>, String?>()
+
+    /** Those of [given] that failed. The next question of the app does not mean they are shown. */
+    private val failed = HashSet<Pair<String, Int>>()
     private var endpoint: Endpoint? = null
 
     /**
@@ -156,8 +164,10 @@ internal class DevServer(
             // for example after a change in a comment
             if (index.contentEquals(updates.value[build]?.index)) return
             waiting[build] = System.nanoTime()
+            // Together with the time, or an answer about the update before would count for this
+            // one.
+            updates.update { it + (build to Published(index, archive, revision)) }
         }
-        updates.update { it + (build to Published(index, archive, revision)) }
     }
 
     private suspend fun serve(app: Incoming) {
@@ -189,6 +199,9 @@ internal class DevServer(
             val bytes =
                 if (build == ERRORS) {
                     buildProgress.current.value.errors.encodeToByteArray()
+                } else if (build == Outcome.QUESTION) {
+                    Outcome.of(question)?.let(::told)
+                    ByteArray(0)
                 } else if ('/' in build) {
                     val current = updates.value[build.substringBefore('/')]
                     current?.files?.get(build.substringAfter('/')) ?: ByteArray(0)
@@ -205,8 +218,7 @@ internal class DevServer(
                     )
                         ByteArray(0)
                     else {
-                        val current = updates.value[family]?.payload(id)
-                        if (isReady) seen(family, id.ifEmpty { family }, after, current)
+                        if (isReady) seen(family, id, after)
                         if (isUi) uiReply(family, id, after, lines.getOrNull(3))
                         else next(family, id, after, acknowledged)
                     }
@@ -249,9 +261,9 @@ internal class DevServer(
     }
 
     @Synchronized
-    private fun seen(build: String, exact: String, after: Int, current: ByteArray?) {
+    private fun seen(build: String, id: String, after: Int) {
         if (greeted.add(build)) {
-            val release = releaseOf(exact)
+            val release = releaseOf(id.ifEmpty { build })
             log(
                 if (isCurrent(build)) "an app is connected"
                 else if (release != null)
@@ -262,12 +274,49 @@ internal class DevServer(
         }
         // an app that has just started did not wait for what is already there
         if (after == 0) waiting.remove(build)
-        // an app asks for the next update as soon as it shows the last one
-        if (current !== NEEDS_BUILD && after == current?.contentHashCode())
-            waiting.remove(build)?.let {
-                val time = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - it)
-                log("on the screen after $time ms")
-            }
+        // An older app only asks for the next update as soon as it has done with the last one.
+        val current = updates.value[build]?.payload(id)
+        if (
+            current !== NEEDS_BUILD &&
+                after == current?.contentHashCode() &&
+                question(build, id) to after !in failed
+        )
+            shown(build)
+    }
+
+    private fun shown(build: String) {
+        waiting.remove(build)?.let {
+            val time = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - it)
+            log("on the screen after $time ms")
+        }
+    }
+
+    private fun question(build: String, id: String) = if (id.isEmpty()) build else "$build:$id"
+
+    @Synchronized
+    private fun give(build: String, id: String, update: ByteArray, revision: String?) {
+        if (update !== NEEDS_BUILD)
+            given[question(build, id) to update.contentHashCode()] = revision
+    }
+
+    /**
+     * Anyone with the link can say something. Only what is about an update that they got counts.
+     */
+    @Synchronized
+    private fun told(outcome: Outcome) {
+        val update = outcome.build to outcome.update
+        if (update !in given) return
+        events?.add(outcome.event, outcome.details(given[update]))
+        val family = outcome.build.substringBefore(':')
+        val newest = updates.value[family]?.payload(outcome.build.substringAfter(':', ""))
+        val isNewest = newest?.contentHashCode() == outcome.update
+        if (outcome.isShown) {
+            failed -= update
+            if (isNewest) shown(family)
+        } else {
+            failed += update
+            log(outcome.text)
+        }
     }
 
     /** Status changes wake a long poll even when a failed build produced no new bytes. */
@@ -284,10 +333,14 @@ internal class DevServer(
                 }
                 .first { it }
         }
-        val current = updates.value[build]?.payload(id)
+        val newest = updates.value[build]
+        val current = newest?.payload(id)
         val bytes =
             when {
-                current != null -> current.takeUnless { it.contentHashCode() == after }
+                current != null ->
+                    current
+                        .takeUnless { it.contentHashCode() == after }
+                        ?.also { give(build, id, it, newest.revision) }
                 isReady && build.startsWith("u") && !isCurrent(build) ->
                     NEEDS_BUILD.takeUnless { it.contentHashCode() == after }
                 else -> null
@@ -314,7 +367,7 @@ internal class DevServer(
                     }
             }
         val bytes =
-            current?.payload(id)
+            current?.payload(id)?.also { give(build, id, it, current.revision) }
                 ?: if (build.startsWith("u") && build !in updates.value && !isCurrent(build))
                     NEEDS_BUILD
                 else return ByteArray(0)
