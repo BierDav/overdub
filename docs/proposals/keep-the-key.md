@@ -1,6 +1,6 @@
 # Proposal: Overdub keeps the signing key safe
 
-Status: proposed, nothing is built. What the reviewers changed is at the end.
+Status: proposed, nothing is built.
 
 If the private key of an app is lost, its installed releases never get an update again. Today `overdub keygen` writes two plain files next to each other and tells the owner to move one away. Everything after that is up to the owner. Owners expect that their key survives because their deployment server is backed up. It does not: the server never gets it ([ADR 0010](../decisions/0010-optional-deployment-server.md)).
 
@@ -8,22 +8,23 @@ If the private key of an app is lost, its installed releases never get an update
 
 **The command line encrypts both private keys on the computer of the owner. The server stores only the encrypted file,** so it is in every backup of its database. It cannot open the file and never sees what does.
 
-**A backup of the server alone is not enough.** The owner has to keep a recovery code. Only a server that can open the key by itself could avoid that, and we advise against it.
+**A backup of the server alone is not enough.** The owner has to keep two recovery codes, one for each key. Only a server that can open the key by itself could avoid that, and we advise against it.
 
 | | **A. Encrypted copy (proposed)** | B. The keys themselves in a password manager | C. The server has the key | D. As C, but only a token opens it, like [tracks](../decisions/0019-tracks-for-branches.md) |
 | --- | --- | --- | --- | --- |
-| The computer is lost | file and code | password manager | nothing to do | nothing to do, but a token is needed |
-| The database or a backup is stolen | the thief has nothing | – | **code in every app** | nothing |
-| The running server is taken over | as today: it can hold updates back and take them back, but bring no code of its own to Main | as today | **code in every app, at once** | **the same, as soon as somebody publishes** |
-| A token is stolen | nothing | – | **code in every app** | **code in every app** |
-| The password manager is stolen | nothing without the file. If the sign-in to the console is in it, too: every key whose code is there | every key in it | nothing | nothing |
-| All tokens are revoked | nothing happens | – | nothing happens | the key is lost, so A or B is needed as well |
+| **What you keep yourself** | two codes | two keys | the backup key | the backup key and a token |
+| The computer is lost | file and code | password manager | nothing to do | make a new token with the one that you kept |
+| The database or a backup is stolen | the thief has nothing | nothing | **the thief has the key.** With a token or the server: code in every app | nothing |
+| The running server is taken over | as today: it can hold updates back and take them back, but bring no code of its own to Main. It can also destroy the copies | as today | **code in every app, at once** | **the same, as soon as somebody publishes** |
+| A token for Main is stolen | as today, and the thief gets the encrypted file | as today | **code in every app** | **code in every app** |
+| The password manager is stolen | nothing without the file. With the sign-in to the console in it: every key whose code is there | every key in it | nothing. With the sign-in in it: **code in every app** | the same, if a token is in it |
+| All tokens are revoked | nothing happens | nothing happens | nothing happens | the key is lost, so A or B is needed as well |
 | GitHub Actions | needs the private key as a secret | the same | needs no secret | needs a token as a secret |
 | What we build | commands, a table, a part of the console | `key check`, some text | signing on the server, rights, a log. Replaces ADR 0010 | as C, and what opens the key |
 | Changing our mind | possible at any time | possible at any time | needs new keys and a store release: old backups have the key | the same, if a token was ever stolen |
 
 - **Why not C or D:** they take the key out of CI, where it is most easily stolen. That is a real advantage. But then one stolen token or one hole in the server is enough to run code in every installed app. The backup key would still have to stay away from the server, so it would need A or B in any case.
-- **Why not only B:** it is the least to build, and **every owner can do it today**. But a leaked password manager is then enough for everything, Overdub cannot tell anybody that a key was never saved, and the server that is backed up anyway does nothing for it. If A is too much, B with a `key check` is the second best.
+- **Why not only B:** it is the least to build, it is no more effort for the owner, and **everybody can do it today**. What A adds is that one leak is not enough. With B, a leaked password manager gives away everything, Overdub cannot tell anybody that a key was never saved, and the server that is backed up anyway does nothing for it. If A is too much, B with a `key check` is the second best.
 
 Nothing changes in apps, updates or their format. So this can come before or after a store release, and it does not hold up any.
 
@@ -34,6 +35,7 @@ overdub keygen [--server https://overdub.example.com/shop]  # makes both keys an
 overdub key save overdub.key overdub.backup.key [--server …]  # the same for keys that exist
 overdub key check [--server …]                              # proves that restoring works
 overdub key restore [--server …]                            # writes overdub.key on a new computer
+overdub key next overdub.backup.key [--server …]            # after an emergency: makes the next backup key
 ```
 
 All of them work with the file `overdub.keys`, and with `--server` also with the server. So **owners without a server** have the same: they put `overdub.keys` where their backups are, for example into a private repository. That is a good second place with a server, too. Not into a public repository: there, a code that leaks later is enough.
@@ -50,7 +52,7 @@ Each key has a code of its own, with 130 random bits: 28 characters in groups of
 | Passphrase | People choose what can be guessed. A slow hash makes that dearer, not impossible |
 | Token, as with tracks | also hopeless. But tokens are in CI and on computers of agents, and "Revoke all tokens" would destroy the copy on the day it is needed |
 
-**The backup key is in the same file, with the second code.** [ADR 0023](../decisions/0023-trusted-keys-in-order.md) has two keys so that the thief of the first does not have the second. This stays true: `key check` and `key restore` ask only for the first code. The second is typed when the keys are made, and then only with `key restore --backup-key` on the day of an emergency. So something that watches the keyboard on a normal day gets one key. And whoever loses one code still has the other key.
+**The backup key is in the same file, with the second code.** [ADR 0023](../decisions/0023-trusted-keys-in-order.md) has two keys so that the thief of the first does not have the second. This stays true: `key check` and `key restore` ask only for the first code. The second is typed when the keys are made, and then only with `--backup-key`. So something that watches the keyboard on a normal day gets one key. And whoever loses one code still has the other key.
 
 The second code belongs on paper. Both in one password manager is less safe, but still better than today, where both keys begin in the same folder and nobody checks whether one is moved.
 
@@ -60,7 +62,7 @@ The second code belongs on paper. Both in one password manager is less safe, but
 
 Public keys in plain text, and for each private key an encrypted PEM block in the standard format (PKCS #8, PBES2, AES-256). **`openssl pkcs8` opens it with the code, so restoring does not need Overdub.** We tried it: Java 17 and 21 write and read it, OpenSSL 3.5 reads it.
 
-This format does not notice changes, so each block has a checksum that only the code can make (HMAC), over the block, its public key and its place. A server cannot change or swap keys without being noticed. The command line also compares with `publicKeys` in the kept release or, before the first one, in the build file. Without both, `restore` says that it cannot tell whether this is the current key.
+This format does not notice changes, so each block has a checksum (HMAC) over the block, its public key and its place. Its key is derived from the code of the block, with a label of its own. The first one also covers the whole second block, so `key check` notices with the first code if somebody has damaged the backup key. The checksum is verified before the block is read. A block without one, or with other parameters than ours, is skipped. So a server cannot change or swap keys unnoticed. `openssl` does not look at the checksum, so the docs say to compare the public key. The command line also compares with `publicKeys` in the kept release or, before the first one, in the build file. Without both, `restore` says that it cannot tell whether this is the current key.
 
 ### Keys that exist
 
@@ -70,7 +72,7 @@ This format does not notice changes, so each block has a checksum that only the 
 security find-generic-password -s "<name>" -w | overdub key save - --server …
 ```
 
-`security` prints a text of several lines as hexadecimal digits, so the command accepts these as well (tried on a Mac). A key that was made in the Secure Enclave cannot leave it. The files stay where they are, and the command tells the owner to delete the plain backup key. If there is only one key, it says that the next store release should have a second.
+`security` prints a text of several lines as hexadecimal digits, so the command accepts these as well (tried on a Mac). A key that was made in the Secure Enclave cannot leave it. The command always makes new codes. The files stay where they are, and it tells the owner to delete the plain backup key. If there is only one key, it says that the next store release should have a second.
 
 ### What the owner sees
 
@@ -80,36 +82,34 @@ security find-generic-password -s "<name>" -w | overdub key save - --server …
 | **Old:** the release trusts a key that is not in any copy | `publish` compares the kept release with the public keys of the copies, and names what is missing. It only warns: a repair must not wait for this. A GitHub job may ask for these public keys, but not for the file |
 | **Does not fit or does not open** | `keygen` and `key save` fail, and say that nothing is safe yet. Later, `key check` fails and names the key |
 
-The console says "stored on 3 January", never "safe": the server cannot know whether a file opens. Only `key check` is proof.
+The console says "stored on 3 January", never "safe", and `publish` says which keys a copy *claims* to have: the server cannot know whether a file opens. Only `key check` is proof.
 
 ### So that it works on the day
 
 1. **At the start.** `keygen` shows the codes and asks for them again. It then fetches the file from the server, opens it with what was typed, signs something and checks that with the public key. Only then it prints `publicKeys`. So no app is built with a key that cannot be restored.
-2. **Whenever you like,** `key check` does the same with the first code. The docs recommend it before each store release.
+2. **Before each store release,** `key check` does the same with the first code. It says that the second code was not tried, because a lost sheet of paper would otherwise stay unnoticed until the emergency. `key check --backup-key` tries that one.
 3. **In our tests.** One goes the whole way: `keygen`, an empty computer, a server from a backup of its database, `key restore`, `publish`, and the app takes the update. Another opens a file of the first version, for ever. A third opens it with OpenSSL.
 
 **On the day itself,** with a new computer and nothing else:
 
 1. If the server is gone, too, restore it from its backup. Overdub cannot see whether there is one, so the docs say how to try that.
 2. Sign in to the console and download `overdub.keys`. That needs no token.
-3. `overdub key restore`, and type the first code. After a theft, or if that code is lost: `--backup-key` and the second one.
-4. Go on with the [list in the README](../../README.md#the-two-keys).
+3. **The computer is only lost or broken:** `overdub key restore` and the first code. Make a token in the console and publish as always. Nothing else changes.
+4. **Somebody else may have the key, or the first code is lost:** `overdub key restore --backup-key` and the second code. Then follow the [list in the README](../../README.md#the-two-keys). It ends the first key for good.
+5. After that, the backup key signs every day. `overdub key next` makes the next backup key and saves both with two new codes. It never writes the new one in plain text, unlike `keygen --one` in that list today.
 
 ## Rules that follow
 
-- **Only the `overdub` command asks for a code.** The console never does, because a server that was taken over could read it. This sentence stands next to the codes when they are shown, and what a server answers is marked as its text.
-- **Codes are shown and read only on a terminal** (`/dev/tty`, so a key can still come through a pipe). They are not in the output that a log keeps. An agent can still open a terminal of its own, so the docs say: run `keygen` yourself. For machines there is `--code-file`. It takes only codes that Overdub has made.
-- **The server never replaces a copy, it adds one,** up to 20 with 16 KB each. A token for Main can add and fetch. One for tracks and a GitHub job can do neither. Somebody who has signed in can always add one. `check` and `restore` try all copies until one opens, so junk hides nothing.
-- **Only somebody who has signed in can delete one.** Deleted copies can be brought back for 30 days, also those of an app that was disconnected.
+- **Only the `overdub` command asks for a code.** The console never does, because a server that was taken over could read it. This sentence stands next to the codes when they are shown. What a server answers is printed without control characters, and every line is marked as its text.
+- **Codes are shown and read only on a terminal** (`/dev/tty`, so a key can still come through a pipe). They are on its alternate screen, which is cleared before the command asks for them. A recorder of the terminal still sees them, and so does an agent that opens one of its own. So the docs say: run `keygen` yourself. `--code-file` only reads, one code for each file, for `check` and `restore`.
+- **The server never replaces or deletes a copy, it adds one,** up to 20 with 16 KB each. A token for Main can add and fetch. One for tracks and a GitHub job can do neither. Somebody who has signed in can always add one. `check` and `restore` try all copies until one opens, so junk hides nothing.
+- **When an app is disconnected, its copies stay for 30 days.** Only who could manage the app before can get them, never a new app of the same name. The console shows them, and who disconnected the app and when. Nobody can shorten the 30 days.
 - **An app can be connected before it has a key,** because `keygen` needs the server and the server wants a key. The owner pastes the public key later, as today. No token gets a new right for this. If the app has a key already, `keygen --server` stops before it makes any.
 
 ## What this does not solve
 
 - If both codes are lost, the copy is worthless. Whoever still has `overdub.key` can save it again. The next store release then needs a new backup key.
+- With both codes in one password manager, most of the protection against its theft is gone.
 - Whoever has a code and any copy of the file has that key. New codes do not help against old backups. Only a store release does.
 - The password manager must not have its only copy on the same server.
 - Malware on the computer where `keygen` runs gets everything, as today.
-
-## What the reviewers changed
-
-Two members of the council (Opus and Gemini, 7/10 each) and a security reviewer read the first version. GPT was not available. The first version had one code for both keys, compared only with C and said that a server that was taken over "can hold updates back and nothing more". New since then: B, D, the second code, the checksum, the steps for the day, the rules for junk and deleted copies, and a safe `keygen` without options. Left out: a reminder after 180 days, and entering the public key with a token.
