@@ -321,15 +321,7 @@ class SeveralModulesTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "ANDROID_HOME", matches = ".+")
     fun `one update changes several modules of an Android app`() {
-        project(
-            """
-            android {
-                namespace = "test" + project.path.replace(":", ".")
-                compileSdk { version = release(37) { minorApiLevel = 1 } }
-                minSdk = 26
-            }
-            """
-        )
+        project(ANDROID_TARGET)
         write(old = true)
         app.run("overdubRelease")
         write(old = false)
@@ -388,20 +380,29 @@ class SeveralModulesTest {
     @Test
     @Tag("apple-modules")
     @EnabledOnOs(OS.MAC)
-    fun `modules with more targets than the app`() {
-        project("iosArm64(); iosSimulatorArm64()")
+    fun `modules with more targets than the app`() = compilesOnly(others = "")
+
+    @Test
+    @Tag("apple-modules")
+    @EnabledOnOs(OS.MAC)
+    @EnabledIfEnvironmentVariable(named = "ANDROID_HOME", matches = ".+")
+    fun `an app for Android and iOS`() = compilesOnly(others = ANDROID_TARGET, "AndroidMain")
+
+    /** The update for each target needs the compilation for that one, and no other. */
+    private fun compilesOnly(others: String, vararg more: String) {
+        project("$others; iosArm64(); iosSimulatorArm64()")
         for (module in listOf("core", "design", "feature/home")) {
             val file = File(app.dir, "$module/build.gradle.kts")
-            file.writeText(
-                file.readText().replace("iosArm64();", "jvm(); macosArm64(); iosArm64();")
-            )
+            val targets = "jvm(); wasmJs { browser() }; macosArm64(); iosArm64();"
+            file.writeText(file.readText().replace("iosArm64();", targets))
         }
         write(old = true)
-        for (target in listOf("IosArm64", "IosSimulatorArm64")) {
-            val tasks = app.run("overdubUpdate$target", "-Poverdub.mode=patch", "--dry-run").output
+        for (target in listOf("KotlinIosArm64", "KotlinIosSimulatorArm64") + more) {
+            val update = "overdubUpdate" + target.removePrefix("Kotlin").removeSuffix("Main")
+            val tasks = app.run(update, "-Poverdub.mode=patch", "--dry-run").output
             for (module in listOf(":core", ":feature:home")) assertEquals(
-                listOf("$module:compileKotlin$target"),
-                Regex("$module:compileKotlin\\w+").findAll(tasks).map { it.value }.toList(),
+                listOf("$module:compile$target"),
+                Regex("$module:compile\\w+").findAll(tasks).map { it.value }.toList(),
             )
         }
         app.delete()
@@ -575,6 +576,14 @@ class SeveralModulesTest {
         get() = if ("android" in target) ANDROID else ""
 
     private companion object {
+        const val ANDROID_TARGET =
+            """
+            android {
+                namespace = "test" + project.path.replace(":", ".")
+                compileSdk { version = release(37) { minorApiLevel = 1 } }
+                minSdk = 26
+            }
+            """
         const val ANDROID = "id(\"com.android.kotlin.multiplatform.library\")"
         const val OLD = "[tea 1 250 ct!]"
         const val NEW = "[tea new, cake sweet 4 2.5 EUR!] now"
