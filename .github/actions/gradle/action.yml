@@ -1,0 +1,69 @@
+# One small cache for all jobs of a kind. Only cache.yml writes it. With a cache for every job, they
+# exceeded the 10 GB that GitHub keeps, threw each other out, and every job built everything anew.
+name: Gradle
+description: Java and Gradle, with the dependencies and the build cache of main
+inputs:
+  cache:
+    description: linux, android, server, macos or windows
+    required: true
+  results:
+    description: false leaves out the build cache
+    default: 'true'
+outputs:
+  dependencies:
+    description: Whether the dependencies were there for exactly these build files
+    value: ${{ steps.dependencies.outputs.cache-hit }}
+  dependencies-key:
+    description: The key under which cache.yml saves the dependencies
+    value: ${{ steps.dependencies.outputs.cache-primary-key }}
+runs:
+  using: composite
+  steps:
+    # Macs come with it, so they do not depend on the server that it would be loaded from.
+    - if: runner.os == 'macOS'
+      shell: bash
+      run: echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
+    - if: runner.os != 'macOS'
+      uses: actions/setup-java@v6
+      with: { distribution: temurin, java-version: 21 }
+    - id: dependencies
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          ~/.gradle/wrapper/dists
+          ~/.gradle/caches/modules-2
+          ~/.gradle/caches/jars-9
+          ~/.gradle/caches/*/generated-gradle-jars
+          ~/.gradle/caches/*/kotlin-dsl
+          !~/.gradle/caches/**/*.lock
+        key: gradle-${{ inputs.cache }}-${{ hashFiles('gradle/libs.versions.toml', '**/gradle-wrapper.properties', '**/*.gradle.kts', '**/*.gradle') }}
+        restore-keys: gradle-${{ inputs.cache }}-
+    - uses: actions/cache/restore@v6
+      if: inputs.results == 'true'
+      with:
+        path: ~/.gradle/caches/build-cache-1
+        key: build-${{ inputs.cache }}-${{ github.sha }}
+        restore-keys: build-${{ inputs.cache }}-
+    # Only what Kotlin/Native has compiled of the libraries. Its own files are faster to load anew.
+    - if: inputs.cache == 'macos'
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.konan/kotlin-native-prebuilt-*/klib/cache
+        key: konan-${{ hashFiles('gradle/libs.versions.toml') }}
+        restore-keys: konan-
+    # Checks the wrapper and writes the summary.
+    - uses: gradle/actions/setup-gradle@v6
+      with: { cache-disabled: true }
+    # Parallel jobs share rate limits on Central. TestKit uses this Gradle home too.
+    - name: Use Google's Maven Central mirror
+      shell: bash
+      run: |
+        mkdir -p "$HOME/.m2" "$HOME/.gradle"
+        cat > "$HOME/.m2/settings.xml" <<'EOF'
+        <settings><mirrors><mirror>
+          <id>google-central</id>
+          <mirrorOf>central</mirrorOf>
+          <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+        </mirror></mirrors></settings>
+        EOF
+        echo 'org.gradle.mirror.maven.settings=true' >> "$HOME/.gradle/gradle.properties"

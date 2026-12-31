@@ -14,26 +14,14 @@ jobs:
   test:
     name: Server and consoles
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:18.2-alpine
-        env: { POSTGRES_PASSWORD: postgres }
-        ports: ['5432:5432']
-        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
-        with: { distribution: temurin, java-version: 21 }
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: ./.github/actions/gradle
+        with: { cache: server }
       - name: Check, test with SQLite, build both consoles
         working-directory: server
         run: ./gradlew spotlessCheck detekt :backend:test :backend:installDist :desktop:compileKotlinDesktop --continue --console=plain
-      - name: Test with PostgreSQL
-        working-directory: server
-        run: ./gradlew :backend:test --rerun --console=plain
-        env:
-          OVERDUB_TEST_DATABASE: postgres://postgres:postgres@127.0.0.1:5432/postgres
       # In an archive, because an artifact forgets which files can be run.
       - name: Keep the server for the images
         run: tar --create --file server.tar server/backend/build/install
@@ -49,11 +37,38 @@ jobs:
           name: reports of the server
           path: 'server/**/build/reports/'
 
+  postgres:
+    name: Server with PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.2-alpine
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/gradle
+        with: { cache: server }
+      # Gradle does not know the database as an input.
+      - name: Test with PostgreSQL
+        working-directory: server
+        run: ./gradlew :backend:test --rerun --console=plain
+        env:
+          OVERDUB_TEST_DATABASE: postgres://postgres:postgres@127.0.0.1:5432/postgres
+      - name: Keep the reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reports with PostgreSQL
+          path: 'server/**/build/reports/'
+
   # What has passed the tests is what is in the images. Each one is built and tried on its own kind
   # of computer.
   image:
     name: Image for ${{ matrix.platform }}
-    needs: test
+    needs: [test, postgres]
     strategy:
       matrix:
         include:

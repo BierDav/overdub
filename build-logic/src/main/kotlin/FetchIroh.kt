@@ -9,11 +9,13 @@ import org.gradle.api.file.ArchiveOperations
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileSystemOperations
 import org.gradle.api.provider.Property
+import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.TaskAction
 
 /** Fetches the official library of iroh for Swift. The one for the JVM is on Maven Central. */
+@CacheableTask
 abstract class FetchIroh : DefaultTask() {
     @get:Input abstract val version: Property<String>
 

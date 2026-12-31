@@ -50,17 +50,26 @@ tasks.test {
     providers.gradleProperty("overdub.pluginTests").orNull?.let { group ->
         val groups =
             mapOf(
-                "updates" to listOf("UpdateCommandTest"),
-                "modules" to listOf("SeveralModulesTest", "KlibTest"),
+                "updates" to listOf("UpdateCommandTest", "KlibTest"),
+                "modules" to listOf("SeveralModulesTest", "SetupCommandTest"),
                 "resources" to listOf("ResourcesTest", "UniversalTest"),
             )
         when (group) {
             "apple-resources",
-            "apple-modules" -> useJUnitPlatform { includeTags(group) }
+            "apple-modules",
+            "apple-apps" -> useJUnitPlatform { includeTags(group) }
             "other" -> groups.values.flatten().forEach { filter.excludeTestsMatching(it) }
             else -> groups.getValue(group).forEach { filter.includeTestsMatching(it) }
         }
     }
+
+    // Every test has an app and a Gradle daemon of its own, which leave a computer with four cores
+    // idle most of the time. A Mac of GitHub has no memory left for a second linker.
+    val isMac = System.getProperty("os.name").startsWith("Mac")
+    systemProperty("junit.jupiter.execution.parallel.enabled", "true")
+    systemProperty("junit.jupiter.execution.parallel.mode.default", "concurrent")
+    systemProperty("junit.jupiter.execution.parallel.config.strategy", "fixed")
+    systemProperty("junit.jupiter.execution.parallel.config.fixed.parallelism", if (isMac) 1 else 2)
 
     // It uses the other modules through a repository, which Gradle does not know as an input.
     outputs.upToDateWhen { false }

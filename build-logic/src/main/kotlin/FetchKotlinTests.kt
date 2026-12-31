@@ -3,12 +3,14 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileSystemOperations
 import org.gradle.api.provider.Property
+import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.TaskAction
 import org.gradle.process.ExecOperations
 
 /** Fetches only the test programs from Kotlin's repository, at the version this build uses. */
+@CacheableTask
 abstract class FetchKotlinTests : DefaultTask() {
     @get:Input abstract val version: Property<String>
 

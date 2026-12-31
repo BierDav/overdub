@@ -77,14 +77,23 @@ fun Test.useHarness(classpath: FileCollection) {
 
 tasks.test {
     useHarness(fixtureClasspath)
-    // Keep an unfiltered local run and put any new test classes in the last CI group.
+    // Keep an unfiltered local run and put any new test classes in the last CI group. Every group
+    // takes about as long as the others.
     providers.gradleProperty("overdub.compilerTests").orNull?.let { group ->
         val groups =
             mapOf(
-                "changes" to listOf("ChangesTest"),
-                "modules" to
-                    listOf("ModulesTest", "ModuleFilesTest", "CompiledCodeTest", "NamesTest"),
-                "classes" to listOf("ExtendedClassTest", "StartOrderTest", "ResourceFilesTest"),
+                "changes" to
+                    listOf("ChangesTest", "BuildIdTest", "AndroidReleaseTest", "DevComparisonTest"),
+                "modules" to listOf("NamesTest", "ModulesTest", "CompiledCodeTest"),
+                "files" to listOf("ModuleFilesTest", "ResourceFilesTest", "StartOrderTest"),
+                "classes" to
+                    listOf(
+                        "ExtendedClassTest",
+                        "HotReloadLambdaTest",
+                        "HotReloadArgumentTest",
+                        "SameNameTest",
+                        "UpdateProgramsTest",
+                    ),
             )
         filter {
             if (group == "other") groups.values.flatten().forEach { excludeTestsMatching(it) }
