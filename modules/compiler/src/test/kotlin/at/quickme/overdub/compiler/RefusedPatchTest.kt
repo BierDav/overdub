@@ -183,20 +183,14 @@ class RefusedPatchTest {
     /** Native code would call the old one without a word. */
     @Test
     fun `an override that native code cannot reach is refused`() {
-        val overrides =
-            mapOf(
-                "AbstractMutableMap<String, Int>() { override val entries = HashMap<String, Int>().entries; override fun put(key: String, value: Int) = null" to
-                    "override val size get() = 9",
-                "ArrayList<Int>() { val n = 1" to
-                    "override fun toArray(): Array<Any?> = arrayOf(\"new\")",
-            )
-        for ((base, member) in overrides) {
-            fun app(more: String) = "fun make(): Any = object : $base; $more }\nfun result() = make().toString()"
-            val build = Build(app(""))
-            build.compileHost()
-            val message = build.compilePatch(app(member), expectSuccess = false)
-            assertContains(message, Regex("App\\.kt:\\d+: .*Keep the inherited implementation or ship the override"))
-        }
+        fun app(more: String) =
+            "fun make(): Any = object : ArrayList<Int>() { val n = 1; $more }\nfun result() = make().toString()"
+        val build = Build(app(""))
+        build.compileHost()
+        val new = app("override fun toArray(): Array<Any?> = arrayOf(\"new\")")
+        val message = build.compilePatch(new, expectSuccess = false)
+        val refusal = "App\\.kt:\\d+: .*Keep the inherited implementation or ship the override"
+        assertContains(message, Regex(refusal))
     }
 
     /** An entry of the update would end in a `ClassCastException` there. */

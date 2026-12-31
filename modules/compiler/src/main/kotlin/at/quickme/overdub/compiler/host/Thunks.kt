@@ -13,11 +13,12 @@ import at.quickme.overdub.compiler.codegen.created
 import at.quickme.overdub.compiler.codegen.fill
 import at.quickme.overdub.compiler.codegen.hasInit
 import at.quickme.overdub.compiler.codegen.isAny
-import at.quickme.overdub.compiler.codegen.isFixedBelow
 import at.quickme.overdub.compiler.codegen.isInterop
 import at.quickme.overdub.compiler.codegen.isJavaClass
+import at.quickme.overdub.compiler.codegen.isJavaCollectionMember
 import at.quickme.overdub.compiler.codegen.isNativePointed
 import at.quickme.overdub.compiler.codegen.isToArray
+import at.quickme.overdub.compiler.codegen.keeps
 import at.quickme.overdub.compiler.codegen.kindOf
 import at.quickme.overdub.compiler.codegen.no
 import at.quickme.overdub.compiler.codegen.real
@@ -548,20 +549,33 @@ class Thunks(
             "superB",
             "protA",
             "protB" -> {
-                val c =
-                    n.extra as? IrClass
-                        ?: bridges.entries
-                            .firstOrNull { it.key.substringBefore('#') == n.extra }
-                            ?.value
-                        ?: no("bridge missing for ${n.key}")
-                val m =
-                    when (val t = n.target) {
-                        is IrField -> fieldFn(c, t, n.mask != 0L)
-                        else -> superFn(c, t as IrSimpleFunction, n.sup)
+                // Each constructor of the class above has a bridge class of its own.
+                val classes =
+                    (n.extra as? IrClass)?.let(::listOf)
+                        ?: bridges.filterKeys { it.substringBefore('#') == n.extra }.values.toList()
+                if (classes.isEmpty()) no("bridge missing for ${n.key}")
+                val calls = classes.map { c ->
+                    val m =
+                        when (val t = n.target) {
+                            is IrField -> fieldFn(c, t, n.mask != 0L)
+                            else -> superFn(c, t as IrSimpleFunction, n.sup)
+                        }
+                    irCall(m.symbol).also { x ->
+                        for (i in m.parameters.indices) x.arguments[i] =
+                            read(e, i, m.parameters[i].type)
                     }
-                val x = irCall(m.symbol)
-                for (i in m.parameters.indices) x.arguments[i] = read(e, i, m.parameters[i].type)
-                if (n.suspend) x else write(e, m.returnType, x)
+                }
+                val type = calls[0].type
+                val x =
+                    if (calls.size == 1) calls[0]
+                    else
+                        irWhen(
+                            type,
+                            classes.zip(calls).dropLast(1).map { (c, call) ->
+                                irBranch(irIs(read(e, 0, b.anyNType), c.defaultType), call)
+                            } + irElseBranch(calls.last()),
+                        )
+                if (n.suspend) x else write(e, type, x)
             }
             else -> no(n.kind)
         }
@@ -881,9 +895,11 @@ class Thunks(
                     }
                     .filter { it.isFakeOverride }
             val javaNames =
-                sigs.values.mapNotNullTo(HashSet()) {
-                    JAVA_NAMES[it[0].correspondingPropertySymbol?.owner?.name?.asString()]
-                }
+                sigs.values
+                    .filter { fs -> fs.any { it.isJavaCollectionMember() } }
+                    .mapNotNullTo(HashSet()) {
+                        JAVA_NAMES[it[0].correspondingPropertySymbol?.owner?.name?.asString()]
+                    }
             for ((_, fs) in sigs) {
                 fun fixed() =
                     fixedMembers
@@ -900,7 +916,8 @@ class Thunks(
                                 !it.parentAsClass.isInterface && it.modality != Modality.ABSTRACT
                             } ?: fs[0]
                 if (fs.any { it.modality == Modality.FINAL }) continue
-                // Kotlin/JVM generates `toArray` for the first Kotlin class that is a collection. It
+                // Kotlin/JVM generates `toArray` for the first Kotlin class that is a collection.
+                // It
                 // asks the members that a class of the update can override.
                 val generated = jvm && rep.isToArray() && (root == null || root.isJavaClass())
                 // `Hashtable` has both `size()` and the property. It is one method for Java.
@@ -909,7 +926,7 @@ class Thunks(
                         rep.correspondingPropertySymbol == null &&
                         rep.parameters.size == 1 &&
                         rep.name.asString() in javaNames
-                if (generated || twice || jvm && root != null && rep.isFixedBelow(root, ::isOfApp)) {
+                if (generated || twice || jvm && root != null && isOfApp(root) && root.keeps(rep)) {
                     fixed()
                     continue
                 }
@@ -1048,8 +1065,20 @@ class Thunks(
                                     }
                                 else irReturn(res()),
                             )
+                            // Kotlin 2.5 compiles `super.size` to an endless recursion if a
+                            // Kotlin class is between this one and the Java collection.
+                            val getter =
+                                if (
+                                    jvm &&
+                                        root?.isJavaClass() == false &&
+                                        prop != null &&
+                                        rep.isJavaCollectionMember()
+                                )
+                                    getterOf(root, prop.name.asString(), f.returnType)
+                                else null
                             val up =
-                                ofAny
+                                getter
+                                    ?: ofAny
                                     ?: over.firstOrNull { o ->
                                         (o.parentAsClass === root ||
                                             o.parentAsClass in info.second) &&
@@ -1085,6 +1114,18 @@ class Thunks(
             irCall(rt("overdubId")).also {
                 it.arguments[0] = irGetObject(part.symbol)
                 it.arguments[1] = irInt(id)
+            }
+
+    /** What Kotlin generates for a [property] in a [c] that inherits it from a Java collection. */
+    private fun getterOf(c: IrClass, property: String, type: IrType): IrSimpleFunction =
+        ctx.irFactory
+            .buildFun {
+                name = Name.identifier("get" + property.replaceFirstChar(Char::uppercase))
+                returnType = type
+            }
+            .also {
+                it.parent = c
+                it.parameters = listOf(it.createDispatchReceiverParameterWithClassParent())
             }
 
     private fun isOfApp(d: IrDeclaration) = g.isApp(d) || g.isOther(d)

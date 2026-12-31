@@ -193,17 +193,12 @@ fun IrSimpleFunction.isJavaCollectionMember() =
 fun IrClass.isJavaClass() = origin == IrDeclarationOrigin.IR_EXTERNAL_JAVA_DECLARATION_STUB
 
 /**
- * Whether objects of an update below the class [root] keep this member of a Java collection. Kotlin
- * 2.5 compiles `super.size` to an endless recursion when a Kotlin class sits between a class and
- * the Java collection.
+ * Whether objects of an update below this class of the app keep the member [f] of a Java
+ * collection. Kotlin 2.5 compiles `super.size` to an endless recursion when a Kotlin class sits
+ * between a class and the Java collection, and with type arguments functions have a second version.
  */
-fun IrSimpleFunction.isFixedBelow(root: IrClass, isOfApp: (IrDeclaration) -> Boolean) =
-    root.kind != ClassKind.INTERFACE &&
-        !root.isJavaClass() &&
-        modality != Modality.ABSTRACT &&
-        isJavaCollectionMember() &&
-        // with type arguments of the app, functions have a second version as well
-        (correspondingPropertySymbol != null || isOfApp(root))
+fun IrClass.keeps(f: IrSimpleFunction) =
+    kind != ClassKind.INTERFACE && f.modality != Modality.ABSTRACT && f.isJavaCollectionMember()
 
 /** Both versions of `toArray` in a Java collection. Kotlin's collections do not have them. */
 fun IrSimpleFunction.isToArray() =

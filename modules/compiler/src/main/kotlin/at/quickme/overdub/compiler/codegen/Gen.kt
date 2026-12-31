@@ -886,8 +886,9 @@ internal constructor(
                     }
                     if (
                         jvm &&
+                            (isApp(o.parentAsClass) || isOther(o.parentAsClass)) &&
                             o.isFakeOverride &&
-                            o.real().isFixedBelow(o.parentAsClass) { isApp(it) || isOther(it) }
+                            o.parentAsClass.keeps(o.real())
                     )
                         m.bad =
                             "overrides a member that ${o.parentAsClass.name} inherits from a Java collection. Keep the inherited implementation or ship the override in the next store build"
