@@ -44,16 +44,38 @@ internal class Neighbors(others: Others, private val g: Gen, context: IrPluginCo
     /** The others are behind a module without the plugin. */
     val cutOff: List<Part> = others.parts - uses.toSet() - compileOnly.toSet()
 
-    private val offered = (uses + compileOnly).flatMapTo(HashSet()) { it.offered }
+    private val offered = (uses + compileOnly).map { it.offered.toHashSet() }
 
     /**
      * Removes the entry points that another module has already. One for something of this module
      * stays: a class can be in both, and only the module that has an entry point opens what is
      * private for it. The app loads one of the two classes, and that can be ours.
+     *
+     * A bridge class stays together with everything that needs an object of it, unless one module
+     * has all of that already: its counterpart in another module is a different class.
      */
     fun leaveOut(natives: MutableCollection<Native>) {
-        natives.removeIf { it.key in offered && !isOwn(it) }
+        val needed =
+            natives
+                .groupBy(::bridgeOf)
+                .filter { (bridge, all) ->
+                    bridge != null && offered.none { o -> all.all { it.key in o } }
+                }
+                .keys
+        natives.removeIf { n ->
+            offered.any { n.key in it } &&
+                !isOwn(n) &&
+                bridgeOf(n).let { it == null || it !in needed }
+        }
     }
+
+    private fun bridgeOf(n: Native): String? =
+        when (n.kind) {
+            "bridge" -> n.key.substringBefore('#')
+            "superB",
+            "protB" -> n.extra as String
+            else -> null
+        }
 
     private fun isOwn(n: Native) = (n.target as? IrDeclaration)?.let(g::isApp) == true
 

@@ -200,7 +200,9 @@ private fun FnGen.insert(more: Map<Int, IntArray>, jumps: Collection<Int>, heads
     f.n = n
     val fixes =
         f.fixes.map {
-            Fix(behind[it.pos], it.kind, it.v, if (it.opPos < 0) -1 else behind[it.opPos])
+            Fix(behind[it.pos], it.kind, it.v, if (it.opPos < 0) -1 else behind[it.opPos]).apply {
+                owner = it.owner
+            }
         }
     f.fixes.clear()
     f.fixes += fixes

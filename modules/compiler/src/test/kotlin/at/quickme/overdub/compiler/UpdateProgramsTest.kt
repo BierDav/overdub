@@ -31,7 +31,7 @@ class UpdateProgramsTest {
 
     private fun check(program: File) {
         val text = program.readText()
-        val (old, new) = listOf(1, 2).map { i -> MARK.replace(text) { it.groupValues[i] } }
+        val (old, new) = versions(text)
         assertNotEquals(old, new, "there is no <<old|new>> in $program")
         val app = Build(old, Build.DEFAULTS)
         app.compileHost()
@@ -74,7 +74,12 @@ class UpdateProgramsTest {
     }
 
     private companion object {
-        val MARK = Regex("<<((?:(?!>>|\\|)[\\s\\S])*)\\|((?:(?!>>)[\\s\\S])*)>>")
         const val SECONDS = 60L
     }
 }
+
+private val MARK = Regex("<<((?:(?!>>|\\|)[\\s\\S])*)\\|((?:(?!>>)[\\s\\S])*)>>")
+
+/** The installed app and the update in a [program] with `<<old|new>>`. */
+internal fun versions(program: String): List<String> =
+    listOf(1, 2).map { i -> MARK.replace(program) { it.groupValues[i] } }

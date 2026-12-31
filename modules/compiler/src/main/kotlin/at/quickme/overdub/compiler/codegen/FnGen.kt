@@ -168,6 +168,7 @@ class FnGen(
         g.native(n)
         val at = f.n
         op(if (n.suspend) Op.CALNS else Op.CALN, 'N', n.key, b)
+        f.fixes.last().owner = n.owner
         n.arguments?.let { arguments.atMost[at] = b + it }
         if (n.suspend) needSuspend(n.key)
     }

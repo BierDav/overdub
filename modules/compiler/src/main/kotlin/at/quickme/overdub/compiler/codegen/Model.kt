@@ -73,7 +73,10 @@ class Ext(val name: String, val member: String = "")
  * native, an [IrFunction] of this module or a [Callee]), I=own function, S=string, L=long, C=class,
  * V=static, K=method key.
  */
-class Fix(val pos: Int, val kind: Char, val v: Any, val opPos: Int = -1)
+class Fix(val pos: Int, val kind: Char, val v: Any, val opPos: Int = -1) {
+    /** For a [Native] that belongs to a bridge class: the [GCls.bridgeOwner]. */
+    var owner: String? = null
+}
 
 class GFn(val name: String, val pk: List<Int>, val ret: Int, val suspend: Boolean) {
     var code = IntArray(64)
@@ -141,6 +144,21 @@ class GCls(val name: String, val ir: IrClass?) {
     var id = -1
     var nativeBridge: String? = null
     var nativeRootArgs = false
+
+    /**
+     * Says which code works with the bridge class of the same objects. Several modules can have one
+     * with this name, each with other constructors, so the constructors and all that needs an
+     * object of it have to come from the same module. Subclasses go through the constructor of the
+     * class directly below the native one.
+     */
+    val bridgeOwner: String
+        get() {
+            var c = this
+            while (c.sup?.nativeBridge == nativeBridge) c = c.sup!!
+            // all anonymous objects of a function have the same name
+            val place = c.ir?.takeIf { it.isInsideCode() }?.startOffset
+            return listOfNotNull(c.name, place, nativeBridge).joinToString("|")
+        }
 
     /** Not an anonymous object or a class inside of a function. */
     var isDeclared = ir?.isInsideCode() == false
@@ -249,6 +267,7 @@ class Native(
     val sup: IrClassSymbol? = null,
     val suspend: Boolean = false,
     val extra: Any? = null,
+    val owner: String? = null,
 ) {
     /** How many registers it reads, null if only the entry point knows. */
     val arguments: Int?

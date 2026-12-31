@@ -970,8 +970,9 @@ internal fun FnGen.protectedMember(d: IrDeclaration, recv: IrType?, set: Boolean
             suspend = susp,
             extra = c,
         )
-    val nb = g.cls(c, curT, curInst).nativeBridge ?: no("protected member $key")
-    return protectedOfBridge(nb, g.bridgeInfo[nb]?.let { appFileOf(it) }, d, set)
+    val gc = g.cls(c, curT, curInst)
+    val nb = gc.nativeBridge ?: no("protected member $key")
+    return protectedOfBridge(nb, g.bridgeInfo[nb]?.let { appFileOf(it) }, d, set, gc.bridgeOwner)
 }
 
 internal fun FnGen.superCall(
@@ -1010,6 +1011,7 @@ internal fun FnGen.superCall(
                 sup = sq,
                 suspend = fn.isSuspend,
                 extra = c.nativeBridge,
+                owner = c.bridgeOwner,
             ),
             b,
         )
@@ -1202,7 +1204,13 @@ internal fun FnGen.inlineLambda(l: LamArg, args: List<IrExpression>, w: Int, rk:
 }
 
 /** Access to a protected library member of a patch class, through its bridge class. */
-fun protectedOfBridge(bridge: String, file: IrFile?, d: IrDeclaration, set: Boolean) =
+fun protectedOfBridge(
+    bridge: String,
+    file: IrFile?,
+    d: IrDeclaration,
+    set: Boolean,
+    owner: String? = null,
+) =
     Native(
         "prot:" +
             bridge +
@@ -1214,4 +1222,5 @@ fun protectedOfBridge(bridge: String, file: IrFile?, d: IrDeclaration, set: Bool
         if (set) 1 else 0,
         suspend = d is IrFunction && d.isSuspend,
         extra = bridge,
+        owner = owner,
     )
