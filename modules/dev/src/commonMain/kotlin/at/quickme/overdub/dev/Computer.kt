@@ -6,6 +6,8 @@ import at.quickme.overdub.OverdubHost
 import at.quickme.overdub.UniversalUpdate
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeout
 
 /** The computer that runs `overdub dev`. Only it has the private half of [key]. */
@@ -29,6 +31,7 @@ internal class Computer(private val key: String) {
     ): ByteArray? =
         try {
             val computer = connected ?: connect()
+            tellOutcomes(computer)
             transfer?.begin()
             val suffix =
                 if (transfer != null) "\nui/2\n${transfer.state}"
@@ -51,6 +54,24 @@ internal class Computer(private val key: String) {
         } catch (_: TimeoutCancellationException) {
             forget()
         }
+
+    private val outcomes = MutableStateFlow(emptyList<String>())
+
+    /** Goes ahead of every other question. The next one would say that the update is shown. */
+    fun report(outcome: String) {
+        outcomes.update { it + outcome }
+    }
+
+    /** Again on the next connection if this one ends before there is an answer. */
+    private suspend fun tellOutcomes(computer: Connected) {
+        while (true) {
+            val told = outcomes.value.firstOrNull() ?: return
+            val reply = withTimeout(SILENCE) { computer.ask(told.encodeToByteArray()) }
+            while (withTimeout(SILENCE) { reply.read() }.isNotEmpty()) Unit
+            // A crash can have added another one meanwhile.
+            outcomes.update { it.drop(1) }
+        }
+    }
 
     private var failed = ""
     private var errors = ""

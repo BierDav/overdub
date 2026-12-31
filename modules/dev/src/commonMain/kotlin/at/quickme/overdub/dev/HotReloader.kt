@@ -21,6 +21,7 @@ import at.quickme.overdub.Overdub
 import at.quickme.overdub.OverdubHost
 import at.quickme.overdub.PatchError
 import at.quickme.overdub.Seen
+import at.quickme.overdub.Updates
 import at.quickme.overdub.overdubFresh
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelChildren
@@ -95,7 +96,8 @@ internal constructor(
         // An initializer that failed in the first attempt, or can run only once, now says only
         // that.
         val isRepeat = second.isStartValue || first.crash is Error && second.crash is Error
-        throw CrashedChange(if (isRepeat) first.crash else second.crash, second.isBack)
+        val reason = if (isRepeat) first else second
+        throw CrashedChange(reason.crash, second.isBack, trace = reason.trace)
     }
 
     private suspend fun attempt(
@@ -111,15 +113,19 @@ internal constructor(
         try {
             switch(update, keepSaved && !crashed, installed)
         } catch (e: StartValueFailed) {
+            val trace = Updates.describeCrash(e.reason)
             val isBack = undo(before)
             val isKept = isBack && Overdub.active === before
-            return CrashedChange(e.reason, isBack, isStartValue = true, isKept)
+            return CrashedChange(e.reason, isBack, isStartValue = true, isKept, trace)
         }
         // Compose drops what it had to run when it crashes, and a changed group that is not on the
         // screen does not bring it back.
         if (crashed) invalidateCompositions()
         val crash = drawn()
-        if (crash != null) return CrashedChange(crash, goBack(before))
+        if (crash != null) {
+            val trace = Updates.describeCrash(crash)
+            return CrashedChange(crash, goBack(before), trace = trace)
+        }
         previous = before
         return null
     }
@@ -133,9 +139,10 @@ internal constructor(
             turn.withLock {
                 val crash = crash() ?: return@withLock
                 if (showing == null || Overdub.active !== showing) return@withLock
+                val trace = Updates.describeCrash(crash)
                 val isBack = goBack(previous)
                 previous = base
-                onCrash(CrashedChange(crash, isBack))
+                onCrash(CrashedChange(crash, isBack, trace = trace))
             }
         }
     }
@@ -326,9 +333,11 @@ class CrashedChange
 internal constructor(
     internal val crash: Throwable,
     val isBack: Boolean,
-    internal val isStartValue: Boolean,
+    internal val isStartValue: Boolean = false,
     /** The version before it never left the screen. */
-    internal val isKept: Boolean,
+    internal val isKept: Boolean = false,
+    /** The runtime knows the functions only until the next crash, also one of another version. */
+    internal val trace: String,
 ) :
     Exception(
         (if (isStartValue) "a start value failed" else "the UI crashed") +
@@ -339,7 +348,7 @@ internal constructor(
     constructor(
         crash: Throwable,
         isBack: Boolean,
-    ) : this(crash, isBack, isStartValue = false, isKept = false)
+    ) : this(crash, isBack, trace = Updates.describeCrash(crash))
 }
 
 /** For everything in its [HotReloader.Content], which has to stand in the same composition. */

@@ -40,7 +40,7 @@ React Fast Refresh and Vite set the bar for how it should feel: a component keep
 3. The update says for every composable which `remember` calls it has, in which order. If they are the same as before, Compose runs the function again with the values that it already keeps. If not, Compose throws away the group of this function only, and it starts anew. Popups, dialogs and the rows of a `LazyColumn` are compositions of their own. Overdub asks Compose for all that are alive, so they change in the same way.
 4. If the update replaces a class, objects of the old one may be anywhere. Then the whole UI starts again. Overdub takes what `rememberSaveable` holds from the old UI and gives it to the new one, as Android does when the screen rotates. If the UI crashes with these values, it starts once more without them.
 5. An error in the code appears in the terminal. The app keeps running with the last version that worked.
-6. If the UI crashes with a change, at once or later on another screen, the version before it comes back, and the app says why in its log. A crash at once can also come from values that another version had saved with `rememberSaveable`, so Overdub tries the change a second time first. The next save is compared with the version on the screen. `overdub dev` does not know about the crash yet and says that the change is on the screen.
+6. If the UI crashes with a change, at once or later on another screen, the version before it comes back, and the app says why in its log. A crash at once can also come from values that another version had saved with `rememberSaveable`, so Overdub tries the change a second time first. The next save is compared with the version on the screen. `overdub dev` names the functions of the update that crashed, without the message of the exception, because that can contain what somebody typed. A refused change is reported there with its reason.
 7. If a top-level value throws while it starts, such as `val port = "x".toInt()`, the UI has not seen the change yet. The version before it goes on with all of its state, and the app reports the change as refused. Overdub does not try it a second time.
 
 Gradle ends together with `overdub dev`. If something kills `overdub dev` so hard that it cannot do that, the next start in the same checkout ends that Gradle first and says so. `.gradle/overdub/gradle.pid` remembers which process it is. If there is any doubt that it is still the same one, it stays. The Gradle daemon and the builds of other checkouts are left alone.
@@ -163,7 +163,7 @@ Only a lost connection has an indefinite animation. The default `DevWaitTrack.Ti
 OverdubDevFrame(OverdubApp, waitTrack = DevWaitTrack.Breath) { App() }
 ```
 
-The client adds `ui/2` and the last build token to its ordinary poll. The reply header carries the token, byte count, elapsed milliseconds and expected milliseconds. The token changes on a new build, task milestone, success or failure. A change wakes the poll even without an update. The header never has compiler text. For a failed build the client asks once with `errors/1` and gets the first 2,000 characters of the errors, with paths relative to the project. Only the first line of each error is sent, because the lines after it can come from another tool. `overdub share --live` keeps them on the computer, because others have that link. Older hosts answer nothing to this, and the controls then point to the terminal. Older hosts return the original unframed bytes. New hosts also send those bytes to clients without the UI.
+The client adds `ui/2` and the last build token to its ordinary poll. The reply header carries the token, byte count, elapsed milliseconds and expected milliseconds. The token changes on a new build, task milestone, success or failure. A change wakes the poll even without an update. The header never has compiler text. For a failed build the client asks once with `errors/1` and gets the first 2,000 characters of the errors, with paths relative to the project. Only the first line of each error is sent, because the lines after it can come from another tool. `overdub share --live` keeps them on the computer, because others have that link. Older hosts answer nothing to this, and the controls then point to the terminal. A save that compiles has an outcome instead: before the app asks for the next update, it says with `result/1` what became of the last one. An older `overdub dev` ignores that and still says that every update is on the screen. An older app sends nothing, with the same result. Older hosts return the original unframed bytes. New hosts also send those bytes to clients without the UI.
 
 ## Try it
 
@@ -211,7 +211,7 @@ Fourteen changes in a row to `samples/counter` on an iPhone 15 over Wi-Fi, from 
 
 Overdub has to see the whole module, so incremental compilation is off, and the time grows with the module. With 18,000 lines a change takes about 4.5 seconds on the desktop. [Benchmarks](../benchmarks.md) has more numbers and shows how to repeat them.
 
-`overdub dev` says for every change how long the app took to show it.
+`overdub dev` says for every change how long the app took to show it, or why it did not.
 
 ## Native views on iOS
 

@@ -10,35 +10,37 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.JsonPrimitive
 
-/** Headless test peer. Input simulates the OS pausing the UI, never the tools connection. */
+/** Headless test peer. Without a code it is not paired, only hot reload runs. Input simulates the OS pausing the UI, never the tools connection. */
 fun main() = runBlocking {
     val active = MutableStateFlow(true)
-    val tools = DevTools(
-        OverdubApp, readln(), "desktop",
-        queries = mapOf("active" to { JsonPrimitive(active.value) }),
-    )
+    val tools = readln().takeIf { it.isNotEmpty() }?.let { code ->
+        DevTools(
+            OverdubApp, code, "desktop",
+            queries = mapOf("active" to { JsonPrimitive(active.value) }),
+        )
+    }
     val scene = ImageComposeScene(390, 844, Density(1f), coroutineContext) {
-        OverdubDev(tools) { App() }
+        OverdubDev(OverdubApp, OverdubApp.devServer, {}, tools) { App() }
     }
     val commands = launch(Dispatchers.IO) {
         while (true) {
             val command = readlnOrNull() ?: break
             active.value = command == "resume"
-            tools.lifecycle(if (active.value) "visible" else "hidden")
+            tools?.lifecycle(if (active.value) "visible" else "hidden")
         }
     }
-    tools.lifecycle("visible")
-    tools.failure(IllegalStateException("redact-this-message"))
+    tools?.lifecycle("visible")
+    tools?.failure(IllegalStateException("redact-this-message"))
     try {
         while (commands.isActive) {
             if (active.value) {
                 scene.render(System.nanoTime()).close()
-                tools.rendered()
+                tools?.rendered()
             }
             delay(20)
         }
     } finally {
         scene.close()
-        tools.close()
+        tools?.close()
     }
 }

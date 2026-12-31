@@ -38,7 +38,13 @@ class NativeAppTest {
         app.useGradleOfThisBuild()
         assertEquals(
             "taps aa 0, taps aa 1, clicks bb 1, clicks bb 2",
-            reload { app.write("src/commonMain/kotlin/App.kt", app(CHANGES)) },
+            reload(
+                crash = {
+                    val broken = "error(\"what somebody typed\")"
+                    app.write("src/commonMain/kotlin/App.kt", app("", word = broken))
+                },
+                change = { app.write("src/commonMain/kotlin/App.kt", app(CHANGES)) },
+            ),
         )
 
         val executable = File(app.dir, "build/bin/macosArm64/debugExecutable/app.kexe").path
@@ -106,8 +112,8 @@ class NativeAppTest {
     private fun start(vararg arguments: String) =
         app.output("build/bin/macosArm64/debugExecutable/app.kexe", *arguments)
 
-    /** The app is running with the old code when [change] happens. */
-    private fun reload(change: () -> Unit): String {
+    /** The app is running with the old code when [crash] happens, and goes back to it. */
+    private fun reload(crash: () -> Unit, change: () -> Unit): String {
         val command = System.getProperty("overdub.cli")
         val said = LinkedBlockingQueue<String>()
         val builder = ProcessBuilder(command, "dev").directory(app.dir).redirectErrorStream(true)
@@ -115,25 +121,34 @@ class NativeAppTest {
         builder.environment()["ANDROID_SERIAL"] = "none"
         val dev = builder.start()
         thread(isDaemon = true) { dev.inputStream.bufferedReader().forEachLine(said::add) }
-        fun waitFor(text: String) {
+        fun waitFor(text: String): List<String> {
             val before = ArrayList<String>()
             while (before.lastOrNull()?.contains(text) != true) before +=
                 checkNotNull(said.poll(2, TimeUnit.MINUTES)) { "no '$text' in $before" }
+            return before
         }
         try {
             waitFor("like the installed app")
             val screen = CompletableFuture.supplyAsync { start("watch") }
             waitFor("an app is connected")
             Thread.sleep(QUIET)
+            crash()
+            val news = waitFor("crashed, an earlier version is back:") + waitFor("    in /word")
+            assertFalse(news.any { "on the screen" in it || "typed" in it }, "$news")
             change()
-            return screen.get(2, TimeUnit.MINUTES)
+            // before that, it has said why it crashed
+            return screen.get(3, TimeUnit.MINUTES).lines().last()
         } finally {
             dev.destroy()
             dev.waitFor()
         }
     }
 
-    private fun app(changes: String, body: String = "return text()"): String {
+    private fun app(
+        changes: String,
+        body: String = "return text()",
+        word: String = if (changes.isEmpty()) "\"a\"" else "\"b\"",
+    ): String {
         val new = changes.isNotEmpty()
         return """
             import androidx.compose.runtime.*
@@ -161,7 +176,7 @@ class NativeAppTest {
 
             fun changing(): String { $body }
 
-            fun word() = "${if (new) "b" else "a"}"
+            fun word(): String = $word
 
             // Like a drawing: only another lambda makes it again. Native code has one for all calls.
             @Composable fun drawn(draw: () -> String) = remember(draw) { draw() }
@@ -285,7 +300,7 @@ class NativeAppTest {
                     }
                 }
                 var tapped = 0
-                for (frame in 1L..12_000L) {
+                for (frame in 1L..18_000L) {
                     if (texts.size % 2 == 1 && texts.size > tapped) {
                         tapped = texts.size
                         tap()

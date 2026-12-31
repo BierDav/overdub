@@ -116,6 +116,7 @@ when (Updates.check().kind) {
 - After something killed `overdub dev`, its Gradle kept building every save. The next `overdub dev` or `overdub share --live` in that checkout now [ends it first](docs/proposals/hot-reload.md#how-it-works).
 - If a hot reload build fails because of the code, the controls show the errors of the compiler with file and line. `overdub share --live` does not send them. Update both `overdub` and the app.
 - On Windows a save now and then did not show in hot reload, because `:overdubCompareDesktop` failed with an `InvocationTargetException`. Windows does not replace the update in the moment when `overdub dev` looks for a new one, so Gradle now tries again for up to five seconds. If the comparison fails for another reason, the message now names it.
+- `overdub dev` says what really became of a save. Before, it said "on the screen" also if the app had refused the change or crashed with it. Now it gives the reason or names the functions that crashed, and [`overdub agent events`](docs/agent-tools.md#inspect-a-process) has the same for apps without pairing. Update both `overdub` and the app.
 
 ## 0.1.0-beta.9 (2026-12-30)
 

@@ -141,8 +141,12 @@ def check(folder):
         descriptor = app / "build/overdub/installed/desktop.scene"
         cp = os.pathsep.join(descriptor.read_text().splitlines()[2:])
         code = agent("pair")["code"]
-        peer = subprocess.Popen(["java", "-Djava.awt.headless=true", "-cp", cp, "observer.ObserverKt"],
-                                cwd=app, text=True, stdin=subprocess.PIPE, env=env)
+
+        def observer():
+            return subprocess.Popen(["java", "-Djava.awt.headless=true", "-cp", cp, "observer.ObserverKt"],
+                                    cwd=app, text=True, stdin=subprocess.PIPE, env=env)
+
+        peer = observer()
 
         def send(value):
             peer.stdin.write(value + "\n")
@@ -210,6 +214,28 @@ def check(folder):
         assert session(phone, "status").get("refused") is None
         session(phone, "revoke")
         session(phone, "status", error="no_session")
+        assert not agent("list")["sessions"]
+        peer.kill()
+        peer.wait()
+
+        # Without pairing, the history of the host still says what became of each update.
+        cursor = agent("events")["cursor"]
+        peer = observer()
+        send("")
+
+        def outcome(of):
+            return until(lambda: next((e for e in agent("events", "--after", str(cursor))["events"]
+                                       if e.get("revision") == of
+                                       and e["type"] in ("shown", "refused", "crashed")), None))
+
+        assert outcome(repaired)["type"] == "shown"
+        # An exception and an error, which hot reload treats in different ways.
+        for throws in ("error", "TODO"):
+            crash = outcome(save(good.replace('"Not a single tap"', f'{throws}("redact-this-message")')))
+            assert crash["type"] == "crashed" and crash["restored"] is True, crash
+            assert "in /greeting" in crash["reason"], crash
+            assert "redact-this-message" not in crash["reason"], crash
+        assert outcome(save(good.replace("Tapped once", "Tapped again")))["type"] == "shown"
         assert not agent("list")["sessions"]
         if os.environ.get("OVERDUB_AGENT_EVIDENCE"):
             for name in ("initial.png", "updated.png"):
