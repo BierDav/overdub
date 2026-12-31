@@ -185,6 +185,7 @@ private constructor(
                 part.report +
                     all.filter { it.isChanged }
                         .joinToString("") { "module ${it.exports.name}: ${it.report}" } +
+                    Later.report(listOf(part) + all) +
                     link.dump()
             )
         File(options.main.getValue("out")).writeBytes(bytes)

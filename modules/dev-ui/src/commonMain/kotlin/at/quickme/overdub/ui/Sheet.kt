@@ -317,6 +317,7 @@ private fun Session(state: Controls) {
         else -> {
             if (phase == WAITING) Hint("Save a source change to preview it here.")
             if (phase == LIVE || phase == APPLIED || phase == RESTARTED) {
+                state.activity.reason?.let { Hint(it.take(500)) }
                 Item(
                     RowIcon.Camera,
                     "Take snapshot",

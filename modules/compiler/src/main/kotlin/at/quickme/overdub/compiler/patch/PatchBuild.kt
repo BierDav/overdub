@@ -687,10 +687,10 @@ internal fun OverdubExtension.patch(
             part.stateless += "prop:" + Keys.prop(p)
         for (c in interp) if (c.holdsMovedLambdas()) part.stateless += "obj:" + Keys.cls(c)
     }
-    val initializers = changed.filter { i ->
+    fun isStatic(i: Item) =
         i.kind == "init" &&
             (i.params.isEmpty() || i.owner.parentClassOrNull?.kind == ClassKind.OBJECT)
-    }
+    val initializers = changed.filter(::isStatic)
     for (i in if (reload == null) initializers else orderedInitializers(initializers, np, t)) {
         val f = i.owner as IrField
         val sf = ids["sf:" + Keys.fld(f)]
@@ -723,6 +723,13 @@ internal fun OverdubExtension.patch(
     fresher.filter { it.isForOthers() }.mapTo(exports.fresher) { Keys.prop(it) }
     part.versions = g.versions()
     reload?.let { r ->
+        fun keepsValue(i: Item) =
+            isStatic(i) &&
+                (i.owner as IrField).let { f ->
+                    f.correspondingPropertySymbol?.owner !in np &&
+                        !(i.reinit() && ids["sf:" + Keys.fld(f)] != null)
+                }
+        fun keptFor(p: IrProperty) = keptBy(p)?.takeIf { !fits(it.moved) }
         val code = exporter.names.filterKeys { it.startsWith("default:") || it.startsWith("new:") }
         part.reload =
             r.items(
@@ -730,6 +737,7 @@ internal fun OverdubExtension.patch(
                 { fns[it.key]?.first ?: -1 },
                 code.mapNotNull { (k, f) -> (f as? GFn)?.let { k to it } }.toMap(),
                 reallyChanged,
+                later = { later(it, fns[it.key] != null, ::keepsValue, ::keptFor) },
             )
         if (others.name.isNotEmpty() && others.parts.any { it.isCompileOnly })
             part.affectedUses = part.reload.flatMapTo(linkedSetOf()) { it.uses }.intersect(affected)
@@ -811,6 +819,7 @@ internal fun OverdubExtension.patch(
     errs.addAll(l.errors)
     rep.insert(head, ", functions in patch ${l.fns.size}, bytes ${bytes.size}")
     for (p in others.parts) if (p.isChanged) rep.append("module ${p.exports.name}: ${p.report}")
+    rep.append(Later.report(listOf(part) + others.parts))
     for (e in errs) rep.append("  REFUSED $e\n")
     o["report"]?.let { File(it).writeText(rep.toString() + l.dump()) }
     if (errs.isNotEmpty()) return refuse(errs)

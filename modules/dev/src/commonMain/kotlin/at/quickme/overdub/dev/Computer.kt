@@ -62,16 +62,34 @@ internal class Computer(private val key: String) {
         outcomes.update { it + outcome }
     }
 
-    /** Again on the next connection if this one ends before there is an answer. */
-    private suspend fun tellOutcomes(computer: Connected) {
+    /**
+     * Again on the next connection if this one ends before there is an answer.
+     *
+     * @return the answer to the last one
+     */
+    private suspend fun tellOutcomes(computer: Connected): String {
+        var answer = ""
         while (true) {
-            val told = outcomes.value.firstOrNull() ?: return
+            val told = outcomes.value.firstOrNull() ?: return answer
             val reply = withTimeout(SILENCE) { computer.ask(told.encodeToByteArray()) }
-            while (withTimeout(SILENCE) { reply.read() }.isNotEmpty()) Unit
+            val pieces = ArrayList<ByteArray>()
+            while (true) pieces +=
+                withTimeout(SILENCE) { reply.read() }.takeIf { it.isNotEmpty() } ?: break
+            answer = joined(pieces).decodeToString()
             // A crash can have added another one meanwhile.
             outcomes.update { it.drop(1) }
         }
     }
+
+    /** What the update on the screen could not change. An older `overdub dev` says nothing. */
+    suspend fun notes(): String? =
+        try {
+            connected?.let { tellOutcomes(it) }?.ifEmpty { null }
+        } catch (_: Gone) {
+            null
+        } catch (_: TimeoutCancellationException) {
+            null
+        }
 
     private var failed = ""
     private var errors = ""

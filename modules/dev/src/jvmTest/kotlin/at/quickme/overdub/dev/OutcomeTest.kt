@@ -33,6 +33,29 @@ class OutcomeTest {
     }
 
     @Test
+    fun `the answer says what the update could not change`() = runBlocking {
+        var answer: String? = "Not shown yet: setup."
+        FakeHost { if (it.startsWith("result/")) answer else "" }
+            .use { host ->
+                val computer = Computer(host.key)
+                try {
+                    computer.updateAfter("app", 0)
+                    computer.report(outcome("app", 7, DevPhase.APPLIED, ""))
+                    assertEquals(answer, computer.notes())
+                    assertNull(computer.notes(), "nothing is left to tell")
+                    answer = "" // like an older host
+                    computer.report(outcome("app", 8, DevPhase.APPLIED, ""))
+                    assertNull(computer.notes())
+                    answer = null
+                    computer.report(outcome("app", 9, DevPhase.APPLIED, ""))
+                    assertNull(computer.notes(), "the connection has ended")
+                } finally {
+                    computer.close()
+                }
+            }
+    }
+
+    @Test
     fun `a long reason ends with a whole line`() {
         val lines = List(100) { "    in Überschrift$it" }
         val question = outcome("app", 7, DevPhase.CRASHED, lines.joinToString("\n"))

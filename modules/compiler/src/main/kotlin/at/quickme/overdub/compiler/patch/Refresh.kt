@@ -110,6 +110,46 @@ internal fun sites(f: IrFunction, calls: List<ComposableCall>): List<Site> {
     return sites
 }
 
+/**
+ * What a property with content remembers as a value.
+ *
+ * @property moved see [Site.moved]
+ * @property uses see [Site.uses]
+ */
+internal class Kept(val moved: Set<IrProperty>, val uses: Set<String>)
+
+/** Null if [p] has no content that remembers a value. */
+internal fun keptBy(p: IrProperty): Kept? {
+    val getter = p.getter ?: return null
+    val content = getter.movedLambda() ?: return null
+    val moved = LinkedHashSet(getter.movedProperties())
+    val uses = LinkedHashSet<String>()
+    val seen = HashSet<IrElement>()
+    content.acceptVoid(
+        object : IrVisitorVoid() {
+            override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
+
+            override fun visitCall(expression: IrCall) {
+                val t = expression.symbol.owner
+                // A lambda or a derived state can still run the new code.
+                if (t.isCache() && expression.type.isValue() && expression.keepsOnlyValue())
+                    uses +=
+                        usesOf(
+                                listOfNotNull(expression.arguments.last()) +
+                                    expression.usedByCalculation()
+                            )
+                            .names
+                t.movedLambda()?.takeIf(seen::add)?.let {
+                    moved += t.movedProperties()
+                    it.acceptVoid(this)
+                }
+                super.visitCall(expression)
+            }
+        }
+    )
+    return if (uses.isEmpty()) null else Kept(moved, uses)
+}
+
 private fun lambdasIn(code: IrElement?): List<IrFunctionExpression> = buildList {
     code?.acceptVoid(
         object : IrVisitorVoid() {

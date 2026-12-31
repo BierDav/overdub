@@ -46,12 +46,13 @@ private constructor(
                     else -> ": $reason"
                 }
 
-    fun details(revision: String?): JsonObject =
+    fun details(revision: String?, later: String): JsonObject =
         obj(
             "revision" to revision,
             "build" to build.substringAfter(':'),
             "restored" to if (event == "crashed") name != "crashed" else null,
             "reason" to reason.ifEmpty { null },
+            "notes" to later.ifEmpty { null },
         )
 
     companion object {

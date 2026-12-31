@@ -211,7 +211,7 @@ Fourteen changes in a row to `samples/counter` on an iPhone 15 over Wi-Fi, from 
 
 Overdub has to see the whole module, so incremental compilation is off, and the time grows with the module. With 18,000 lines a change takes about 4.5 seconds on the desktop. [Benchmarks](../benchmarks.md) has more numbers and shows how to repeat them.
 
-`overdub dev` says for every change how long the app took to show it, or why it did not.
+`overdub dev` says for every change how long the app took to show it, or why it did not. If the running app cannot show all of it, that is [there as well](#what-a-running-app-does-not-show).
 
 ## Native views on iOS
 
@@ -223,7 +223,7 @@ Tried on an iPhone 15 with a button and a view of our own inside of Compose, and
 | `factory` of a `UIKitView` | The view is made again, with all of the function around it. |
 | What a tap does | The next tap does the new thing. |
 | Title and buttons of the bar, set by Compose in a `SideEffect` | The bar shows it. A button stays there after its code is gone, unless a `DisposableEffect` removes it. |
-| Code that makes the frame, such as the `UINavigationController` | Nothing. It ran when the app started, and `overdub dev` still says that the change is on the screen. |
+| Code that makes the frame, such as the `UINavigationController` | Nothing. It ran when the app started. `overdub dev` names the function, and you build and start the app again. |
 | A method that iOS calls, such as `layoutSubviews` | iOS uses the new one when it calls it the next time. |
 | A UIKit class that the installed app does not use yet | The update is refused, with the name of the function. Offer the class to updates: `overdub { api.add("platform.UIKit/UISwitch") }`, and once more with `Meta` at the end for functions of the class itself. |
 | A new subclass of a UIKit class, a new delegate, or one more overridden method | The update is refused. iOS needs machine code for that, so make a normal build. |
@@ -235,6 +235,26 @@ Two things about glass that have nothing to do with hot reload:
 
 - Compose draws in front of native views and cuts a hole for them, so there is nothing but the empty window behind the glass. With `UIKitInteropProperties(placedAsOverlay = true)` the view is in front, and the glass shows what Compose draws. Compose then cannot draw anything over it.
 - The classes for glass are there since iOS 26. An app that names them does not start on an older one.
+
+## What a running app does not show
+
+Some code has already done its work when an update comes. `overdub dev` then says so behind the time, once for each edit:
+
+```
+on the screen after 240 ms, except setup: build and start the app again
+```
+
+| Edit | What it says |
+| --- | --- |
+| `main`, and functions that only it calls | `except setup: build and start the app again` |
+| A function that returns a `UIViewController`, the `init` block of an `object`, and functions that only these call | `if the app has already used Registry, build and start it again` |
+| The start value of a top-level `by` property such as `var title by mutableStateOf("Shop")`, or of a `var` that is not a constant | `if the app has already used title, build and start it again` |
+| A function behind a remembered value, in content that a `val` of a library module keeps, such as `val header: @Composable () -> Unit = { … }` | `what header remembered stays as it is` |
+| A property or an `init` block of a `ViewModel`. Its functions change at once. | `existing objects of Model keep their values` |
+| A function behind a remembered object that may hold state | `what App remembered stays as it is` |
+| A constant route of a `NavHost` | `new routes in App, so NavHost shows its start page` |
+
+The controls in the app show the same, and `overdub agent events` has it as `notes`. Overdub only says what it is sure about. It says nothing about a function that other code calls too, or that is called in a lambda or a loop, because that can run again. Nor does it name what something remembers if the same save makes a part of the UI start anew. So no note does not prove that everything is on the screen. What had changed before `overdub dev` started is not named either.
 
 ## Limits
 
