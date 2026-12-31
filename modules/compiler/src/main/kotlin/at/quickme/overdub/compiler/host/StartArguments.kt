@@ -4,6 +4,8 @@ package at.quickme.overdub.compiler.host
 
 import at.quickme.overdub.compiler.Item
 import at.quickme.overdub.compiler.codegen.delegation
+import at.quickme.overdub.compiler.codegen.isDefaultAccessor
+import org.jetbrains.kotlin.descriptors.Modality
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.expressions.*
@@ -16,7 +18,8 @@ import org.jetbrains.kotlin.ir.visitors.*
  * of them. The new code may use every parameter of the constructor, so it gets all of them in an
  * array. If each start value made one of its own, a constructor would grow with the square of its
  * fields. So the constructor makes one for all, in a local variable, and only if the update has
- * something for this class.
+ * something for this class. A constructor that would not get smaller stays as it is: one with few
+ * parameters, or with code of the app in most start values.
  *
  * @param start the primary constructor
  * @param parts what an update can replace here, in order
@@ -38,6 +41,9 @@ internal class StartArguments(
     lateinit var variable: IrVariable
 
     companion object {
+        /** About how many bytes it takes to look for an update once more. */
+        private const val LOOK = 100
+
         /** All constructors for which that is worth it. */
         fun of(items: List<Item>): List<StartArguments> =
             items
@@ -63,7 +69,10 @@ internal class StartArguments(
             }
             if (start.parameters.isEmpty() || parts.size < 2 || start.delegation() == null)
                 return null
-            return StartArguments(start, parts, renewed(c, parts.associateBy { it.owner }))
+            val renewed = renewed(c, parts.associateBy { it.owner })
+            val array = start.parameters.size * ARGUMENT
+            if ((1 + renewed.size) * (array + LOOK) >= parts.size * array) return null
+            return StartArguments(start, parts, renewed)
         }
 
         private fun renewed(c: IrClass, parts: Map<IrDeclaration, Item>): Set<Item> {
@@ -119,13 +128,23 @@ private fun IrElement.canStartUpdate(): Boolean {
 private fun isHarmless(call: IrFunctionAccessExpression): Boolean {
     val f = call.symbol.owner
     val name = f.kotlinFqName.asString()
-    if (name == "kotlin.lazy") return true
+    if (name == "kotlin.lazy" || f.isOnlyField()) return true
     if (call.arguments.any { it is IrFunctionExpression || it.isFunction() }) return false
     // The app could have made the object that a member belongs to: a `Runnable`, a `Lazy`.
     val type = f.dispatchReceiverParameter?.type
     return if (type == null) HARMLESS.any(name::startsWith)
     else type.isPrimitiveType() || type.isString() || name.startsWith("kotlin.collections.")
 }
+
+/**
+ * Such as `val name = "…"` in a class: no code of its own, and none in a subclass either. Outside of
+ * a class, the first use runs the start values of the file.
+ */
+private fun IrFunction.isOnlyField() =
+    this is IrSimpleFunction &&
+        isDefaultAccessor() &&
+        dispatchReceiverParameter != null &&
+        (modality == Modality.FINAL || parentClassOrNull?.modality == Modality.FINAL)
 
 private fun IrExpression?.isFunction() =
     this?.type?.classFqName?.asString().orEmpty().let {

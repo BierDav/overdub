@@ -100,7 +100,7 @@ private class CodeSize : IrVisitorVoid() {
 
 private const val CHECK = 45
 /** It goes into an array, as an object. */
-private const val ARGUMENT = 11
+internal const val ARGUMENT = 11
 private const val ELEMENT = 5
 /** An inline function of a library, whose code is not known here. */
 private const val INLINE = 100

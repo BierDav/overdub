@@ -183,7 +183,9 @@ class StoreBuildTest {
         fun app(fields: Int, value: String): String {
             val all = (1..fields).joinToString { "val c$it: Int" }
             val arguments = (1..fields).joinToString()
-            return "class Row($all) { val more = $value }\n" +
+            // each reads the one before it: a getter that only returns a field starts no update
+            val chain = (1..fields).joinToString("; ") { "val v$it = ${if (it == 1) 0 else "v${it - 1}"}" }
+            return "class Row($all) { val more = $value; $chain }\n" +
                 "fun result() = \"\" + Row($arguments).run { c$fields + more }"
         }
         fun size(fields: Int): Long {
@@ -195,36 +197,51 @@ class StoreBuildTest {
         }
         val small = size(25)
         val large = size(50)
-        assertTrue(large < 2.2 * small, "$small bytes for 25 fields, $large for 50")
+        assertTrue(large < 2.4 * small, "$small bytes for 25 fields, $large for 50")
         size(200)
     }
 
     @Test
     fun `an update that starts inside of a constructor counts from there`() {
+        // only a constructor with many parameters shares them
+        val more = (1..12).joinToString { "val c$it: Int = $it" }
         fun app(version: String) =
             """
             var start: Runnable? = null
             fun begin(): Int { start?.run(); return 0 }
-            class InBlock(val a: Int, val b: Int) {
+            class InBlock(val a: Int, val b: Int, $more) {
                 val before = "first"
                 init { start?.run() }
                 val after = "$version" + a
                 init { last = "$version" + b }
             }
-            class InField(val a: Int, val b: Int) {
+            class InField(val a: Int, val b: Int, $more) {
                 val before = "first"
                 val begun = begin()
+                val after = "$version" + a
+                val more = "$version" + b
+            }
+            class InGetter(val a: Int, val b: Int, $more) {
+                val begun get() = begin()
+                val sum = c1 + c2
+                val rest = c3 + c4
+                val before = "first" + begun
                 val after = "$version" + a
                 val more = "$version" + b
             }
             var last = ""
             fun inBlock() = InBlock(1, 2).run { before + " " + after + " " + last }
             fun inField() = InField(1, 2).run { before + " " + after + " " + more }
+            fun inGetter() = InGetter(1, 2).run { before.dropLast(1) + " " + after + " " + more }
             """
         val app = Build(app("old"))
         app.compileHost()
+        for (name in listOf("InBlock", "InField", "InGetter")) {
+            val code = File(app.host, "sample/$name.class").readText(Charsets.ISO_8859_1)
+            assertContains(code, "overdubCheckAny", message = name)
+        }
         app.compilePatch(app("new"))
-        for (name in listOf("inBlock", "inField")) Compiler.classLoader(app.host).use { loader ->
+        for (name in listOf("inBlock", "inField", "inGetter")) Compiler.classLoader(app.host).use { loader ->
             val code = loader.loadClass("sample.AppKt")
             val install = Runnable {
                 Compiler.install(loader, app.patch.readBytes(), "sample.Host")
