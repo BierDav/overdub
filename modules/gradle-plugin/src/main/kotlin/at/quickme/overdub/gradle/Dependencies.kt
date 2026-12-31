@@ -97,10 +97,10 @@ private fun artifactsOf(
 
 /** All that is in the app as it was compiled for the store: no modules with the plugin. */
 internal fun librariesOf(compilation: KotlinCompilation<*>): Provider<List<Library>> {
-    val parts = AppModules(compilation.target.project)
+    val isPart = AppModules(compilation.target.project).isPart
     val compiled =
         artifactsOf(compilation, compilation.compileDependencyConfigurationName) {
-            !parts.isPart(it)
+            !isPart(it)
         }
     // What another module uses with implementation need not be on our compile classpath.
     val runtime =
@@ -128,7 +128,7 @@ internal fun librariesOf(compilation: KotlinCompilation<*>): Provider<List<Libra
         } else compiled.map(::toLibraries)
     fun modules(type: String) =
         artifactsOf(compilation, runtime, type) {
-            it !is ModuleComponentIdentifier && !parts.isPart(it)
+            it !is ModuleComponentIdentifier && !isPart(it)
         }
     val modules =
         if (compilation.platformType != KotlinPlatformType.androidJvm)
@@ -159,7 +159,7 @@ internal fun librariesOf(compilation: KotlinCompilation<*>): Provider<List<Libra
 /** For iOS and macOS: a KLIB has only code, so other modules offer these files on their own. */
 private fun composeResourcesOf(compilation: KotlinCompilation<*>): Provider<List<Library>> {
     val project = compilation.target.project
-    val parts = AppModules(project)
+    val isPart = AppModules(project).isPart
     val usage = project.objects.named(Usage::class.java, "kotlin-multiplatformresources")
     return project.configurations
         .named(compilation.compileDependencyConfigurationName)
@@ -167,7 +167,7 @@ private fun composeResourcesOf(compilation: KotlinCompilation<*>): Provider<List
             it.incoming
                 .artifactView {
                     withVariantReselection()
-                    componentFilter { it is ProjectComponentIdentifier && !parts.isPart(it) }
+                    componentFilter { it is ProjectComponentIdentifier && !isPart(it) }
                     attributes.attribute(Usage.USAGE_ATTRIBUTE, usage)
                 }
                 .artifacts
@@ -194,7 +194,7 @@ private fun nameOf(id: ComponentIdentifier): String {
 /** Libraries that the code is compiled against, but that are not in the finished app. */
 internal fun compileOnly(kotlinCompilation: KotlinCompilation<*>): Provider<List<File>> {
     val project = kotlinCompilation.target.project
-    val modules = AppModules(project)
+    val isPart = AppModules(project).isPart
     fun name(id: ComponentIdentifier) =
         when (id) {
             is ModuleComponentIdentifier -> id.moduleIdentifier.toString()
@@ -218,7 +218,7 @@ internal fun compileOnly(kotlinCompilation: KotlinCompilation<*>): Provider<List
             kotlinCompilation,
             kotlinCompilation.compileDependencyConfigurationName,
         ) {
-            !modules.isPart(it)
+            !isPart(it)
         }
         .zip(components) { artifacts, root ->
             val present = componentsOf(root).map(::name).toSet()
@@ -234,4 +234,6 @@ internal fun componentsOf(root: ResolvedComponentResult): Set<ComponentIdentifie
 private const val ANDROID_CLASSES = "android-classes-jar"
 /** What else a module gives to an Android app. */
 private val ANDROID_FILES =
-    listOf("java-res", "res", "assets", "jni", "manifest").map { "android-$it" }
+    listOf("java-res", "res", "assets", "jni", "manifest", "consumer-proguard-rules").map {
+        "android-$it"
+    }

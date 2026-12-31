@@ -330,6 +330,76 @@ class OverdubPluginTest {
         app.delete()
     }
 
+    /** It is a library for this app, and can start another one. */
+    @Test
+    fun `an included build with the plugin does not stop updates`() {
+        app.write("gradle.properties", "org.gradle.jvmargs=-Xmx1g\n")
+        app.write("libs/readme.txt", "")
+        write(File(dir, "libs/plain.jar"))
+        val settings = File(dir, "settings.gradle.kts").readText()
+        app.write(
+            "lib/settings.gradle.kts",
+            settings.substringBefore("rootProject") + "rootProject.name = \"lib\"",
+        )
+        app.write(
+            "lib/build.gradle.kts",
+            """
+            plugins {
+                kotlin("multiplatform") version "2.5.0"
+                id("at.quickme.overdub") version "${app.version}"
+            }
+            group = "test"
+            version = "1"
+            kotlin {
+                jvm("desktop")
+                sourceSets.commonMain.dependencies {
+                    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+                }
+            }
+            """,
+        )
+        fun lib(text: String) =
+            app.write("lib/src/commonMain/kotlin/Lib.kt", "fun lib() = \"$text\"")
+        lib("a")
+        fun include(folder: String) =
+            app.write("settings.gradle.kts", settings + "\nincludeBuild(\"$folder\")\n")
+        include("lib")
+        app.write("build.gradle.kts", build("1.11.0", """implementation("test:lib:1")"""))
+        app.write("src/desktopMain/kotlin/Main.kt", MAIN)
+        app.write("src/commonMain/kotlin/App.kt", code("lib() + count"))
+        app.run("overdubRelease", "classpath")
+        val installed = File(dir, "installed")
+        File(dir, CLASSES).copyRecursively(installed)
+        assertEquals("a1", start(installed))
+
+        app.write("src/commonMain/kotlin/App.kt", code("lib() + \"!\" + count"))
+        // The folder can have another name on another machine.
+        assertTrue(File(dir, "lib").renameTo(File(dir, "other")))
+        include("other")
+        app.run("overdubUpdate", "-Poverdub.mode=patch", "--configuration-cache")
+        assertTrue(File(dir, "other").renameTo(File(dir, "lib")))
+        include("lib")
+        // The functions of both are counted from zero.
+        assertEquals("a!1", start(installed, "build/overdub/patch/desktop/update.ovd"))
+        lib("b")
+        assertContains(
+            app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail().output,
+            "project ':lib' has other code",
+        )
+
+        app.append("lib/build.gradle.kts", "\noverdub { release = \"7\" }\n")
+        assertContains(
+            app.runner("overdubRelease", "-Poverdub.release=2").buildAndFail().output,
+            "':' and ':lib' both have overdub { release",
+        )
+        // It is still an app of its own.
+        app.run(":lib:overdubRelease")
+        lib("c")
+        app.run(":lib:overdubUpdate", "-Poverdub.mode=patch")
+        assertTrue(File(dir, "lib/build/overdub/patch/desktop/update.ovd").exists())
+        app.delete()
+    }
+
     /** A module for Android offers its classes in many forms, unlike one for the desktop. */
     @Test
     @EnabledIfEnvironmentVariable(named = "ANDROID_HOME", matches = ".+")

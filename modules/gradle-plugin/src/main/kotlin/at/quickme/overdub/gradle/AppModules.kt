@@ -8,6 +8,7 @@ import org.gradle.api.Project
 import org.gradle.api.Task
 import org.gradle.api.artifacts.component.ComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedArtifactResult
 import org.gradle.api.artifacts.result.ResolvedComponentResult
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.api.attributes.Attribute
@@ -52,8 +53,10 @@ internal class AppModules(private val project: Project) {
         apps[project.path] = release
     }
 
-    fun isPart(id: ComponentIdentifier) =
-        id is ProjectComponentIdentifier && id.build.buildPath == ":" && id.projectPath in parts
+    /** Only with the names: the configuration cache cannot keep the project. */
+    val isPart: (ComponentIdentifier) -> Boolean = parts.let { all ->
+        { it is ProjectComponentIdentifier && it.build.buildPath == ":" && it.projectPath in all }
+    }
 
     /**
      * What the release of the app has of this module. The file does not exist if it has nothing.
@@ -84,17 +87,31 @@ internal class AppModules(private val project: Project) {
         compilation: KotlinCompilation<*>,
         file: Provider<RegularFile>,
         compare: Provider<DevCompare>?,
+    ) = offer(compilation, file, compare ?: compilation.compileTaskProvider, "Elements", USAGE)
+
+    /** Tells an app of another build that this module starts one, too. */
+    fun offerStart(compilation: KotlinCompilation<*>, file: Provider<RegularFile>) {
+        if (project.gradle.parent != null)
+            offer(compilation, file, compilation.compileTaskProvider, "Start", START)
+    }
+
+    private fun offer(
+        compilation: KotlinCompilation<*>,
+        file: Provider<RegularFile>,
+        task: Any,
+        suffix: String,
+        usage: String,
     ) {
         val target = compilation.target
         val name = target.name.replaceFirstChar(Char::uppercase)
-        project.configurations.consumable("overdub${name}Elements") {
+        project.configurations.consumable("overdub$name$suffix") {
             // the same as for the classes, so that Gradle also picks the same target
             val classes = project.configurations.getByName(target.apiElementsConfigurationName)
             attributes {
                 for (key in classes.attributes.keySet()) copy(key, classes.attributes)
-                attribute(Usage.USAGE_ATTRIBUTE, project.objects.named(Usage::class.java, USAGE))
+                attribute(Usage.USAGE_ATTRIBUTE, project.objects.named(Usage::class.java, usage))
             }
-            outgoing.artifact(file) { builtBy(compare ?: compilation.compileTaskProvider) }
+            outgoing.artifact(file) { builtBy(task) }
         }
     }
 
@@ -104,34 +121,31 @@ internal class AppModules(private val project: Project) {
 
     /** What the modules behind [compilation] offer, by path. */
     fun usedBy(compilation: KotlinCompilation<*>): Provider<Map<String, File>> =
-        offered(runtimeOf(compilation))
+        offered(runtimeOf(compilation)).map(::byPath)
 
     /** The same for `compileOnly(project(…))`: another module has to put these into the app. */
     fun onlyToCompile(compilation: KotlinCompilation<*>): Provider<Map<String, File>> =
         offered(compilation.compileDependencyConfigurationName).zip(usedBy(compilation)) { all, used
             ->
-            all - used.keys
+            byPath(all) - used.keys
         }
 
-    private fun offered(configuration: String): Provider<Map<String, File>> {
-        val usage = project.objects.named(Usage::class.java, USAGE)
-        return project.configurations
-            .named(configuration)
-            .flatMap {
-                it.incoming
-                    .artifactView {
-                        withVariantReselection()
-                        componentFilter(::isPart)
-                        attributes.attribute(Usage.USAGE_ATTRIBUTE, usage)
-                    }
-                    .artifacts
-                    .resolvedArtifacts
-            }
-            .map { all ->
-                all.associate {
-                    (it.id.componentIdentifier as ProjectComponentIdentifier).projectPath to it.file
+    private fun offered(
+        configuration: String,
+        name: String = USAGE,
+        isWanted: (ComponentIdentifier) -> Boolean = isPart,
+    ): Provider<Set<ResolvedArtifactResult>> {
+        val usage = project.objects.named(Usage::class.java, name)
+        return project.configurations.named(configuration).flatMap {
+            it.incoming
+                .artifactView {
+                    withVariantReselection()
+                    componentFilter(isWanted)
+                    attributes.attribute(Usage.USAGE_ATTRIBUTE, usage)
                 }
-            }
+                .artifacts
+                .resolvedArtifacts
+        }
     }
 
     /**
@@ -173,8 +187,30 @@ internal class AppModules(private val project: Project) {
             }
         }
 
+    /**
+     * The same for those of included builds. A provider of its own: together with the one above it
+     * could not go into the configuration cache.
+     */
+    fun startersOfOthers(compilation: KotlinCompilation<*>): Provider<List<String>> =
+        offered(runtimeOf(compilation), START) {
+                it is ProjectComponentIdentifier && it.build.buildPath != ":"
+            }
+            .map { all ->
+                all
+                    // a module without such a variant gives another one
+                    .filter { it.file.extension == "manifest" }
+                    .map { it.id.componentIdentifier.displayName.substringAfter('\'').dropLast(1) }
+                    .distinct()
+                    .sorted()
+            }
+
     internal companion object {
         private const val USAGE = "overdub-data"
+        private const val START = "overdub-start"
+
+        private fun byPath(all: Set<ResolvedArtifactResult>): Map<String, File> = all.associate {
+            (it.id.componentIdentifier as ProjectComponentIdentifier).projectPath to it.file
+        }
 
         /** Native targets have no runtime libraries of their own. */
         fun runtimeOf(compilation: KotlinCompilation<*>) =
@@ -237,14 +273,16 @@ internal class WriteModules(
 /** With a release in a second module, that one would be a library for the app: never in updates. */
 internal class CheckStarter(
     private val app: String,
-    private val others: Provider<List<String>>,
+    private val here: Provider<List<String>>,
+    private val inOtherBuilds: Provider<List<String>>,
 ) : Action<Task> {
     override fun execute(task: Task) {
-        val all = others.get().ifEmpty { null } ?: return
+        val all = (here.get() + inOtherBuilds.get()).ifEmpty { null } ?: return
         throw GradleException(
             "Overdub: '$app' and ${all.joinToString(" and ") { "'$it'" }} both have overdub { " +
                 "release = … }, but '$app' uses the other. Set it only in the module that starts " +
-                "the app. If a convention plugin does it, take the line out of that."
+                "the app. If a convention plugin does it, take the line out of that. A module of " +
+                "an included build can set it only if `gradle.parent` is null."
         )
     }
 }

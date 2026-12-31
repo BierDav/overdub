@@ -38,20 +38,33 @@ interface OverdubExtension {
      */
     val api: ListProperty<String>
 
-    /** Regular expression for files, classes and top-level names that always stay native. */
+    /**
+     * Regular expression for what always stays native, for example because it has to be fast: the
+     * name of a file such as `Audio.kt`, the full name of a class or the name of a top-level
+     * declaration. An update that changes it is refused.
+     */
     val keep: Property<String>
 
     /** Bundle the inventory for on-device linking. Defaults to true for hot reload. */
     val embedInventory: Property<Boolean>
 }
 
-/** These control one Gradle invocation across all modules. */
+/**
+ * These control one Gradle invocation across all modules. Those of an included build are libraries
+ * for the app, which an update cannot change, so they have to look like in the store build.
+ */
 internal val Project.overdubMode: Provider<OverdubMode>
-    get() =
-        providers
-            .gradleProperty("overdub.mode")
-            .map { OverdubMode.valueOf(it.uppercase()) }
-            .orElse(OverdubMode.HOST)
+    get() {
+        val mode =
+            providers
+                .gradleProperty("overdub.mode")
+                .map { OverdubMode.valueOf(it.uppercase()) }
+                .orElse(OverdubMode.HOST)
+        if (gradle.parent == null) return mode
+        // It can also be an app of its own, in a build that only puts several projects together.
+        val release = extensions.getByType(OverdubExtension::class.java).release
+        return mode.map { if (it == OverdubMode.OFF || release.isPresent) it else OverdubMode.HOST }
+    }
 
 /** The kept release that a running app was built as, if hot reload has no build of its own. */
 internal val Project.devRelease: String?

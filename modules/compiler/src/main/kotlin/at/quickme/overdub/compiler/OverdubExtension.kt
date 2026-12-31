@@ -256,6 +256,8 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
                 when (x) {
                     is IrClass -> x.kotlinFqName.asString()
                     is IrProperty -> x.name.asString()
+                    // the start value of a property
+                    is IrField -> x.correspondingPropertySymbol?.owner?.name?.asString()
                     is IrSimpleFunction ->
                         (x.correspondingPropertySymbol?.owner?.name ?: x.name).asString()
                     else -> null

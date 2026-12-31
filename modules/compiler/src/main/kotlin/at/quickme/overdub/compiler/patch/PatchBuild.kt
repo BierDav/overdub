@@ -499,6 +499,15 @@ internal fun OverdubExtension.patch(
         Keys.isInterp = g::isInterp
     }
     val refreshed = if (reload == null) emptyList() else refresh.finish(its, changed)
+    if (o["full"] != "1")
+        for (at in
+            (changed - refreshed.toSet() + fresh).map { it.owner } +
+                interp +
+                extended.keys +
+                np) if (kept(at))
+            errs.add(
+                "${loc(at)}: ${(at as? IrDeclarationWithName)?.name ?: "this"} always stays native because of `keep`, so an update can neither change nor add it. Ship this in the next store build"
+            )
     // the generated files hold 100 texts each, so one text less moves others to another file
     val generated = resources.values.mapTo(HashSet()) { it.p }
     fun onlyResources(f: IrFile) =
@@ -569,9 +578,10 @@ internal fun OverdubExtension.patch(
                     (reload != null &&
                         (e.calls.any(::changedCall) || e.defaultsOfOthers.any { it in affected }))
             ) {
-                if (e.impure != null) {
+                val old = if (kept(p)) "it always stays native because of `keep`" else e.impure
+                if (old != null) {
                     notes.add(
-                        "${p.name} was computed from a changed value and keeps its old value in a running app (${e.impure})"
+                        "${p.name} was computed from a changed value and keeps its old value in a running app ($old)"
                     )
                     continue
                 }
