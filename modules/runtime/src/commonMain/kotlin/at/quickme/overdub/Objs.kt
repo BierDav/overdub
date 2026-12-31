@@ -387,14 +387,22 @@ open class IO(@kotlin.jvm.JvmField val c: ICls, @kotlin.jvm.JvmField val m: Modu
     fun idHash(): Int = super.hashCode()
 
     override fun equals(other: Any?): Boolean {
-        val fn = c.vt[m.kEq] ?: return this === other
+        val fn = c.vt[m.kEq] ?: return this === other || isFunction && isSameFunction(other)
         return Interp.invoke(fn, this, other) as Boolean
     }
 
     override fun hashCode(): Int {
-        val fn = c.vt[m.kHash] ?: return super.hashCode()
+        val fn = c.vt[m.kHash] ?: return if (isFunction) f[0].hashCode() else super.hashCode()
         return Interp.invoke(fn, this) as Int
     }
+
+    /** Of a `fun interface`, as in `Listener(this::onEvent)`. */
+    private val isFunction
+        get() = c.flags and 4 != 0
+
+    /** Each module of an update has a class of its own for the same interface. */
+    private fun isSameFunction(other: Any?) =
+        other is IO && other.c.name == c.name && other.f[0] == f[0]
 
     override fun toString(): String {
         val fn = c.vt[m.kStr]
