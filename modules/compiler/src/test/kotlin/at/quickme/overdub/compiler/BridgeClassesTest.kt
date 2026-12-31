@@ -178,4 +178,118 @@ class BridgeClassesTest {
         assertEquals(1, lines.size, "$lines")
         assertContains(lines[0], "App.kt:")
     }
+
+    @Test
+    fun `a super call for an object that has more interfaces in another module is refused`() {
+        val (a, b) =
+            versions(
+                """
+                // MODULE: core
+                interface Named { fun name() = "named" }
+                open class Old : Named { override fun name() = "old" + super.name() }
+                open class New(<<|val more: Int = 1>>) : Named { override fun name() = "new" + super.name() }
+                // MODULE: app(core)
+                interface Sized { fun size() = 1 }
+                class Below(<<|val less: Int = 1>>) : New(), Sized
+                fun name(n: Named) = n.name()
+                fun result() = name(Old()) + name(object : Named, Sized {}) + name(Below())<<| + "!">>
+                """
+            )
+        val message = refusal(a, b)
+        assertContains(message, "App.kt:")
+        assertContains(message, "only in different modules")
+    }
+
+    @Test
+    fun `a base class that no update can extend does not break the next one`() {
+        val (a, b) =
+            versions(
+                """
+                // PLAIN: lib
+                abstract class Odd { fun a() = "odd"; internal abstract fun hidden(): Int }
+                // MODULE: app(lib)
+                interface First { fun name() = "first" }
+                abstract class Mine : Odd() { fun mine() = 1 }
+                interface Second : First { override fun name() = "second" }
+                interface Third : First { override fun name() = "third" }
+                open class A(<<|val more: Int = 1>>) : First { override fun name() = "a" + super.name() + <<1|2>> }
+                <<|class N2 : Second
+                class N3 : Third { override fun name() = "n" + super.name() }>>
+                class K : Third { override fun name() = "k" + super.name() }
+                fun old(n: First) = n.name()
+                fun result() = old(A()) + old(K())<<| + old(N2()) + old(N3())>>
+                """
+            )
+        assertUpdateMatchesNative(a, b)
+    }
+
+    @Test
+    fun `an interface that only its package can name`() {
+        val (a, b) =
+            versions(
+                """
+                // PLAIN: lib
+                // FILE: p/Hidden.java
+                package p; interface Hidden { default String name() { return "hidden"; } }
+                // FILE: p/Open.java
+                package p; public interface Open extends Hidden { default String other() { return "other"; } }
+                // MODULE: app(lib)
+                fun result(): String = p.use()
+                // FILE: p/Use.kt
+                package p
+                class Own : Hidden { override fun name() = "own" + super.name() }
+                class Both : Open
+                <<|class New : Open { override fun other() = "new" }>>
+                fun old(o: Open): String = o.other()
+                fun use(): String = old(Both())<<| + old(New())>>
+                """
+                    .trimIndent()
+            )
+        assertUpdateMatchesNative(a, b)
+    }
+
+    @Test
+    fun `a class with an interface that only its package can name is refused`() {
+        val (a, b) =
+            versions(
+                """
+                // PLAIN: lib
+                // FILE: p/Hidden.java
+                package p; interface Hidden { default String name() { return "hidden"; } }
+                // MODULE: app(lib)
+                fun result(): String = p.use()
+                // FILE: p/Use.kt
+                package p
+                open class Own(<<|val more: Int = 1>>) : Hidden { override fun name() = "own" + super.name() + <<1|2>> }
+                fun use(): String = Own().name()
+                """
+                    .trimIndent()
+            )
+        val message = refusal(a, b)
+        assertContains(message, "Use.kt:")
+        assertContains(message, "p.Hidden")
+    }
+
+    @Test
+    fun `an interface that only its package can name does not break other classes`() {
+        val (a, b) =
+            versions(
+                """
+                // PLAIN: lib
+                // FILE: p/Hidden.java
+                package p; interface Hidden { default String hid() { return "hidden"; } }
+                // MODULE: app(lib)
+                interface Shape { fun name() = "shape" }
+                open class A(<<|val more: Int = 1>>) : Shape { override fun name() = "a" + super.name() + <<1|2>> }
+                class B(<<|val less: Int = 1>>) : A(), Runnable { override fun run() {} }
+                fun old(): Shape = object : Shape, Runnable { override fun run() {} }
+                fun result(): String = A().name() + B().name() + old().name() + p.use()
+                // FILE: p/Use.kt
+                package p
+                fun use(): String = (object : Hidden, sample.Shape {}).name()
+                """
+                    .trimIndent()
+            )
+        assertUpdateMatchesNative(a, b)
+    }
 }
