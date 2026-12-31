@@ -133,7 +133,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     private fun Transaction.offered(app: String, track: String?, build: String): List<File> =
         query(
             """SELECT r.*, f.name AS file, $IS_SHIPPED FROM rollouts r JOIN files f ON f.rollout = r.id
-            WHERE r.app = ? AND f.build = ? AND f.is_back = 0 AND (r.track = ? OR ? = '')
+            WHERE r.app = ? AND f.build = ? AND f.is_back = 0 AND r.number > 0 AND (r.track = ? OR ? = '')
             ORDER BY r.number DESC LIMIT 20""",
             app,
             build,
@@ -327,7 +327,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     internal fun Transaction.lastNumber(app: String): Long =
         checkNotNull(
             one(
-                "SELECT max(number) FROM rollouts WHERE app = ? AND number <= ?",
+                "SELECT max(number) FROM rollouts WHERE app = ? AND number BETWEEN 0 AND ?",
                 app,
                 now() + MAX_AHEAD,
             ) {
@@ -765,16 +765,21 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         }
     }
 
-    /** Without those of the [Tracks] of branches. */
+    /**
+     * Without those of the [Tracks] of branches. At the end are the ones that the server has
+     * rejected, however many there are before them.
+     */
     suspend fun all(app: String): List<Rollout> = db.use {
-        query(
-                """SELECT * FROM rollouts WHERE app = ? AND track NOT IN (SELECT name FROM tracks WHERE app = ?)
-                ORDER BY number DESC LIMIT 50""",
+        fun some(which: String, limit: Int) =
+            query(
+                """SELECT * FROM rollouts WHERE app = ? AND $which
+                AND track NOT IN (SELECT name FROM tracks WHERE app = ?)
+                ORDER BY number DESC LIMIT $limit""",
                 app,
                 app,
                 row = ::Row,
             )
-            .map { summary(it, now()) }
+        (some("number > 0", 50) + some("number < 0", 10)).map { summary(it, now()) }
     }
 
     companion object {

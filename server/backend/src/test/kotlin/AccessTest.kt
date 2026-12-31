@@ -13,6 +13,9 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 
 /** Who may do what, and with which app. */
@@ -28,6 +31,27 @@ internal class AccessTest : TestServer() {
         assertEquals("shop", app.id)
         assertEquals(listOf(0, 0, 0), listOf(app.devices, app.rollouts.size, app.tokens.size))
         assertEquals(HttpStatusCode.Unauthorized, publish(listOf(signed(BUILD, 9)), token).status)
+    }
+
+    /** PostgreSQL does not show it to others until it is there. */
+    @Test
+    fun `a token that somebody is making is revoked with all others`() = test {
+        connect()
+        token()
+        coroutineScope {
+            val isMade = CompletableDeferred<Unit>()
+            launch {
+                db.use {
+                    run("UPDATE apps SET id = id WHERE id = 'shop'")
+                    addToken("shop", "stolen", time, tracksOnly = true) { null }
+                    isMade.complete(Unit)
+                    Thread.sleep(500)
+                }
+            }
+            isMade.await()
+            assertEquals(HttpStatusCode.NoContent, send("DELETE", "/apps/shop/tokens").status)
+        }
+        assertEquals(emptyList(), ask<App>("GET", "/apps/shop").tokens)
     }
 
     @Test

@@ -269,9 +269,9 @@ If that day comes, do this for **every release that people still use**:
 
 1. **Close the door.** Take the first key and every token out of your CI. With a [deployment server](server/README.md), which has to be of the same version as your `overdub`:
    - Enter the public key of the backup key in the settings of the app. From then on the server takes nothing of the first key. A rollout that already runs goes on until step 2, so do that right away.
-   - Press "Revoke all tokens" there: with a stolen one, the thief may have made more. Then make a new one for yourself as `OVERDUB_TOKEN`. Not for CI yet. If you use tracks, [set them up again](server/README.md#tracks-for-branches) with `--replace` later.
-   - Press "Read … again" under "Builds in use", so that step 2 can name the builds of your releases first.
-   - If step 2 gets no answer, restart the server: an upload that began before may still hold it up. If its disk is full, give it more room.
+   - Press "Revoke all tokens" there: with a stolen one, the thief may have made more. Look at the page again: none may be left. Then make a new one for yourself as `OVERDUB_TOKEN`. Not for CI yet. If you use tracks, [set them up again](server/README.md#tracks-for-branches) with `--replace` later.
+   - If the app has a repository, press "Read … again" under "Builds in use", signed in with an account that can read it. Then step 2 can name the builds of your releases first.
+   - If step 2 gets no answer, look whether there are tokens that are not yours, and restart the server: an upload that began before may still hold it up. If its disk is full, nothing works, so give it more room first.
 2. **If the key was stolen, end it for everybody at once.** Name all builds of these releases, each is in the first line of `overdub/<release>/<target>.manifest`. A server stops and lists builds that would keep their updates. If only builds that are not yours are left in that list, add `--leave-others`. The apps run as they were shipped from the start after their next check. After a loss you can skip this.
 
    ```sh

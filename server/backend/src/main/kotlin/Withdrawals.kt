@@ -54,7 +54,7 @@ internal fun Transaction.withUpdates(app: String): List<String> =
     query(
             """SELECT f.build FROM apps a JOIN rollouts r ON r.app = a.id JOIN files f ON f.rollout = r.id
             WHERE a.id = ? AND r.track = ? AND r.feed = '' AND f.is_back = 0
-            GROUP BY f.build HAVING max(r.number) > max(CASE WHEN r.state = ? AND r.plan = ?
+            AND r.number > 0 AND length(f.build) = 16 GROUP BY f.build HAVING max(r.number) > max(CASE WHEN r.state = ? AND r.plan = ?
             AND f.label = '' AND r.created_at >= a.key_since THEN r.number ELSE 0 END)
             ORDER BY CASE WHEN f.build IN (SELECT build FROM releases WHERE app = ?) THEN 0 ELSE 1 END, f.build
             LIMIT ${MAX_BUILDS + 1}""",

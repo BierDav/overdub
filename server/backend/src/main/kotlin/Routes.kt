@@ -164,7 +164,10 @@ fun Application.overdub(
         }
         post("/{app}/rollouts") {
             val rollout = publish()
-            val before = rollouts.all(rollout.app).drop(1).find { it.state != State.UNDONE }
+            val before =
+                rollouts.all(rollout.app).drop(1).find {
+                    it.state != State.UNDONE && it.reason == null
+                }
             // easy to forget, and later it is too late
             val note =
                 if (before == null || rollout.undo != "") ""

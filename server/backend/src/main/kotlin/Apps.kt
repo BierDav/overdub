@@ -272,7 +272,11 @@ class Apps(
     /** Also those for tracks. Whoever has stolen a token may have made many more with it. */
     suspend fun revokeAll(user: User, cookie: String?, id: String) {
         check(user, cookie, id)
-        db.use { run("DELETE FROM tokens WHERE app = ?", id) }
+        db.use {
+            // PostgreSQL would not show one that somebody is making at the same time
+            run("UPDATE apps SET id = id WHERE id = ?", id)
+            run("DELETE FROM tokens WHERE app = ?", id)
+        }
     }
 
     /** What somebody wants to do with a token. */

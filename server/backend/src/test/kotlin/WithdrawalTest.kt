@@ -2,7 +2,9 @@ package at.quickme.overdub.server
 
 import at.quickme.overdub.SignedUpdate
 import at.quickme.overdub.apk.ApkRelease
+import at.quickme.overdub.console.App
 import at.quickme.overdub.console.Plan
+import at.quickme.overdub.console.Rollout
 import at.quickme.overdub.console.State
 import at.quickme.overdub.console.Step
 import at.quickme.overdub.console.Stop
@@ -137,11 +139,19 @@ internal class WithdrawalTest : TestServer() {
             publish(listOf(signed(BUILD, number)), to = "withdrawals", more = "&others=stay")
                 .status,
         )
-        Database(url).use {}
-        // the build is not known any more until a device asks
+        // a second start finds everything done
+        repeat(2) { Database(url).use {} }
         assertNull(device(1))
         withdraw()
         assertEquals(number, device(1))
+        // the owner still sees what has happened
+        val rejected = ask<App>("GET", "/apps/shop").rollouts.last()
+        assertEquals(State.REPLACED, rejected.state)
+        assertContains(rejected.reason.orEmpty(), "Rejected, nobody gets it")
+        assertContains(rejected.reason.orEmpty(), "$highest")
+        val details = ask<Rollout>("GET", "/rollouts/${rejected.id}")
+        assertEquals(1, details.events.count { it.text == "rejected" })
+        assertEquals(1, details.builds.size)
     }
 
     @Test

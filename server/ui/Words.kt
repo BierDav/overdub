@@ -63,7 +63,7 @@ fun Rollout.sentence(): String =
             "Goes to ${current.who()}. ${plan.steps.getOrNull(step + 1)?.shown().orEmpty()} needs your approval."
         State.PAUSED -> "Paused, nobody new gets it. " + reason.orEmpty()
         State.DONE -> "Everybody gets it."
-        State.REPLACED -> "A newer rollout took its place."
+        State.REPLACED -> reason ?: "A newer rollout took its place."
         State.UNDONE -> "Taken back. Devices that have it return at their next start."
     }
 

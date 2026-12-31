@@ -35,6 +35,9 @@ internal class LimitsTest : TestServer() {
         }
         assertTrue(all.size > 15, "$all")
         assertEquals(emptyList(), all.filter { "LIMIT" !in it })
+        // of SQL in a variable, nobody would see it here
+        val hidden = Regex("\\bquery\\((?!\\s*\"|name: String|sql: String)")
+        assertEquals(emptyList(), sources.filterValues { hidden.containsMatchIn(it) }.keys.toList())
     }
 
     /** An earlier server has taken names of any length. That of an APK is short. */

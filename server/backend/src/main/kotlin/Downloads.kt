@@ -11,7 +11,7 @@ import kotlinx.coroutines.async
  * it is in memory once for all of them, and only as long as one of them needs it.
  *
  * @param most bytes for the files and for what waits for each device. Whoever comes when nobody
- *   else loads anything gets the file, however large it is.
+ *   else loads anything gets the file, however large it is. A [SMALL] one is always there.
  */
 internal class Downloads(private val most: Long = Runtime.getRuntime().maxMemory() / 3) {
     private class Entry(val content: Deferred<ByteArray>) {
@@ -38,7 +38,8 @@ internal class Downloads(private val most: Long = Runtime.getRuntime().maxMemory
         val entry =
             synchronized(entries) {
                 val more = if (name in entries) waiting else waiting + size
-                if (entries.isNotEmpty() && used + more > most)
+                val isFull = entries.isNotEmpty() && used + more > most
+                if (isFull && size > SMALL)
                     throw Refused("Too many devices load updates. Try it again.", 503)
                 used += more
                 entries.getOrPut(name) { Entry(scope.async { load() }) }.also { it.users++ }
@@ -59,6 +60,11 @@ internal class Downloads(private val most: Long = Runtime.getRuntime().maxMemory
     internal companion object {
         /** What Ktor has in memory for a device that loads slowly. 1.8 MiB were measured. */
         const val CHANNEL = 2L * 1024 * 1024
+        /**
+         * Somebody can load large files slowly to keep the others waiting. A withdrawal has less
+         * than one KB, and has to arrive all the same.
+         */
+        const val SMALL = 64L * 1024
         /** What Netty and Linux have, see [listen]. */
         const val CONNECTION = 256L * 1024
     }

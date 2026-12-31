@@ -121,7 +121,10 @@ internal fun Transaction.checkFeeds(app: String) {
             app,
             app,
         )
-    if (feeds >= MAX_FEEDS) throw Refused("$app has $feeds channels of APKs already.")
+    if (feeds >= MAX_FEEDS)
+        throw Refused(
+            "$app has $feeds channels of APKs already. Use one of them, or tracks for branches."
+        )
 }
 
 /** Main and the tracks have to stay builds of one app, or Android refuses the way between them. */

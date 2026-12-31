@@ -1,6 +1,7 @@
 package at.quickme.overdub.server
 
 import at.quickme.overdub.SignedUpdate
+import at.quickme.overdub.console.State
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import java.sql.Connection
@@ -52,17 +53,46 @@ class Database(url: String) : AutoCloseable {
                     it.execute(if (isSqlite) table else table.replace("BLOB", "BYTEA"))
                 }
             }
+            Transaction(connection).rejectUnknownFlags()
             connection.commit()
         }
     }
 
     /**
      * Updates with a flag that no app knows. An earlier server took them, and then no number was
-     * higher. Whoever has stolen a key could stop its owner that way.
+     * higher: whoever had stolen a key could stop its owner that way. They stay, so that the owner
+     * sees what has happened. With a negative number nobody gets them, and they block nothing.
      */
-    private fun Connection.dropUnknownFlags() =
-        Transaction(this)
-            .run("DELETE FROM rollouts WHERE number < 0 OR number >= ?", SignedUpdate.BACK)
+    private fun Transaction.rejectUnknownFlags() {
+        do {
+            val rejected =
+                query(
+                    """SELECT id, number FROM rollouts WHERE number >= ? OR number < 0 AND reason IS NULL
+                    LIMIT 1000""",
+                    SignedUpdate.BACK,
+                ) {
+                    it.getString(1) to it.getLong(2)
+                }
+            for ((id, number) in rejected) {
+                val reason =
+                    "Rejected, nobody gets it: no app knows what its number $number means. " +
+                        "If it is not yours, somebody has your key."
+                run(
+                    "UPDATE rollouts SET number = ?, state = ?, reason = ? WHERE id = ?",
+                    if (number > 0) -number else number,
+                    State.REPLACED.name,
+                    reason,
+                    id,
+                )
+                run(
+                    "INSERT INTO events (rollout, happened_at, who, what) VALUES (?, ?, NULL, ?)",
+                    id,
+                    System.currentTimeMillis(),
+                    "rejected",
+                )
+            }
+        } while (rejected.isNotEmpty())
+    }
 
     /**
      * Tables from before there were tracks. The way back to an older server needs a backup: it
@@ -73,7 +103,6 @@ class Database(url: String) : AutoCloseable {
             metaData.getColumns(null, schema, table, column).use { it.next() }
         fun execute(sql: String) = createStatement().use { it.execute(sql) }
         if (!has("rollouts", "id")) return
-        dropUnknownFlags()
         if (!has("rollouts", "track")) {
             execute("ALTER TABLE rollouts ADD COLUMN track TEXT NOT NULL DEFAULT 'main'")
             execute("ALTER TABLE rollouts ADD COLUMN feed TEXT NOT NULL DEFAULT ''")

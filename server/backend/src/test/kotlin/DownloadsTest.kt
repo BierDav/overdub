@@ -58,6 +58,26 @@ class DownloadsTest {
         assertEquals(0, downloads.used)
     }
 
+    /** Whoever has published the large ones can also load them, as slowly as they like. */
+    @Test
+    fun `a withdrawal arrives while others take all the room`() = runBlocking {
+        val end = CompletableDeferred<Unit>()
+        val slow = List(4) { launch { use("large $it", 20) { end.await() } } }
+        withTimeout(10.seconds) { while (downloads.used < 89 * MIB) delay(1.milliseconds) }
+        // exactly what is left, together with the 2.25 for the device
+        val rest = launch {
+            downloads.use("rest", 35 * MIB / 4, { ByteArray(1) }) { end.await() }
+        }
+        withTimeout(10.seconds) { while (downloads.used < 100 * MIB) delay(1.milliseconds) }
+        assertEquals(503, assertFailsWith<Refused> { use("repair", 20) }.status)
+        var got = 0
+        repeat(20) { downloads.use("withdrawal", 200, { ByteArray(200) }) { got += it.size } }
+        assertEquals(4_000, got)
+        end.complete(Unit)
+        (slow + rest).joinAll()
+        assertEquals(0, downloads.used)
+    }
+
     @Test
     fun `whoever asked first may go away while it loads`() = runBlocking {
         val loaded = CompletableDeferred<ByteArray>()

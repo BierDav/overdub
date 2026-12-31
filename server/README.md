@@ -24,7 +24,7 @@ docker run --restart unless-stopped -p 3000:3000 -v overdub:/data \
 Put a proxy with HTTPS in front of it, and let it limit how often one address may send a `check-in`: these come from the apps, so nobody has to sign in for them. Let it also limit `/api/auth/token`, or somebody could try out admin tokens quickly.
 
 - **Memory:** 768 MB, with `-e JAVA_OPTS=-XX:MaxRAMPercentage=60`; without it, Java uses only a quarter for data. That was measured with two uploads of 60 MB at once, while 300 devices asked for a file of 20 MB and read it slowly. With 512 MB the slow downloads alone do no harm, but the two uploads ended the server in some of the runs. If it runs out of memory, it ends, so let something start it again.
-- **Many devices at once:** a file is in memory once for all of them, and each slow download was measured to take up to 1.8 MB more. With gzip it would be twice as much, so updates go out without it. If a third of Java's memory is in use for downloads, the next device gets 503 with `Retry-After`, and asks again at its next `Updates.check`. A device has its place until it has the whole file, goes away, or takes nothing for 10 seconds. With 768 MB, 57 devices can load a file of 20 MB at the same time. An update usually has only some KB: 1,000 devices got one within 5 seconds.
+- **Many devices at once:** a file is in memory once for all of them, and each slow download was measured to take up to 1.8 MB more. With gzip it would be twice as much, so updates go out without it. If a third of Java's memory is in use for downloads, the next device gets 503 with `Retry-After`, and asks again at its next `Updates.check`. Files up to 64 KB go out all the same, so a withdrawal always arrives. A device has its place until it has the whole file, goes away, or takes nothing for 10 seconds. With 768 MB, 57 devices can load a file of 20 MB at the same time. An update usually has only some KB: 1,000 devices got one within 5 seconds.
 - **Files:** with PostgreSQL it writes none, and also runs with `--read-only`.
 - **Health:** `/health` says `ok`, or answers with 503 if the database is away. Do not restart the server for that, it goes on when the database is back. For the question whether the server itself runs, ask for `/`.
 
@@ -118,6 +118,8 @@ Whoever takes over a server with these keys can build an APK that Android takes 
 The pages and the list are public like the files: whoever knows the address of an app sees the names of its branches.
 
 A replaced APK is deleted after an hour, and that of an ended track after a day. A track ends by itself if nothing was published to it for 14 days. Of Main, the server keeps the last two APKs of each channel. The console still shows what happened.
+
+**Upgrading from beta.9** adds a column and two indexes at the first start. The server answers only after that. With 100,000 devices and 10,000 files of 50 KB, that start took as long as any other, about 4 seconds. Make a backup all the same. If you have to go back, the server of beta.9 starts with the new database and goes on with it, with SQLite and with PostgreSQL. An update with a number that no app knows stays in the console as rejected: if it is not yours, somebody has your key.
 
 **Upgrading from beta.5** changes the database at the first start. Make a backup before: the older server does not start with it any more.
 

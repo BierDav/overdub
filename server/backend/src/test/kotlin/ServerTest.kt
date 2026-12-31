@@ -292,12 +292,19 @@ internal class ServerTest : TestServer() {
     @Test
     fun `too many downloads are asked to come back later`() = test {
         connect()
-        publish()
+        // a name of 70,000 characters, whose length has three bytes
+        val name = "f0a204" + "61".repeat(70_000)
+        val large = UPDATE.replace("05312e342e30", name).hexToByteArray()
+        publish(listOf(signed(BUILD, 5, large)))
         val path = "/shop/$BUILD/${checkIn(1)}"
+        number += 10
+        withdraw()
+        val end = "/shop/$BUILD/${checkIn(1)}"
         rollouts.downloads.use("another", Long.MAX_VALUE / 2, { ByteArray(0) }) {
             val answer = get(path)
             assertEquals(HttpStatusCode.ServiceUnavailable, answer.status)
             assertEquals("60", answer.headers["Retry-After"])
+            assertEquals(HttpStatusCode.OK, get(end).status, "a withdrawal has to arrive")
         }
         assertEquals(HttpStatusCode.OK, get(path).status)
     }
