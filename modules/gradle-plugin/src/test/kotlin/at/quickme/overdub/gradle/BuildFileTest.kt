@@ -85,7 +85,11 @@ class BuildFileTest {
                 .toList()
         val updates = members("Updates", "final fun (\\w+) ") - "start"
         val event = members("UpdateEvent", "final fun (\\w+) ")
-        val kinds = Regex("field (\\w+) L\\S+Kind;").findAll(api).map { it.groupValues[1] }.toList()
+        val kinds =
+            Regex("fun get([A-Z_]+) \\(\\)L\\S+Kind;")
+                .findAll(api)
+                .map { it.groupValues[1] }
+                .toList()
         assertEquals(listOf(7, 3, 7), listOf(updates, event, kinds).map { it.size }, "$updates")
         val missing =
             updates.filterNot { "updates.$it" in calls } +

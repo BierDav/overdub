@@ -77,20 +77,25 @@ final class at.quickme.overdub/UpdateEvent { // at.quickme.overdub/UpdateEvent|n
 
     final fun toString(): kotlin/String // at.quickme.overdub/UpdateEvent.toString|toString(){}[0]
 
-    final enum class Kind : kotlin/Enum<at.quickme.overdub/UpdateEvent.Kind> { // at.quickme.overdub/UpdateEvent.Kind|null[0]
-        enum entry OFFLINE // at.quickme.overdub/UpdateEvent.Kind.OFFLINE|null[0]
-        enum entry READY // at.quickme.overdub/UpdateEvent.Kind.READY|null[0]
-        enum entry REFUSED // at.quickme.overdub/UpdateEvent.Kind.REFUSED|null[0]
-        enum entry STORAGE // at.quickme.overdub/UpdateEvent.Kind.STORAGE|null[0]
-        enum entry UP_TO_DATE // at.quickme.overdub/UpdateEvent.Kind.UP_TO_DATE|null[0]
-        enum entry WARNING // at.quickme.overdub/UpdateEvent.Kind.WARNING|null[0]
-        enum entry WENT_BACK // at.quickme.overdub/UpdateEvent.Kind.WENT_BACK|null[0]
+    final class Kind { // at.quickme.overdub/UpdateEvent.Kind|null[0]
+        final fun toString(): kotlin/String // at.quickme.overdub/UpdateEvent.Kind.toString|toString(){}[0]
 
-        final val entries // at.quickme.overdub/UpdateEvent.Kind.entries|#static{}entries[0]
-            final fun <get-entries>(): kotlin.enums/EnumEntries<at.quickme.overdub/UpdateEvent.Kind> // at.quickme.overdub/UpdateEvent.Kind.entries.<get-entries>|<get-entries>#static(){}[0]
-
-        final fun valueOf(kotlin/String): at.quickme.overdub/UpdateEvent.Kind // at.quickme.overdub/UpdateEvent.Kind.valueOf|valueOf#static(kotlin.String){}[0]
-        final fun values(): kotlin/Array<at.quickme.overdub/UpdateEvent.Kind> // at.quickme.overdub/UpdateEvent.Kind.values|values#static(){}[0]
+        final object Companion { // at.quickme.overdub/UpdateEvent.Kind.Companion|null[0]
+            final val OFFLINE // at.quickme.overdub/UpdateEvent.Kind.Companion.OFFLINE|{}OFFLINE[0]
+                final fun <get-OFFLINE>(): at.quickme.overdub/UpdateEvent.Kind // at.quickme.overdub/UpdateEvent.Kind.Companion.OFFLINE.<get-OFFLINE>|<get-OFFLINE>(){}[0]
+            final val READY // at.quickme.overdub/UpdateEvent.Kind.Companion.READY|{}READY[0]
+                final fun <get-READY>(): at.quickme.overdub/UpdateEvent.Kind // at.quickme.overdub/UpdateEvent.Kind.Companion.READY.<get-READY>|<get-READY>(){}[0]
+            final val REFUSED // at.quickme.overdub/UpdateEvent.Kind.Companion.REFUSED|{}REFUSED[0]
+                final fun <get-REFUSED>(): at.quickme.overdub/UpdateEvent.Kind // at.quickme.overdub/UpdateEvent.Kind.Companion.REFUSED.<get-REFUSED>|<get-REFUSED>(){}[0]
+            final val STORAGE // at.quickme.overdub/UpdateEvent.Kind.Companion.STORAGE|{}STORAGE[0]
+                final fun <get-STORAGE>(): at.quickme.overdub/UpdateEvent.Kind // at.quickme.overdub/UpdateEvent.Kind.Companion.STORAGE.<get-STORAGE>|<get-STORAGE>(){}[0]
+            final val UP_TO_DATE // at.quickme.overdub/UpdateEvent.Kind.Companion.UP_TO_DATE|{}UP_TO_DATE[0]
+                final fun <get-UP_TO_DATE>(): at.quickme.overdub/UpdateEvent.Kind // at.quickme.overdub/UpdateEvent.Kind.Companion.UP_TO_DATE.<get-UP_TO_DATE>|<get-UP_TO_DATE>(){}[0]
+            final val WARNING // at.quickme.overdub/UpdateEvent.Kind.Companion.WARNING|{}WARNING[0]
+                final fun <get-WARNING>(): at.quickme.overdub/UpdateEvent.Kind // at.quickme.overdub/UpdateEvent.Kind.Companion.WARNING.<get-WARNING>|<get-WARNING>(){}[0]
+            final val WENT_BACK // at.quickme.overdub/UpdateEvent.Kind.Companion.WENT_BACK|{}WENT_BACK[0]
+                final fun <get-WENT_BACK>(): at.quickme.overdub/UpdateEvent.Kind // at.quickme.overdub/UpdateEvent.Kind.Companion.WENT_BACK.<get-WENT_BACK>|<get-WENT_BACK>(){}[0]
+        }
     }
 }
 

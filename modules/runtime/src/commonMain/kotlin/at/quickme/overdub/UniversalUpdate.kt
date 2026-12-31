@@ -162,6 +162,7 @@ private constructor(
         return result
     }
 
+    @OverdubInternalApi
     companion object {
         private val EMPTY_FUNCTION = ByteArray(8)
         private val DIGEST = Regex("[0-9a-f]{64}")

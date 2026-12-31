@@ -1,10 +1,10 @@
 package at.quickme.overdub
 
-import at.quickme.overdub.UpdateEvent.Kind.OFFLINE
-import at.quickme.overdub.UpdateEvent.Kind.REFUSED
-import at.quickme.overdub.UpdateEvent.Kind.STORAGE
-import at.quickme.overdub.UpdateEvent.Kind.UP_TO_DATE
-import at.quickme.overdub.UpdateEvent.Kind.WENT_BACK
+import at.quickme.overdub.UpdateEvent.Kind.Companion.OFFLINE
+import at.quickme.overdub.UpdateEvent.Kind.Companion.REFUSED
+import at.quickme.overdub.UpdateEvent.Kind.Companion.STORAGE
+import at.quickme.overdub.UpdateEvent.Kind.Companion.UP_TO_DATE
+import at.quickme.overdub.UpdateEvent.Kind.Companion.WENT_BACK
 import kotlin.concurrent.Volatile
 
 /**
@@ -45,7 +45,7 @@ internal class UpdateStore(
     @Volatile private var running: Current? = null
 
     /** This run counts as a bad one until [confirm]. */
-    private var isOpened = false
+    @Volatile private var isOpened = false
 
     /** The app has said that it works, with or without an update. */
     @Volatile

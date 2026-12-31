@@ -44,6 +44,7 @@ class SignedUpdate(val signature: ByteArray, val number: Long, val payload: Byte
             signature +
             signedPart(number, payload)
 
+    @OverdubInternalApi
     companion object {
         private const val MAGIC = "OVDS"
         private const val START = MAGIC.length + 2

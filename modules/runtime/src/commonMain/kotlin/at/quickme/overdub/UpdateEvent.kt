@@ -13,25 +13,32 @@ internal constructor(
     public val message: String,
     public val update: Long? = null,
 ) {
-    /** Later versions can have more of them, so a `when` needs an `else`. */
-    public enum class Kind {
-        /**
-         * The next start runs something else than this one: the [update], or the app as it was
-         * shipped if that is a withdrawal or null.
-         */
-        READY,
-        /** The server has nothing newer. */
-        UP_TO_DATE,
-        /** No connection, or no useful answer. The next check may work. */
-        OFFLINE,
-        /** An update is damaged, for another build or not signed with a key of the app. */
-        REFUSED,
-        /** The app has given up an update that did not work. */
-        WENT_BACK,
-        /** The files of the updates could not be read or written. */
-        STORAGE,
-        /** The app uses Overdub in a way that is probably a mistake. */
-        WARNING,
+    /**
+     * Later versions can have more of them, so a `when` needs an `else`. That is why this is no
+     * enum: with one, Kotlin would call the `else` redundant.
+     */
+    public class Kind private constructor(private val name: String) {
+        override fun toString(): String = name
+
+        public companion object {
+            /**
+             * The next start runs something else than this one: the [update], or the app as it was
+             * shipped if that is a withdrawal or null.
+             */
+            public val READY: Kind = Kind("READY")
+            /** The server has nothing newer. */
+            public val UP_TO_DATE: Kind = Kind("UP_TO_DATE")
+            /** No connection, or no useful answer. The next check may work. */
+            public val OFFLINE: Kind = Kind("OFFLINE")
+            /** An update is damaged, for another build or not signed with a key of the app. */
+            public val REFUSED: Kind = Kind("REFUSED")
+            /** The app has given up an update that did not work. */
+            public val WENT_BACK: Kind = Kind("WENT_BACK")
+            /** The files of the updates could not be read or written. */
+            public val STORAGE: Kind = Kind("STORAGE")
+            /** The app uses Overdub in a way that is probably a mistake. */
+            public val WARNING: Kind = Kind("WARNING")
+        }
     }
 
     override fun toString(): String = "[overdub] $message"
