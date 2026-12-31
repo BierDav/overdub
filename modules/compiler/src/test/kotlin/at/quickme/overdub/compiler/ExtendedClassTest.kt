@@ -46,6 +46,21 @@ class ExtendedClassTest {
     }
 
     @Test
+    fun `a field gets or loses its start value`() {
+        fun app(field: String, block: String) =
+            """
+            var calls = 0
+            fun next() = ++calls
+            class Counter { $field; init { $block } }
+            fun result(): String = "" + Counter().id + calls
+            """
+        val own = app("var id = next()", "id += 0")
+        val block = app("var id: Int", "id = 7")
+        assertExtends(own, block, "Counter")
+        assertExtends(block, own, "Counter")
+    }
+
+    @Test
     fun `new fields that start with nothing`() {
         val a =
             """

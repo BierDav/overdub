@@ -249,7 +249,15 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
      * so each argument counts as an object that others can change.
      */
     internal fun effectForOthers(f: IrFunction): OtherEffect =
-        forOthers(f.parameters) { entered(f) }
+        forOthers(f.parameters) {
+            val p = (f as? IrSimpleFunction)?.correspondingPropertySymbol?.owner
+            // Whoever calls it knows whether somebody else has the object.
+            if (p != null && p.isPlainSetter(f) && !p.isStat()) r.varies("sets ${p.name}")
+            else entered(f)
+        }
+
+    private fun IrProperty.isPlainSetter(f: IrFunction) =
+        f === setter && (f as IrSimpleFunction).isDefaultAccessor()
 
     /** The same for [e], the default value of one of [parameters]. */
     internal fun effectForOthers(e: IrElement, parameters: List<IrValueParameter>): OtherEffect =
@@ -277,15 +285,26 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
     ) : IrVisitorVoid() {
         fun run(e: IrElement) = e.acceptVoid(this)
 
-        fun entered(f: IrFunction) {
+        /** Objects that start right now. What they do to themselves is no effect. */
+        private val starting = HashSet<IrClass>()
+
+        /** Variables and parameters with an object that comes from another module. */
+        private val foreign = HashSet<IrSymbol>()
+
+        /** @param isNew whether nobody else has the object of this member */
+        fun entered(f: IrFunction, isNew: Boolean = false) {
             r.calls.add(f)
+            if (!isNew) f.dispatchReceiverParameter?.let { shared.add(it.symbol) }
             val p = (f as? IrSimpleFunction)?.correspondingPropertySymbol?.owner
             if (p != null && p.isStat() && !p.isDelegated) read(p)
             else if (p?.isVar == true) r.varies("reads the variable ${p.name}")
             if (f is IrConstructor) ctor(f.parentAsClass, emptyList())
             else if (f.isSusp || f.parameters.any { it.name.asString() == "\$composer" })
                 return r.bad("calls ${f.name}")
-            if (f is IrSimpleFunction && f.isDefaultAccessor()) return
+            if (f is IrSimpleFunction && f.isDefaultAccessor()) {
+                if (p?.isPlainSetter(f) == true) sets(p, isNew)
+                return
+            }
             if (f.body == null) r.bad("calls ${f.name}") else run(f.body!!)
         }
 
@@ -298,6 +317,10 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
 
         private fun other(f: IrFunction, arguments: List<IrExpression?>) {
             r.calls.add(f)
+            val p = (f as? IrSimpleFunction)?.correspondingPropertySymbol?.owner
+            val receiver = f.dispatchReceiverParameter?.let { arguments[it.indexInParameters] }
+            if (p != null && f === p.setter && receiver != null && !isNew(receiver))
+                r.bad("sets ${p.name}")
             other(f.name, g.others.find(f))
             for (i in f.parameters.indices) if (arguments.getOrNull(i) == null) {
                 val owner = g.defaultOwner(f, i) ?: continue
@@ -337,8 +360,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         }
 
         override fun visitVariable(declaration: IrVariable) {
-            if (declaration.initializer?.let { isShared(it) } == true)
-                shared.add(declaration.symbol)
+            declaration.initializer?.let { hold(declaration.symbol, listOf(it)) }
             super.visitVariable(declaration)
         }
 
@@ -350,9 +372,13 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         }
 
         override fun visitSetField(expression: IrSetField) {
-            val own =
-                (expression.receiver as? IrGetValue)?.symbol?.owner?.name?.asString() == "<this>"
-            if (!own) r.bad("sets " + expression.symbol.owner.name)
+            val f = expression.symbol.owner
+            // The getter only keeps the lambda that it makes.
+            if (f.parentClassOrNull?.holdsMovedLambdas() == true)
+                return super.visitSetField(expression)
+            val isNew = expression.receiver?.let(::isNew) == true
+            f.correspondingPropertySymbol?.owner?.let { sets(it, isNew) }
+                ?: if (!isNew) r.bad("sets ${f.name}") else Unit
             super.visitSetField(expression)
         }
 
@@ -373,7 +399,64 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
 
         fun objectInit(c: IrClass) {
             if (!seen.add(c)) return
+            starting.add(c)
             ctor(c, emptyList())
+            starting.remove(c)
+        }
+
+        private fun sets(p: IrProperty, isNew: Boolean) {
+            val isOwn = if (p.isStat()) p.parent in starting else isNew
+            if (!isOwn) r.bad("sets ${p.name}")
+        }
+
+        /** Whether only this start value has the object, so that nobody sees how it changes. */
+        private fun isNew(e: IrExpression) = !isShared(e) && !isForeign(e)
+
+        private fun hold(variable: IrSymbol, values: List<IrExpression?>) {
+            if (values.any { it != null && isShared(it) }) shared.add(variable)
+            if (values.any { it != null && isForeign(it) }) foreign.add(variable)
+        }
+
+        /** Another module may still have it. It does not say what its functions return. */
+        private fun isForeign(e: IrExpression): Boolean =
+            when (e) {
+                is IrGetValue -> e.symbol in foreign
+                is IrTypeOperatorCall -> isForeign(e.argument)
+                is IrCall ->
+                    g.isOther(e.symbol.owner.real()) ||
+                        e.arguments.any { it != null && isForeign(it) }
+                is IrWhen -> e.branches.any { isForeign(it.result) }
+                is IrContainerExpression ->
+                    (e.statements.lastOrNull() as? IrExpression)?.let(::isForeign) == true
+                else -> false
+            }
+
+        private val returning = HashMap<IrFunction, Boolean>()
+
+        /** Whether [f] may return an object that others have as well. */
+        private fun returnsShared(f: IrSimpleFunction): Boolean {
+            returning[f]?.let {
+                return it
+            }
+            // it calls itself: the other results decide
+            returning[f] = false
+            var found = f.body == null
+            fun look(e: IrExpression) {
+                if (!isNew(e)) found = true
+            }
+            (f.body as? IrExpressionBody)?.let { look(it.expression) }
+            f.body?.acceptVoid(
+                object : IrVisitorVoid() {
+                    override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
+
+                    override fun visitReturn(expression: IrReturn) {
+                        if (expression.returnTargetSymbol == f.symbol) look(expression.value)
+                        super.visitReturn(expression)
+                    }
+                }
+            )
+            returning[f] = found
+            return found
         }
 
         private fun read(p: IrProperty) {
@@ -381,7 +464,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             if (p.isVar) r.varies("reads the variable ${p.name}")
         }
 
-        private fun IrProperty.isStat() =
+        fun IrProperty.isStat() =
             g.isApp(this) && (parent is IrFile || (parent as? IrClass)?.kind == ClassKind.OBJECT)
 
         private fun ctor(c: IrClass, args: List<Pair<IrValueParameter, Boolean>>) {
@@ -434,8 +517,8 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             for ((i, x) in a.withIndex()) {
                 if (x is IrFunctionExpression) {
                     if (f.isInline && !f.parameters[i].isNoinline) {
-                        val sh = a.any { y -> y != null && y !== x && isShared(y) }
-                        if (sh) x.function.parameters.forEach { shared.add(it.symbol) }
+                        val others = a.filter { it !== x }
+                        x.function.parameters.forEach { hold(it.symbol, others) }
                         x.function.body?.acceptVoid(this)
                     } else if (f.runsNow(i)) x.function.body?.acceptVoid(this)
                 } else {
@@ -445,10 +528,13 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             }
             // Which one runs depends on the object. Everybody overrides `toString`, so that and
             // the like do not count.
+            val receiver = f.dispatchReceiverParameter?.let { a[it.indexInParameters] }
+            val isNew = receiver != null && isNew(receiver)
             if ((g.isApp(f) || g.isOther(f)) && expression.superQualifierSymbol == null)
-                for (v in reach.versions[f].orEmpty()) if (seen.add(v)) entered(v)
+                for (v in reach.versions[f].orEmpty()) if (seen.add(v to isNew)) entered(v, isNew)
             if (g.isApp(f)) {
                 r.calls.add(f)
+                if (p?.isPlainSetter(f) == true) sets(p, isNew)
                 if (p != null && p.isStat()) {
                     read(p)
                     if (p.isDelegated) r.bad("reads the delegated ${p.name}")
@@ -464,9 +550,10 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                 for ((i, q) in f.parameters.withIndex()) {
                     val x = a.getOrNull(i)
                     if (x == null) g.defaultOf(f, i)?.acceptVoid(this)
-                    else if (isShared(x)) shared.add(q.symbol)
+                    else hold(q.symbol, listOf(x))
                 }
-                if (seen.add(f to f.parameters.map { it.symbol in shared })) b.acceptVoid(this)
+                val state = f.parameters.map { listOf(it.symbol in shared, it.symbol in foreign) }
+                if (seen.add(Triple(f, state, starting.toSet()))) b.acceptVoid(this)
                 return
             }
             if (g.isOther(f)) return other(f, a)
@@ -533,7 +620,10 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                         val f = e.symbol.owner.real()
                         val p = f.correspondingPropertySymbol?.owner
                         if (p != null && g.isApp(f))
-                            p.isStat() || e.arguments.any { it != null && isShared(it) }
+                            p.isStat() ||
+                                e.arguments.any { it != null && isShared(it) } ||
+                                !f.isDefaultAccessor() && returnsShared(f)
+                        else if (g.isApp(f) && returnsShared(f)) true
                         else
                             e.arguments.any {
                                 it != null && it !is IrFunctionExpression && isShared(it)
@@ -679,6 +769,9 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
     }
 
     private val reach = Reach(g)
+
+    /** Whether the init block [start] may read or write [p]. */
+    fun uses(start: IrAnonymousInitializer, p: IrProperty) = p in reach.of(start)
 
     /** Whether [e] may read or write [p] while it runs. */
     private fun uses(e: Ent, p: IrProperty?) =

@@ -459,9 +459,9 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             "-Xcompiler-plugin-order=$COMPOSE_ID>$GROUP",
             // also in a module without the compiler plugin of Compose
             "-Xcompiler-plugin-order=$SURFACE_ID>$GROUP",
-            // It copies the start of a class into another constructor, and must copy the original.
-            "-Xcompiler-plugin-order=$SERIALIZATION_ID>$GROUP",
         )
+        // Otherwise Overdub sees functions without code, if such a plugin was applied later.
+        args.addAll(BEFORE.map { "-Xcompiler-plugin-order=$it>$GROUP" })
         fun option(id: String, name: String, value: String) =
             listOf("-P", "plugin:$id:$name=$value")
         args.addAll(option(SURFACE_ID, "host", hostName))
@@ -636,7 +636,17 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         const val GROUP = "at.quickme.overdub"
         const val SURFACE_ID = "at.quickme.overdub.surface"
         const val COMPOSE_ID = "androidx.compose.compiler.plugins.kotlin"
-        const val SERIALIZATION_ID = "org.jetbrains.kotlinx.serialization"
+        /**
+         * They write code that Overdub has to see. The one for serialization also copies the start
+         * of a class into another constructor, and must copy the original. Kotlin ignores those
+         * that are not applied.
+         */
+        private val BEFORE =
+            listOf(
+                "org.jetbrains.kotlinx.serialization",
+                "org.jetbrains.kotlin.parcelize",
+                "dev.zacsweers.metro.compiler",
+            )
         private val COMPILERS by lazy {
             GenerateOverdubSources.resource("overdub-compilers.txt").trim().lines().associate {
                 it.substringBefore('=') to it.substringAfter('=')

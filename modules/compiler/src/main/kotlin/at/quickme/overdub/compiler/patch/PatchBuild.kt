@@ -387,6 +387,15 @@ internal fun OverdubExtension.patch(
                 }
                 .toSet()
         var again = false
+        // An init block sets it, and in a running app that has already run. Without a block it is a
+        // field of Compose that its getter fills, or a `lateinit` that somebody sets later.
+        for (p in np) if (p.backingField?.initializer == null) {
+            val c = p.parentClassOrNull ?: continue
+            val blocks = c.declarations.filterIsInstance<IrAnonymousInitializer>()
+            if (blocks.none { !p.isLateinit || s0.uses(it, p) }) continue
+            again = interp.add(c) || again
+            notes.add("object ${c.name} is replaced: ${p.name} has no start value of its own")
+        }
         for (c in own) if (c.kind == ClassKind.OBJECT && c !in interp)
             order[plain[c]!!]?.let { old ->
                 for ((_, w) in s0.initDiff(old, s0.seq(c.declarations)) { it.prop in np }) {
@@ -491,7 +500,16 @@ internal fun OverdubExtension.patch(
     // the generated files hold 100 texts each, so one text less moves others to another file
     val generated = resources.values.mapTo(HashSet()) { it.p }
     fun onlyResources(f: IrFile) =
-        f.declarations.filterIsInstance<IrProperty>().all { it.isConst || it in generated }
+        f.declarations.filterIsInstance<IrProperty>().let { all ->
+            all.any { it in generated } && all.all { it.isConst || it in generated }
+        }
+    val files = m.files.mapTo(HashSet()) { Keys.touch(it) }
+    val gone = order.filterKeys { it.startsWith("touch:") && it !in files }
+    // Hot reload first compares only the files that changed.
+    if (o["subset"] == null)
+        for ((file, old) in gone) for ((_, w) in s0.initDiff(old, emptyList()) { false }) errs.add(
+            "${file.substringAfterLast('/')} is gone: $w. Keep it, or ship a new store build"
+        )
     for (f in m.files) if (!skipFile(f) && !onlyResources(f))
         for ((d, w) in
             s0.initDiff(order[Keys.touch(f)].orEmpty(), s0.seq(f.declarations)) {
@@ -617,7 +635,7 @@ internal fun OverdubExtension.patch(
     val alive =
         own.filter { it !in interp && it !in extended && it.kind != ClassKind.OBJECT }
             .associateBy { Keys.cls(it) }
-    for ((k, v) in fns) if (v.first >= 0 && k !in keys && k.startsWith("init"))
+    for (k in fns.keys) if (k !in keys && k.startsWith("init"))
         alive[k.substringAfter(k[4]).substringBeforeLast('.')]?.let {
             errs.add(
                 "${loc(it)}: the initializer $k is gone, but its class was not replaced. Restore the initializer or remove it in the next store build"

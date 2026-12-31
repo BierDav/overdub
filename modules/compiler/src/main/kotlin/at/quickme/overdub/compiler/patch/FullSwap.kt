@@ -126,18 +126,21 @@ internal class FullSwap(
                 .map { Keys.cls(it).removeSuffix("'") }
                 .toSet()
         for ((k, id) in ids) if (
-            id >= 0 &&
-                k.startsWith("init#") &&
-                k.removePrefix("init#").substringBeforeLast('.') in names
+            k.startsWith("init#") && k.removePrefix("init#").substringBeforeLast('.') in names
         )
-            r.add(
-                id to
-                    GFn("nothing", listOf(0), 0, false).also {
-                        it.nregs = 1
-                        it.add(at.quickme.overdub.op.Op.RTU)
-                        it.code = it.code.copyOf(it.n)
-                    }
-            )
+            if (id < 0)
+                errs.add(
+                    "${k.removePrefix("init#").substringBeforeLast('.')}: the installed app has no entry for its init block, which would run as well"
+                )
+            else
+                r.add(
+                    id to
+                        GFn("nothing", listOf(0), 0, false).also {
+                            it.nregs = 1
+                            it.add(at.quickme.overdub.op.Op.RTU)
+                            it.code = it.code.copyOf(it.n)
+                        }
+                )
         g.drain()
         return r
     }

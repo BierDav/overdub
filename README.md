@@ -349,7 +349,7 @@ Android and native targets still compile entire modules. Gradle also runs the pr
 
 ## Compiler options
 
-The Gradle plugin sets these. Plugin ID `at.quickme.overdub`, ordered after `androidx.compose.compiler.plugins.kotlin` and `org.jetbrains.kotlinx.serialization`:
+The Gradle plugin sets these. Plugin ID `at.quickme.overdub`, ordered after `androidx.compose.compiler.plugins.kotlin` and the plugins of kotlinx.serialization, Parcelize and Metro:
 
 | Option | Meaning |
 |---|---|
@@ -394,7 +394,7 @@ You need JDK 17 or newer. Building the runtime for iOS also needs a Mac with Xco
 ./gradlew spotlessApply detekt               # format and check
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 7,730 programs, almost all of them Kotlin's own tests, give the same result in the interpreter. 59 do not yet, and each of those is [listed with its reason](modules/compiler/src/conformanceTest/known-failures.txt).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 7,731 programs, almost all of them Kotlin's own tests, give the same result in the interpreter. 58 do not yet, and each of those is [listed with its reason](modules/compiler/src/conformanceTest/known-failures.txt).
 
 ## Known limits
 
@@ -415,10 +415,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 7
 - Code without the plugin does not see the images, fonts and files of an update. If a module without the plugin is between two that have it and can use a public `Res`, an update that changes an image, a font, a text or a file of that `Res` is refused: apply the plugin there, too, or make `Res` internal. The build does not know who uses the module that starts the app. If such code, for example in the Android app module, uses `Res.drawable.logo` of it, that code still shows the old image. If you add the first variant for the dark theme, a language or a density, it is even an error there. The report of the update has a note if this can happen. A library with a function such as `fun <T> show(model: T)` or `fun show(vararg models: Any?)` also shows the old image, and there is no note. The same goes for an image that gets there as `Any` through a `var`, a parameter, a property or the result of a function: the build only follows a local `val` with an initial value.
 - Two modules must not have the same package for their class `Res`: the app can have only one file with a path. If one of these files changes, the update is refused. `compose.resources { packageOfResClass = "…" }` gives a module another package.
 - The files of an update stay in memory while the app runs, and they are not compressed. Think of that before you send a font with thousands of characters.
-- An update can call the public functions of the packages that the store build offers, not those of others. Of Apple's frameworks these are only the classes that your app uses, and it cannot add a new subclass of one ([native views on iOS](docs/proposals/hot-reload.md#native-views-on-ios)). Of library functions with more than six optional parameters, only the most common combinations are available, except for `copy` and the text styles of Compose. Otherwise the update is refused, and the message names the function.
+- An update can call the public functions of the packages that the store build offers, not those of others. Of Apple's frameworks these are only the classes that your app uses, and it cannot add a new subclass of one ([native views on iOS](docs/proposals/hot-reload.md#native-views-on-ios)). What asks the user for something, such as `requestRecordPermission` or `requestAccessForMediaType`, is only there if your app calls it: Apple rejects an app that contains the name but no reason in its `Info.plist`. If an update may need such a function later, add the reason and name the class, for example `api.add("platform.AVFAudio/AVAudioSession")`. For the camera, name the function: `api.add("platform.AVFoundation/requestAccessForMediaType")`. Of library functions with more than six optional parameters, only the most common combinations are available, except for `copy` and the text styles of Compose. Otherwise the update is refused, and the message names the function.
 - Installing into a running app (`live = true`) can lose the entries of a changed top-level list. If an image gets another variant, such as its first one for the dark theme, an object that already holds the image keeps the old variants, for example an entry of an enum. Prefer the next start.
 - A class that an update replaces cannot be a type argument of a library function such as Koin's `single<T>()`. Such an update is refused.
 - `@Volatile` has no effect in classes that exist only in an update, and on fields that an update adds.
+- On the JVM and Android, a constructor may have at most 64 KiB of code. In a class with very many fields, such as a data class with 100 properties or a generated one with a thousand fields, Overdub leaves out its checks for the start values. An update that changes one of them is refused.
 - If two start values change places and one reads the other only through a function that is kept in a variable, the update keeps the old order, and the build does not say so.
 - Reflection sees the annotations of the installed app. An update does not change them, and the build does not say so.
 - Code outside the module, such as Swift, can still call a constructor that an update changed. Such an object lacks the new fields, and reading one throws an exception that says so.

@@ -528,13 +528,14 @@ internal fun OverdubExtension.hostBuild(
         )
     val state = ModuleState(this, m, host, classes, its, resOf, composeFiles, jvm)
     var n = 0
+    val tooLarge = if (jvm) itemsOfLargeConstructors(its) else emptySet()
     for (i in its) if (
         i.fn?.isInline != true &&
             !(!jvm &&
                 i.fn?.origin == IrDeclarationOrigin.DEFAULT_PROPERTY_ACCESSOR &&
                 i.fn?.parentClassOrNull?.isValue == true)
     )
-        i.id = n++
+        if (i !in tooLarge) i.id = n++
     val nativeN = g.natives.size
     th.generate(g.natives.values.toList(), host, n, neighbors.hosts)
     val slots = its.mapNotNull { i ->
