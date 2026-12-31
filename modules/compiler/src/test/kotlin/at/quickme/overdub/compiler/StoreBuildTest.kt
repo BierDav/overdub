@@ -1,0 +1,151 @@
+package at.quickme.overdub.compiler
+
+import at.quickme.overdub.compiler.host.asksForPermission
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+
+/** What other compiler plugins, the JVM and the stores expect of the build that users install. */
+class StoreBuildTest {
+    @Test
+    fun `an update can change a class with a generated serializer`() {
+        val app = Build(serialized(""))
+        app.compileHost()
+        app.compilePatch(serialized(", val town: String = \"Linz\""))
+        assertEquals("""{"name":"Ada"}""", app.run(app.host, patched = false))
+        assertEquals("""{"name":"Ada","town":"Linz"}""", app.run(app.host, patched = true))
+    }
+
+    @Test
+    fun `a plugin that writes its code after Overdub is refused`() {
+        val late =
+            Build(
+                serialized(""),
+                arguments = { all ->
+                    all.map {
+                        it.replace(
+                            "=org.jetbrains.kotlinx.serialization>at.quickme.overdub",
+                            "=at.quickme.overdub>org.jetbrains.kotlinx.serialization",
+                        )
+                    }
+                },
+            )
+        val messages =
+            late.compile(
+                late.host,
+                "mode" to "host",
+                "manifest" to late.manifest.path,
+                expectSuccess = false,
+            )
+        assertContains(messages, "has no code yet")
+        assertContains(messages, "before at.quickme.overdub")
+    }
+
+    private fun serialized(more: String) =
+        """
+        import kotlinx.serialization.*
+        import kotlinx.serialization.json.Json
+        @Serializable class Person(val name: String$more)
+        private val json = Json { encodeDefaults = true }
+        fun result(): String = json.encodeToString(json.decodeFromString<Person>("{\"name\":\"Ada\"}"))
+        """
+
+    @Test
+    fun `a generated class with very many fields still fits into the JVM`() {
+        val app = Build(large(1))
+        app.compileHost()
+        assertEquals("3 old", app.run(app.host, patched = false))
+        app.compilePatch(large(1, "new"))
+        assertEquals("3 new", app.run(app.host, patched = true))
+        val messages = app.compilePatch(large(2), expectSuccess = false)
+        assertContains(messages, "changed, but the installed app has no entry for it")
+    }
+
+    @Test
+    fun `a start value that goes away in such a class does not run`() {
+        fun app(field: String, block: String) =
+            large(1, more = "$field\n init { $block }").replace("fun result()", "fun sum()") +
+                """
+                var calls = 0
+                fun next() = ++calls
+                fun result() = Large().id.toString() + " " + calls
+                """
+        assertPatchMatchesNative(app("var id = next()", "id += 0"), app("var id: Int", "id = 7"))
+    }
+
+    @Test
+    fun `constructors that only the checks make too large`() {
+        for (count in listOf(60, 80, 88, 110)) store(
+            "data class Row(${(1..count).joinToString { "val c$it: Int" }})"
+        )
+        store("class Row { ${lines(400) { "val f$it = listOf(1, 2).map { it + 1 }.size" }} }")
+        store(
+            """
+            var calls = 0
+            class Row { ${lines(800) { """var f$it = "a".length""" }}
+            ${lines(500) { "init { calls++ }" }} }
+            """
+        )
+    }
+
+    private fun lines(count: Int, line: (Int) -> String) =
+        (1..count).joinToString("\n", "\n", "\n") { line(it) }
+
+    /** The compiler says "Method too large" if Overdub adds too much. */
+    private fun store(code: String) {
+        Build("$code\nfun result() = \"\"").compileHost()
+    }
+
+    private fun large(first: Int, end: String = "old", more: String = "") =
+        """
+        class Large {
+            var f0 = "a".length * $first
+            ${(1 until FIELDS).joinToString("\n            ") { """var f$it = "a".length""" }}
+            fun sum() = f0 + f1 + f${FIELDS - 1}
+            $more
+        }
+        fun result() = "${"$"}{Large().sum()} $end"
+        """
+
+    @Test
+    fun `functions of Apple that need a reason in the Info plist are known`() {
+        val asking =
+            listOf(
+                "requestRecordPermission",
+                "recordPermission",
+                "requestAccessForMediaType",
+                "requestLocation",
+                "startMonitoringForRegion",
+                "requestFullAccessToEventsWithCompletion",
+                "requestAccessForEntityType",
+                "requestWhenInUseAuthorization",
+                "requestTrackingAuthorizationWithCompletionHandler",
+                "authorizationStatusForMediaType",
+                "evaluatePolicy",
+                "startUpdatingLocation",
+                "startActivityUpdatesToQueue",
+            )
+        assertEquals(asking, asking.filter { asksForPermission("platform.CoreLocation", it) })
+        val others =
+            listOf(
+                "setTitle",
+                "setCategory",
+                "startRunning",
+                "startAnimating",
+                "startMonitoring",
+                "startActivityWithDate",
+                "requestImage",
+                "access",
+            )
+        assertEquals(emptyList(), others.filter { asksForPermission("platform.AVFAudio", it) })
+        assertFalse(
+            asksForPermission("platform.UserNotifications", "requestAuthorizationWithOptions"),
+            "push messages need no text",
+        )
+    }
+
+    private companion object {
+        const val FIELDS = 1_500
+    }
+}

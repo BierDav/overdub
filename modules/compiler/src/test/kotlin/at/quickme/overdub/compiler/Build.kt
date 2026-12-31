@@ -76,6 +76,7 @@ internal class Build(
     private val source: String,
     private val api: List<String>? = API,
     absent: List<String> = emptyList(),
+    private val arguments: (List<String>) -> List<String> = { it },
 ) {
     private val dir =
         kotlin.io.path.createTempDirectory("overdub").toFile().also {
@@ -158,7 +159,7 @@ internal class Build(
                     listOf("host" to "sample.Host") +
                         (api?.map { "api" to it }?.plus("defaults" to "off").orEmpty()),
                 )
-        val (success, messages) = Compiler.compile(sources, out, overdub)
+        val (success, messages) = Compiler.compile(sources, out, arguments(overdub))
         assertEquals(expectSuccess, success, messages)
         return messages
     }

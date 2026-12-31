@@ -22,6 +22,7 @@ import at.quickme.overdub.compiler.codegen.outerFile
 import at.quickme.overdub.compiler.codegen.real
 import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.host.hostBuild
+import at.quickme.overdub.compiler.host.unfinished
 import at.quickme.overdub.compiler.parts.Others
 import at.quickme.overdub.compiler.patch.Hash
 import at.quickme.overdub.compiler.patch.Safety
@@ -460,7 +461,8 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
     internal fun propSig(p: IrProperty): String {
         val i = p.backingField?.initializer?.expression
         return (p.backingField?.let { Keys.ty(it.type) } ?: "-") +
-            (i?.constant()?.let { "=" + it.oneLine() } ?: "") +
+            // Without a start value, an `init` block may set it: that is another constructor.
+            (i?.let { "=" + (it.constant()?.oneLine() ?: "?") } ?: "") +
             (if (p.isLateinit) "L" else "")
     }
 
@@ -635,6 +637,11 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
             options.main["comparison"] = initial.path
             options.main["out"] = File(initial, "pending").path
             options.main["report"] = File(initial, "report").path
+        }
+        val early = unfinished(m)
+        if (early != null) {
+            log.report(CompilerMessageSeverity.ERROR, "[overdub] $early")
+            return
         }
         others.locate(pluginContext)
         Keys.others = others

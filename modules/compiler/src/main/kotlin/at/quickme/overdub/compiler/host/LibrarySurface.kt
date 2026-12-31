@@ -123,6 +123,16 @@ class SurfaceExtension(private val options: Options) : IrGenerationExtension {
                 found.names.add(x.name.asString())
             } else found.plain.add(x)
         }
+        val explicit = options.api.toSet()
+        fun asks(p: FqName, n: Name) = asksForPermission(p.asString(), n.asString())
+        /** Such a call is only there if the code of the app has it, or the build asks for it. */
+        fun asksUser(c: IrClass, d: IrDeclarationWithName) =
+            c.isObjCClass() &&
+                asks(c.packageFqName!!, d.name) &&
+                explicit.none {
+                    it.substringAfter('/').removeSuffix("Meta") ==
+                        c.name.asString().removeSuffix("Meta")
+                }
         fun cls(c: IrClass) {
             if (
                 c.visibility != DescriptorVisibilities.PUBLIC ||
@@ -134,10 +144,11 @@ class SurfaceExtension(private val options: Options) : IrGenerationExtension {
             if (c.kind == ClassKind.OBJECT) found.objs.add(c)
             for (d in c.declarations) when (d) {
                 is IrConstructor -> if (c.kind == ClassKind.CLASS) add(d)
-                is IrSimpleFunction -> if (!d.isFakeOverride) add(d)
+                is IrSimpleFunction -> if (!d.isFakeOverride && !asksUser(c, d)) add(d)
                 is IrProperty ->
                     if (
                         !d.isFakeOverride &&
+                            !asksUser(c, d) &&
                             !d.isConst &&
                             !d.hasAnnotation(FqName("kotlin.Deprecated"))
                     ) {
@@ -177,6 +188,9 @@ class SurfaceExtension(private val options: Options) : IrGenerationExtension {
         val (single, whole) = wanted.distinct().partition { '/' in it }
         val packages = whole.toSortedSet()
         val classes = single.mapNotNullTo(LinkedHashSet()) { named(it) }
+        // what `SFSpeechRecognizer.requestAuthorization` calls is in SFSpeechRecognizerMeta
+        for (it in single) if (named(it)?.isObjCClass() == true)
+            named(it + "Meta")?.let(classes::add)
         if (o["libraries"] != "off") {
             val used = LibraryUse(moduleFragment, options.absentPackages, others::has)
             packages += used.packages
@@ -202,7 +216,8 @@ class SurfaceExtension(private val options: Options) : IrGenerationExtension {
                     ?.takeIf { it.kotlinFqName.parent() == pk || p.startsWith("kotlin.") }
                     ?.takeUnless(others::has)
                     ?.let { classes.add(it) }
-            for (n in names.callables(pk)) callables(pk, n)
+            for (n in names.callables(pk)) if (!p.startsWith("platform.") || !asks(pk, n))
+                callables(pk, n)
         }
         classes.forEach(::cls)
         if (cs.isEmpty() || comp == null) return

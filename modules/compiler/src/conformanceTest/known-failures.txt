@@ -67,9 +67,6 @@ delegatedProperty/delegateToConst/delegateToNull.kt
 delegatedProperty/optimizedDelegatedProperties/kt48825.kt
 delegatedProperty/optimizedDelegatedProperties/mixedArgumentSizes.kt
 
-# The constructor of a data class with 250 properties is too large for the JVM with a check in it.
-dataClasses/dataClassWithManyFields.kt
-
 # Language features that are still experiments in Kotlin 2.5.
 callableReference/function/extensionFunctionAsASuperTypePassToSAMInterface.kt
 companionBlocksAndExtensions/initializersEnumImplementingInterface.kt

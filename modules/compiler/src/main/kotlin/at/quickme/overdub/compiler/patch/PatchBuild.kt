@@ -617,7 +617,7 @@ internal fun OverdubExtension.patch(
     val alive =
         own.filter { it !in interp && it !in extended && it.kind != ClassKind.OBJECT }
             .associateBy { Keys.cls(it) }
-    for ((k, v) in fns) if (v.first >= 0 && k !in keys && k.startsWith("init"))
+    for (k in fns.keys) if (k !in keys && k.startsWith("init"))
         alive[k.substringAfter(k[4]).substringBeforeLast('.')]?.let {
             errs.add(
                 "${loc(it)}: the initializer $k is gone, but its class was not replaced. Restore the initializer or remove it in the next store build"

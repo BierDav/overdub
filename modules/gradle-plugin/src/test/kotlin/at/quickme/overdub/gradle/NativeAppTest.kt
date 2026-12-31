@@ -59,7 +59,11 @@ class NativeAppTest {
                 kotlin("plugin.compose") version "$kotlin"
                 id("at.quickme.overdub") version "${app.version}"
             }
-            overdub { release = "1.0" }
+            overdub {
+                release = "1.0"
+                api.add("platform.Speech/SFSpeechRecognizer")
+                api.add("platform.AVFoundation/requestAccessForMediaType")
+            }
             kotlin {
                 macosArm64 { binaries.executable { entryPoint = "main" } }
                 sourceSets.commonMain.dependencies {
@@ -82,6 +86,13 @@ class NativeAppTest {
             app.output("/usr/bin/nm", "-u", "build/bin/macosArm64/debugExecutable/app.kexe")
         assertContains(linked, "_OBJC_CLASS_\$_NSObject")
         assertFalse("_OBJC_CLASS_\$_NSUserActivity" in linked, "a class that the app never uses")
+        // Apple refuses an app that has this name in it, but no reason for the user in its plist.
+        val names =
+            app.output("/usr/bin/strings", "-a", "build/bin/macosArm64/debugExecutable/app.kexe")
+        assertContains(names, "distanceFilter")
+        assertFalse("requestWhenInUseAuthorization" in names, "a question that the app never asks")
+        assertContains(names, "\nrequestAuthorization:\n")
+        assertContains(names, "\nrequestAccessForMediaType:completionHandler:\n")
 
         app.write("src/commonMain/kotlin/App.kt", app(CHANGES))
         app.write("src/macosMain/kotlin/Button.kt", button(NEW_BUTTON))
@@ -197,6 +208,7 @@ class NativeAppTest {
             import kotlinx.cinterop.*
             import platform.AppKit.NSApplicationDelegateProtocol
             import platform.AppKit.NSView
+            import platform.CoreLocation.CLLocationManager
             import platform.Foundation.NSMakeRect
             import platform.Foundation.NSSelectorFromString
             import platform.darwin.NSObject
@@ -227,6 +239,7 @@ class NativeAppTest {
                 check(Dot().subviews.isEmpty())
                 if (arguments.size == 2) return withUpdates(arguments[0], arguments[1], ::changing)
                 val argument = arguments.firstOrNull()
+                if (argument == "place") return println(CLLocationManager().distanceFilter)
                 if (argument == "watch") return println(watch())
                 argument?.let { Overdub.install(Overdub.parse(read(it), OverdubApp)) }
                 println(text() + ", " + button())
