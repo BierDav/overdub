@@ -71,7 +71,13 @@ internal class DevSession(
                                 when (transfer?.state?.substringBefore(':')) {
                                     "building" ->
                                         DevActivity(DevPhase.BUILDING, build = transfer.build)
-                                    "failed" -> DevActivity(DevPhase.BUILD_FAILED)
+                                    "failed" -> {
+                                        val errors =
+                                            withContext(Dispatchers.Default) {
+                                                computer.errorsOf(transfer.state)
+                                            }
+                                        DevActivity(DevPhase.BUILD_FAILED, reason = errors)
+                                    }
                                     else -> screen
                                 }
                             )

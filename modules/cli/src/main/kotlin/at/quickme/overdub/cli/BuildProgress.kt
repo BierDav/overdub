@@ -1,23 +1,42 @@
 package at.quickme.overdub.cli
 
+import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 
-/** Gradle runs one continuous build per checkout. Only its output reader writes this state. */
-internal class BuildProgress(private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
+/**
+ * Gradle runs one continuous build per checkout. Only its output reader writes this state.
+ *
+ * @param root the app may see what is wrong with the code in here. Null keeps it on this computer.
+ */
+internal class BuildProgress(
+    root: File? = null,
+    private val now: () -> Long = { System.nanoTime() / 1_000_000 },
+) {
     data class Run(
         val phase: String = "idle",
         val id: Long = 0,
         val stage: String = "prepare",
         val start: Long = 0,
         val expected: Long = 0,
+        val errors: String = "",
     ) {
-        fun token() = if (phase == "building") "building:$id:$stage" else phase
+        fun token() =
+            when (phase) {
+                "building" -> "building:$id:$stage"
+                "failed" -> "failed:$id"
+                else -> phase
+            }
     }
 
     val current = MutableStateFlow(Run())
     private val recent = ArrayDeque<Long>()
 
+    /** Every target of the app repeats the errors of the code they share. */
+    private val errors = LinkedHashSet<String>()
+    private val rootUri = root?.canonicalFile?.run { "${toPath().toUri()}".trimEnd('/') + "/" }
+
     fun begin() {
+        errors.clear()
         val id = current.value.id + 1
         val expected =
             when {
@@ -30,9 +49,14 @@ internal class BuildProgress(private val now: () -> Long = { System.nanoTime() /
 
     fun line(line: String) {
         val run = current.value
+        // Not what follows it: that can be from another tool.
+        if (rootUri != null && line.startsWith("e: "))
+            errors += line.removePrefix("e: ").replace(rootUri, "").replace(FOLDERS, "")
         when {
             "Change detected, executing build" in line -> begin()
-            line.startsWith("BUILD FAILED") -> current.value = Run("failed", run.id)
+            line.startsWith("BUILD FAILED") ->
+                current.value =
+                    Run("failed", run.id, errors = errors.joinToString("\n").take(LONGEST_ERRORS))
             line.startsWith("BUILD SUCCESSFUL") -> {
                 // Starting Gradle can cost more than the next several saves together.
                 if (run.phase == "building" && run.id > 1) {
@@ -55,5 +79,11 @@ internal class BuildProgress(private val now: () -> Long = { System.nanoTime() /
         val elapsed =
             if (run.phase == "building") (now() - run.start).coerceIn(0L, 86_400_000L) else 0
         return "ui/2 ${run.token()} $size $elapsed ${run.expected}\n".encodeToByteArray()
+    }
+
+    private companion object {
+        /** Of a file outside of the project only the name is left. */
+        val FOLDERS = Regex("file:///\\S*/")
+        const val LONGEST_ERRORS = 2000
     }
 }

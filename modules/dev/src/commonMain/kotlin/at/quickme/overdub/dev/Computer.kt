@@ -52,6 +52,18 @@ internal class Computer(private val key: String) {
             forget()
         }
 
+    private var failed = ""
+    private var errors = ""
+
+    /** What the compiler said in the failed build that the [state] names. Asks once for each. */
+    suspend fun errorsOf(state: String): String? {
+        if (state != failed) {
+            errors = updateAfter(ERRORS, 0)?.decodeToString() ?: return null
+            failed = state
+        }
+        return errors.ifEmpty { null }
+    }
+
     private var tagged = true
     private var offered = "-"
     private var acknowledged = "-"
@@ -115,6 +127,8 @@ internal class Computer(private val key: String) {
     private fun forget(): ByteArray? {
         connected?.close()
         connected = null
+        // Another run of `overdub dev` counts its builds from one again.
+        failed = ""
         // A phone can take the sockets away from an app that sleeps.
         if (++failures % NEW_SOCKETS == 0) {
             iroh?.close()
@@ -143,5 +157,7 @@ internal class Computer(private val key: String) {
         /** Milliseconds. `overdub dev` answers after two seconds, even if nothing is new. */
         const val SILENCE = 6_000L
         const val NEW_SOCKETS = 3
+        /** An older `overdub dev` answers nothing. */
+        const val ERRORS = "errors/1"
     }
 }

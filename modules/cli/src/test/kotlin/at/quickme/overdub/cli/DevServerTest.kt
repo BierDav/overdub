@@ -9,6 +9,7 @@ import computer.iroh.RelayMode
 import computer.iroh.SecretKey
 import computer.iroh.presetMinimal
 import java.io.DataInputStream
+import java.io.File
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -34,6 +35,7 @@ class DevServerTest {
     /** Its connections end when nobody has it any more. */
     private var endpoint: Endpoint? = null
     private val said = CopyOnWriteArrayList<String>()
+    private val root = File("/work/my app")
     private val server =
         DevServer(
             key,
@@ -42,6 +44,7 @@ class DevServerTest {
             isPublic = false,
             wait = 300,
             known = mapOf("old" to lazy { null }),
+            root = root,
         ) {
             said += it
         }
@@ -81,7 +84,7 @@ class DevServerTest {
     }
 
     @Test
-    fun `a failed build reaches the UI without sending source or diagnostics`() {
+    fun `a failed build reaches the UI, and what is wrong only if it asks`() {
         server.start()
         val app = connect(key.port)
         server.beginBuild()
@@ -90,14 +93,29 @@ class DevServerTest {
                 .decodeToString()
                 .startsWith("ui/2 building:1:prepare 0 ")
         )
-        server.buildLine("e: private path")
+        // as Kotlin writes it, once for each target
+        val error = "e: ${root.toPath().toUri()}/src/App.kt:3:5 Unresolved reference 'x'."
+        for (task in listOf("compileKotlinDesktop", "compileAndroidMain")) {
+            server.buildLine("> Task :$task FAILED")
+            server.buildLine(error)
+            server.buildLine("e: file:///home/me/other/Lib.kt:1:1 Expecting an element")
+            server.buildLine("another tool: writing /home/me/result.json")
+            server.buildLine("")
+            server.buildLine("Execution failed for task ':$task'.")
+        }
+        assertEquals("", app.ask(0, "errors/1").decodeToString(), "the build still runs")
         server.buildLine("BUILD FAILED in 3s")
         assertEquals(
-            "ui/2 failed 0 0 0\n",
+            "ui/2 failed:1 0 0 0\n",
             app.ask(0, suffix = "\nui/2\nbuilding:1:prepare").decodeToString(),
         )
+        assertEquals(
+            "src/App.kt:3:5 Unresolved reference 'x'.\nLib.kt:1:1 Expecting an element",
+            app.ask(0, "errors/1").decodeToString(),
+        )
         server.buildLine("BUILD SUCCESSFUL in 1s")
-        assertEquals("ui/2 idle 0 0 0\n", app.ask(0, suffix = "\nui/2\nfailed").decodeToString())
+        assertEquals("ui/2 idle 0 0 0\n", app.ask(0, suffix = "\nui/2\nfailed:1").decodeToString())
+        assertEquals("", app.ask(0, "errors/1").decodeToString())
     }
 
     @Test

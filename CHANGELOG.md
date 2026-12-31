@@ -9,6 +9,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 - An update can go away while other threads run it. A call that had just begun could end in a `NullPointerException`. Other threads now also see an object of an update with everything that its initializer has set.
 - Hot reload keeps the state of the screen when you edit a constant top-level `val`, such as `val title = "Shop"`, again and again. Before, the whole UI started anew with the second edit.
 - After something killed `overdub dev`, its Gradle kept building every save. The next `overdub dev` or `overdub share --live` in that checkout now [ends it first](docs/proposals/hot-reload.md#how-it-works).
+- If a hot reload build fails because of the code, the controls show the errors of the compiler with file and line. `overdub share --live` does not send them. Update both `overdub` and the app.
 
 ## 0.1.0-beta.9 (2026-12-30)
 

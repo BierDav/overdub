@@ -35,6 +35,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * @param isCurrent whether an app of this build gets the updates, or is an older one
  * @param releaseOf which kept release has exactly this build
+ * @param root the project whose compiler errors an app may show, or null
  * @param isPublic whether apps in other networks find it, with the help of the servers of iroh
  */
 internal class DevServer(
@@ -46,6 +47,7 @@ internal class DevServer(
     private val known: Map<String, Lazy<BuildInventory?>> = emptyMap(),
     private val phones: Phones? = null,
     private val apkFeed: File? = null,
+    root: File? = null,
     private val log: (String) -> Unit,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -75,7 +77,7 @@ internal class DevServer(
     }
 
     private val updates = MutableStateFlow(emptyMap<String, Published>())
-    private val buildProgress = BuildProgress()
+    private val buildProgress = BuildProgress(root)
 
     fun beginBuild() = buildProgress.begin()
 
@@ -185,7 +187,9 @@ internal class DevServer(
             val acknowledged =
                 if (lines.getOrNull(2) == "tools/1") lines.getOrNull(3).orEmpty() else null
             val bytes =
-                if ('/' in build) {
+                if (build == ERRORS) {
+                    buildProgress.current.value.errors.encodeToByteArray()
+                } else if ('/' in build) {
                     val current = updates.value[build.substringBefore('/')]
                     current?.files?.get(build.substringAfter('/')) ?: ByteArray(0)
                 } else {
@@ -322,6 +326,9 @@ internal class DevServer(
         /** Both sides have to speak the same version, see `Protocol.kt` in `overdub-dev`. */
         private val APK = Regex("[0-9a-f]{64}[.]apk")
         const val PROTOCOL = "overdub/dev/1"
+
+        /** What is wrong with the code. An older host has no such file and answers nothing. */
+        private const val ERRORS = "errors/1"
 
         /** Short, so that an app soon notices if nobody is there any more. */
         private val NEEDS_BUILD = "!requires-new-build".encodeToByteArray()
