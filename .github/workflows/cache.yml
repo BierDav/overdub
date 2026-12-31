@@ -13,7 +13,8 @@ jobs:
   fill:
     name: Cache for ${{ matrix.cache }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    # A Mac needs most of it, but only after a change to the build files.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -62,6 +63,10 @@ jobs:
         if: matrix.sample
         working-directory: samples/counter
         run: ./gradlew ${{ matrix.sample }} --console=plain
+      - uses: actions/cache/save@v6
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: build-${{ matrix.cache }}-${{ github.sha }}
       - name: Load what the small apps in the tests need
         if: matrix.more && steps.gradle.outputs.dependencies != 'true'
         run: |
@@ -79,10 +84,6 @@ jobs:
             ~/.gradle/caches/*/kotlin-dsl
             !~/.gradle/caches/**/*.lock
           key: ${{ steps.gradle.outputs.dependencies-key }}
-      - uses: actions/cache/save@v6
-        with:
-          path: ~/.gradle/caches/build-cache-1
-          key: build-${{ matrix.cache }}-${{ github.sha }}
       - uses: actions/cache/save@v6
         if: matrix.cache == 'macos' && steps.gradle.outputs.dependencies != 'true'
         with:
