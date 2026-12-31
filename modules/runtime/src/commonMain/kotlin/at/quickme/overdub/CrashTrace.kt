@@ -1,6 +1,7 @@
 package at.quickme.overdub
 
 import kotlin.concurrent.Volatile
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Which interpreted functions the last exception came through. Its stack trace only shows the
@@ -13,7 +14,8 @@ internal object CrashTrace {
 
     /** [exception] leaves the interpreter, which native code entered with [root]. */
     fun leaves(exception: Throwable, root: Frame) {
-        if (exception is NLR) return
+        // When one coroutine crashes, the ones next to it are cancelled before anybody hears of it.
+        if (exception is NLR || exception is CancellationException) return
         val functions = last?.takeIf { it.exception === exception }?.functions.orEmpty()
         if (functions.size >= MAX) return
         val more = generateSequence(root.cur) { if (it === root) null else it.up }
@@ -22,8 +24,9 @@ internal object CrashTrace {
 
     /**
      * The class of the exception, the interpreted functions with their lines and the places in the
-     * code, and the same for its causes. The interpreter itself is left out, because it says
-     * nothing about the app. So are messages, because they often contain what somebody has typed.
+     * code, then the classes and places of its causes. The interpreter itself is left out, because
+     * it says nothing about the app. So are messages, because they often contain what somebody has
+     * typed.
      */
     fun describe(exception: Throwable): String {
         val seen = last

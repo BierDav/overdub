@@ -58,6 +58,42 @@ class BuildFileTest {
         assertContains(error.message.orEmpty(), "other keys")
     }
 
+    /** An app in the store can never get an entry later, so an update could not call it. */
+    @Test
+    fun `updates can use everything that Updates has`() {
+        val task =
+            ProjectBuilder.builder()
+                .build()
+                .tasks
+                .register("generate", GenerateOverdubSources::class.java)
+                .get()
+        task.templates.set(emptyList())
+        task.version.set("1.0")
+        task.module.set("")
+        task.publicKeys.set(emptyList())
+        task.output.set(dir)
+        task.generate()
+        val calls = File(dir, "OverdubApp.kt").readText().substringAfter("fun forLaterUpdates")
+
+        val api = File("../runtime/api/overdub-runtime.api").readText()
+        fun members(name: String, pattern: String) =
+            Regex(pattern)
+                .findAll(
+                    api.substringAfter("class at/quickme/overdub/$name ").substringBefore("\n}")
+                )
+                .map { it.groupValues[1].removePrefix("get").replaceFirstChar(Char::lowercase) }
+                .toList()
+        val updates = members("Updates", "final fun (\\w+) ") - "start"
+        val event = members("UpdateEvent", "final fun (\\w+) ")
+        val kinds = Regex("field (\\w+) L\\S+Kind;").findAll(api).map { it.groupValues[1] }.toList()
+        assertEquals(listOf(7, 3, 7), listOf(updates, event, kinds).map { it.size }, "$updates")
+        val missing =
+            updates.filterNot { "updates.$it" in calls } +
+                event.filterNot { "event.$it" in calls } +
+                kinds.filterNot { "Kind.$it," in calls }
+        assertEquals(emptyList(), missing)
+    }
+
     private fun keep(keys: List<String>) {
         val new = File(dir, "new.manifest").apply { writeText("H\thost\n") }
         val list = File(dir, "new.libraries").apply { writeText("") }

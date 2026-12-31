@@ -32,6 +32,7 @@ The calls were the same in beta.7, beta.8 and beta.9, so this is for all of them
 | `Updates.download(server)` is `true` | `Updates.check().kind == UpdateEvent.Kind.READY` |
 | `Updates.problem` | the result of `check()`, and `onEvent` |
 | `Updates.accept(bytes)` is `true` | `Updates.accept(bytes).kind == UpdateEvent.Kind.READY` |
+| `Overdub.open` with an update that you fetched yourself | `Updates.accept(bytes)` |
 | `Overdub.active?.label` | `Updates.running`, the number that `overdub publish` shows. The label was only the release, the same for all of its updates. |
 | `Overdub.describeFailure(exception)` | `Updates.describeCrash(exception)`, for [crash reports](README.md#start-the-updates) |
 

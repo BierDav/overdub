@@ -7,6 +7,7 @@ import java.security.KeyPairGenerator
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import java.util.Base64
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -300,4 +301,16 @@ class CheckInTest {
         assertNotEquals("", module.fns.first().name)
         assertContains(text, "\n    in ${module.fns.first().name}\n    at ")
     }
+
+    @Test
+    fun `coroutines that a crash cancels do not hide where it was`() {
+        val function = Overdub.parse(Signed.payload(1), TestHost()).fns.first()
+        val crash = IllegalStateException()
+        CrashTrace.leaves(crash, frameOf(function))
+        CrashTrace.leaves(CancellationException(), frameOf(function))
+        assertContains(CrashTrace.describe(crash), "\n    in ${function.name}")
+    }
+
+    private fun frameOf(function: Fn) =
+        Frame(function, emptyArray(), LongArray(0)).also { it.cur = it }
 }

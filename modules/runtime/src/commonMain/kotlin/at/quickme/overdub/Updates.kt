@@ -186,9 +186,11 @@ public object Updates {
 
     /**
      * What a crash reporter cannot see: the functions of the update that the [exception] came
-     * through, with file and line, and the same for its causes. The normal stack trace only shows
-     * the interpreter there. Call it in the process that has crashed, for example in `beforeSend`
-     * of Sentry. It leaves out all messages, because they often contain what somebody has typed.
+     * through, with file and line, and then its causes. The normal stack trace only shows the
+     * interpreter there. Call it in the process that has crashed, for example in `beforeSend` of
+     * Sentry: only the last exception that has left the update is known. It leaves out all
+     * messages, because they often contain what somebody has typed. The text is for people, its
+     * form can change.
      */
     public fun describeCrash(exception: Throwable): String = CrashTrace.describe(exception)
 

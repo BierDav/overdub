@@ -192,6 +192,7 @@ private suspend fun forLaterUpdates(): List<Any?> {
         updates.check(),
         updates.accept(ByteArray(0)),
         updates.running,
+        updates.describeCrash(Exception()),
         event.kind,
         event.message,
         event.update,
