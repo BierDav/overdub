@@ -152,14 +152,11 @@ class KeyboardTest : NucleusApp() {
                 it.top == app.top
         }
         eventually("the controls have the keyboard") { QuietMac.key == bubble() }
-        delay(700)
-        val light = picture("controls")
-        dark = true
-        delay(500)
-        val night = picture("controls-dark")
-        if (light != null && night != null) {
-            assertTrue(brightness(light) > 180, "light: ${brightness(light)}")
-            assertTrue(brightness(night) < 80, "dark: ${brightness(night)}")
+        // None if macOS does not let this process look at the screen.
+        if (picture("controls") != null) {
+            shows("light controls", "controls") { it > 180 }
+            dark = true
+            shows("dark controls", "controls-dark") { it < 80 }
         }
 
         // At the lower edge the controls stay, but macOS moves them along with the app.
@@ -247,7 +244,16 @@ abstract class NucleusApp {
             ImageIO.write(it, "png", File(folder, "$name.png"))
         }
 
-    protected fun brightness(picture: java.awt.image.BufferedImage) =
+    /** A slow Mac needs a while to draw them. Until then the picture is black. */
+    protected suspend fun shows(what: String, name: String, isRight: (Int) -> Boolean) {
+        var last: Int? = null
+        eventually(what, { "brightness $last" }) {
+            last = picture(name)?.let(::brightness)
+            last?.let(isRight) == true
+        }
+    }
+
+    private fun brightness(picture: java.awt.image.BufferedImage) =
         picture.getRGB(picture.width / 2, picture.height - 12) and 0xff
 
     protected fun run(steps: suspend () -> Unit) {
