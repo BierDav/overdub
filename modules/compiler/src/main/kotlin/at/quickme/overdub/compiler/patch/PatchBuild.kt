@@ -818,7 +818,11 @@ internal fun OverdubExtension.patch(
     for (x in brought.patchFiles) rep.append(
         if (x.isRemoved) "  - file ${x.label}\n" else "  file ${x.label}, ${x.content.size} bytes\n"
     )
-    for (x in notes) rep.append("  note: $x\n")
+    val (warnings, minor) =
+        if (reload != null) emptyList<String>() to emptyList()
+        else unequalReferences(changed + fresh, interp, its)
+    for (x in notes + minor) rep.append("  note: $x\n")
+    for (x in warnings) rep.append("  warning: $x\n")
     if (others.name != "") {
         for (e in errs) rep.append("  REFUSED $e\n")
         o["report"]?.let { File(it).writeText(rep.toString()) }

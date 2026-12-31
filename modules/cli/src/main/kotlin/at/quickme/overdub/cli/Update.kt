@@ -321,7 +321,18 @@ internal class KeptApp(root: File, val module: File, val release: String, val ta
                 count(update.module.texts.size, "text"),
                 count(update.module.files.size, "file"),
             )
-        return Result(this, Kind.UPDATE, content.joinToString())
+        return Result(this, Kind.UPDATE, content.joinToString(), warnings(linked))
+    }
+
+    /** What the update does otherwise than a native build. One from an archive has no report. */
+    private fun warnings(linked: UpdateFile?): List<String> {
+        val report = File(built, "report.txt")
+        if (linked != null || !report.exists()) return emptyList()
+        return report
+            .readLines()
+            .map { it.trim() }
+            .filter { it.startsWith(WARNING) }
+            .distinct()
     }
 
     private fun keep(file: File, type: String): File {
@@ -331,6 +342,7 @@ internal class KeptApp(root: File, val module: File, val release: String, val ta
 
     private companion object {
         const val KB = 1024
+        const val WARNING = "warning: "
         /** The versions are in the first lines, behind the ID and the target. */
         const val HEAD = 3
     }
@@ -359,7 +371,8 @@ internal enum class Kind {
 }
 
 /**
- * @property reasons why it needs a store release, from the compiler plugin and the library check
+ * @property reasons why it needs a store release, from the compiler plugin and the library check, or
+ *   warnings about an update
  * @property build only if nothing changed
  */
 internal class Result(

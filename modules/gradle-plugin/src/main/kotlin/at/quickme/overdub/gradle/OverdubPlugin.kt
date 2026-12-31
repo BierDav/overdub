@@ -583,7 +583,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         if (mode != OverdubMode.HOST) option("out", output.file(updateName(isApp)).asFile.path)
         if (mode == OverdubMode.PATCH || mode == OverdubMode.DEV) {
             if (isApp) option("label", releaseOf(project, overdub).get())
-            option("report", output.file("report.txt").asFile.path)
+            option("report", output.file(CheckUpdate.REPORT).asFile.path)
             if (mode == OverdubMode.DEV)
                 option("refreshed", refreshed(project, target).get().asFile.path)
             // Hot reload shows them as errors of the compiler.
