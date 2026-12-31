@@ -20,7 +20,6 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -49,38 +48,40 @@ internal fun Route.tracks(
     route("/{app}/tracks") {
         get { json(tracks.all(part("app"), query("build"), query("name"))) }
         get("/base") {
-            publisher(Apps.Right.PUBLISH_TRACK)
-            val base = uploads.withPermit { tracks.base(part("app"), query("branch")) }
+            val base =
+                uploads.turn({ publisher(Apps.Right.PUBLISH_TRACK) }) {
+                    tracks.base(part("app"), query("branch"))
+                }
             call.respondText(base?.toString() ?: throw Refused("There is no APK yet.", 404))
         }
         post("/apk") {
-            val who = publisher(Apps.Right.PUBLISH_TRACK)
             val change = change()
             val difference =
                 query("base").ifEmpty { null }?.let { Tracks.Difference(it, query("sha256")) }
-            val track = uploads.withPermit {
-                withTimeoutOrNull(UPLOAD_TIME) {
-                    tracks.uploadApk(
-                        part("app"),
-                        token(),
-                        who,
-                        change,
-                        call.receiveChannel(),
-                        difference,
-                    )
-                } ?: throw Refused("The upload took too long.", 408)
-            }
+            val track =
+                uploads.turn({ publisher(Apps.Right.PUBLISH_TRACK) }) { who ->
+                    withTimeoutOrNull(UPLOAD_TIME) {
+                        tracks.uploadApk(
+                            part("app"),
+                            token(),
+                            who,
+                            change,
+                            call.receiveChannel(),
+                            difference,
+                        )
+                    } ?: throw Refused("The upload took too long.", 408)
+                }
             call.respondText(link(track))
         }
         post("/updates") {
-            val who = publisher(Apps.Right.PUBLISH_TRACK)
             val change = change()
-            val track = uploads.withPermit {
-                val files =
-                    withTimeoutOrNull(UPLOAD_TIME) { files(call.receiveChannel()) }
-                        ?: throw Refused("The upload took too long.", 408)
-                tracks.uploadPatch(part("app"), token(), who, change, files)
-            }
+            val track =
+                uploads.turn({ publisher(Apps.Right.PUBLISH_TRACK) }) { who ->
+                    val files =
+                        withTimeoutOrNull(UPLOAD_TIME) { files(call.receiveChannel()) }
+                            ?: throw Refused("The upload took too long.", 408)
+                    tracks.uploadPatch(part("app"), token(), who, change, files)
+                }
             call.respondText(link(track))
         }
         post("/pull") {

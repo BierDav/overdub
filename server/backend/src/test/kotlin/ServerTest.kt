@@ -1,6 +1,7 @@
 package at.quickme.overdub.server
 
 import at.quickme.overdub.Overdub
+import at.quickme.overdub.console.App
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.engine.embeddedServer
@@ -173,6 +174,28 @@ internal class ServerTest : TestServer() {
             bodies[1].flushAndClose()
             assertEquals(List(2) { HttpStatusCode.BadRequest }, others.awaitAll())
         }
+    }
+
+    /** Many of them would keep the owner from ending a stolen key. */
+    @Test
+    fun `an upload loses its place with its token`() = test {
+        val app = connect()
+        val token = token()
+        val id = ask<App>("GET", "/apps/${app.id}").tokens.single().id
+        val mine = token()
+        coroutineScope {
+            val bodies = List(2) { ByteChannel(autoFlush = true) }
+            val others = bodies.map { async { upload(it, token).status } }
+            bodies.forEach { it.writeInt(1) }
+            delay(500.milliseconds)
+            val waiting = async { publish(listOf(signed(BUILD, 5)), token).status }
+            delay(500.milliseconds)
+            send("DELETE", "/apps/${app.id}/tokens/$id")
+            bodies.forEach { it.flushAndClose() }
+            assertEquals(HttpStatusCode.Unauthorized, withTimeout(10.seconds) { waiting.await() })
+            others.awaitAll()
+        }
+        assertEquals(HttpStatusCode.OK, publish(listOf(signed(BUILD, 5)), mine).status)
     }
 
     @Test

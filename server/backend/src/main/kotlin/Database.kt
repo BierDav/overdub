@@ -1,5 +1,6 @@
 package at.quickme.overdub.server
 
+import at.quickme.overdub.SignedUpdate
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import java.sql.Connection
@@ -56,6 +57,14 @@ class Database(url: String) : AutoCloseable {
     }
 
     /**
+     * Updates with a flag that no app knows. An earlier server took them, and then no number was
+     * higher. Whoever has stolen a key could stop its owner that way.
+     */
+    private fun Connection.dropUnknownFlags() =
+        Transaction(this)
+            .run("DELETE FROM rollouts WHERE number < 0 OR number >= ?", SignedUpdate.BACK)
+
+    /**
      * Tables from before there were tracks. The way back to an older server needs a backup: it
      * wants its index on [ONE_AT_A_TIME] again, and that fails as soon as two tracks are active.
      */
@@ -64,6 +73,7 @@ class Database(url: String) : AutoCloseable {
             metaData.getColumns(null, schema, table, column).use { it.next() }
         fun execute(sql: String) = createStatement().use { it.execute(sql) }
         if (!has("rollouts", "id")) return
+        dropUnknownFlags()
         if (!has("rollouts", "track")) {
             execute("ALTER TABLE rollouts ADD COLUMN track TEXT NOT NULL DEFAULT 'main'")
             execute("ALTER TABLE rollouts ADD COLUMN feed TEXT NOT NULL DEFAULT ''")

@@ -45,7 +45,9 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         ) : this(
             row.getString("file"),
             Row(row),
-            row.getString("label").isEmpty() && row.getString("state") == State.DONE.name,
+            row.getString("label").isEmpty() &&
+                row.getString("state") == State.DONE.name &&
+                row.getString("plan") == AT_ONCE,
         )
     }
 
@@ -508,13 +510,16 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             if (key.isBlank())
                 throw Refused("Enter the public key of the app first, in its settings.")
             val update = SignedUpdate.of(file)
-            if (!update.isFrom(key))
+            // unlike isFrom, it refuses what no app would take: a number with an unknown flag
+            if (update.signerIn(listOf(key)) < 0)
                 throw Refused(
                     "The update is not signed with the key of this app. If it is your backup key, " +
                         "first enter its public key in the settings of the app."
                 )
             checkTime(update.order)
             val (build, name) = Overdub.describe(update.payload)
+            // people copy it from a message into their command line
+            if (!Git.BUILD.matches(build)) throw Refused("Invalid build.")
             // whoever signs it can call it anything, also nothing
             val label =
                 if (update.payload.contentEquals(Overdub.nothing(build))) ""

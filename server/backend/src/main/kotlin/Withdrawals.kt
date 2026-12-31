@@ -13,13 +13,12 @@ class Withdrawal(val leavesOthers: Boolean)
 
 /** Stops if the owner has mistyped a build or forgotten one. */
 internal fun Transaction.check(withdrawal: Withdrawal, app: String, builds: List<String>) {
-    builds
-        .find { !knows(app, it) }
-        ?.let {
-            throw Refused(
-                "Nobody has asked for updates of build $it yet, and there is none. Look for a typo, or leave it out."
-            )
-        }
+    val unknown = builds.filter { !knows(app, it) }
+    if (unknown.isNotEmpty())
+        throw Refused(
+            "Nothing has changed: nobody has asked for updates of these builds yet, and there are none. " +
+                "Look for typos, or leave them out.\n${unknown.joinToString(" ")}"
+        )
     val others = withUpdates(app) - builds.toSet()
     if (others.isNotEmpty() && !withdrawal.leavesOthers)
         throw Refused(
@@ -43,32 +42,33 @@ private fun Transaction.knows(app: String, build: String) =
     ) > 0
 
 /**
- * Builds on Main whose last update is not the shipped app. Also if that was taken back: the same
- * key has signed the way back.
+ * Builds on Main whose last rollout is no [Withdrawal]. Also if that was taken back, or if it is
+ * the shipped app but not for everybody: whoever has the key can publish that, too.
  */
 internal fun Transaction.withUpdates(app: String): List<String> =
     query(
-            """SELECT f.build, f.label FROM files f JOIN rollouts r ON r.id = f.rollout
+            """SELECT f.build, r.*, f.name AS file, f.label AS label FROM rollouts r JOIN files f ON f.rollout = r.id
             WHERE r.app = ? AND r.track = ? AND r.feed = '' AND f.is_back = 0 ORDER BY r.number""",
             app,
             MAIN_TRACK,
         ) {
-            it.getString(1) to it.getString(2)
+            it.getString("build") to Rollouts.File(it).isEnd
         }
         .toMap()
-        .filterValues { it != "" }
+        .filter { (build, isEnd) -> !isEnd && Git.BUILD.matches(build) }
         .keys
         .sorted()
 
-/** The last time that everybody with this [build] was sent back to the app as it was shipped. */
+/** The last [Withdrawal] of the [build]. */
 internal fun Transaction.end(app: String, build: String): Rollouts.File? =
     query(
             """SELECT r.*, f.name AS file, f.label AS label FROM rollouts r JOIN files f ON f.rollout = r.id
-            WHERE r.app = ? AND r.track = ? AND r.state = ? AND f.build = ? AND f.is_back = 0
-            AND f.label = '' ORDER BY r.number DESC LIMIT 1""",
+            WHERE r.app = ? AND r.track = ? AND r.state = ? AND r.plan = ? AND f.build = ?
+            AND f.is_back = 0 AND f.label = '' ORDER BY r.number DESC LIMIT 1""",
             app,
             MAIN_TRACK,
             State.DONE.name,
+            AT_ONCE,
             build,
             row = Rollouts::File,
         )

@@ -128,21 +128,19 @@ fun Application.overdub(
         links(tracks, rollouts)
         releases(rollouts.releases) { publisher(it) }
         post("/{app}/apk") {
-            val who = publisher()
-            val rollout = uploads.withPermit {
-                withTimeoutOrNull(UPLOAD_TIME) {
-                    rollouts.uploadApk(part("app"), who, call.receiveChannel())
-                } ?: throw Refused("The upload took too long.", 408)
-            }
+            val rollout =
+                uploads.turn({ publisher() }) { who ->
+                    withTimeoutOrNull(UPLOAD_TIME) {
+                        rollouts.uploadApk(part("app"), who, call.receiveChannel())
+                    } ?: throw Refused("The upload took too long.", 408)
+                }
             call.respondText(
                 "“${rollout.title}” goes out: ${settings.address}/#/rollouts/${rollout.id}"
             )
         }
         suspend fun RoutingContext.publish(withdrawal: Withdrawal? = null): Rollout {
-            val who = publisher()
             val title = call.request.queryParameters["title"].orEmpty()
-            // each of them may take a lot of memory, so the others wait
-            return uploads.withPermit {
+            return uploads.turn({ publisher() }) { who ->
                 val files =
                     withTimeoutOrNull(UPLOAD_TIME) { files(call.receiveChannel()) }
                         ?: throw Refused("The upload took too long.", 408)
@@ -179,6 +177,18 @@ fun Application.overdub(
         }
         staticResources("/", "console") { enableAutoHeadResponse() }
     }
+}
+
+/**
+ * Each upload may take a lot of memory, so the others wait. Meanwhile somebody may have revoked the
+ * token, and then it must not keep the place from its owner: [check] runs again.
+ */
+internal suspend fun <T> Semaphore.turn(
+    check: suspend () -> String,
+    action: suspend (String) -> T,
+): T {
+    check()
+    return withPermit { action(check()) }
 }
 
 internal fun RoutingContext.token(): String =

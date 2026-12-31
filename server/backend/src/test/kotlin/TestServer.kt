@@ -339,8 +339,8 @@ internal abstract class TestServer {
             return number
         }
 
-        suspend fun withdraw(build: String = BUILD) {
-            val answer = publish(listOf(signed(build, number)), to = "withdrawals")
+        suspend fun withdraw(build: String = BUILD, more: String = "") {
+            val answer = publish(listOf(signed(build, number)), to = "withdrawals", more = more)
             assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
         }
 

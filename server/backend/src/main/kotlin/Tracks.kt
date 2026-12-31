@@ -162,7 +162,6 @@ internal constructor(
                 rollouts.checked(signer.signed(number, it), signer.publicKey)
             }
             // it could be the feed of an APK, and Main's would offer a file that no app takes
-            if (files.any { !Git.BUILD.matches(it.build) }) throw Refused("Invalid build.")
             if (files.distinctBy { it.build }.size != files.size)
                 throw Refused("Two updates are for the same build.")
             files to {}
