@@ -45,7 +45,8 @@ class UpdateCommandTest {
         server.start()
         build(coroutines = "1.10.2")
         // as in the README: both keys and the address are only in the build file
-        val keys = app.output(cli, "keygen", "overdub.key").lines().last()
+        val public = listOf("overdub.key", "overdub.backup.key").map { app.keygen(cli, it) }
+        val keys = public.joinToString(prefix = "publicKeys = listOf(", postfix = ")") { "\"$it\"" }
         val address = "http://127.0.0.1:${server.address.port}"
         app.append("build.gradle.kts", "\noverdub {\n$keys\nserver = \"$address\"\n}\n")
         app.write("src/desktopMain/kotlin/Main.kt", LAUNCH)
@@ -128,7 +129,7 @@ class UpdateCommandTest {
         assertEquals("second EUR", start("1.1"))
         assertEquals("now EUR", start("1.1", second))
         assertNotEquals(first.readBytes().toList(), second.readBytes().toList())
-        app.output(cli, "keygen", "overdub.key")
+        app.keygen(cli)
         app.output(cli, "publish", first.path, second.path, "--key", "overdub.key", "--to", "site")
         assertEquals(2, File(dir, "site").list()?.size)
 

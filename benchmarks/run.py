@@ -52,8 +52,8 @@ EDITS = {
 
 
 def public_key(file):
-    """Makes the keys and returns the public one that signs updates."""
-    return output([str(CLI)], "keygen", file).split('listOf("')[1].split('"')[0]
+    """Makes a key and returns its public part."""
+    return output([str(CLI)], "keygen", "--one", file).splitlines()[-1].strip('"')
 
 
 def shop(name: str) -> str:

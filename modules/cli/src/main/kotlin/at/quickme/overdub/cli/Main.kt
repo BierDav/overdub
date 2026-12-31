@@ -8,7 +8,10 @@ import com.github.ajalt.clikt.core.subcommands
 
 fun main(args: Array<String>) = overdub().main(args)
 
-internal fun overdub(): CliktCommand =
+internal fun overdub(): CliktCommand = overdub(Terminal::open)
+
+/** @param terminal where codes are shown and typed */
+internal fun overdub(terminal: () -> Terminal): CliktCommand =
     Main()
         .subcommands(
             Init(),
@@ -16,7 +19,8 @@ internal fun overdub(): CliktCommand =
             Share(),
             Release(),
             Update(),
-            Keygen(),
+            Keygen(terminal),
+            key(terminal),
             Publish(),
             PublishApk(),
             track(),

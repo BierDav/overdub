@@ -125,7 +125,7 @@ class WholeWayTest {
         try {
             val cli = "at.quickme.overdub.cli.MainKt"
             val key = File(folder, "overdub.key").path
-            val mainKey = java(cli, "keygen", key).substringAfter("listOf(\"").substringBefore('"')
+            val mainKey = java(cli, "keygen", "--one", key).trim().lines().last().trim('"')
             val admin = User("admin", "Administrator", isAdmin = true)
             apps.connect(admin, null, AppSettings("Shop", mainKey, Plan.DEFAULT))
             val address =
@@ -236,7 +236,7 @@ class WholeWayTest {
             val key = File(folder, "overdub.key").path
             val cli = "at.quickme.overdub.cli.MainKt"
             val publicKey =
-                java(cli, "keygen", key).substringAfter("listOf(\"").substringBefore('"')
+                java(cli, "keygen", "--one", key).trim().lines().last().trim('"')
             val admin = User("admin", "Administrator", isAdmin = true)
             val plan = Plan(listOf(Step(groups = listOf("staff")), Step(100)), Stop(devices = 0))
             apps.connect(admin, null, AppSettings("Shop", publicKey, plan))
@@ -331,10 +331,9 @@ class WholeWayTest {
             val key = File(folder, "overdub.key")
             val backup = File(folder, "overdub.backup.key")
             val keys =
-                Regex("[A-Za-z0-9+/]{87}=")
-                    .findAll(java(cli, "keygen", key.path))
-                    .map { it.value }
-                    .toList()
+                listOf(key, backup).map {
+                    java(cli, "keygen", "--one", it.path).trim().lines().last().trim('"')
+                }
             val release = File(folder, "project/overdub/1.4.0").apply { mkdirs() }
             File(release, "desktop.manifest").writeText("H\t$BUILD\n")
             File(release, "keys").writeText(keys.joinToString("\n"))

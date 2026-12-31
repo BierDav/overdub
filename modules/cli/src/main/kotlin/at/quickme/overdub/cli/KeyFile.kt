@@ -5,9 +5,8 @@ import java.io.DataOutputStream
 import java.io.IOException
 import java.security.AlgorithmParameters
 import java.security.GeneralSecurityException
-import java.security.KeyPair
+import java.security.KeyFactory
 import java.security.MessageDigest
-import java.security.PrivateKey
 import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.Cipher
@@ -39,7 +38,7 @@ internal class KeyFile private constructor(private val entries: List<Entry>) {
     )
 
     /** @property isOtherIntact whether nobody has changed or removed the other key in the file */
-    class Opened(val key: PrivateKey, val publicKey: String, val isOtherIntact: Boolean)
+    class Opened(val key: SigningKey, val isOtherIntact: Boolean)
 
     /** The public keys by their place. The file only claims to have them. */
     val claims: Map<Int, String>
@@ -52,10 +51,11 @@ internal class KeyFile private constructor(private val entries: List<Entry>) {
         val own = checksum(code, OWN, entry.fields())
         if (!MessageDigest.isEqual(own, parts.copyOf(CHECKSUM))) return null
         val key = decrypt(entry.sealed, code) ?: return null
-        if (SigningKey(key).placeIn(listOf(entry.publicKey)) != 0) return null
+        // as an app will do it, so that the key is proven and not only read
+        if (key.placeIn(listOf(entry.publicKey)) != 0) return null
         val others = checksum(code, OTHERS, entries.filter { it.place > place }.fields())
         val isIntact = MessageDigest.isEqual(others, parts.copyOfRange(CHECKSUM, 2 * CHECKSUM))
-        return Opened(key, entry.publicKey, isIntact)
+        return Opened(key, isIntact)
     }
 
     override fun toString() = buildString {
@@ -94,17 +94,16 @@ internal class KeyFile private constructor(private val entries: List<Entry>) {
         private const val ROUNDS = 600_000
 
         /** @param keys by their place, each with the code that will open it */
-        fun seal(keys: Map<Int, Pair<KeyPair, RecoveryCode>>): KeyFile {
+        fun seal(keys: Map<Int, Pair<SigningKey, RecoveryCode>>): KeyFile {
             require(keys.isNotEmpty() && keys.keys.all { it == FIRST || it == BACKUP })
             val entries = mutableListOf<Entry>()
             // the last one first, because the checksum of the first covers what comes after it
-            for ((place, key) in keys.toSortedMap(reverseOrder())) {
-                val (pair, code) = key
-                val point = SigningKey.point(pair.public)
-                val entry = Entry(place, point, encrypt(pair.private, code), ByteArray(0))
+            for ((place, sealed) in keys.toSortedMap(reverseOrder())) {
+                val (key, code) = sealed
+                val entry = Entry(place, key.publicKey, encrypt(key, code), ByteArray(0))
                 val sum =
                     checksum(code, OWN, entry.fields()) + checksum(code, OTHERS, entries.fields())
-                entries.add(0, Entry(place, point, entry.sealed, sum))
+                entries.add(0, Entry(place, key.publicKey, entry.sealed, sum))
             }
             return KeyFile(entries)
         }
@@ -172,7 +171,7 @@ internal class KeyFile private constructor(private val entries: List<Entry>) {
             return bytes.toByteArray()
         }
 
-        private fun encrypt(key: PrivateKey, code: RecoveryCode): ByteArray {
+        private fun encrypt(key: SigningKey, code: RecoveryCode): ByteArray {
             val random = SecureRandom()
             val salt = ByteArray(SALT).also(random::nextBytes)
             val iv = IvParameterSpec(ByteArray(IV).also(random::nextBytes))
@@ -185,12 +184,12 @@ internal class KeyFile private constructor(private val entries: List<Entry>) {
             return EncryptedPrivateKeyInfo(standard, cipher.doFinal(key.encoded)).encoded
         }
 
-        private fun decrypt(sealed: ByteArray, code: RecoveryCode): PrivateKey? =
+        private fun decrypt(sealed: ByteArray, code: RecoveryCode): SigningKey? =
             try {
                 val info = EncryptedPrivateKeyInfo(sealed)
                 val cipher = Cipher.getInstance(info.algParameters.toString())
                 cipher.init(Cipher.DECRYPT_MODE, secret(code), info.algParameters)
-                java.security.KeyFactory.getInstance("EC").generatePrivate(info.getKeySpec(cipher))
+                SigningKey(KeyFactory.getInstance("EC").generatePrivate(info.getKeySpec(cipher)))
             } catch (_: GeneralSecurityException) {
                 null
             } catch (_: IOException) {

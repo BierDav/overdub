@@ -1,7 +1,6 @@
 package at.quickme.overdub.cli
 
 import java.io.File
-import java.security.KeyPair
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -12,20 +11,20 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class KeyFileTest {
-    private val first = newKeyPair() to RecoveryCode.make()
-    private val backup = newKeyPair() to RecoveryCode.make()
+    private val first = SigningKey(newKeyPair().private) to RecoveryCode.make()
+    private val backup = SigningKey(newKeyPair().private) to RecoveryCode.make()
     private val both = mapOf(KeyFile.FIRST to first, KeyFile.BACKUP to backup)
 
     private fun KeyFile.key(place: Int, code: RecoveryCode) = open(place, code)?.key?.encoded
 
-    private fun public(key: Pair<KeyPair, RecoveryCode>) = SigningKey.point(key.first.public)
+    private fun public(key: Pair<SigningKey, RecoveryCode>) = key.first.publicKey
 
     @Test
     fun `each code opens its key and no other`() {
         val file = assertNotNull(KeyFile.read(KeyFile.seal(both).toString()))
         assertEquals(mapOf(1 to public(first), 2 to public(backup)), file.claims)
-        assertContentEquals(first.first.private.encoded, file.key(1, first.second))
-        assertContentEquals(backup.first.private.encoded, file.key(2, backup.second))
+        assertContentEquals(first.first.encoded, file.key(1, first.second))
+        assertContentEquals(backup.first.encoded, file.key(2, backup.second))
         assertNull(file.open(1, backup.second))
         assertNull(file.open(2, first.second))
         assertNull(file.open(1, RecoveryCode.make()))
@@ -79,7 +78,11 @@ class KeyFileTest {
         val alone = assertNotNull(KeyFile.read(text.substringBefore("key 2")))
         assertFalse(assertNotNull(alone.open(1, first.second)).isOtherIntact)
         // from an older file of the same app, with the same code
-        val older = KeyFile.seal(mapOf(1 to first, 2 to (newKeyPair() to backup.second))).toString()
+        val older =
+            KeyFile.seal(
+                    mapOf(1 to first, 2 to (SigningKey(newKeyPair().private) to backup.second))
+                )
+                .toString()
         val mixed = text.substringBefore("key 2") + "key 2" + older.substringAfter("key 2")
         val swapped = assertNotNull(KeyFile.read(mixed))
         assertFalse(assertNotNull(swapped.open(1, first.second)).isOtherIntact)
@@ -116,7 +119,7 @@ class KeyFileTest {
         for (place in 1..2) {
             val opened = assertNotNull(file.open(place, assertNotNull(codes[place - 1])))
             assertTrue(opened.isOtherIntact)
-            assertEquals(file.claims[place], opened.publicKey)
+            assertEquals(file.claims[place], opened.key.publicKey)
         }
     }
 

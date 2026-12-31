@@ -22,7 +22,8 @@ internal object Computer {
             Files.createDirectories(folder)
             val pair = newKeyPair()
             // the public half is a line above the PEM, because Java cannot calculate it
-            val text = SigningKey.point(pair.public) + "\n" + SigningKey.toPem(pair.private)
+            val key = SigningKey(pair.private)
+            val text = key.publicKey + "\n" + key.pem
             try {
                 writePrivately(file, text)
             } catch (_: FileAlreadyExistsException) {

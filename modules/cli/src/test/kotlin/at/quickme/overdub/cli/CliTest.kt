@@ -31,13 +31,13 @@ class CliTest {
     private fun run(vararg arguments: String) = overdub().test(arguments.toList())
 
     /** The public key that signs updates, and the one from the safe. */
-    private fun keys(file: File, vararg options: String) =
-        Regex("\"([^\"]+)\"")
-            .findAll(run("keygen", *options, file.path).output)
-            .map { it.groupValues[1] }
-            .toList()
+    private fun keys(file: File) =
+        listOf(file, File(file.path.removeSuffix("key") + "backup.key")).map(::keygen)
 
-    private fun keygen(file: File) = keys(file).first()
+    private fun keygen(file: File): String {
+        val made = run("keygen", "--one", file.path)
+        return made.output.trim().lines().last().trim('"')
+    }
 
     /** What `overdubRelease` keeps of an app. */
     private fun release(name: String, build: String, keys: List<String>) {
@@ -72,8 +72,8 @@ class CliTest {
     fun `whoever has a key can add one`() {
         val key = File(dir, "overdub.key").also(::keygen)
         val added = File(dir, "next.key")
-        assertEquals(1, keys(added, "--one").size)
-        assertFalse(File(dir, "next.backup.key").exists())
+        assertEquals(88, keygen(added).length)
+        assertFalse(File(dir, "next.keys").exists())
         assertEquals(1, run("keygen", "--one", key.path).statusCode)
     }
 
@@ -224,7 +224,7 @@ class CliTest {
     @Test
     fun `only signed development APKs can be published`() {
         val key = File(dir, "overdub.key")
-        run("keygen", key.path)
+        keygen(key)
         val result = run("publish-apk", update.path, "--key", key.path, "--to", dir.path)
         assertEquals(1, result.statusCode, result.output)
         assertContains(result.output, "APK")
@@ -234,7 +234,7 @@ class CliTest {
     @Test
     fun `a published preview can also be linked for the rollout server`() {
         val key = File(dir, "overdub.key")
-        run("keygen", key.path)
+        keygen(key)
         val family = "u0123456789abcdef"
         val id = "0011223344556677"
         universalUpdate(family, id)
@@ -289,7 +289,7 @@ class CliTest {
     @Test
     fun `every update has a higher number than the last one`() {
         val key = File(dir, "overdub.key")
-        run("keygen", key.path)
+        keygen(key)
         val site = Site(File(dir, "site").toPath())
         fun publish() = site.publish("host", byteArrayOf(1), SigningKey.read(key.toPath()))
         fun number() = checkNotNull(site.current("host")).number
@@ -307,7 +307,7 @@ class CliTest {
     @Test
     fun `an app that reads another format does not get an update that it refuses`() {
         val key = File(dir, "overdub.key")
-        run("keygen", key.path)
+        keygen(key)
         val site = Site(File(dir, "site").toPath())
         val signing = SigningKey.read(key.toPath())
         // like the update, but from an older version of overdub
@@ -328,7 +328,7 @@ class CliTest {
     @Test
     fun `the way back has to be for a build that gets an update`() {
         val key = File(dir, "overdub.key")
-        run("keygen", key.path)
+        keygen(key)
         val other = File(dir, "other.ovd").apply { writeBytes(Overdub.nothing("other")) }
         val publish =
             arrayOf("publish", update.path, "--key", key.path, "--server", "http://[::1]:1/x")
@@ -372,7 +372,7 @@ class CliTest {
                     "http://127.0.0.1:${server.address.port}/shop",
                     mapOf("OVERDUB_TOKEN" to "token"),
                 )
-            val key = File(dir, "overdub.key").also { run("keygen", it.path) }
+            val key = File(dir, "overdub.key").also(::keygen)
             val problem =
                 assertFailsWith<PrintMessage> {
                     shop.withdraw(
@@ -391,8 +391,9 @@ class CliTest {
     @Test
     fun `a key is never replaced`() {
         val key = File(dir, "overdub.key")
-        run("keygen", key.path)
+        keygen(key)
         val before = key.readText()
+        assertEquals(1, run("keygen", "--one", key.path).statusCode)
         assertEquals(1, run("keygen", key.path).statusCode)
         assertEquals(before, key.readText())
     }
