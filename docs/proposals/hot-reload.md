@@ -37,7 +37,7 @@ React Fast Refresh and Vite set the bar for how it should feel: a component keep
 
 1. A normal build of the app leaves its manifest in `build/overdub/installed`. The mode `dev` compares with that, not with a release.
 2. `overdub dev` offers the newest update of every build. An app asks for its own build, again and again, and gets the next one as soon as it is there. It finds the computer by its public key, over [any way there is](../decisions/0013-hot-reload-over-iroh.md).
-3. The update says for every composable which `remember` calls it has, in which order. If they are the same as before, Compose runs the function again with the values that it already keeps. If not, Compose throws away the group of this function only, and it starts anew.
+3. The update says for every composable which `remember` calls it has, in which order. If they are the same as before, Compose runs the function again with the values that it already keeps. If not, Compose throws away the group of this function only, and it starts anew. Popups, dialogs and the rows of a `LazyColumn` are compositions of their own. Overdub asks Compose for all that are alive, so they change in the same way.
 4. If the update replaces a class, objects of the old one may be anywhere. Then the whole UI starts again.
 5. An error in the code appears in the terminal. The app keeps running with the last version that worked.
 6. If the UI crashes with a change, at once or later on another screen, the version before it comes back, and the app says why in its log. A crash at once can also come from values that another version had saved with `rememberSaveable`, so Overdub tries the change a second time first. The next save is compared with the version on the screen. `overdub dev` does not know about the crash yet and says that the change is on the screen.
@@ -252,7 +252,7 @@ Two things about glass that have nothing to do with hot reload:
 - **Changing how an argument is passed** can start the calling function anew. This includes switching between a constant and a computed value, passing on a parameter and using a default argument.
 - **Top-level values.** In development, Overdub recomputes a top-level `val` when it calls a changed function and its initializer is safe to repeat. It refreshes dependencies first, including across source files and modules. Values with side effects can require a new process. If one of them throws, what the others did before stays done. If a value of the version before cannot start a second time, the installed app comes back.
 - **Put what you edit into a function of its own**, such as `OverdubDev(…) { App() }`. A change to content that stands directly in `setContent { … }` shows after a restart of the app.
-- **Rows of lazy lists** and everything else with a composition of its own start anew, too.
+- **One `OverdubDev` per process.** Only its window shows every edit, with its popups and dialogs. In other windows of the app a function that reads no state can keep its old version, and they do not start again if a class changes.
 - **The whole UI starts anew** if a class gets another supertype or an existing field gets another type.
 - Only modules with the plugin, like every update. Changes in others need a normal build. A change in one module also compiles the modules that use it.
 - A changed file in `files/` is read when the app asks for it the next time. If it keeps what it has read, start it again.
@@ -277,5 +277,4 @@ The app only takes updates from the computer that built it, because nobody else 
 
 1. Make it faster for large apps: compare only the files that changed.
 2. Show errors in the app as well, like Vite does, and a small sign that a change has arrived.
-3. Keep the state of lazy lists.
-4. A button in the Gradle plugin (`./gradlew overdubDev`) that starts the app and `overdub dev` together.
+3. A button in the Gradle plugin (`./gradlew overdubDev`) that starts the app and `overdub dev` together.
