@@ -148,7 +148,7 @@ Only a lost connection has an indefinite animation. The default `DevWaitTrack.Ti
 OverdubDevFrame(OverdubApp, waitTrack = DevWaitTrack.Breath) { App() }
 ```
 
-The client adds `ui/2` and the last build token to its ordinary poll. The reply header carries the token, byte count, elapsed milliseconds and expected milliseconds. The token changes on a new build, task milestone, success or failure. A change wakes the poll even without an update. The header never has compiler text. For a failed build the client asks once with `errors/1` and gets the first 2,000 characters of the errors, with paths relative to the project. `overdub share --live` keeps them on the computer, because others have that link. Older hosts answer nothing to this, and the controls then point to the terminal. Older hosts return the original unframed bytes. New hosts also send those bytes to clients without the UI.
+The client adds `ui/2` and the last build token to its ordinary poll. The reply header carries the token, byte count, elapsed milliseconds and expected milliseconds. The token changes on a new build, task milestone, success or failure. A change wakes the poll even without an update. The header never has compiler text. For a failed build the client asks once with `errors/1` and gets the first 2,000 characters of the errors, with paths relative to the project. Only the first line of each error is sent, because the lines after it can come from another tool. `overdub share --live` keeps them on the computer, because others have that link. Older hosts answer nothing to this, and the controls then point to the terminal. Older hosts return the original unframed bytes. New hosts also send those bytes to clients without the UI.
 
 ## Try it
 
