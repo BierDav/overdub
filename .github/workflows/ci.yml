@@ -30,6 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: python3 scripts/check-docs.py
+      - run: python3 scripts/test-changelog.py
       - run: scripts/install-crane.sh
       - run: python3 scripts/test-release.py
       - uses: ./.github/actions/gradle
