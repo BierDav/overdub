@@ -26,6 +26,11 @@ abstract class GenerateOverdubSources : DefaultTask() {
     /** The public key of `overdub dev`. Not there if nothing in the build has hot reload. */
     @get:Input @get:Optional abstract val devServer: org.gradle.api.provider.Property<String>
 
+    /** What `overdub { }` says about updates. Only for the module that starts the app. */
+    @get:Input abstract val publicKeys: ListProperty<String>
+
+    @get:Input @get:Optional abstract val server: org.gradle.api.provider.Property<String>
+
     @get:OutputDirectory abstract val output: DirectoryProperty
 
     @get:Inject abstract val files: FileSystemOperations
@@ -48,7 +53,8 @@ abstract class GenerateOverdubSources : DefaultTask() {
                 devServer.orNull?.let {
                     appendLine("    override val devServer: String get() = \"$it\"")
                 }
-                append(START)
+                val keys = publicKeys.get().also(PublicKeys::check)
+                append(start(keys, server.orNull?.also(::checkServer)))
                 if ("Compose.kt" in templates.get()) append(EFFECT)
             }
             if (texts) append(TEXTS.replace(TEMPLATES, templatesOf(module)))
@@ -98,6 +104,8 @@ abstract class GenerateOverdubSources : DefaultTask() {
                 .trimIndent()
         private val HOST =
             """
+            @file:OptIn(at.quickme.overdub.OverdubCompilerApi::class)
+
             package at.quickme.overdub.app
 
             import at.quickme.overdub.OverdubHost
@@ -114,28 +122,96 @@ abstract class GenerateOverdubSources : DefaultTask() {
             """
                 .trimIndent() + "\n"
 
+        /**
+         * The values of the build file are in members of the host, which no update replaces: they
+         * belong to the app in the store.
+         */
+        private fun start(keys: List<String>, server: String?): String {
+            val list = keys.joinToString { quoted(it) }
+            val constant =
+                if (keys.isEmpty()) ""
+                else "\n    override val publicKeys: List<String> get() = listOf($list)\n"
+            return constant + START.replace("<server>", server?.let(::quoted) ?: "null")
+        }
+
+        private fun quoted(text: String) =
+            "\"" + text.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$") + "\""
+
         private const val START =
             """
-    /** Install before starting the UI. Only the first call checks the server. */
+    /**
+     * Installs the current update, and then asks the server for the next one in the background. Call
+     * it before anything else in the app. Only the first call in a process does something. All
+     * processes of an app can call it. A desktop app that only hands a link to the window that is
+     * already open does that before, as such a start would count as one that did not work.
+     *
+     * @param directory where the app may keep files that stay, such as `noBackupFilesDir.path` on
+     *   Android and Application Support on iOS
+     * @param publicKeys from `overdub keygen`, see `publicKeys` in the build file. Without any, the
+     *   app takes no updates.
+     * @param server an https address, see `server` in the build file
+     * @param groups who may get an update before others, such as `staff`
+     * @param checkNow false to only call `Updates.check()` yourself
+     * @param onEvent gets everything that happens to updates, on any thread. By default it is
+     *   printed.
+     * @throws IllegalArgumentException if a key is not one of `overdub keygen`. The build checks
+     *   those in the build file.
+     */
     public fun start(
         directory: String,
-        publicKey: String,
-        server: String,
-        withUi: Boolean = true,
+        publicKeys: List<String> = this.publicKeys,
+        server: String? = <server>,
         groups: Set<String> = emptySet(),
-    ): Unit = startUpdates(directory, publicKey, server, withUi, groups)
+        checkNow: Boolean = true,
+        onEvent: (at.quickme.overdub.UpdateEvent) -> Unit = ::println,
+    ): Unit = startUpdates(directory, publicKeys, server, groups, checkNow, onEvent)
 """
 
+        /** An update can only call what the app has an entry for, also if the app never did. */
         private const val START_BODY =
             """
-private fun startUpdates(directory: String, key: String, server: String, ui: Boolean, groups: Set<String>) {
-    at.quickme.overdub.Updates.start(directory, key, OverdubApp, server, ui, groups)
+private fun startUpdates(
+    directory: String,
+    publicKeys: List<String>,
+    server: String?,
+    groups: Set<String>,
+    checkNow: Boolean,
+    onEvent: (at.quickme.overdub.UpdateEvent) -> Unit,
+) {
+    at.quickme.overdub.Updates.start(OverdubApp, directory, publicKeys, server, groups, checkNow, onEvent)
+}
+
+@Suppress("unused")
+private suspend fun forLaterUpdates(): List<Any?> {
+    val updates = at.quickme.overdub.Updates
+    updates.uiStarted()
+    updates.confirm()
+    updates.signal("")
+    val event = updates.check(emptySet())
+    return listOf(
+        updates.check(),
+        updates.accept(ByteArray(0)),
+        updates.running,
+        event.kind,
+        event.message,
+        event.update,
+        at.quickme.overdub.UpdateEvent.Kind.READY,
+        at.quickme.overdub.UpdateEvent.Kind.UP_TO_DATE,
+        at.quickme.overdub.UpdateEvent.Kind.OFFLINE,
+        at.quickme.overdub.UpdateEvent.Kind.REFUSED,
+        at.quickme.overdub.UpdateEvent.Kind.WENT_BACK,
+        at.quickme.overdub.UpdateEvent.Kind.STORAGE,
+        at.quickme.overdub.UpdateEvent.Kind.WARNING,
+    )
 }
 """
 
         private const val EFFECT =
             """
-    /** Call once at the root of the UI. Leaving composition cancels confirmation. */
+    /**
+     * Tells that an update works once the UI has been there for five seconds. Put it at the
+     * beginning of the root of the UI, so that a UI that hangs while it is drawn is noticed, too.
+     */
     @androidx.compose.runtime.Composable
     public fun UpdateEffect(): Unit = ConfirmStartup()
 """
@@ -144,10 +220,11 @@ private fun startUpdates(directory: String, key: String, server: String, ui: Boo
             """
 @androidx.compose.runtime.Composable
 private fun ConfirmStartup() {
+    // At once and not in an effect, which would only run after the whole UI was drawn.
+    at.quickme.overdub.Updates.uiStarted()
     androidx.compose.runtime.LaunchedEffect(Unit) {
-        at.quickme.overdub.Updates.opened()
         kotlinx.coroutines.delay(5000L)
-        at.quickme.overdub.Updates.worked()
+        at.quickme.overdub.Updates.confirm()
     }
 }
 """

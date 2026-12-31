@@ -1,0 +1,180 @@
+public final class at/quickme/overdub/BuildInventory$Companion {
+	public final fun forHost (Lat/quickme/overdub/OverdubHost;[B)Lat/quickme/overdub/BuildInventory;
+	public static synthetic fun forHost$default (Lat/quickme/overdub/BuildInventory$Companion;Lat/quickme/overdub/OverdubHost;[BILjava/lang/Object;)Lat/quickme/overdub/BuildInventory;
+	public final fun fromManifest (Ljava/util/List;)Lat/quickme/overdub/BuildInventory;
+	public final fun targetOf (Ljava/util/List;)Lkotlin/Pair;
+}
+
+public final class at/quickme/overdub/EntryKt {
+	public static final fun getOverdubTab ()[Lat/quickme/overdub/Fn;
+	public static final fun overdubCheck (I)Z
+	public static final fun setOverdubTab ([Lat/quickme/overdub/Fn;)V
+}
+
+public final class at/quickme/overdub/FontFileKt {
+	public static final fun onDisk (Lat/quickme/overdub/ResourceFile;)Ljava/io/File;
+}
+
+public class at/quickme/overdub/IO : at/quickme/overdub/IObj {
+	public final field c Lat/quickme/overdub/ICls;
+	public final field f [Ljava/lang/Object;
+	public final field m Lat/quickme/overdub/Module;
+	public final field q [J
+	public fun <init> (Lat/quickme/overdub/ICls;Lat/quickme/overdub/Module;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public final fun idHash ()I
+	public fun overdubH ()Lat/quickme/overdub/IO;
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class at/quickme/overdub/IObj {
+	public abstract fun overdubH ()Lat/quickme/overdub/IO;
+}
+
+public final class at/quickme/overdub/ObjsKt {
+	public static final fun arrHash (Ljava/lang/Object;)I
+	public static final fun arrString (Ljava/lang/Object;)Ljava/lang/String;
+	public static final fun enumByName (Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;
+	public static final fun enumCopy (Ljava/lang/Object;)Ljava/lang/Object;
+	public static final fun enumList (Ljava/lang/Object;)Ljava/lang/Object;
+	public static final fun identityEquals (Ljava/lang/Object;Ljava/lang/Object;)Z
+	public static final fun identityHash (Ljava/lang/Object;)I
+	public static final fun identityString (Ljava/lang/Object;)Ljava/lang/String;
+	public static final fun ieeeEq (Ljava/lang/Object;Ljava/lang/Object;)Z
+	public static final fun mkUByte (J)B
+	public static final fun mkUInt (I)I
+	public static final fun mkULong (J)J
+	public static final fun mkUShort (J)S
+	public static final fun ofPatch (Ljava/lang/Object;)Z
+	public static final fun overdubB ([JI)B
+	public static final fun overdubBridge (Lat/quickme/overdub/IO;I[Ljava/lang/Object;)Ljava/lang/Object;
+	public static final fun overdubBridgeS (Lat/quickme/overdub/IO;I[Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun overdubC ([JI)C
+	public static final fun overdubCall (I[Ljava/lang/Object;)Ljava/lang/Object;
+	public static final fun overdubCallIn (Lat/quickme/overdub/OverdubHost;I[Ljava/lang/Object;)Ljava/lang/Object;
+	public static final fun overdubCallInS (Lat/quickme/overdub/OverdubHost;I[Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun overdubCallS (I[Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun overdubCheckIn (Lat/quickme/overdub/OverdubHost;I)Z
+	public static final fun overdubD ([JI)D
+	public static final fun overdubF ([JI)F
+	public static final fun overdubHas (Lat/quickme/overdub/IO;I)Z
+	public static final fun overdubHosts ([Lat/quickme/overdub/OverdubHost;)Ljava/util/List;
+	public static final fun overdubI ([JI)I
+	public static final fun overdubId (Lat/quickme/overdub/OverdubHost;I)I
+	public static final fun overdubInventory ([Ljava/lang/String;)Ljava/lang/String;
+	public static final fun overdubJ ([JI)J
+	public static final fun overdubO ([Ljava/lang/Object;I)Ljava/lang/Object;
+	public static final fun overdubPart (Lat/quickme/overdub/OverdubHost;I[Ljava/lang/Object;[JI)V
+	public static final fun overdubPartS (Lat/quickme/overdub/OverdubHost;I[Ljava/lang/Object;[JILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun overdubRB ([JIB)V
+	public static final fun overdubRC ([JIC)V
+	public static final fun overdubRD ([JID)V
+	public static final fun overdubRF ([JIF)V
+	public static final fun overdubRI ([JII)V
+	public static final fun overdubRJ ([JIJ)V
+	public static final fun overdubRO ([Ljava/lang/Object;ILjava/lang/Object;)V
+	public static final fun overdubRS ([JIS)V
+	public static final fun overdubRZ ([JIZ)V
+	public static final fun overdubS ([JI)S
+	public static final fun overdubZ ([JI)Z
+	public static final fun spreadAdd (Ljava/lang/Object;Ljava/lang/Object;)V
+	public static final fun spreadAll (Ljava/lang/Object;Ljava/lang/Object;)V
+	public static final fun spreadFill (Ljava/lang/Object;Ljava/lang/Object;)V
+	public static final fun spreadNew ()Ljava/lang/Object;
+	public static final fun spreadSize (Ljava/lang/Object;)I
+	public static final fun unsignedArr (Ljava/lang/Object;I)Ljava/lang/Object;
+}
+
+public final class at/quickme/overdub/OnKt {
+	public static final fun getOverdubOn ()Z
+}
+
+public abstract interface annotation class at/quickme/overdub/OverdubCompilerApi : java/lang/annotation/Annotation {
+}
+
+public final class at/quickme/overdub/OverdubCreated {
+}
+
+public abstract class at/quickme/overdub/OverdubHost {
+	public fun <init> ()V
+	public abstract fun call (I[Ljava/lang/Object;[JI)V
+	public abstract fun callS (I[Ljava/lang/Object;[JILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getDevServer ()Ljava/lang/String;
+	public abstract fun getHostId ()Ljava/lang/String;
+	public fun getInventory ()Ljava/lang/String;
+	public final fun getInventoryHash ()Ljava/lang/String;
+	public abstract fun getNFns ()I
+	public fun getPart ()Ljava/lang/String;
+	public fun getPublicKeys ()Ljava/util/List;
+	public fun getTakesTexts ()Z
+	public final fun getUpdateTarget ()Ljava/lang/String;
+	public fun getUses ()Ljava/util/List;
+	public fun text (Ljava/lang/String;JJ[B)V
+}
+
+public abstract interface annotation class at/quickme/overdub/OverdubInternalApi : java/lang/annotation/Annotation {
+}
+
+public final class at/quickme/overdub/ResourceFile {
+	public final fun getName ()Ljava/lang/String;
+	public final fun getNeedsDisk ()Z
+	public final fun getPath ()Ljava/lang/String;
+	public final fun getPlace ()Ljava/lang/String;
+	public final fun getSize ()I
+	public final fun isRemoved ()Z
+	public final fun read ()[B
+}
+
+public final class at/quickme/overdub/SignedUpdate$Companion {
+	public final fun of ([B)Lat/quickme/overdub/SignedUpdate;
+	public final fun orderOf (J)J
+	public final fun signedPart (J[B)[B
+}
+
+public final class at/quickme/overdub/UniversalUpdate$Companion {
+	public final fun of ([B)Lat/quickme/overdub/UniversalUpdate;
+}
+
+public final class at/quickme/overdub/UpdateEvent {
+	public final fun getKind ()Lat/quickme/overdub/UpdateEvent$Kind;
+	public final fun getMessage ()Ljava/lang/String;
+	public final fun getUpdate ()Ljava/lang/Long;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class at/quickme/overdub/UpdateEvent$Kind : java/lang/Enum {
+	public static final field OFFLINE Lat/quickme/overdub/UpdateEvent$Kind;
+	public static final field READY Lat/quickme/overdub/UpdateEvent$Kind;
+	public static final field REFUSED Lat/quickme/overdub/UpdateEvent$Kind;
+	public static final field STORAGE Lat/quickme/overdub/UpdateEvent$Kind;
+	public static final field UP_TO_DATE Lat/quickme/overdub/UpdateEvent$Kind;
+	public static final field WARNING Lat/quickme/overdub/UpdateEvent$Kind;
+	public static final field WENT_BACK Lat/quickme/overdub/UpdateEvent$Kind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lat/quickme/overdub/UpdateEvent$Kind;
+	public static fun values ()[Lat/quickme/overdub/UpdateEvent$Kind;
+}
+
+public final class at/quickme/overdub/UpdateResources {
+	public static final field INSTANCE Lat/quickme/overdub/UpdateResources;
+	public final fun at (Ljava/lang/String;)Lat/quickme/overdub/ResourceFile;
+	public final fun find (Ljava/lang/String;)Lat/quickme/overdub/ResourceFile;
+	public final fun isEmpty ()Z
+	public final fun named (Ljava/lang/String;)Lat/quickme/overdub/ResourceFile;
+}
+
+public final class at/quickme/overdub/Updates {
+	public static final field INSTANCE Lat/quickme/overdub/Updates;
+	public final fun accept ([B)Lat/quickme/overdub/UpdateEvent;
+	public final fun check (Ljava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun check$default (Lat/quickme/overdub/Updates;Ljava/util/Set;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun confirm ()V
+	public final fun describeCrash (Ljava/lang/Throwable;)Ljava/lang/String;
+	public final fun getRunning ()Ljava/lang/Long;
+	public final fun signal (Ljava/lang/String;)V
+	public final fun start (Lat/quickme/overdub/OverdubHost;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/util/Set;ZLkotlin/jvm/functions/Function1;)V
+	public static synthetic fun start$default (Lat/quickme/overdub/Updates;Lat/quickme/overdub/OverdubHost;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/util/Set;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public final fun uiStarted ()V
+}
+

@@ -41,6 +41,10 @@ internal fun registerRelease(
             releases.set(folder)
             release.set(version)
             target.set(name)
+            val overdub =
+                compilation.target.project.extensions.getByType(OverdubExtension::class.java)
+            publicKeys.set(overdub.publicKeys)
+            server.set(overdub.server)
             files()
         }
     tasks.named("overdubRelease") { dependsOn(keep) }

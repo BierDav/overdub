@@ -40,8 +40,8 @@ internal class DeploymentServer(
         key: SigningKey,
         old: Map<String, ByteArray>,
         undo: Boolean,
+        number: Long,
     ): String {
-        val number = System.currentTimeMillis()
         val signed = files.flatMap { file ->
             val back = old[file.build] ?: Overdub.nothing(file.build)
             listOf(key.signed(number, file.payload)) +

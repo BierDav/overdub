@@ -5,6 +5,8 @@
     <PackageId>Overdub.DotKt</PackageId>
     <Description>Overdub runtime and compiler integration for Kotlin on .NET.</Description>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <!-- The shared sources use what is only for Overdub itself, as in modules/runtime/build.gradle.kts. -->
+    <DotKtKotcOptions>$(DotKtKotcOptions) -opt-in=at.quickme.overdub.OverdubInternalApi -opt-in=at.quickme.overdub.OverdubCompilerApi</DotKtKotcOptions>
     <OverdubCompilerJar Condition="'$(OverdubCompilerJar)' == ''">$(MSBuildThisFileDirectory)../../compiler/build/libs/overdub-compiler-0.1.0-SNAPSHOT.jar</OverdubCompilerJar>
   </PropertyGroup>
   <ItemGroup>

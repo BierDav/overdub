@@ -13,6 +13,21 @@ interface OverdubExtension {
      */
     val release: Property<String>
 
+    /**
+     * The public keys that `overdub keygen` printed: first the one that signs every update, then
+     * the one from the safe. An update signed with a later key ends all keys before it. They are a
+     * part of the store build and stay the same for it, so check them before you ship. Only for the
+     * module that starts the app.
+     */
+    val publicKeys: ListProperty<String>
+
+    /**
+     * Where the app asks for updates: the folder of `overdub publish` on a web server, or an app of
+     * a deployment server. No update can change it for the start of the app, so use a domain that
+     * you will keep. Can also be passed to `OverdubApp.start`.
+     */
+    val server: Property<String>
+
     /** Desktop main class for the optional overdubScene<Target> development task. */
     val sceneMain: Property<String>
 
@@ -28,10 +43,6 @@ interface OverdubExtension {
 
     /** Bundle the inventory for on-device linking. Defaults to true for hot reload. */
     val embedInventory: Property<Boolean>
-
-    @Deprecated("Use embedInventory", ReplaceWith("embedInventory"))
-    val universal: Property<Boolean>
-        get() = embedInventory
 }
 
 /** These control one Gradle invocation across all modules. */

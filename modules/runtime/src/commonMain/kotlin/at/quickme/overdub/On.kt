@@ -5,5 +5,6 @@ package at.quickme.overdub
 /**
  * Read first in every instrumented function: one load and one branch as long as there is no patch.
  */
+@OverdubCompilerApi
 var overdubOn: Boolean = false
     internal set

@@ -35,7 +35,15 @@ dependencies {
     testImplementation("io.ktor:ktor-client-mock:3.6.3")
 }
 
-kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21 } }
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21
+        optIn.addAll(
+            "at.quickme.overdub.OverdubInternalApi",
+            "at.quickme.overdub.OverdubCompilerApi",
+        )
+    }
+}
 
 java {
     sourceCompatibility = JavaVersion.VERSION_21

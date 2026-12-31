@@ -43,6 +43,8 @@ internal class Reports(private val folder: Folder) {
     /**
      * One thing in every line. The server ignores what it does not know, so later versions can say
      * more. The crash is the last one, because it has many lines.
+     *
+     * @return null if this installation cannot keep its [ID]
      */
     fun checkIn(running: Current?, groups: Set<String>): Sent? {
         val id = id() ?: return null
@@ -54,7 +56,9 @@ internal class Reports(private val folder: Folder) {
             appendLine("id $id")
             appendLine("platform $PLATFORM")
             if (running != null)
-                appendLine("running ${running.number} ${if (running.worked) "worked" else "new"}")
+                appendLine(
+                    "running ${TrustedKeys.numberOf(running.number)} ${if (running.worked) "worked" else "new"}"
+                )
             groups.filter(WORD::matches).forEach { appendLine("group $it") }
             for ((key, count) in signals) appendLine(
                 "signal ${key.substringBefore(' ')} $count ${key.substringAfter(' ')}"

@@ -4,18 +4,19 @@ import at.quickme.overdub.op.Op
 import kotlin.concurrent.Volatile
 
 /** The update is damaged, not signed with the right key, or not for this app. */
-open class PatchError(msg: String) : Exception(msg)
+@OverdubInternalApi open class PatchError(msg: String) : Exception(msg)
 
 /** The update needs a native interface the installed build does not provide. */
-class RequiresNewBuild(msg: String) : PatchError(msg)
+@OverdubInternalApi class RequiresNewBuild(msg: String) : PatchError(msg)
 
-/** Loads updates. The Gradle plugin generates the [OverdubHost] of an app. */
+/**
+ * Loads updates, for the tools and tests of Overdub. Apps use [Updates], which also refuses old
+ * updates and goes back from bad ones.
+ */
+@OverdubInternalApi
 object Overdub {
     private const val MAGIC = "OVD1"
     private const val OWN = Op.REPLACES or Op.HAS_OWN
-
-    /** Exception type, interpreted functions and call sites. Omits messages and arguments. */
-    fun describeFailure(exception: Throwable): String = CrashTrace.describe(exception)
 
     /** The update that is installed, null if the app runs as it was shipped. */
     @Volatile
@@ -23,21 +24,23 @@ object Overdub {
         private set
 
     /**
-     * Reads an update after checking that the owner of [publicKey] signed it. `overdub keygen`
-     * makes the key, `overdub publish` signs. Throws [PatchError] if anything is wrong.
+     * Reads an update after checking that one of [publicKeys] signed it. `overdub keygen` makes
+     * them, `overdub publish` signs. Throws [PatchError] if anything is wrong. This neither knows
+     * old updates nor goes back, see [Updates.accept] for that.
      */
-    fun open(update: ByteArray, publicKey: String, host: OverdubHost): Module =
-        open(update, publicKey, host) { null }
+    fun open(update: ByteArray, publicKeys: List<String>, host: OverdubHost): Module =
+        open(update, publicKeys, host) { null }
 
     /** Verifies the index before calling [file] for any piece. */
     fun open(
         update: ByteArray,
-        publicKey: String,
+        publicKeys: List<String>,
         host: OverdubHost,
         file: (String) -> ByteArray?,
     ): Module {
         val signed = SignedUpdate.of(update)
-        if (!signed.isFrom(publicKey)) throw PatchError("the update is not signed with this key")
+        if (signed.signerIn(publicKeys) < 0)
+            throw PatchError("the update is not signed with a key of this app")
         UniversalUpdate.of(signed.payload)?.let {
             return it.load(host, file)
         }
@@ -408,4 +411,4 @@ object Overdub {
 }
 
 /** The patch is fine, but only from the next start on. */
-class NeedsRestart(msg: String) : Exception(msg)
+@OverdubInternalApi class NeedsRestart(msg: String) : Exception(msg)

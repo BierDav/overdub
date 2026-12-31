@@ -233,7 +233,7 @@ class NativeAppTest {
             @OptIn(ExperimentalForeignApi::class)
             class Dot : NSView(NSMakeRect(0.0, 0.0, 1.0, 1.0))
 
-            @OptIn(ExperimentalForeignApi::class)
+            @OptIn(ExperimentalForeignApi::class, at.quickme.overdub.OverdubInternalApi::class)
             fun main(arguments: Array<String>) {
                 check(Delegate().respondsToSelector(NSSelectorFromString("init")))
                 check(Dot().subviews.isEmpty())

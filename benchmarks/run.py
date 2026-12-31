@@ -51,6 +51,11 @@ EDITS = {
 }
 
 
+def public_key(file):
+    """Makes the keys and returns the public one that signs updates."""
+    return output([str(CLI)], "keygen", file).split('listOf("')[1].split('"')[0]
+
+
 def shop(name: str) -> str:
     text = (ROOT / "src/template/Shop.kt").read_text(encoding="utf-8")
     return re.sub(r"\bshop", name.lower(), text.replace("Shop", name))
@@ -177,7 +182,7 @@ def updates(target: Target, screens: int) -> None:
     app = target.keep("store")
     with tempfile.TemporaryDirectory() as folder:
         key = Path(folder, "overdub.key")
-        public = output([str(CLI)], "keygen", key).splitlines()[-1]
+        public = public_key(key)
         print(f"{target.name}, {screens} screens; build in s, the others in ms, each start in a new process")
         for name in [*EDITS, "new screen", "whole app"]:
             write_app(screens, new_screen=name == "new screen")
@@ -220,7 +225,7 @@ def start(target: Target, screens: int) -> None:
 
     with tempfile.TemporaryDirectory() as folder:
         key, site = Path(folder, "overdub.key"), Path(folder, "site")
-        public = output([str(CLI)], "keygen", key).splitlines()[-1]
+        public = public_key(key)
         output([str(CLI)], "publish", update, "--key", key, "--to", site)
         handler = functools.partial(QuietServer, directory=site)
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -312,7 +317,7 @@ def iphone(arguments: argparse.Namespace) -> None:
     names = [*EDITS, "everything"]
     with tempfile.TemporaryDirectory() as folder:
         key = Path(folder, "overdub.key")
-        public = output([str(CLI)], "keygen", key).splitlines()[-1]
+        public = public_key(key)
         for name in names:
             write_app(1)
             if name in EDITS:

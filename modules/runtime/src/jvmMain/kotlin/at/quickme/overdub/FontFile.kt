@@ -10,6 +10,7 @@ private val NOT_IN_A_NAME = Regex("[^A-Za-z0-9.]")
  * and for apps that keep updates in their own way, it is written to the cache of the app now. Null
  * if that is not possible.
  */
+@OverdubCompilerApi
 fun ResourceFile.onDisk(): File? {
     place?.let {
         return File(it)

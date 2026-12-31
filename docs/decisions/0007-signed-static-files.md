@@ -3,6 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-12-23
 - **Changed:** 2026-12-24 by [ADR 0009](0009-updates-go-back-by-themselves.md): updates have a number, and the app stores them and goes back by itself. And by [ADR 0010](0010-optional-deployment-server.md): there is an optional server for rollouts.
+- **Changed:** 2026-12-31 by [ADR 0023](0023-trusted-keys-in-order.md): an app trusts several keys in order.
 - **Changed:** 2026-12-26 by [ADR 0015](0015-universal-updates.md) for apps that opt into universal updates.
 
 ## Context
@@ -27,6 +28,10 @@ An app asks for the folder of its own build ID. It can never see an update that 
 **The app checks the signature.** `overdub keygen` makes a key pair (ECDSA with P-256 and SHA-256). The private key signs in `overdub publish`, the public one is part of the app, and `Overdub.open` refuses everything else. P-256 is there on every platform without another library: `java.security` on the JVM and Android, the Security framework on iOS and macOS.
 
 **The CLI is for what happens outside of the build:** keys, publishing, withdrawing, looking into an update, hot reload. It builds nothing itself.
+
+**Apps in the store keep asking the same way.** These paths and answers have to work for as long as anybody uses such an app: `<build>/current.ovd`, `<build>/latest`, `<family>/latest`, the files they name, and `check-in 1`. A later server can offer more behind it, such as `check-in 1 2`. Object storage may say 403 instead of 404 for a file that is not there.
+
+**The connection is private.** A deployment server gets the ID of the installation and the traces of its crashes, so an app asks only over `https`. It takes at most 64 MB, because whoever controls the server could otherwise end the app at every start.
 
 ## Consequences
 

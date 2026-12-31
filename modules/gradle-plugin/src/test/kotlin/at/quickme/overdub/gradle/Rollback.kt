@@ -25,7 +25,7 @@ internal class Rollback(
 ) {
     private val cli: String = System.getProperty("overdub.cli")
     private val site = File(app.dir, "site")
-    private val key = app.output(cli, "keygen", "overdub.key").lines().last()
+    private val key = app.keygen(cli)
     private val server =
         HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
             createContext("/") {
@@ -106,12 +106,13 @@ internal class Rollback(
         /** The app calls this with the server, the public key and the function that changes. */
         const val MAIN =
             """
+            @OptIn(at.quickme.overdub.OverdubInternalApi::class)
             fun withUpdates(server: String, key: String, text: () -> String) {
-                at.quickme.overdub.Updates.start("files", key, at.quickme.overdub.app.OverdubApp)
-                at.quickme.overdub.Updates.download(server)
+                at.quickme.overdub.app.OverdubApp.start("files", listOf(key), server, checkNow = false)
+                at.quickme.overdub.Updates.checkBlocking()
                 println("$STARTED")
                 println(text())
-                at.quickme.overdub.Updates.worked()
+                at.quickme.overdub.Updates.confirm()
             }
             """
     }

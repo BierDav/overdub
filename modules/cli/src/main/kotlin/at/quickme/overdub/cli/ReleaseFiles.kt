@@ -70,7 +70,11 @@ internal class ReleaseFiles(private val root: File) {
         }
     }
 
-    private fun isPart(name: String) = name.endsWith(".manifest") || name.endsWith(".libraries")
+    /** The public keys as well: without them, `overdub publish` could not check its own. */
+    private fun isPart(name: String) =
+        name.endsWith(".manifest") ||
+            name.endsWith(".libraries") ||
+            name.substringAfterLast('/') == "keys"
 
     private fun fail(message: String): Nothing = throw PrintMessage(message, 1, true)
 

@@ -26,6 +26,167 @@ class CliTest {
 
     private fun run(vararg arguments: String) = overdub().test(arguments.toList())
 
+    /** The public key that signs updates, and the one from the safe. */
+    private fun keys(file: File, vararg options: String) =
+        Regex("\"([^\"]+)\"")
+            .findAll(run("keygen", *options, file.path).output)
+            .map { it.groupValues[1] }
+            .toList()
+
+    private fun keygen(file: File) = keys(file).first()
+
+    /** What `overdubRelease` keeps of an app. */
+    private fun release(name: String, build: String, keys: List<String>) {
+        val folder = File(dir, "overdub/$name").apply { mkdirs() }
+        File(folder, "desktop.manifest").writeText("H\t$build\n")
+        File(folder, "keys").writeText(keys.joinToString("\n"))
+    }
+
+    private fun publish(key: File, vararg more: String) =
+        run(
+            *arrayOf("publish", update.path, "--project", dir.path, "--key", key.path),
+            *arrayOf("--to", "$dir/site"),
+            *more,
+        )
+
+    @Test
+    fun `a key that the app in the store does not know signs nothing`() {
+        val key = File(dir, "overdub.key")
+        release("1.4.0", "host", keys(key))
+        val other = File(dir, "other.key").also(::keygen)
+        val wrong = publish(other)
+        assertEquals(1, wrong.statusCode, wrong.output)
+        assertContains(wrong.output, "release 1.4.0 does not trust this key")
+        assertFalse(File(dir, "site").exists())
+        val right = publish(key)
+        assertEquals(0, right.statusCode, right.output)
+        assertFalse("not known" in right.output, right.output)
+        assertContains(right.output, "Its number is 1")
+    }
+
+    @Test
+    fun `whoever has a key can add one`() {
+        val key = File(dir, "overdub.key").also(::keygen)
+        val added = File(dir, "next.key")
+        assertEquals(1, keys(added, "--one").size)
+        assertFalse(File(dir, "next.backup.key").exists())
+        assertEquals(1, run("keygen", "--one", key.path).statusCode)
+    }
+
+    @Test
+    fun `nobody ends a key by accident`() {
+        val key = File(dir, "overdub.key")
+        release("1.4.0", "host", keys(key))
+        val backup = File(dir, "overdub.backup.key")
+        assertEquals(0, publish(key).statusCode)
+        val refused = publish(backup)
+        assertEquals(1, refused.statusCode, refused.output)
+        assertContains(refused.output, "--retire-earlier-keys")
+        val taken = publish(backup, "--retire-earlier-keys")
+        assertEquals(0, taken.statusCode, taken.output)
+        assertEquals(0, publish(backup).statusCode, "the first key has ended already")
+        assertContains(publish(key).output, "already have an update of a later key")
+        val withdraw = arrayOf("withdraw", "host", "--project", dir.path, "--from", "$dir/site")
+        assertEquals(1, run(*withdraw, "--key", key.path).statusCode)
+        assertEquals(0, run(*withdraw, "--key", backup.path).statusCode)
+    }
+
+    /** The day after the first release, before there was any update or a change in the code. */
+    @Test
+    fun `a stolen key can end without an update to take back`() {
+        val key = File(dir, "overdub.key")
+        release("1.4.0", "host", keys(key))
+        val backup = File(dir, "overdub.backup.key").path
+        val withdraw = arrayOf("withdraw", "host", "--project", dir.path, "--from", "$dir/site")
+        File(dir, "site").mkdirs()
+        assertEquals(1, run(*withdraw, "--key", backup).statusCode)
+        val ended = run(*withdraw, "--key", backup, "--retire-earlier-keys")
+        assertEquals(0, ended.statusCode, ended.output)
+        assertContains(publish(key).output, "already have an update of a later key")
+        val unknown = arrayOf("withdraw", "typo", *withdraw.drop(2).toTypedArray())
+        assertEquals(1, run(*unknown, "--key", backup, "--retire-earlier-keys").statusCode)
+    }
+
+    /** Its key is another one on purpose, and no app in the store trusts it. */
+    @Test
+    fun `a preview is taken back with its own key`() {
+        release("1.4.0", "host", keys(File(dir, "overdub.key")))
+        File(dir, "overdub/1.4.0/desktop.manifest")
+            .writeText("H\thost\nuniversal\tu123 inline digest \n")
+        val preview = File(dir, "preview.key").also(::keygen)
+        val key = SigningKey.read(preview.toPath())
+        Site(dir.toPath().resolve("site")).publish("u123", Overdub.nothing("u123"), key)
+        val back =
+            run(
+                *arrayOf("withdraw", "u123", "--project", dir.path),
+                *arrayOf("--key", preview.path, "--from", "$dir/site"),
+            )
+        assertEquals(0, back.statusCode, back.output)
+    }
+
+    /** Apps in the store load previews of their family, so this would end their first key. */
+    @Test
+    fun `nobody ends a key by accident with a preview`() {
+        val key = File(dir, "overdub.key")
+        release("1.4.0", "host", keys(key))
+        val family = "u0123456789abcdef"
+        File(dir, "overdub/1.4.0/desktop.manifest")
+            .writeText("H\thost\nuniversal\t$family inline digest \n")
+        universalUpdate(family, "0011223344556677")
+        val backup = File(dir, "overdub.backup.key")
+        val refused = publish(backup, "--preview")
+        assertEquals(1, refused.statusCode, refused.output)
+        assertContains(refused.output, "--retire-earlier-keys")
+        assertFalse(File(dir, "site").exists())
+        val warned = publish(key, "--preview")
+        assertEquals(0, warned.statusCode, warned.output)
+        assertContains(warned.output, "Use a key of its own")
+        val withdraw = arrayOf("withdraw", family, "--project", dir.path, "--from", "$dir/site")
+        val kept = run(*withdraw, "--key", backup.path)
+        assertEquals(1, kept.statusCode, kept.output)
+        assertContains(kept.output, "--retire-earlier-keys")
+        assertEquals(0, publish(backup, "--preview", "--retire-earlier-keys").statusCode)
+    }
+
+    private fun universalUpdate(family: String, id: String) {
+        val source = Overdub.nothing(family)
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(source).toHexString()
+        val index = "OVU2 $family $id\n$hash ${source.size}\n\n".encodeToByteArray()
+        update.writeBytes(index + source)
+    }
+
+    @Test
+    fun `the numbers of a thief are not those of the backup key`() {
+        val key = File(dir, "overdub.key")
+        release("1.4.0", "host", keys(key))
+        val site = Site(dir.toPath().resolve("site"))
+        val content = Overdub.nothing("host")
+        val highest = SignedUpdate.BACK - 1
+        val signature =
+            SigningKey.read(key.toPath()).sign(SignedUpdate.signedPart(highest, content))
+        File(dir, "site/host").mkdirs()
+        File(dir, "site/host/stolen.ovd")
+            .writeBytes(SignedUpdate(signature, highest, content).toByteArray())
+        File(dir, "site/host/latest").writeText("stolen.ovd")
+        assertContains(publish(key).output, "the highest number there is")
+        val backup = File(dir, "overdub.backup.key")
+        val taken = publish(backup, "--retire-earlier-keys")
+        assertEquals(0, taken.statusCode, taken.output)
+        val number = checkNotNull(site.current("host")).number
+        assertTrue(number <= System.currentTimeMillis(), "$number")
+    }
+
+    @Test
+    fun `an update that no app could load is not published`() {
+        val key = File(dir, "overdub.key").also(::keygen)
+        val site = Site(File(dir, "site").toPath())
+        val failure = runCatching {
+            site.publish("host", ByteArray(64 shl 20), SigningKey.read(key.toPath()))
+        }
+        assertContains(failure.exceptionOrNull()?.message.orEmpty(), "64 MB")
+        assertFalse(File(dir, "site").exists())
+    }
+
     @Test
     fun `only local JVM classes prepare a preview`() {
         File(dir, "build/classes/kotlin/iosArm64/main/klib").mkdirs()
@@ -72,10 +233,7 @@ class CliTest {
         run("keygen", key.path)
         val family = "u0123456789abcdef"
         val id = "0011223344556677"
-        val source = Overdub.nothing(family)
-        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(source).toHexString()
-        val index = "OVU2 $family $id\n$hash ${source.size}\n\n".encodeToByteArray()
-        update.writeBytes(index + source)
+        universalUpdate(family, id)
         val other = KeptApp(dir, dir, "2.0", "desktop")
         val digest =
             java.security.MessageDigest.getInstance("SHA-256")
@@ -99,7 +257,7 @@ class CliTest {
     @Test
     fun `from the key to an update that the app accepts`() {
         val key = File(dir, "overdub.key")
-        val publicKey = run("keygen", key.path).output.trim().lines().last()
+        val publicKey = keygen(key)
         val mode = Files.getPosixFilePermissions(key.toPath())
         assertEquals(setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE), mode)
 
@@ -112,7 +270,7 @@ class CliTest {
         assertTrue(Overdub.describe(signed.readBytes()) == "host" to "1.4.0")
         assertEquals(0, run("verify", signed.path, "--public-key", publicKey).statusCode)
 
-        val other = run("keygen", File(dir, "other.key").path).output.trim().lines().last()
+        val other = keygen(File(dir, "other.key"))
         assertEquals(1, run("verify", signed.path, "--public-key", other).statusCode)
         assertEquals(1, run("verify", update.path, "--public-key", publicKey).statusCode)
 

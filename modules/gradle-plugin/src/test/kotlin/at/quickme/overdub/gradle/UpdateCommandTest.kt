@@ -34,7 +34,20 @@ class UpdateCommandTest {
 
     @Test
     fun `a generated host fetches before composition and confirms an updated screen`() {
+        val requests = CopyOnWriteArrayList<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") {
+            requests += it.requestURI.path
+            val bytes = File(dir, "site" + it.requestURI.path).readBytes()
+            it.sendResponseHeaders(200, bytes.size.toLong())
+            it.responseBody.use { out -> out.write(bytes) }
+        }
+        server.start()
         build(coroutines = "1.10.2")
+        // as in the README: both keys and the address are only in the build file
+        val keys = app.output(cli, "keygen", "overdub.key").lines().last()
+        val address = "http://127.0.0.1:${server.address.port}"
+        app.append("build.gradle.kts", "\noverdub {\n$keys\nserver = \"$address\"\n}\n")
         app.write("src/desktopMain/kotlin/Main.kt", LAUNCH)
         fun screen(text: String) =
             app.write(
@@ -54,17 +67,9 @@ class UpdateCommandTest {
         screen("changed")
         val built = update()
         assertEquals(0, built.exit, built.output)
-        val key = app.output(cli, "keygen", "overdub.key").lines().last()
-        assertContains(app.output(cli, "publish", "--key", "overdub.key", "--to", "site"), "is now")
-        val requests = CopyOnWriteArrayList<String>()
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/") {
-            requests += it.requestURI.path
-            val bytes = File(dir, "site" + it.requestURI.path).readBytes()
-            it.sendResponseHeaders(200, bytes.size.toLong())
-            it.responseBody.use { out -> out.write(bytes) }
-        }
-        server.start()
+        val published = app.output(cli, "publish", "--key", "overdub.key", "--to", "site")
+        assertContains(published, "is now")
+        assertFalse("not known" in published, published)
         try {
             fun launch(mode: String): String =
                 app.output(
@@ -75,8 +80,6 @@ class UpdateCommandTest {
                         File.pathSeparator +
                         File(dir, "build/classpath.txt").readText(),
                     "MainKt",
-                    key,
-                    "http://127.0.0.1:${server.address.port}",
                     mode,
                 )
             assertEquals("downloaded", launch("fetch"))
@@ -483,17 +486,17 @@ class UpdateCommandTest {
             }
 
             fun main(args: Array<String>) = runBlocking {
-                OverdubApp.start("files", args[0], args[1], withUi = false)
-                if (args[2] == "fetch") {
+                OverdubApp.start("files") {}
+                if (args[0] == "fetch") {
                     withTimeout(10000) { while (!File("files/overdub/next").exists()) delay(10) }
-                    OverdubApp.start("files", args[0], args[1])
+                    OverdubApp.start("files") {}
                     delay(200)
                     println("downloaded")
                 } else {
                     val recomposer = Recomposer(coroutineContext)
                     val ui = Composition(Tree, recomposer)
                     ui.setContent { Screen() }
-                    delay(if (args[2] == "short") 100L else 5500L)
+                    delay(if (args[0] == "short") 100L else 5500L)
                     ui.dispose()
                     recomposer.cancel()
                 }
@@ -556,6 +559,7 @@ class UpdateCommandTest {
             import at.quickme.overdub.app.OverdubApp
             import java.io.File
 
+            @OptIn(at.quickme.overdub.OverdubInternalApi::class)
             fun main(arguments: Array<String>) {
                 arguments.firstOrNull()?.let { Overdub.install(Overdub.parse(File(it).readBytes(), OverdubApp)) }
                 println(text() + " " + price())

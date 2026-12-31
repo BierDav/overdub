@@ -23,6 +23,8 @@ class FontFilesTest {
     private val publicKey =
         Base64.getEncoder().encodeToString(key.public.encoded.takeLast(65).toByteArray())
 
+    private val events = Events()
+
     @AfterTest
     fun clean() {
         Overdub.uninstall(force = true)
@@ -31,7 +33,9 @@ class FontFilesTest {
 
     private fun start(): UpdateStore {
         Overdub.uninstall(force = true)
-        return UpdateStore(Folder(directory.path), publicKey, TestHost()).also { it.start(true) }
+        events.all.clear()
+        val keys = TrustedKeys(listOf(publicKey))
+        return UpdateStore(Folder(directory.path), keys, TestHost(), events).also { it.start() }
     }
 
     /** An update with a function and this font. */
@@ -58,14 +62,14 @@ class FontFilesTest {
 
     @Test
     fun `a font is next to its update, and goes with it`() {
-        start().accept(update(1, "one"))
+        start().takes(update(1, "one"))
         assertEquals(emptyList(), fonts())
-        start().worked()
+        start().confirm()
         assertEquals(listOf("1-0.font"), fonts())
         assertEquals(directory, font()?.parentFile)
         assertEquals("one", font()?.readText())
 
-        start().accept(update(2, "two"))
+        start().takes(update(2, "two"))
         val next = start()
         assertEquals("two", font()?.readText())
         next.crashed(IllegalStateException())
@@ -76,8 +80,8 @@ class FontFilesTest {
 
     @Test
     fun `a damaged font is written again`() {
-        start().accept(update(1, "one"))
-        start().worked()
+        start().takes(update(1, "one"))
+        start().confirm()
         assertNotNull(font()).writeText("\u0000\u0000\u0000")
         start()
         assertEquals("one", font()?.readText())
@@ -85,17 +89,18 @@ class FontFilesTest {
 
     @Test
     fun `an app without room for a font runs as shipped, and tries again`() {
-        start().accept(update(1, "one"))
+        start().takes(update(1, "one"))
         // nothing can be written over a folder
         val full = File(directory, "1-0.font.new/full").apply { mkdirs() }
         repeat(4) {
             val app = start()
             assertNull(Overdub.active)
             assertNull(font())
-            assertContains(app.problem.orEmpty(), "cannot write the fonts of update 1")
+            assertContains(events.problem.orEmpty(), "cannot write the fonts of update 1")
         }
         assertTrue(full.parentFile.deleteRecursively())
-        assertNull(start().problem)
+        start()
+        assertNull(events.problem)
         assertEquals("one", font()?.readText())
     }
 }

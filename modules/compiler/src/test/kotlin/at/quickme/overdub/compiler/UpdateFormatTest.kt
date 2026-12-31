@@ -56,7 +56,7 @@ class UpdateFormatTest {
                 try {
                     "" + total(Cart(listOf(1, 0)))
                 } catch (e: ArithmeticException) {
-                    at.quickme.overdub.Overdub.describeFailure(e)
+                    at.quickme.overdub.Updates.describeCrash(e)
                 }
             """
         }
@@ -85,7 +85,7 @@ class UpdateFormatTest {
                     try {
                         "" + total(0)
                     } catch (e: ArithmeticException) {
-                        at.quickme.overdub.Overdub.describeFailure(e)
+                        at.quickme.overdub.Updates.describeCrash(e)
                     }
                 // FILE: Shares.kt
                 ${"\n".repeat(40)}

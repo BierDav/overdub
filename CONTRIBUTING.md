@@ -33,7 +33,7 @@ An idea that is not decided yet belongs into [docs/proposals](docs/proposals).
 
 ## Release a version
 
-1. In `CHANGELOG.md`, rename *Unreleased* to the version with the date, and put a new, empty *Unreleased* above it. Change the version in "Use it in an app" in `README.md`. Merge that.
+1. In `CHANGELOG.md`, rename *Unreleased* to the version with the date, and put a new, empty *Unreleased* above it. Change the version in "Use it in an app" in `README.md`, and remove the hint there about what is newer than the last version. Before a version that people should ship in a store, decide about the warning at the top of the README, too. Merge that.
 2. Wait until CI has passed on `main`. Then push a tag on that commit: `git tag v0.1.0 && git push origin v0.1.0`. A version for trying out looks like `v0.2.0-beta.1`.
 
 [`release.yml`](.github/workflows/release.yml) runs the plugin jobs of CI with the tagged version and at the same time builds the CLI and Maven repository on a Mac. It publishes only if both succeed. It publishes the same two ZIPs to GitHub Releases and GHCR. A tag like `v0.2.0-beta.1` skips Maven Central entirely. Only a stable tag like `v0.2.0` runs the Central job.

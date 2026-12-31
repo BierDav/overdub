@@ -1,4 +1,8 @@
-@file:OptIn(ExperimentalResourceApi::class, InternalResourceApi::class)
+@file:OptIn(
+    ExperimentalResourceApi::class,
+    InternalResourceApi::class,
+    OverdubCompilerApi::class,
+)
 
 package at.quickme.overdub.templates
 
@@ -12,6 +16,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import at.quickme.overdub.OverdubCompilerApi
 import at.quickme.overdub.ResourceFile
 import at.quickme.overdub.UpdateResources
 import kotlin.concurrent.Volatile

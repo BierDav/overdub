@@ -14,14 +14,14 @@ A static folder ([ADR 0007](../decisions/0007-signed-static-files.md)) gives an 
 
 ## In the app
 
-Nothing new is needed for the basic case. `Updates.download(server)` works with a folder and with the server. Two optional additions cover the harder ones:
+Nothing new is needed for the basic case. `Updates.check()` works with a folder and with the server. Two optional additions cover the harder ones:
 
 ```kotlin
 // 1: it says whether an update waits for the next start
-if (Updates.download(server)) restartWhenIdle()
+if (Updates.check().kind == UpdateEvent.Kind.READY) restartWhenIdle()
 
 // 4: words that only you understand
-Updates.download(server, groups = setOf("staff", "customer-17"))
+Updates.check(groups = setOf("staff", "customer-17"))
 
 // 2: counted, and sent with the next download
 Updates.signal("checkout-done")

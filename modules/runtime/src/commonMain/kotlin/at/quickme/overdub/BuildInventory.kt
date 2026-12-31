@@ -5,6 +5,7 @@ import at.quickme.overdub.op.Op
 import at.quickme.overdub.op.inventoryFile
 
 /** Trusted link information for a build. Only the short fingerprint needs to ship in a release. */
+@OverdubInternalApi
 class BuildInventory private constructor(val build: String, val data: String) {
     val family = data.substringBefore('\n')
     internal val entries = HashMap<String, Int>()

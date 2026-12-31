@@ -4,14 +4,93 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+**The API for the first store release.** An app in the store keeps what it was built with, so this changes nearly every name once. Ship a new store build and record its release: the runtime, plugin and CLI have to be of the same version as always.
+
+- **Two keys instead of one.** `overdub keygen` makes a key for every day and a backup key for the safe. An update of the backup key ends the first one on every device that takes it, also if a thief has signed the highest number there is. See [the two keys](README.md#the-two-keys) and [ADR 0023](docs/decisions/0023-trusted-keys-in-order.md).
+  *Migration:* keep your `overdub.key`, make the second one with `overdub keygen --one overdub.backup.key`, and set `publicKeys = listOf("<the key you have>", "<the new one>")`. Releases that are out already trust only the old key.
+- **Keys and server are in the build file,** `overdub { publicKeys = listOf(…); server = "https://…" }`. The build checks the keys, `overdub release` keeps them in `overdub/<release>/keys`, and `publish` and `withdraw` refuse a key that the release does not trust. `publish` with a backup key needs `--retire-earlier-keys`, also for a preview. `withdraw` with it ends the first key also if there was no update yet. A `server` that is not `https` stops the build.
+- **`OverdubApp.start(directory)` and `OverdubApp.UpdateEffect()` are all that most apps need.** `start` has other parameters: `(directory, publicKeys, server, groups, checkNow, onEvent)`. Without keys, or in a build without Overdub, it does nothing. Put `UpdateEffect()` at the beginning of the UI. It now also notices a UI that hangs while it is drawn.
+- **No `withUi` any more.** On Android and iOS, a start for a push message or a background task leaves nothing behind if it comes through the start and shows no UI. A crash or a hang during the start still counts.
+  *Migration:* remove the argument.
+- **Checks have a result.** `Updates.check()` is a suspend function and returns an `UpdateEvent` with a `kind`, a `message` and the number of the `update`. The same events go to `onEvent`, and are printed by default. The last one of a check is its result. Two checks at the same time share one answer.
+- **After the first confirmation of an update the app checks once more by itself,** so a deployment server sees at once that it works.
+- **An app asks only over `https`,** except on this computer, and takes at most 64 MB. `publish` refuses larger updates. On Android, the release build needs the permission `INTERNET`, and the event of a check says so if it is missing. 403 from object storage such as S3 means that there is no file.
+- On iOS, updates are no longer part of the backup. On Android pass `noBackupFilesDir`.
+- An iPhone that was locked at the start can still get updates later in the same process.
+- `overdub-runtime` is an `api` dependency of the module with the plugin. *Migration:* you can remove it from `androidApp`.
+- Internals need an opt-in: `Overdub`, `Module`, `SignedUpdate` and all else that is not in the table. `Updates.accept` takes an update that you have fetched yourself, with all checks. The deployment server refuses updates that were signed by a computer whose clock is more than a day ahead.
+- Removed: `universal` in the build file and `-Poverdub.universal` (use `embedInventory`), and `publish --universal` (use `--preview`).
+
+The calls were the same in beta.7, beta.8 and beta.9, so this is for all of them:
+
+| Before | Now |
+| --- | --- |
+| `OverdubApp.start(directory, key, server, withUi)` | `OverdubApp.start(directory)`, with keys and server in the build file |
+| `Updates.start(directory, key, OverdubApp, withUi = false)` | `OverdubApp.start(directory)`, or `OverdubApp.start(directory, listOf(key, backupKey), server)` |
+| `Updates.opened()`, five seconds, `Updates.worked()` | `OverdubApp.UpdateEffect()`, or `Updates.uiStarted()` and `Updates.confirm()` |
+| `Updates.download(server)` | `Updates.check()`, with the server of the start |
+| `Updates.download(server)` is `true` | `Updates.check().kind == UpdateEvent.Kind.READY` |
+| `Updates.problem` | the result of `check()`, and `onEvent` |
+| `Updates.accept(bytes)` is `true` | `Updates.accept(bytes).kind == UpdateEvent.Kind.READY` |
+| `Overdub.active?.label` | `Updates.running`, the number that `overdub publish` shows. The label was only the release, the same for all of its updates. |
+| `Overdub.describeFailure(exception)` | `Updates.describeCrash(exception)`, for [crash reports](README.md#start-the-updates) |
+
+*If your app reports problems to Sentry and fetches by itself* (like Tunevo), the prefix of a text decided what to report. Now the kind does. The thread, the second download after `worked()` and the check for an empty key or `hostId` are no longer needed:
+
+```kotlin
+// before
+Updates.start(directory, publicKey, OverdubApp, withUi = false)
+telemetry.tag(UPDATE, Overdub.active?.label)
+Updates.problem?.let { report(UpdateProblemException(it)) }
+thread(isDaemon = true) {
+    runCatching { Updates.download(server) }.onFailure(::report)
+    Updates.problem?.takeIf { it.startsWith("refused an update") }?.let { report(UpdateProblemException(it)) }
+}
+
+// now
+val worthAReport = setOf(Kind.REFUSED, Kind.WENT_BACK, Kind.STORAGE, Kind.WARNING)
+OverdubApp.start(directory) { // keys and server are in the build file
+    if (it.kind in worthAReport) report(UpdateProblemException(it.message))
+}
+telemetry.tag(UPDATE, Updates.running?.toString())
+```
+
+Keys that you pass to `start` take the place of those in the build file. So pass none, or all of them: with only the old one, the app does not trust the backup key, and `overdub publish` cannot notice that.
+
+If telemetry starts after the updates, as in the iOS app, collect the events until then: `val events = Channel<UpdateEvent>(Channel.UNLIMITED)`, `onEvent = { events.trySend(it) }`, and read them in the coroutine that reports. In the UI, `OverdubApp.UpdateEffect()` takes the place of `confirmStartup()`.
+
+*If your app chooses between origins and shows a status* (like Element X), pass the directory, all keys and the server of the origin to the start. "Failed" and "up to date" can no longer be mixed up:
+
+```kotlin
+// before
+Updates.start(source.directory, source.publicKey, OverdubApp, withUi = false)
+when {
+    Updates.download(server) -> Status.RestartRequired
+    Updates.problem != null -> Status.Failed
+    else -> Status.UpToDate
+}
+
+// now
+OverdubApp.start(source.directory, source.publicKeys, source.server, checkNow = false)
+when (Updates.check().kind) {
+    Kind.READY -> Status.RestartRequired
+    Kind.UP_TO_DATE -> Status.UpToDate
+    else -> Status.Failed
+}
+```
+
+`Tracks.updates(OverdubApp)` has `publicKeys` in place of `publicKey`. With `checkNow = false` the app asks only when you do: at the start, on every resume and after `confirm()`. In `onResume`, `Updates.uiStarted()` takes the place of `opened()`. For snapshots of live previews, which use `Overdub.install` and `Overdub.active`, add `@OptIn(OverdubInternalApi::class)`.
+
+**Also:**
+
 - An update can turn a lambda into a `fun interface` or a Java interface such as `Comparator` if the app does the same with a function reference, as in `Comparator(::compare)`. Before, it crashed with a `ClassCastException`. This needs a new store build.
 - **Updates have [format 6](docs/decisions/0020-format-6.md).** Apps built with an earlier version need a new store build before they can get updates from this one.
 - Interpreted functions let go of objects that they do not need any more, like native code. A function that waited in `delay` or `collect`, or ran a long loop, kept everything it had ever used in memory.
 - `@Volatile` works in classes that exist only in an update and on fields that an update adds. If an update adds or removes the annotation on a field of the app, that takes effect as well. Before, it was ignored without a word.
-- A crash in an update names the file and the line: `in shop/total (Cart.kt:12)`, in `Overdub.describeFailure` and on the deployment server.
+- A crash in an update names the file and the line: `in shop/total (Cart.kt:12)`, in `Updates.describeCrash` and on the deployment server.
 - A full update (`-Poverdub.full=true`) is refused if a start value or an init block of the app has an effect. The installed app still runs its own, so the effect came twice.
 - An update that asks for the Java class of a class that exists only in it, such as `EnumMap(Size::class.java)` with a new entry in `Size`, is refused. Before, it crashed on the device.
-- **Several processes of an app can use its updates,** such as `android:process=":push"` or a desktop app that is open twice. Before, a good update could be lost: a start in another process counted as a failed one, and an old process could write over what a newer one had stored. On Android, a process with a colon in its name counts as one without a UI, whatever `withUi` says.
+- **Several processes of an app can use its updates,** such as `android:process=":push"` or a desktop app that is open twice. Before, a good update could be lost: a start in another process counted as a failed one, and an old process could write over what a newer one had stored.
 - **iOS: the store build does not contain what asks the user for something unless your app calls it.** App Store Connect rejected apps that only use `AVAudioSession` to play sound, because Overdub also offered `requestRecordPermission` to updates (ITMS-90683). To offer such functions anyway, name the class or the function in `overdub { api.add(…) }`.
 - **Serialization works whatever the order of the Gradle plugins.** If the plugin for kotlinx.serialization was applied after Overdub, updates got serializers without code and wrote empty objects. The build now fails if another compiler plugin writes code after Overdub, and names it. Parcelize and Metro also run before Overdub now.
 - An update is right if a field of a class or an object gets a start value or loses it, such as `var id = next()` that becomes `var id: Int` with an `init` block. Before, the installed app kept the old constructor, and the build did not say so. In an object, `next()` still ran, and an update that was installed into a running app could end it.

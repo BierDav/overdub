@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** What an app passes to `OverdubApp.start`, so that updates come from the chosen track. */
-class TrackUpdates(val directory: String, val publicKey: String, val server: String)
+class TrackUpdates(val directory: String, val publicKeys: List<String>, val server: String)
 
 /** What the user has to answer, or waits for. */
 sealed interface TrackStep {
@@ -218,11 +218,15 @@ class Tracks private constructor(private val context: Context, private val clien
         get() = File(base, "overdub-tracks")
 
     private fun updatesOf(track: String) =
-        if (track == MAIN_TRACK) TrackUpdates(base, client.key, client.server)
+        if (track == MAIN_TRACK) TrackUpdates(
+                base,
+                host?.publicKeys.orEmpty().ifEmpty { listOf(client.key) },
+                client.server,
+            )
         else
             TrackUpdates(
                 File(folder, track).path,
-                client.trackKey,
+                listOf(client.trackKey),
                 "${client.server}/track/$track",
             )
 
@@ -432,7 +436,7 @@ class Tracks private constructor(private val context: Context, private val clien
                     val host = host
                     val to = updatesOf(info.name)
                     !needsUpdate ||
-                        host != null && Updates.prepare(to.directory, to.publicKey, host, to.server)
+                        host != null && Updates.prepare(to.directory, to.publicKeys, host, to.server)
                 }
             if (!isReady)
                 return@launch step(TrackStep.Failed(context.getString(R.string.overdub_not_loaded)))

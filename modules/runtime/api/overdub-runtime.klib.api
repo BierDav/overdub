@@ -1,0 +1,195 @@
+// Klib ABI Dump
+// Targets: [iosArm64, iosSimulatorArm64, macosArm64]
+// Rendering settings:
+// - Signature version: 2
+// - Show manifest properties: true
+// - Show declarations: true
+
+// Library unique name: <at.quickme.overdub:overdub-runtime>
+open annotation class at.quickme.overdub/OverdubCompilerApi : kotlin/Annotation { // at.quickme.overdub/OverdubCompilerApi|null[0]
+    constructor <init>() // at.quickme.overdub/OverdubCompilerApi.<init>|<init>(){}[0]
+}
+
+open annotation class at.quickme.overdub/OverdubInternalApi : kotlin/Annotation { // at.quickme.overdub/OverdubInternalApi|null[0]
+    constructor <init>() // at.quickme.overdub/OverdubInternalApi.<init>|<init>(){}[0]
+}
+
+abstract interface at.quickme.overdub/IObj { // at.quickme.overdub/IObj|null[0]
+    abstract fun overdubH(): at.quickme.overdub/IO // at.quickme.overdub/IObj.overdubH|overdubH(){}[0]
+}
+
+abstract class at.quickme.overdub/OverdubHost { // at.quickme.overdub/OverdubHost|null[0]
+    constructor <init>() // at.quickme.overdub/OverdubHost.<init>|<init>(){}[0]
+
+    abstract val hostId // at.quickme.overdub/OverdubHost.hostId|{}hostId[0]
+        abstract fun <get-hostId>(): kotlin/String // at.quickme.overdub/OverdubHost.hostId.<get-hostId>|<get-hostId>(){}[0]
+    abstract val nFns // at.quickme.overdub/OverdubHost.nFns|{}nFns[0]
+        abstract fun <get-nFns>(): kotlin/Int // at.quickme.overdub/OverdubHost.nFns.<get-nFns>|<get-nFns>(){}[0]
+    final val inventoryHash // at.quickme.overdub/OverdubHost.inventoryHash|{}inventoryHash[0]
+        final fun <get-inventoryHash>(): kotlin/String? // at.quickme.overdub/OverdubHost.inventoryHash.<get-inventoryHash>|<get-inventoryHash>(){}[0]
+    final val updateTarget // at.quickme.overdub/OverdubHost.updateTarget|{}updateTarget[0]
+        final fun <get-updateTarget>(): kotlin/String // at.quickme.overdub/OverdubHost.updateTarget.<get-updateTarget>|<get-updateTarget>(){}[0]
+    open val devServer // at.quickme.overdub/OverdubHost.devServer|{}devServer[0]
+        open fun <get-devServer>(): kotlin/String? // at.quickme.overdub/OverdubHost.devServer.<get-devServer>|<get-devServer>(){}[0]
+    open val inventory // at.quickme.overdub/OverdubHost.inventory|{}inventory[0]
+        open fun <get-inventory>(): kotlin/String // at.quickme.overdub/OverdubHost.inventory.<get-inventory>|<get-inventory>(){}[0]
+    open val part // at.quickme.overdub/OverdubHost.part|{}part[0]
+        open fun <get-part>(): kotlin/String // at.quickme.overdub/OverdubHost.part.<get-part>|<get-part>(){}[0]
+    open val publicKeys // at.quickme.overdub/OverdubHost.publicKeys|{}publicKeys[0]
+        open fun <get-publicKeys>(): kotlin.collections/List<kotlin/String> // at.quickme.overdub/OverdubHost.publicKeys.<get-publicKeys>|<get-publicKeys>(){}[0]
+    open val takesTexts // at.quickme.overdub/OverdubHost.takesTexts|{}takesTexts[0]
+        open fun <get-takesTexts>(): kotlin/Boolean // at.quickme.overdub/OverdubHost.takesTexts.<get-takesTexts>|<get-takesTexts>(){}[0]
+    open val uses // at.quickme.overdub/OverdubHost.uses|{}uses[0]
+        open fun <get-uses>(): kotlin.collections/List<at.quickme.overdub/OverdubHost> // at.quickme.overdub/OverdubHost.uses.<get-uses>|<get-uses>(){}[0]
+
+    abstract fun call(kotlin/Int, kotlin/Array<kotlin/Any?>, kotlin/LongArray, kotlin/Int) // at.quickme.overdub/OverdubHost.call|call(kotlin.Int;kotlin.Array<kotlin.Any?>;kotlin.LongArray;kotlin.Int){}[0]
+    abstract suspend fun callS(kotlin/Int, kotlin/Array<kotlin/Any?>, kotlin/LongArray, kotlin/Int): kotlin/Any? // at.quickme.overdub/OverdubHost.callS|callS(kotlin.Int;kotlin.Array<kotlin.Any?>;kotlin.LongArray;kotlin.Int){}[0]
+    open fun text(kotlin/String, kotlin/Long, kotlin/Long, kotlin/ByteArray) // at.quickme.overdub/OverdubHost.text|text(kotlin.String;kotlin.Long;kotlin.Long;kotlin.ByteArray){}[0]
+}
+
+final class at.quickme.overdub/OverdubCreated // at.quickme.overdub/OverdubCreated|null[0]
+
+final class at.quickme.overdub/ResourceFile { // at.quickme.overdub/ResourceFile|null[0]
+    final val isRemoved // at.quickme.overdub/ResourceFile.isRemoved|{}isRemoved[0]
+        final fun <get-isRemoved>(): kotlin/Boolean // at.quickme.overdub/ResourceFile.isRemoved.<get-isRemoved>|<get-isRemoved>(){}[0]
+    final val name // at.quickme.overdub/ResourceFile.name|{}name[0]
+        final fun <get-name>(): kotlin/String // at.quickme.overdub/ResourceFile.name.<get-name>|<get-name>(){}[0]
+    final val needsDisk // at.quickme.overdub/ResourceFile.needsDisk|{}needsDisk[0]
+        final fun <get-needsDisk>(): kotlin/Boolean // at.quickme.overdub/ResourceFile.needsDisk.<get-needsDisk>|<get-needsDisk>(){}[0]
+    final val path // at.quickme.overdub/ResourceFile.path|{}path[0]
+        final fun <get-path>(): kotlin/String // at.quickme.overdub/ResourceFile.path.<get-path>|<get-path>(){}[0]
+    final val size // at.quickme.overdub/ResourceFile.size|{}size[0]
+        final fun <get-size>(): kotlin/Int // at.quickme.overdub/ResourceFile.size.<get-size>|<get-size>(){}[0]
+
+    final var place // at.quickme.overdub/ResourceFile.place|{}place[0]
+        final fun <get-place>(): kotlin/String? // at.quickme.overdub/ResourceFile.place.<get-place>|<get-place>(){}[0]
+
+    final fun read(): kotlin/ByteArray // at.quickme.overdub/ResourceFile.read|read(){}[0]
+}
+
+final class at.quickme.overdub/UpdateEvent { // at.quickme.overdub/UpdateEvent|null[0]
+    final val kind // at.quickme.overdub/UpdateEvent.kind|{}kind[0]
+        final fun <get-kind>(): at.quickme.overdub/UpdateEvent.Kind // at.quickme.overdub/UpdateEvent.kind.<get-kind>|<get-kind>(){}[0]
+    final val message // at.quickme.overdub/UpdateEvent.message|{}message[0]
+        final fun <get-message>(): kotlin/String // at.quickme.overdub/UpdateEvent.message.<get-message>|<get-message>(){}[0]
+    final val update // at.quickme.overdub/UpdateEvent.update|{}update[0]
+        final fun <get-update>(): kotlin/Long? // at.quickme.overdub/UpdateEvent.update.<get-update>|<get-update>(){}[0]
+
+    final fun toString(): kotlin/String // at.quickme.overdub/UpdateEvent.toString|toString(){}[0]
+
+    final enum class Kind : kotlin/Enum<at.quickme.overdub/UpdateEvent.Kind> { // at.quickme.overdub/UpdateEvent.Kind|null[0]
+        enum entry OFFLINE // at.quickme.overdub/UpdateEvent.Kind.OFFLINE|null[0]
+        enum entry READY // at.quickme.overdub/UpdateEvent.Kind.READY|null[0]
+        enum entry REFUSED // at.quickme.overdub/UpdateEvent.Kind.REFUSED|null[0]
+        enum entry STORAGE // at.quickme.overdub/UpdateEvent.Kind.STORAGE|null[0]
+        enum entry UP_TO_DATE // at.quickme.overdub/UpdateEvent.Kind.UP_TO_DATE|null[0]
+        enum entry WARNING // at.quickme.overdub/UpdateEvent.Kind.WARNING|null[0]
+        enum entry WENT_BACK // at.quickme.overdub/UpdateEvent.Kind.WENT_BACK|null[0]
+
+        final val entries // at.quickme.overdub/UpdateEvent.Kind.entries|#static{}entries[0]
+            final fun <get-entries>(): kotlin.enums/EnumEntries<at.quickme.overdub/UpdateEvent.Kind> // at.quickme.overdub/UpdateEvent.Kind.entries.<get-entries>|<get-entries>#static(){}[0]
+
+        final fun valueOf(kotlin/String): at.quickme.overdub/UpdateEvent.Kind // at.quickme.overdub/UpdateEvent.Kind.valueOf|valueOf#static(kotlin.String){}[0]
+        final fun values(): kotlin/Array<at.quickme.overdub/UpdateEvent.Kind> // at.quickme.overdub/UpdateEvent.Kind.values|values#static(){}[0]
+    }
+}
+
+open class at.quickme.overdub/IO : at.quickme.overdub/IObj { // at.quickme.overdub/IO|null[0]
+    constructor <init>(at.quickme.overdub/ICls, at.quickme.overdub/Module) // at.quickme.overdub/IO.<init>|<init>(at.quickme.overdub.ICls;at.quickme.overdub.Module){}[0]
+
+    final val c // at.quickme.overdub/IO.c|{}c[0]
+        final fun <get-c>(): at.quickme.overdub/ICls // at.quickme.overdub/IO.c.<get-c>|<get-c>(){}[0]
+    final val f // at.quickme.overdub/IO.f|{}f[0]
+        final fun <get-f>(): kotlin/Array<kotlin/Any?> // at.quickme.overdub/IO.f.<get-f>|<get-f>(){}[0]
+    final val m // at.quickme.overdub/IO.m|{}m[0]
+        final fun <get-m>(): at.quickme.overdub/Module // at.quickme.overdub/IO.m.<get-m>|<get-m>(){}[0]
+    final val q // at.quickme.overdub/IO.q|{}q[0]
+        final fun <get-q>(): kotlin/LongArray // at.quickme.overdub/IO.q.<get-q>|<get-q>(){}[0]
+
+    final fun idHash(): kotlin/Int // at.quickme.overdub/IO.idHash|idHash(){}[0]
+    open fun equals(kotlin/Any?): kotlin/Boolean // at.quickme.overdub/IO.equals|equals(kotlin.Any?){}[0]
+    open fun hashCode(): kotlin/Int // at.quickme.overdub/IO.hashCode|hashCode(){}[0]
+    open fun overdubH(): at.quickme.overdub/IO // at.quickme.overdub/IO.overdubH|overdubH(){}[0]
+    open fun toString(): kotlin/String // at.quickme.overdub/IO.toString|toString(){}[0]
+}
+
+final object at.quickme.overdub/UpdateResources { // at.quickme.overdub/UpdateResources|null[0]
+    final val isEmpty // at.quickme.overdub/UpdateResources.isEmpty|{}isEmpty[0]
+        final fun <get-isEmpty>(): kotlin/Boolean // at.quickme.overdub/UpdateResources.isEmpty.<get-isEmpty>|<get-isEmpty>(){}[0]
+
+    final fun at(kotlin/String): at.quickme.overdub/ResourceFile? // at.quickme.overdub/UpdateResources.at|at(kotlin.String){}[0]
+    final fun find(kotlin/String): at.quickme.overdub/ResourceFile? // at.quickme.overdub/UpdateResources.find|find(kotlin.String){}[0]
+    final fun named(kotlin/String): at.quickme.overdub/ResourceFile? // at.quickme.overdub/UpdateResources.named|named(kotlin.String){}[0]
+}
+
+final object at.quickme.overdub/Updates { // at.quickme.overdub/Updates|null[0]
+    final val running // at.quickme.overdub/Updates.running|{}running[0]
+        final fun <get-running>(): kotlin/Long? // at.quickme.overdub/Updates.running.<get-running>|<get-running>(){}[0]
+
+    final fun accept(kotlin/ByteArray): at.quickme.overdub/UpdateEvent // at.quickme.overdub/Updates.accept|accept(kotlin.ByteArray){}[0]
+    final fun confirm() // at.quickme.overdub/Updates.confirm|confirm(){}[0]
+    final fun describeCrash(kotlin/Throwable): kotlin/String // at.quickme.overdub/Updates.describeCrash|describeCrash(kotlin.Throwable){}[0]
+    final fun signal(kotlin/String) // at.quickme.overdub/Updates.signal|signal(kotlin.String){}[0]
+    final fun start(at.quickme.overdub/OverdubHost, kotlin/String, kotlin.collections/List<kotlin/String>, kotlin/String?, kotlin.collections/Set<kotlin/String> = ..., kotlin/Boolean = ..., kotlin/Function1<at.quickme.overdub/UpdateEvent, kotlin/Unit> = ...) // at.quickme.overdub/Updates.start|start(at.quickme.overdub.OverdubHost;kotlin.String;kotlin.collections.List<kotlin.String>;kotlin.String?;kotlin.collections.Set<kotlin.String>;kotlin.Boolean;kotlin.Function1<at.quickme.overdub.UpdateEvent,kotlin.Unit>){}[0]
+    final fun uiStarted() // at.quickme.overdub/Updates.uiStarted|uiStarted(){}[0]
+    final suspend fun check(kotlin.collections/Set<kotlin/String>? = ...): at.quickme.overdub/UpdateEvent // at.quickme.overdub/Updates.check|check(kotlin.collections.Set<kotlin.String>?){}[0]
+}
+
+final var at.quickme.overdub/overdubOn // at.quickme.overdub/overdubOn|{}overdubOn[0]
+    final fun <get-overdubOn>(): kotlin/Boolean // at.quickme.overdub/overdubOn.<get-overdubOn>|<get-overdubOn>(){}[0]
+final var at.quickme.overdub/overdubTab // at.quickme.overdub/overdubTab|{}overdubTab[0]
+    final fun <get-overdubTab>(): kotlin/Array<at.quickme.overdub/Fn?>? // at.quickme.overdub/overdubTab.<get-overdubTab>|<get-overdubTab>(){}[0]
+    final fun <set-overdubTab>(kotlin/Array<at.quickme.overdub/Fn?>?) // at.quickme.overdub/overdubTab.<set-overdubTab>|<set-overdubTab>(kotlin.Array<at.quickme.overdub.Fn?>?){}[0]
+
+final fun at.quickme.overdub/arrHash(kotlin/Any?): kotlin/Int // at.quickme.overdub/arrHash|arrHash(kotlin.Any?){}[0]
+final fun at.quickme.overdub/arrString(kotlin/Any?): kotlin/String // at.quickme.overdub/arrString|arrString(kotlin.Any?){}[0]
+final fun at.quickme.overdub/enumByName(kotlin/Any?, kotlin/String): kotlin/Any // at.quickme.overdub/enumByName|enumByName(kotlin.Any?;kotlin.String){}[0]
+final fun at.quickme.overdub/enumCopy(kotlin/Any?): kotlin/Any // at.quickme.overdub/enumCopy|enumCopy(kotlin.Any?){}[0]
+final fun at.quickme.overdub/enumList(kotlin/Any?): kotlin/Any // at.quickme.overdub/enumList|enumList(kotlin.Any?){}[0]
+final fun at.quickme.overdub/identityEquals(kotlin/Any?, kotlin/Any?): kotlin/Boolean // at.quickme.overdub/identityEquals|identityEquals(kotlin.Any?;kotlin.Any?){}[0]
+final fun at.quickme.overdub/identityHash(kotlin/Any?): kotlin/Int // at.quickme.overdub/identityHash|identityHash(kotlin.Any?){}[0]
+final fun at.quickme.overdub/identityString(kotlin/Any?): kotlin/String // at.quickme.overdub/identityString|identityString(kotlin.Any?){}[0]
+final fun at.quickme.overdub/ieeeEq(kotlin/Any?, kotlin/Any?): kotlin/Boolean // at.quickme.overdub/ieeeEq|ieeeEq(kotlin.Any?;kotlin.Any?){}[0]
+final fun at.quickme.overdub/mkUByte(kotlin/Long): kotlin/UByte // at.quickme.overdub/mkUByte|mkUByte(kotlin.Long){}[0]
+final fun at.quickme.overdub/mkUInt(kotlin/Int): kotlin/UInt // at.quickme.overdub/mkUInt|mkUInt(kotlin.Int){}[0]
+final fun at.quickme.overdub/mkULong(kotlin/Long): kotlin/ULong // at.quickme.overdub/mkULong|mkULong(kotlin.Long){}[0]
+final fun at.quickme.overdub/mkUShort(kotlin/Long): kotlin/UShort // at.quickme.overdub/mkUShort|mkUShort(kotlin.Long){}[0]
+final fun at.quickme.overdub/ofPatch(kotlin/Any?): kotlin/Boolean // at.quickme.overdub/ofPatch|ofPatch(kotlin.Any?){}[0]
+final fun at.quickme.overdub/overdubB(kotlin/LongArray, kotlin/Int): kotlin/Byte // at.quickme.overdub/overdubB|overdubB(kotlin.LongArray;kotlin.Int){}[0]
+final fun at.quickme.overdub/overdubBridge(at.quickme.overdub/IO, kotlin/Int, kotlin/Array<out kotlin/Any?>...): kotlin/Any? // at.quickme.overdub/overdubBridge|overdubBridge(at.quickme.overdub.IO;kotlin.Int;kotlin.Array<out|kotlin.Any?>...){}[0]
+final fun at.quickme.overdub/overdubC(kotlin/LongArray, kotlin/Int): kotlin/Char // at.quickme.overdub/overdubC|overdubC(kotlin.LongArray;kotlin.Int){}[0]
+final fun at.quickme.overdub/overdubCall(kotlin/Int, kotlin/Array<out kotlin/Any?>...): kotlin/Any? // at.quickme.overdub/overdubCall|overdubCall(kotlin.Int;kotlin.Array<out|kotlin.Any?>...){}[0]
+final fun at.quickme.overdub/overdubCallIn(at.quickme.overdub/OverdubHost, kotlin/Int, kotlin/Array<out kotlin/Any?>...): kotlin/Any? // at.quickme.overdub/overdubCallIn|overdubCallIn(at.quickme.overdub.OverdubHost;kotlin.Int;kotlin.Array<out|kotlin.Any?>...){}[0]
+final fun at.quickme.overdub/overdubCheck(kotlin/Int): kotlin/Boolean // at.quickme.overdub/overdubCheck|overdubCheck(kotlin.Int){}[0]
+final fun at.quickme.overdub/overdubCheckIn(at.quickme.overdub/OverdubHost, kotlin/Int): kotlin/Boolean // at.quickme.overdub/overdubCheckIn|overdubCheckIn(at.quickme.overdub.OverdubHost;kotlin.Int){}[0]
+final fun at.quickme.overdub/overdubD(kotlin/LongArray, kotlin/Int): kotlin/Double // at.quickme.overdub/overdubD|overdubD(kotlin.LongArray;kotlin.Int){}[0]
+final fun at.quickme.overdub/overdubF(kotlin/LongArray, kotlin/Int): kotlin/Float // at.quickme.overdub/overdubF|overdubF(kotlin.LongArray;kotlin.Int){}[0]
+final fun at.quickme.overdub/overdubHas(at.quickme.overdub/IO, kotlin/Int): kotlin/Boolean // at.quickme.overdub/overdubHas|overdubHas(at.quickme.overdub.IO;kotlin.Int){}[0]
+final fun at.quickme.overdub/overdubHosts(kotlin/Array<out at.quickme.overdub/OverdubHost>...): kotlin.collections/List<at.quickme.overdub/OverdubHost> // at.quickme.overdub/overdubHosts|overdubHosts(kotlin.Array<out|at.quickme.overdub.OverdubHost>...){}[0]
+final fun at.quickme.overdub/overdubI(kotlin/LongArray, kotlin/Int): kotlin/Int // at.quickme.overdub/overdubI|overdubI(kotlin.LongArray;kotlin.Int){}[0]
+final fun at.quickme.overdub/overdubId(at.quickme.overdub/OverdubHost, kotlin/Int): kotlin/Int // at.quickme.overdub/overdubId|overdubId(at.quickme.overdub.OverdubHost;kotlin.Int){}[0]
+final fun at.quickme.overdub/overdubInventory(kotlin/Array<out kotlin/String>...): kotlin/String // at.quickme.overdub/overdubInventory|overdubInventory(kotlin.Array<out|kotlin.String>...){}[0]
+final fun at.quickme.overdub/overdubJ(kotlin/LongArray, kotlin/Int): kotlin/Long // at.quickme.overdub/overdubJ|overdubJ(kotlin.LongArray;kotlin.Int){}[0]
+final fun at.quickme.overdub/overdubO(kotlin/Array<kotlin/Any?>, kotlin/Int): kotlin/Any? // at.quickme.overdub/overdubO|overdubO(kotlin.Array<kotlin.Any?>;kotlin.Int){}[0]
+final fun at.quickme.overdub/overdubPart(at.quickme.overdub/OverdubHost, kotlin/Int, kotlin/Array<kotlin/Any?>, kotlin/LongArray, kotlin/Int) // at.quickme.overdub/overdubPart|overdubPart(at.quickme.overdub.OverdubHost;kotlin.Int;kotlin.Array<kotlin.Any?>;kotlin.LongArray;kotlin.Int){}[0]
+final fun at.quickme.overdub/overdubRB(kotlin/LongArray, kotlin/Int, kotlin/Byte) // at.quickme.overdub/overdubRB|overdubRB(kotlin.LongArray;kotlin.Int;kotlin.Byte){}[0]
+final fun at.quickme.overdub/overdubRC(kotlin/LongArray, kotlin/Int, kotlin/Char) // at.quickme.overdub/overdubRC|overdubRC(kotlin.LongArray;kotlin.Int;kotlin.Char){}[0]
+final fun at.quickme.overdub/overdubRD(kotlin/LongArray, kotlin/Int, kotlin/Double) // at.quickme.overdub/overdubRD|overdubRD(kotlin.LongArray;kotlin.Int;kotlin.Double){}[0]
+final fun at.quickme.overdub/overdubRF(kotlin/LongArray, kotlin/Int, kotlin/Float) // at.quickme.overdub/overdubRF|overdubRF(kotlin.LongArray;kotlin.Int;kotlin.Float){}[0]
+final fun at.quickme.overdub/overdubRI(kotlin/LongArray, kotlin/Int, kotlin/Int) // at.quickme.overdub/overdubRI|overdubRI(kotlin.LongArray;kotlin.Int;kotlin.Int){}[0]
+final fun at.quickme.overdub/overdubRJ(kotlin/LongArray, kotlin/Int, kotlin/Long) // at.quickme.overdub/overdubRJ|overdubRJ(kotlin.LongArray;kotlin.Int;kotlin.Long){}[0]
+final fun at.quickme.overdub/overdubRO(kotlin/Array<kotlin/Any?>, kotlin/Int, kotlin/Any?) // at.quickme.overdub/overdubRO|overdubRO(kotlin.Array<kotlin.Any?>;kotlin.Int;kotlin.Any?){}[0]
+final fun at.quickme.overdub/overdubRS(kotlin/LongArray, kotlin/Int, kotlin/Short) // at.quickme.overdub/overdubRS|overdubRS(kotlin.LongArray;kotlin.Int;kotlin.Short){}[0]
+final fun at.quickme.overdub/overdubRZ(kotlin/LongArray, kotlin/Int, kotlin/Boolean) // at.quickme.overdub/overdubRZ|overdubRZ(kotlin.LongArray;kotlin.Int;kotlin.Boolean){}[0]
+final fun at.quickme.overdub/overdubS(kotlin/LongArray, kotlin/Int): kotlin/Short // at.quickme.overdub/overdubS|overdubS(kotlin.LongArray;kotlin.Int){}[0]
+final fun at.quickme.overdub/overdubZ(kotlin/LongArray, kotlin/Int): kotlin/Boolean // at.quickme.overdub/overdubZ|overdubZ(kotlin.LongArray;kotlin.Int){}[0]
+final fun at.quickme.overdub/spreadAdd(kotlin/Any?, kotlin/Any?) // at.quickme.overdub/spreadAdd|spreadAdd(kotlin.Any?;kotlin.Any?){}[0]
+final fun at.quickme.overdub/spreadAll(kotlin/Any?, kotlin/Any?) // at.quickme.overdub/spreadAll|spreadAll(kotlin.Any?;kotlin.Any?){}[0]
+final fun at.quickme.overdub/spreadFill(kotlin/Any?, kotlin/Any?) // at.quickme.overdub/spreadFill|spreadFill(kotlin.Any?;kotlin.Any?){}[0]
+final fun at.quickme.overdub/spreadNew(): kotlin/Any // at.quickme.overdub/spreadNew|spreadNew(){}[0]
+final fun at.quickme.overdub/spreadSize(kotlin/Any?): kotlin/Int // at.quickme.overdub/spreadSize|spreadSize(kotlin.Any?){}[0]
+final fun at.quickme.overdub/unsignedArr(kotlin/Any?, kotlin/Int): kotlin/Any // at.quickme.overdub/unsignedArr|unsignedArr(kotlin.Any?;kotlin.Int){}[0]
+final suspend fun at.quickme.overdub/overdubBridgeS(at.quickme.overdub/IO, kotlin/Int, kotlin/Array<out kotlin/Any?>...): kotlin/Any? // at.quickme.overdub/overdubBridgeS|overdubBridgeS(at.quickme.overdub.IO;kotlin.Int;kotlin.Array<out|kotlin.Any?>...){}[0]
+final suspend fun at.quickme.overdub/overdubCallInS(at.quickme.overdub/OverdubHost, kotlin/Int, kotlin/Array<out kotlin/Any?>...): kotlin/Any? // at.quickme.overdub/overdubCallInS|overdubCallInS(at.quickme.overdub.OverdubHost;kotlin.Int;kotlin.Array<out|kotlin.Any?>...){}[0]
+final suspend fun at.quickme.overdub/overdubCallS(kotlin/Int, kotlin/Array<out kotlin/Any?>...): kotlin/Any? // at.quickme.overdub/overdubCallS|overdubCallS(kotlin.Int;kotlin.Array<out|kotlin.Any?>...){}[0]
+final suspend fun at.quickme.overdub/overdubPartS(at.quickme.overdub/OverdubHost, kotlin/Int, kotlin/Array<kotlin/Any?>, kotlin/LongArray, kotlin/Int): kotlin/Any? // at.quickme.overdub/overdubPartS|overdubPartS(at.quickme.overdub.OverdubHost;kotlin.Int;kotlin.Array<kotlin.Any?>;kotlin.LongArray;kotlin.Int){}[0]

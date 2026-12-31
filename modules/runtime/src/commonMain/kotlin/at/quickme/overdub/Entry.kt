@@ -51,6 +51,7 @@ internal var overdubSeen: BooleanArray? = null
 internal var overdubSeenIn: List<BooleanArray>? = null
 
 /** Hot reload: notes which functions of an app run. On the UI thread, like every live install. */
+@OverdubInternalApi
 class Seen(host: OverdubHost) {
     private val functions = host.parts.map { BooleanArray(it.nFns) }
 
@@ -76,7 +77,7 @@ class Seen(host: OverdubHost) {
  * version, while their callers run again: the name of the call plus the first bit of the argument
  * in its `$changed` flags. Null at any other time.
  */
-var overdubFresh: Set<Int>? = null
+@OverdubInternalApi var overdubFresh: Set<Int>? = null
 
 /**
  * The `$changed` flags of a call, with the name of the call in the upper half. Compose has three
@@ -97,6 +98,11 @@ internal fun overdubFlags(call: Long): Int {
 @RequiresOptIn("This entry point is for code emitted by the Overdub compiler plugin.")
 @Retention(AnnotationRetention.BINARY)
 annotation class OverdubCompilerApi
+
+/** For the tools, tests and other modules of Overdub. It can change in every version. */
+@RequiresOptIn("This is for Overdub itself. Apps use OverdubApp and Updates.")
+@Retention(AnnotationRetention.BINARY)
+annotation class OverdubInternalApi
 
 @OverdubCompilerApi
 fun overdubCheck(id: Int): Boolean {

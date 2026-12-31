@@ -16,9 +16,12 @@ internal actual fun onCrash(note: (Throwable) -> Unit) {
 
 internal actual fun digest(bytes: ByteArray): String = Services.Digest(bytes.asUByteArray())
 
-internal actual fun inBackground(work: () -> Unit) {
-    Services.InBackground { work() }
+internal actual fun inBackground(delayMillis: Int, work: () -> Unit) {
+    Services.InBackground(delayMillis) { work() }
 }
+
+/** A process on the CLR has its UI from the start. */
+internal actual fun onceStarted(work: () -> Unit) {}
 
 internal actual fun ask(url: String, body: ByteArray?, tag: String?): Answer? {
     val reply = Services.Ask(url, body?.asUByteArray(), tag) ?: return null
@@ -43,8 +46,6 @@ internal actual class FileLocks actual constructor(folder: String) {
     actual fun prepare() {}
     actual fun giveBack(lock: Int) {}
 }
-
-internal actual val IS_SIDE_PROCESS: Boolean = false
 
 internal actual class Folder actual constructor(path: String) {
     private val storage = Storage(path)

@@ -213,7 +213,8 @@ internal class Build(
 }
 """
         const val HOST =
-            """package sample
+            """@file:OptIn(at.quickme.overdub.OverdubCompilerApi::class)
+package sample
 object Host : at.quickme.overdub.OverdubHost() {
     override val hostId: String get() = ""
     override val nFns: Int get() = 0

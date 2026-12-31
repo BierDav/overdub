@@ -22,7 +22,7 @@ internal actual fun lateinitError(s: String?): Throwable =
     }
 
 /** Kotlin/Native has no such class and ends the process when the stack is full. */
-class StackOverflowError(message: String) : Error(message)
+@OverdubInternalApi class StackOverflowError(message: String) : Error(message)
 
 @kotlinx.cinterop.ExperimentalForeignApi
 internal actual fun stackLow(): Boolean = at.quickme.overdub.stack.overdub_low() != 0

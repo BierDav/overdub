@@ -1,0 +1,23 @@
+public abstract interface class at/quickme/overdub/gradle/ApkExtension {
+	public abstract fun getAutomatic ()Lorg/gradle/api/provider/Property;
+	public abstract fun getBuildTypes ()Lorg/gradle/api/provider/SetProperty;
+	public abstract fun getChannel ()Lorg/gradle/api/provider/Property;
+	public abstract fun getDataVersions ()Lorg/gradle/api/provider/MapProperty;
+	public abstract fun getMigrations ()Lorg/gradle/api/file/ConfigurableFileCollection;
+	public abstract fun getPublicKey ()Lorg/gradle/api/provider/Property;
+	public abstract fun getServer ()Lorg/gradle/api/provider/Property;
+	public abstract fun getShareVariant ()Lorg/gradle/api/provider/Property;
+	public abstract fun getShizuku ()Lorg/gradle/api/provider/Property;
+	public abstract fun getTrackKey ()Lorg/gradle/api/provider/Property;
+}
+
+public abstract interface class at/quickme/overdub/gradle/OverdubExtension {
+	public abstract fun getApi ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getEmbedInventory ()Lorg/gradle/api/provider/Property;
+	public abstract fun getKeep ()Lorg/gradle/api/provider/Property;
+	public abstract fun getPublicKeys ()Lorg/gradle/api/provider/ListProperty;
+	public abstract fun getRelease ()Lorg/gradle/api/provider/Property;
+	public abstract fun getSceneMain ()Lorg/gradle/api/provider/Property;
+	public abstract fun getServer ()Lorg/gradle/api/provider/Property;
+}
+

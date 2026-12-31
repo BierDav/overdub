@@ -12,6 +12,7 @@ import kotlin.concurrent.Volatile
  *   path, so two versions of a file must not have the same one. Empty if the update removes the
  *   file.
  */
+@OverdubCompilerApi
 class ResourceFile
 internal constructor(
     val path: String,
@@ -40,6 +41,7 @@ internal constructor(
  * The files of updates. The store build leads the app's calls of `painterResource`, `Font`,
  * `Res.readBytes` and the like through functions that ask here first.
  */
+@OverdubCompilerApi
 object UpdateResources {
     /**
      * Those of every update that ran in this process: after hot reload a picture of the last one

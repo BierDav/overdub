@@ -9,6 +9,11 @@ description = "Windowless Compose fixtures for Overdub development builds"
 
 publishing { publications.create<MavenPublication>("maven") { from(components["java"]) } }
 
+kotlin.compilerOptions.optIn.addAll(
+    "at.quickme.overdub.OverdubInternalApi",
+    "at.quickme.overdub.OverdubCompilerApi",
+)
+
 dependencies {
     api(project(":overdub-dev"))
     implementation("org.jetbrains.compose.ui:ui-desktop:${libs.versions.compose.get()}")

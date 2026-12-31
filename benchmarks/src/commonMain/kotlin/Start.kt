@@ -3,6 +3,10 @@ import at.quickme.overdub.SignedUpdate
 import at.quickme.overdub.app.OverdubApp
 import kotlin.time.TimeSource
 
+/** As an app does it, but without a check that nobody has asked for. */
+fun start(files: String, key: String, server: String?) =
+    OverdubApp.start(files, listOf(key), server, checkNow = false)
+
 /** What an update adds to the start of the app. Only the first call in a process is honest. */
 fun open(update: ByteArray, key: String, print: (String) -> Unit) {
     val start = TimeSource.Monotonic.markNow()

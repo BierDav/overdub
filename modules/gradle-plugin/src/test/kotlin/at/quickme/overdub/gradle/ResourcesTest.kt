@@ -638,6 +638,7 @@ class ResourcesTest {
             }
 
             /** What the app shows after each of these updates, `-` is the shipped app. */
+            @OptIn(at.quickme.overdub.OverdubInternalApi::class)
             fun showAll(density: String, updates: List<String>, read: (String) -> ByteArray) {
                 for (update in updates) {
                     if (update == "-") Overdub.uninstall(force = true)

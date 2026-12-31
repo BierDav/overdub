@@ -11,6 +11,16 @@ description = "Gradle plugin that sets up Overdub in a Kotlin Multiplatform modu
 // Lambdas for Gradle's Action work as in build files.
 samWithReceiver { annotation("org.gradle.api.HasImplicitReceiver") }
 
+// What build files use, see the one of the runtime.
+kotlin {
+    @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
+    abiValidation {
+        filters {
+            include { byNames.add("at.quickme.overdub.gradle.*Extension") }
+        }
+    }
+}
+
 val templates = configurations.dependencyScope("templates")
 val templateFiles =
     configurations.resolvable("templateFiles") {

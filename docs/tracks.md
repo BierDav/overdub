@@ -45,7 +45,7 @@ If the app also takes [updates](../README.md#bring-it-to-the-app), ask the track
 
 ```kotlin
 val from = Tracks.get(context)?.updates(OverdubApp)
-if (from != null) OverdubApp.start(from.directory, from.publicKey, from.server)
+if (from != null) OverdubApp.start(from.directory, from.publicKeys, from.server)
 ```
 
 Publish Main with `overdub publish-apk app-release.apk --key overdub.key --server … --release shared/overdub/1.4.0`, signed by yourself and with the same `versionCode`.

@@ -17,7 +17,25 @@ kotlin {
             defFile(project.file("src/nativeInterop/stack.def"))
         }
     }
-    compilerOptions { freeCompilerArgs.add("-Xexpect-actual-classes") }
+    compilerOptions {
+        freeCompilerArgs.add("-Xexpect-actual-classes")
+        optIn.addAll(
+            "at.quickme.overdub.OverdubInternalApi",
+            "at.quickme.overdub.OverdubCompilerApi",
+        )
+    }
+
+    // What apps are compiled against is in `api/`. `updateKotlinAbi` writes it after a change.
+    // All native targets are for Apple, so both need a Mac.
+    @OptIn(org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation::class)
+    abiValidation {
+        filters {
+            exclude {
+                annotatedWith.add("at.quickme.overdub.OverdubInternalApi")
+                byNames.add("at.quickme.overdub.op.**")
+            }
+        }
+    }
 
     sourceSets.commonTest.dependencies { implementation(kotlin("test")) }
 }

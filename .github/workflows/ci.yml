@@ -31,7 +31,7 @@ jobs:
       - run: python3 scripts/test-release.py
       - uses: ./.github/actions/gradle
         with: { cache: linux }
-      - run: ./gradlew spotlessCheck detekt --continue --console=plain
+      - run: ./gradlew spotlessCheck detekt :overdub-gradle-plugin:checkKotlinAbi --continue --console=plain
       - name: Check generated closure adapters
         run: |
           python3 scripts/generate-closures.py
@@ -115,6 +115,7 @@ jobs:
           # The only one of these that builds the files for iOS, too.
           - name: Native modules
             tests: apple-modules
+            tasks: :overdub-runtime:checkKotlinAbi
             os: macos-15
           - name: Native apps with Kotlin 2.4
             tests: apple-kotlin24

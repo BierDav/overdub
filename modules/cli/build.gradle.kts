@@ -22,6 +22,11 @@ kotlin.sourceSets.main {
     kotlin.srcDir("../compiler/src/main/kotlin/at/quickme/overdub/compiler/format")
 }
 
+kotlin.compilerOptions.optIn.addAll(
+    "at.quickme.overdub.OverdubInternalApi",
+    "at.quickme.overdub.OverdubCompilerApi",
+)
+
 dependencies {
     implementation(project(":overdub-runtime"))
     implementation(project(":overdub-apk-tools"))

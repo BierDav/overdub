@@ -468,6 +468,9 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             val update = SignedUpdate.of(file)
             if (!update.isFrom(key))
                 throw Refused("The update is not signed with the key of this app.")
+            // Apps take only higher numbers, so nothing could follow until that time has come.
+            if (update.order > now() + MAX_AHEAD)
+                throw Refused("The clock of the computer that signed this update is ahead.")
             val (build, name) = Overdub.describe(update.payload)
             val label = if (update.payload.contentEquals(Overdub.nothing(build))) "" else name
             Checked(file, update.number, update.order, update.isBack, build, label)
@@ -729,6 +732,8 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         private const val MOVED_ON = "The rollout has changed in the meantime. Look at it again."
 
         private const val MAX_TRACE = 6_000
+        /** One day, for time zones that somebody has set wrong. */
+        private const val MAX_AHEAD = 24L * 60 * 60 * 1000
         private const val MAX_TITLE = 120
         private const val NAME = 32
     }

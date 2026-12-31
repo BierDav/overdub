@@ -5,7 +5,6 @@ import at.quickme.overdub.Overdub
 import at.quickme.overdub.SignedUpdate
 import at.quickme.overdub.UniversalUpdate
 import at.quickme.overdub.op.Op
-import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.PrintMessage
 import com.github.ajalt.clikt.core.UsageError
@@ -30,13 +29,28 @@ import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.writeBytes
 
+/** What an app takes at most, see `Answer.LIMIT` in the runtime. */
+private const val LIMIT = 64 * 1024 * 1024
+
 /** Only latest and current.ovd change on publication. Hashed files are immutable. */
 internal class Site(private val root: Path) {
-    /** Signs the [update] with a higher number than everything before it, see [SignedUpdate]. */
-    fun publish(build: String, update: ByteArray, key: SigningKey): String {
+    /**
+     * Signs the [update] with a higher number than everything before it, see [SignedUpdate].
+     *
+     * @param last the update to count on from, see [ReleaseKeys.lastOf]
+     */
+    fun publish(
+        build: String,
+        update: ByteArray,
+        key: SigningKey,
+        last: SignedUpdate? = current(build),
+    ): String {
         // The time needs no memory. If the clock of the last computer was ahead, count on.
-        val number = maxOf(System.currentTimeMillis(), (current(build)?.order ?: 0) + 1)
+        val number = maxOf(System.currentTimeMillis(), (last?.order ?: 0) + 1)
+        if (number >= SignedUpdate.BACK) throw PrintMessage(NO_NUMBER, 1, true)
         val archive = UniversalUpdate.of(update)
+        val largest = archive?.files?.values?.maxOfOrNull { it.size } ?: update.size
+        if (largest > LIMIT - (1 shl 10)) throw PrintMessage(TOO_LARGE, 1, true)
         if (archive != null) {
             for ((hash, bytes) in archive.files) write(
                 root.resolve(build).resolve("$hash.part"),
@@ -80,13 +94,17 @@ internal class Site(private val root: Path) {
         Files.move(temporary, file, ATOMIC_MOVE, REPLACE_EXISTING)
     }
 
-    private companion object {
-        const val LATEST = "latest"
-        const val NAME = 32
+    internal companion object {
+        const val NO_NUMBER =
+            "somebody has signed an update with this key and the highest number there is, so " +
+                "no app takes another one of it. Use the backup key with --retire-earlier-keys"
+        const val TOO_LARGE = "the update has more than 64 MB, which is more than an app takes"
+        private const val LATEST = "latest"
+        private const val NAME = 32
     }
 }
 
-internal class Publish : CliktCommand(name = "publish") {
+internal class Publish : SigningCommand("publish") {
     override fun help(context: Context) =
         "Signs updates and puts them into a folder that any web server can serve, or sends them to a deployment server as one rollout."
 
@@ -97,21 +115,12 @@ internal class Publish : CliktCommand(name = "publish") {
             )
             .path(mustExist = true, canBeDir = false)
             .multiple()
-    private val project by
-        option(help = "project of the last update")
-            .path(mustExist = true, canBeFile = false)
-            .default(Path.of("."))
     private val key by
         option(help = "private key of `overdub keygen`")
             .path(mustExist = true, canBeDir = false)
             .required()
     private val preview by
-        option(
-                "--preview",
-                "--universal",
-                help = "publish a portable preview from a universal archive",
-            )
-            .flag()
+        option(help = "publish a portable preview from a universal archive").flag()
     private val to by option(help = "folder of the web server").path(canBeFile = false)
     private val server by
         option(
@@ -148,12 +157,15 @@ internal class Publish : CliktCommand(name = "publish") {
         val address = server
         if ((folder == null) == (address == null)) throw UsageError("pass either --to or --server")
         val signing = SigningKey.read(key)
+        check(files, signing)
         if (folder != null)
             for (file in files) {
-                val path = Site(folder).publish(file.build, file.payload, signing)
+                val last = keys.lastOf(file.build, signing, Site(folder).current(file.build))
+                val path = Site(folder).publish(file.build, file.payload, signing, last)
                 echo(
                     "$folder/$path is now the update for build ${file.build} (${file.module.label})"
                 )
+                Site(folder).current(file.build)?.let { echo("Its number is ${it.order}.") }
             }
         if (address != null) {
             val earlier = before.map { UpdateFile.read(it).delivery() }
@@ -168,8 +180,19 @@ internal class Publish : CliktCommand(name = "publish") {
             onlyOneForEachBuild(earlier)
             val old = earlier.associate { it.build to it.payload }
             val shop = DeploymentServer(address)
-            echo(shop.publish(title ?: lastCommit() ?: "Update", files, signing, old, undo))
+            val number = System.currentTimeMillis()
+            echo(shop.publish(title ?: lastCommit() ?: "Update", files, signing, old, undo, number))
+            echo("Its number is $number.")
         }
+    }
+
+    private fun check(files: List<UpdateFile>, signing: SigningKey) {
+        val notes = files.mapNotNull { file ->
+            if (!preview)
+                keys.check(file.build, signing, to?.let { Site(it).current(file.build) }, retire)
+            else keys.checkPreview(file.build, signing, retire)
+        }
+        notes.distinct().forEach { echo(it, err = true) }
     }
 
     private fun onlyOneForEachBuild(files: List<UpdateFile>) {
@@ -201,7 +224,7 @@ internal class Publish : CliktCommand(name = "publish") {
         }
 }
 
-internal class Withdraw : CliktCommand(name = "withdraw") {
+internal class Withdraw : SigningCommand("withdraw") {
     override fun help(context: Context) =
         "Takes the updates of a build back. Apps run as they were shipped from the start after their next download on."
 
@@ -214,11 +237,12 @@ internal class Withdraw : CliktCommand(name = "withdraw") {
 
     override fun run() {
         val site = Site(from)
-        val current =
-            site.current(build)
-                ?: throw PrintMessage("there is no update for build $build", 1, true)
+        val current = site.current(build)
+        // To end a key, there does not have to be anything to take back.
+        if (current == null && !(retire && keys.knows(build)))
+            throw PrintMessage("there is no update for build $build", 1, true)
         // An app refuses another format, and would go on with the update that it has.
-        val format = Overdub.formatOf(current.payload)
+        val format = current?.let { Overdub.formatOf(it.payload) }
         if (format != null && format != Op.FORMAT)
             throw PrintMessage(
                 "the update for build $build has format $format, but this version of overdub " +
@@ -228,7 +252,9 @@ internal class Withdraw : CliktCommand(name = "withdraw") {
                 true,
             )
         // An update as well, so that nobody without the key can take a repair away from the apps.
-        site.publish(build, Overdub.nothing(build), SigningKey.read(key))
+        val signing = SigningKey.read(key)
+        keys.check(build, signing, current, retire)?.let { echo(it, err = true) }
+        site.publish(build, Overdub.nothing(build), signing, keys.lastOf(build, signing, current))
         echo("build $build runs as it was shipped")
     }
 }

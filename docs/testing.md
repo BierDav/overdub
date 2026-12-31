@@ -33,6 +33,12 @@ The two conformance jobs split whole compilation batches between them. Each chec
 
 Follow the [DotKt build and test instructions](../modules/dotkt/README.md). The platform tests exercise arithmetic, overflow, cache isolation and fallback. The integration test compares a signed update with an independent build across process restarts. On CoreCLR, set `OVERDUB_CHECK_JIT=1` to check the generated machine code with runtime diagnostics.
 
+## The public API
+
+What apps and build files are compiled against is written down in `modules/*/api`. `./gradlew :overdub-gradle-plugin:checkKotlinAbi` compares it, and on a Mac `./gradlew :overdub-runtime:checkKotlinAbi`. After a change on purpose, run `updateKotlinAbi` of the same module and put the difference into the changelog. What has `@OverdubInternalApi` is not in there.
+
+A change in how a start counts needs a look at a real phone or an emulator, because no test on the JVM has the main thread of Android: wake the app up without its UI twice while a new update runs, and check that it is still there.
+
 ## Which one do I need?
 
 - **Code generator, bridges, interpreter or opcodes:** `:overdub-compiler:test` **and** `conformanceTest`.
@@ -130,6 +136,7 @@ We also tried the [deployment server](../server/README.md) with release builds o
 | 2026-12-24 | Pixel 11 Pro, Android 17 with R8, `8650f02` | Check-ins, rollout by group, automatic pause, undo and a newer rollout. We also tried damaged updates, a server that went away and invalid replies. |
 | 2026-12-25 | Pixel 11 Pro, with the runtime of `1c7da67` | The app died twice before `worked()`. The third start ran the shipped app and reported the failure. An Android job started the next update without a UI. It reported `worked` after the screen opened and survived four minutes in the background. |
 | 2026-12-25 | iPhone 15, iOS 27.2.1, `10b6934` | The staff rollout, automatic pause, undo and a newer rollout worked. The app returned to its last working update after one uncaught exception, two hangs or two process deaths. A download woke the app, then we started it three more times without opening the UI. None counted as a failure. After 50 minutes in the background, the same process came back with its update. |
+| 2026-12-31 | Pixel 11 Pro, Android 17 with R8, `57101b9` | Each of four starts of a new update by a broadcast counted as 1 at first and as 0 when the main thread was free. A start whose UI died after 1.5 seconds stayed counted, also after another start without a UI. `UpdateEffect` took it back after five seconds. Then three such starts in a row, and the next one ran the shipped app and reported `WENT_BACK`. Without the permission `INTERNET`, a check said so. |
 
 We tried hot reload over iroh on 2026-12-25 with `samples/counter` and debug builds:
 
@@ -155,7 +162,7 @@ After a change to `ResourceFiles.kt`, repeat this on both platforms. Check each 
 1. Start a store build that shows a PNG with a dark variant, a vector image, text in two font weights and a file read with `Res.readBytes`.
 2. Change only the files. Install the update and start the app three times. The unchanged code must show the new files each time. On Android, look for the two `<number>-<index>.font` files next to the update.
 3. Publish another update that adds an image and a third font weight. Check that both appear.
-4. Take the update back. On the next start after the download, check that the original screen is back, the extra font files are gone and the server sees the shipped build. Check the log and `Updates.problem`.
+4. Take the update back. On the next start after the download, check that the original screen is back, the extra font files are gone and the server sees the shipped build. Check the events in the log.
 
 We still need to try another language or screen density and several weights in one font file.
 
@@ -170,7 +177,7 @@ With the Android SDK, run `./gradlew -Poverdub.android=true :overdub-dev-shizuku
 cli=modules/cli/build/install/overdub/bin/overdub
 mkdir -p build/apk-test
 key=build/apk-test/publisher.key
-public=$("$cli" keygen "$key" | tail -1)
+public=$("$cli" keygen --one "$key" | tail -1 | tr -d '"')
 ./gradlew -Poverdub.android=true -PsampleKey="$public" -PsampleCode=2 :apk-sample:assembleDebug
 "$cli" publish-apk modules/apk-sample/build/outputs/apk/debug/apk-sample-debug.apk \
     --key "$key" --to build/apk-test/public

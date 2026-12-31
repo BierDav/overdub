@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,7 +19,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.singleWindowApplication
-import at.quickme.overdub.Updates
 import at.quickme.overdub.app.OverdubApp
 import at.quickme.overdub.console.Action
 import at.quickme.overdub.console.Console
@@ -37,10 +35,6 @@ import java.awt.datatransfer.StringSelection
 import java.io.File
 import java.net.URI
 import java.util.prefs.Preferences
-import kotlin.time.Duration.Companion.seconds
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 
 /**
  * The key and the app on the server that this console gets its own updates from. Whoever builds the
@@ -75,25 +69,16 @@ private class Window : Platform {
     override fun open(address: String) = Desktop.getDesktop().browse(URI(address))
 }
 
-private fun download() {
-    updateServer?.let { Updates.download(it) }
-}
-
 fun main() {
     if (updateKey != null) {
         val folder = File(System.getProperty("user.home"), ".overdub-console").apply { mkdirs() }
-        if (updateServer == null) Updates.start(folder.path, updateKey, OverdubApp)
-        else OverdubApp.start(folder.path, updateKey, updateServer)
+        OverdubApp.start(folder.path, listOf(updateKey), updateServer)
     }
     val window = Window()
     val barlow =
         FontFamily(Font("barlow-regular.ttf"), Font("barlow-semibold.ttf", FontWeight.SemiBold))
     singleWindowApplication(title = "Overdub") {
-        LaunchedEffect(Unit) {
-            delay(5.seconds)
-            Updates.worked()
-            withContext(Dispatchers.IO) { download() }
-        }
+        OverdubApp.UpdateEffect()
         if (window.session == null) FirstStart(window, barlow) else Console(window, barlow)
     }
 }

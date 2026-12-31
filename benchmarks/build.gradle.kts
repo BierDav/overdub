@@ -21,6 +21,7 @@ kotlin {
     }
 
     compilerOptions {
+        optIn.add("at.quickme.overdub.OverdubInternalApi")
         if (interpret.isPresent && providers.gradleProperty("overdub.mode").orNull == "patch")
             freeCompilerArgs.addAll("-P", "plugin:at.quickme.overdub:also=${interpret.get()}")
     }

@@ -1,4 +1,9 @@
-@file:OptIn(InternalSerializationApi::class, ExperimentalSerializationApi::class)
+@file:OptIn(
+    InternalSerializationApi::class,
+    ExperimentalSerializationApi::class,
+    at.quickme.overdub.OverdubCompilerApi::class,
+    at.quickme.overdub.OverdubInternalApi::class,
+)
 @file:Suppress(
     "UNCHECKED_CAST",
     "unused",

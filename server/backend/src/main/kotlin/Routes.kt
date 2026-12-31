@@ -165,7 +165,7 @@ internal fun RoutingContext.token(): String =
     call.request.header(HttpHeaders.Authorization)?.removePrefix("Bearer ")?.trim()
         ?: throw Refused("A token is missing.", 401)
 
-/** The same paths as in a folder of `overdub publish`, see `Updates.download`. */
+/** The same paths as in a folder of `overdub publish`, see `Updates.check`. */
 private fun Route.devices(
     rollouts: Rollouts,
     track: RoutingContext.() -> String = { MAIN_TRACK },

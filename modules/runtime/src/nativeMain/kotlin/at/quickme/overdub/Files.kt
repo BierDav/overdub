@@ -9,6 +9,8 @@ import kotlinx.cinterop.usePinned
 import platform.Foundation.NSData
 import platform.Foundation.NSDataWritingAtomic
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSURL
+import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.create
 import platform.Foundation.dataWithContentsOfFile
 import platform.Foundation.writeToFile
@@ -24,8 +26,16 @@ internal actual class Folder actual constructor(private val path: String) {
         return (NSData.dataWithContentsOfFile(file) ?: throw Unreadable(name)).toByteArray()
     }
 
+    /**
+     * Updates can be downloaded again, and the ID of this installation is not for another phone.
+     */
+    private val leaveOutOfBackup by lazy {
+        NSURL.fileURLWithPath(path).setResourceValue(true, NSURLIsExcludedFromBackupKey, null)
+    }
+
     actual fun write(name: String, content: ByteArray): Boolean {
         files.createDirectoryAtPath(path, withIntermediateDirectories = true, null, null)
+        leaveOutOfBackup
         return content.toNSData().writeToFile("$path/$name", NSDataWritingAtomic, null)
     }
 
