@@ -361,7 +361,9 @@ class OverdubPluginTest {
         fun lib(text: String) =
             app.write("lib/src/commonMain/kotlin/Lib.kt", "fun lib() = \"$text\"")
         lib("a")
-        app.write("settings.gradle.kts", settings + "\nincludeBuild(\"lib\")\n")
+        fun include(folder: String) =
+            app.write("settings.gradle.kts", settings + "\nincludeBuild(\"$folder\")\n")
+        include("lib")
         app.write("build.gradle.kts", build("1.11.0", """implementation("test:lib:1")"""))
         app.write("src/desktopMain/kotlin/Main.kt", MAIN)
         app.write("src/commonMain/kotlin/App.kt", code("lib() + count"))
@@ -371,7 +373,12 @@ class OverdubPluginTest {
         assertEquals("a1", start(installed))
 
         app.write("src/commonMain/kotlin/App.kt", code("lib() + \"!\" + count"))
+        // The folder can have another name on another machine.
+        assertTrue(File(dir, "lib").renameTo(File(dir, "other")))
+        include("other")
         app.run("overdubUpdate", "-Poverdub.mode=patch", "--configuration-cache")
+        assertTrue(File(dir, "other").renameTo(File(dir, "lib")))
+        include("lib")
         // The functions of both are counted from zero.
         assertEquals("a!1", start(installed, "build/overdub/patch/desktop/update.ovd"))
         lib("b")

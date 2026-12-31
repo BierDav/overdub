@@ -98,16 +98,18 @@ class StoreBuildTest {
 
     @Test
     fun `an update cannot replace or add what keep names`() {
-        fun app(more: String, start: Int = 1) =
+        fun app(more: String, start: String = "1", first: String = "val first = 1") =
             """
             fun build(n: Int) = listOf(n)
+            val base = build(1)
             val table = build($start)
+            $first
             $more
-            fun result() = "" + table + Fast().step() + hot(1)
+            fun result() = "" + table + base + first + Fast().step() + hot(1)
             """
         val fast = "class Fast { fun step() = 1 }"
         val hot = "fun hot(n: Int) = n"
-        val keep = "keep" to "sample.Fast|hot|table"
+        val keep = "keep" to "sample.Fast|hot|table|first"
         val app = Build(app("$fast\n$hot"), Build.DEFAULTS)
         app.compileHost(keep)
         val changes =
@@ -118,7 +120,10 @@ class StoreBuildTest {
                         "class Fast : Comparable<Fast> { fun step() = 1; override fun compareTo(other: Fast) = 0 }\n$hot"
                     ),
                 "more" to app("class Fast { fun step() = 1; fun more() = 1 }\n$hot"),
-                "table" to app("$fast\n$hot", start = 2),
+                "table" to app("$fast\n$hot", start = "2"),
+                "constructor" to app("class Fast(val n: Int = 1) { fun step() = 1 }\n$hot"),
+                "state" to app("class Fast { val n = 1; fun step() = 1 }\n$hot"),
+                "type" to app("$fast\n$hot", first = "val first = 1L"),
             )
         for ((name, changed) in changes) assertContains(
             app.compilePatch(changed, expectSuccess = false, options = arrayOf(keep)),
@@ -126,6 +131,25 @@ class StoreBuildTest {
             message = name,
         )
         app.compilePatch(app("$fast\n$hot").replace("\"\" +", "\"new\" +"), options = arrayOf(keep))
+    }
+
+    @Test
+    fun `a value that keep names follows a changed one at the next start`() {
+        fun app(n: Int) =
+            """
+            fun build(n: Int) = listOf(n)
+            val base = build($n)
+            val table = build(base[0])
+            fun result() = "" + base + table
+            """
+        val keep = "keep" to "table"
+        val app = Build(app(1), Build.DEFAULTS)
+        app.compileHost(keep)
+        assertContains(
+            app.compilePatch(app(2), options = arrayOf(keep)),
+            "table was computed from a changed value and keeps its old value in a running app",
+        )
+        assertEquals("[2][2]", app.run(app.host, patched = true))
     }
 
     @Test

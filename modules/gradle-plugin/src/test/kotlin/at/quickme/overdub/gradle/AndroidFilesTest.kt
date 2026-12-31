@@ -24,6 +24,7 @@ class AndroidFilesTest {
                 "src/main/assets/a.txt" to { it },
                 "native/arm64-v8a/liba.so" to { it },
                 "src/androidMain/rules/keep.txt" to { "-keep class $it" },
+                "rules.pro" to { "-keep class $it" },
                 "generated.txt" to { it },
             )
         for ((path, text) in files) app.write(path, text("a"))
@@ -90,6 +91,7 @@ class AndroidFilesTest {
         const val BUILD =
             """
                 androidResources { enable = true }
+                optimization { consumerKeepRules.file("rules.pro") }
             } }
             overdub { release = "1.0" }
             abstract class Names : DefaultTask() {

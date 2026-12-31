@@ -31,7 +31,11 @@ internal fun androidFiles(project: Project): ConfigurableFileCollection {
         try {
             project.extensions
                 .getByType(KotlinMultiplatformAndroidComponentsExtension::class.java)
-                .onVariants { files.addAll(project, it.sources) }
+                .onVariants {
+                    files.addAll(project, it.sources)
+                    // those that only the build file names
+                    files.from(it.consumerProguardFiles)
+                }
         } catch (e: NoClassDefFoundError) {
             throw GradleException(
                 "Overdub does not see the Android plugin of ${project.path}. Declare it where Overdub " +

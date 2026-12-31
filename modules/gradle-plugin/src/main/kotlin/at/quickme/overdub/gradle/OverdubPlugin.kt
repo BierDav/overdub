@@ -131,8 +131,9 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         when {
             overdub.release.isPresent -> ""
             project.gradle.parent == null -> AppModules.packageOf(project.path)
-            // The app can have a module with the same path.
-            else -> AppModules.packageOf("included:" + project.buildTreePath)
+            // The app can have a module with the same path. The folder of the build does not count,
+            // because it can have another name on another machine.
+            else -> AppModules.packageOf("included:" + project.rootProject.name + project.path)
         }
 
     /** A module without coroutines could not compile the template for them. */
@@ -278,7 +279,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             doFirst(WriteCompileOnlyPackages(absentPackages, compileOnly))
             // Only the app contains all of them, also those that the other modules do not see.
             doFirst(writeModules)
-            if (isApp && mode == OverdubMode.PATCH) doFirst(checkStarter)
+            if (isApp && mode != OverdubMode.HOST) doFirst(checkStarter)
             if (compare == null) inputs.files(data).withPropertyName("overdub.data")
             inputs.property("overdub.compileOnly", onlyToCompile.map { it.keys })
             inputs.property("overdub.users", users)
