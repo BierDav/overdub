@@ -126,10 +126,9 @@ internal class UpdateStore(
     fun worked() {
         val update = running
         if (update == null || isEnding) return
-        if (!update.worked || update.strikes != 0) {
-            isOpened = true
-            change(run::worked)
-        }
+        isOpened = true
+        // others may have failed since this process has looked
+        change { if (it.worked && it.strikes == 0) it else run.worked(it) }
         processes.decided()
     }
 
@@ -143,7 +142,7 @@ internal class UpdateStore(
             val new = edit(update)
             running = new
             memory = memory.copy(current = new)
-            save()
+            if (new != update) save()
         }
     }
 
@@ -306,16 +305,20 @@ internal class UpdateStore(
         goBack()
     }
 
+    /** An old process may still run an update that the app comes back to. */
+    private fun nextRound() = (memory.current?.round ?: 0) + 1
+
     /** To the update before the current one, which worked. */
     private fun goBack() {
-        val previous = memory.previous?.let { Current(it, worked = true, strikes = 0) }
+        val previous =
+            memory.previous?.let { Current(it, worked = true, strikes = 0, round = nextRound()) }
         memory = memory.copy(current = previous, previous = null)
         settle()
     }
 
     private fun takeNext() {
         val next = folder.read(NEXT) ?: return
-        val new = Current(numberOf(next), worked = false, strikes = 0)
+        val new = Current(numberOf(next), worked = false, strikes = 0, round = nextRound())
         if (new.number > memory.newest) {
             // if the disk is full, it can stay where it is
             if (!folder.write(new.file, next)) return

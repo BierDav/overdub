@@ -205,6 +205,39 @@ class ProcessesTest {
     }
 
     @Test
+    fun `a process that is older than the way back counts only itself`() {
+        history(1)
+        badStarts(2)
+        val old = start(isPhone = true).apply { ask("worked") }
+        old.ask("accept 2")
+        start(withUi = false, isPhone = true).ask("crashed")
+        repeat(2) { start(isPhone = true).apply { ask("worked") }.kill() }
+        assertStrikes(0)
+        old.ask("crashed")
+        assertStrikes(1)
+    }
+
+    @Test
+    fun `a bad run counts after the way back, too`() {
+        history(1)
+        val old = start(isPhone = true)
+        old.ask("accept 2")
+        start(withUi = false, isPhone = true).ask("crashed")
+        start(isPhone = true).apply { ask("worked") }.kill()
+        old.ask("crashed")
+        assertStrikes(1)
+    }
+
+    @Test
+    fun `an app that works says so also after other starts have failed`() {
+        history(1)
+        val app = start(withUi = false, isPhone = true)
+        badStarts(2)
+        app.ask("worked")
+        assertStrikes(0)
+    }
+
+    @Test
     fun `the UI of a second process counts next to one that is still starting`() {
         history(1)
         start().apply { ask("accept 2") }.kill()
