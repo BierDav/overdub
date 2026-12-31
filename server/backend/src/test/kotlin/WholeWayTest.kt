@@ -73,34 +73,91 @@ object App {
     }
 }
 
+internal const val CLI = "at.quickme.overdub.cli.MainKt"
+
+/** Starts [main] as a process of its own, and waits for its end. */
+internal fun java(
+    main: String,
+    vararg args: String,
+    token: String = "",
+    environment: Map<String, String> = emptyMap(),
+): String {
+    val process = javaProcess(main, *args).withEnvironment(token, environment).start()
+    return process.inputStream.bufferedReader().readText().also { process.waitFor() }
+}
+
+private fun javaProcess(main: String, vararg args: String) =
+    ProcessBuilder(
+        File(System.getProperty("java.home"), "bin/java").path,
+        // or Java 24 and later warn about JNA in the middle of what we read
+        "--enable-native-access=ALL-UNNAMED",
+        "-cp",
+        System.getProperty("java.class.path"),
+        main,
+        *args,
+    )
+
+private fun ProcessBuilder.withEnvironment(token: String, more: Map<String, String> = emptyMap()) =
+    redirectErrorStream(true).apply {
+        environment()["OVERDUB_TOKEN"] = token
+        environment() += more
+    }
+
+/**
+ * The command line in a terminal, with somebody in front of it who keeps the codes that they see.
+ *
+ * @param codes what they have kept before
+ */
+internal class Person(val codes: MutableList<String> = mutableListOf()) {
+    fun run(vararg args: String, token: String = "", folder: File): String {
+        val command = javaProcess(CLI, *args).command()
+        // a real terminal, which `script` has on Linux and on a Mac
+        val isMac = "Mac" in System.getProperty("os.name")
+        val quoted = command.joinToString(" ") { "'$it'" }
+        val process =
+            ProcessBuilder(
+                    if (isMac) listOf("script", "-q", "/dev/null") + command
+                    else listOf("script", "-qec", quoted, "/dev/null")
+                )
+                .directory(folder)
+                .withEnvironment(token)
+                .start()
+        val output = StringBuilder()
+        var read = 0
+        val input = process.inputStream.reader()
+        while (true) {
+            val letter = input.read()
+            if (letter < 0) break
+            output.append(letter.toChar())
+            val new = output.substring(read)
+            val answer =
+                when {
+                    new.endsWith("Press Enter to go on.") -> {
+                        codes.clear()
+                        codes += CODE.findAll(new).map { it.value }
+                        ""
+                    }
+                    new.endsWith("\n> ") ->
+                        codes[if ("the backup key" in new) codes.lastIndex else 0]
+                    else -> continue
+                }
+            read = output.length
+            process.outputStream.write("$answer\n".toByteArray())
+            process.outputStream.flush()
+        }
+        process.waitFor()
+        // what is on the second screen is gone when the command ends
+        return output.toString().substringAfterLast("\u001b[?1049l").replace("\r", "")
+    }
+
+    private companion object {
+        val CODE = Regex("([0-9A-Z]{4}-){6}[0-9A-Z]{4}")
+    }
+}
+
 /** The real command line publishes, and a real app asks. */
 class WholeWayTest {
     private val folder = createTempDirectory("overdub-whole-way").toFile()
-
-    private fun java(
-        main: String,
-        vararg args: String,
-        token: String = "",
-        environment: Map<String, String> = emptyMap(),
-    ): String {
-        val process =
-            ProcessBuilder(
-                    File(System.getProperty("java.home"), "bin/java").path,
-                    // or Java 24 and later warn about JNA in the middle of what we read
-                    "--enable-native-access=ALL-UNNAMED",
-                    "-cp",
-                    System.getProperty("java.class.path"),
-                    main,
-                    *args,
-                )
-                .redirectErrorStream(true)
-                .apply {
-                    environment()["OVERDUB_TOKEN"] = token
-                    environment() += environment
-                }
-                .start()
-        return process.inputStream.bufferedReader().readText().also { process.waitFor() }
-    }
 
     @Test
     fun `a branch gets a track from a checkout, and the app follows it`() = runBlocking {
@@ -123,9 +180,8 @@ class WholeWayTest {
                 }
                 .start()
         try {
-            val cli = "at.quickme.overdub.cli.MainKt"
             val key = File(folder, "overdub.key").path
-            val mainKey = java(cli, "keygen", "--one", key).trim().lines().last().trim('"')
+            val mainKey = java(CLI, "keygen", "--one", key).trim().lines().last().trim('"')
             val admin = User("admin", "Administrator", isAdmin = true)
             apps.connect(admin, null, AppSettings("Shop", mainKey, Plan.DEFAULT))
             val address =
@@ -133,7 +189,7 @@ class WholeWayTest {
             val home = File(folder, "home")
             fun track(action: String, vararg args: String) =
                 java(
-                        cli,
+                        CLI,
                         "track",
                         action,
                         *args,
@@ -149,7 +205,7 @@ class WholeWayTest {
                 "track setup --application-id at.quickme.shop --version-code 2000000000 --alias app"
             val answer =
                 java(
-                    cli,
+                    CLI,
                     *setup.split(' ').toTypedArray(),
                     "--keystore",
                     keystore.path,
@@ -166,7 +222,7 @@ class WholeWayTest {
             // where the command line looks for it without OVERDUB_TOKEN
             File(home, ".config/overdub/tokens/127.0.0.1/shop").apply {
                 parentFile.mkdirs()
-                writeText(java(cli, *laptop, environment = mapOf("OVERDUB_TOKEN" to owner)))
+                writeText(java(CLI, *laptop, environment = mapOf("OVERDUB_TOKEN" to owner)))
             }
 
             val code = File(folder, "code").apply { mkdirs() }
@@ -234,8 +290,7 @@ class WholeWayTest {
                 .start()
         try {
             val key = File(folder, "overdub.key").path
-            val cli = "at.quickme.overdub.cli.MainKt"
-            val publicKey = java(cli, "keygen", "--one", key).trim().lines().last().trim('"')
+            val publicKey = java(CLI, "keygen", "--one", key).trim().lines().last().trim('"')
             val admin = User("admin", "Administrator", isAdmin = true)
             val plan = Plan(listOf(Step(groups = listOf("staff")), Step(100)), Stop(devices = 0))
             apps.connect(admin, null, AppSettings("Shop", publicKey, plan))
@@ -249,7 +304,7 @@ class WholeWayTest {
                 java("at.quickme.overdub.server.App", data.path, publicKey, address, action)
             fun publish() =
                 java(
-                    cli,
+                    CLI,
                     "publish",
                     update.path,
                     "--key",
@@ -264,7 +319,7 @@ class WholeWayTest {
             assertEquals("runs as shipped\nwaiting false\n", start())
             assertContains(
                 java(
-                    cli,
+                    CLI,
                     "publish",
                     update.path,
                     "--key",
@@ -326,12 +381,11 @@ class WholeWayTest {
                 }
                 .start()
         try {
-            val cli = "at.quickme.overdub.cli.MainKt"
             val key = File(folder, "overdub.key")
             val backup = File(folder, "overdub.backup.key")
             val keys =
                 listOf(key, backup).map {
-                    java(cli, "keygen", "--one", it.path).trim().lines().last().trim('"')
+                    java(CLI, "keygen", "--one", it.path).trim().lines().last().trim('"')
                 }
             val release = File(folder, "project/overdub/1.4.0").apply { mkdirs() }
             File(release, "desktop.manifest").writeText("H\t$BUILD\n")
@@ -355,7 +409,7 @@ class WholeWayTest {
                     .lines()
             fun send(command: String, what: String, key: File, vararg more: String) =
                 java(
-                    cli,
+                    CLI,
                     command,
                     what,
                     "--project",
