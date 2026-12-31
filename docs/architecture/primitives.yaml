@@ -183,7 +183,7 @@ primitives:
   - id: hot-reload
     group: device
     name: Hot reload
-    summary: Finds the computer, fetches updates for the last build or a kept release and preserves UI state when Compose can reuse its groups and slots. Makes single remembered values and lambdas again when a function behind them changes. Optional Compose controls share a single animated status mark across a top bar in portrait, an upright left rail in landscape, a desktop icon beside the window, from AWT or Nucleus, that grows into the controls and a remote-operated panel on Android TV that can open from the player’s own settings. On the JVM, checks inferred types and upstream declarations before reusing a comparison and retries a failed incremental Kotlin compilation once for known diagnostics. Ends the continuous Gradle build that a killed session left behind.
+    summary: Finds the computer, fetches updates for the last build or a kept release and preserves UI state when Compose can reuse its groups and slots. If the whole UI has to start again, saved values go on. Makes single remembered values and lambdas again when a function behind them changes. Optional Compose controls share a single animated status mark across a top bar in portrait, an upright left rail in landscape, a desktop icon beside the window, from AWT or Nucleus, that grows into the controls and a remote-operated panel on Android TV that can open from the player’s own settings. On the JVM, checks inferred types and upstream declarations before reusing a comparison and retries a failed incremental Kotlin compilation once for known diagnostics. Ends the continuous Gradle build that a killed session left behind.
     code:
       - modules/dev/
       - modules/dev-ui/

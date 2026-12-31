@@ -677,12 +677,11 @@ class HotReloadTest {
                 val root = Node()
                 val recomposer = Recomposer(coroutineContext + clock)
                 val job = launch(clock, start = CoroutineStart.UNDISPATCHED) { recomposer.runRecomposeAndApplyChanges() }
-                var start by mutableStateOf(0)
                 lateinit var reloader: at.quickme.overdub.dev.HotReloader
                 val outer = Composition(NodeApplier(root), recomposer)
                 outer.setContent {
-                    reloader = at.quickme.overdub.dev.rememberHotReloader(Host) { start++ }
-                    key(start) { App() }
+                    reloader = at.quickme.overdub.dev.rememberHotReloader(Host)
+                    reloader.Content { App() }
                 }
                 var time = 0L
                 // Going back after a crash takes a few more than a change.
