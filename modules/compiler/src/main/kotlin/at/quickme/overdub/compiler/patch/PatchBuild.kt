@@ -14,7 +14,7 @@ import at.quickme.overdub.compiler.codegen.Extended
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
-import at.quickme.overdub.compiler.codegen.ONLY_REAL_ENUMS
+import at.quickme.overdub.compiler.codegen.UNORDERED
 import at.quickme.overdub.compiler.codegen.allOverridden
 import at.quickme.overdub.compiler.codegen.constant
 import at.quickme.overdub.compiler.codegen.create
@@ -24,7 +24,9 @@ import at.quickme.overdub.compiler.codegen.instanceFields
 import at.quickme.overdub.compiler.codegen.isAny
 import at.quickme.overdub.compiler.codegen.isDefaultAccessor
 import at.quickme.overdub.compiler.codegen.isInsideCode
+import at.quickme.overdub.compiler.codegen.isOrdered
 import at.quickme.overdub.compiler.codegen.loc
+import at.quickme.overdub.compiler.codegen.missingEnums
 import at.quickme.overdub.compiler.codegen.outerFile
 import at.quickme.overdub.compiler.codegen.real
 import at.quickme.overdub.compiler.parts.Clashes
@@ -551,7 +553,13 @@ internal fun OverdubExtension.patch(
         add(i)
     // `x::class` in unchanged native code would show the bridge class of an object that exists
     // only in the patch
-    val named = interp.filter { it.isDeclared() }.associate { Keys.cls(it) to superNames(it) }
+    val named =
+        interp
+            .filter { it.isDeclared() }
+            .associate {
+                val unordered = it.kind == ClassKind.ENUM_CLASS && !g.isOrdered(it)
+                Keys.cls(it) to superNames(it) + if (unordered) setOf(UNORDERED) else emptySet()
+            }
     // the code of an inline function belongs to its callers
     val looks =
         its.filter { it.fn?.isInline != true }.mapNotNull { i -> look(i, fns[i.key]?.first ?: -1) }
@@ -1003,8 +1011,7 @@ private fun look(i: Item, id: Int): Look? {
 
             // `x is Enum<*>` does not find the entries of the update
             override fun visitTypeOperator(expression: IrTypeOperatorCall) {
-                val name = expression.typeOperand.classFqName?.asString()
-                if (name in ONLY_REAL_ENUMS) types.add("kotlin.Enum")
+                expression.typeOperand.missingEnums(expression.argument.type)?.let(types::add)
                 super.visitTypeOperator(expression)
             }
         }

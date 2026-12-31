@@ -185,9 +185,46 @@ class RefusedPatchTest {
         val messages = app.compilePatch(app("A, B, C"), expectSuccess = false)
         val onlyInUpdate = "exists only in the update or is replaced by it"
         assertContains(messages, "a check for Enum does not find the entries of an enum")
-        assertContains(messages, "show needs a real enum, and an enum $onlyInUpdate")
+        assertContains(messages, "map needs a real enum, and Mode $onlyInUpdate")
         assertContains(messages, "current needs a real enum, and Mode $onlyInUpdate")
         assertContains(messages, "some needs a real enum, and Mode $onlyInUpdate")
+    }
+
+    @Test
+    fun `an enum of the update does not affect code for others`() {
+        fun app(entries: String) =
+            """
+            enum class Mode { $entries }
+            enum class Other { X, Y }
+            fun <T : Enum<T>> names(l: List<T>) = l.joinToString { it.name.lowercase() }
+            val label: (Enum<*>) -> String = { it.name }
+            fun keep(x: ArrayList<String>): Any = x as java.io.Serializable
+            inline fun <T : Enum<T>> T.or(o: T?): T { val me = this; return o ?: me }
+            fun result() = names(Other.entries) + label(Other.X) + keep(arrayListOf("k")) + Mode.A.or(Mode.entries.last()) + Mode.entries.size
+            """
+        assertPatchMatchesNative(app("A, B"), app("A, B, C"), Build.DEFAULTS)
+    }
+
+    /** The installed app has no class for an object with this interface that it can compare. */
+    @Test
+    fun `a new enum cannot be sorted if no installed one has its interface`() {
+        fun app(enum: String, use: String) =
+            """
+            interface Priced { val price: Int }
+            $enum
+            fun isOrdered(x: Any) = x is Comparable<*>
+            fun result(): Any = $use
+            """
+        val app = Build(app("", "isOrdered(1)"), Build.DEFAULTS)
+        app.compileHost()
+        val fruit = "enum class Fruit(override val price: Int) : Priced { PEAR(5), APPLE(1) }"
+        fun refused(use: String) = app.compilePatch(app(fruit, use), expectSuccess = false)
+        assertContains(refused("isOrdered(Fruit.PEAR)"), "a check for Comparable needs a real enum")
+        assertContains(refused("java.util.TreeSet(Fruit.entries)"), "TreeSet needs a real enum")
+        assertContains(
+            refused("Fruit.entries.sortedWith(compareByDescending { it })"),
+            "needs a real enum, and Fruit exists only in the update",
+        )
     }
 
     @Test

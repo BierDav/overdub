@@ -1,5 +1,7 @@
 package at.quickme.overdub.compiler.codegen
 
+import at.quickme.overdub.compiler.parts.Look
+import at.quickme.overdub.compiler.parts.superNames
 import org.jetbrains.kotlin.descriptors.ClassKind
 import org.jetbrains.kotlin.descriptors.Modality
 import org.jetbrains.kotlin.ir.declarations.*
@@ -7,6 +9,7 @@ import org.jetbrains.kotlin.ir.expressions.*
 import org.jetbrains.kotlin.ir.symbols.IrTypeParameterSymbol
 import org.jetbrains.kotlin.ir.types.*
 import org.jetbrains.kotlin.ir.util.*
+import org.jetbrains.kotlin.types.Variance
 
 /*
  * The entries of an enum in an update are objects of the interpreter, not of `java.lang.Enum`. They
@@ -25,20 +28,24 @@ private fun IrType?.isOnly(names: Set<String>): Boolean {
     else (c.owner as? IrClass)?.kotlinFqName?.asString() in names
 }
 
-/** @return the enum in [from] whose entries cannot be where the type [to] is */
-private fun FnGen.lost(to: IrType, from: IrType?): IrClass? {
-    val found = from?.let(::subst) as? IrSimpleType ?: return null
-    found.enumOfUpdate(g)?.let {
+/** @return the enum whose entries get from a value of the type [from] to where [to] is expected */
+internal fun Gen.lostEnum(from: IrType, to: IrType): IrClass? {
+    from.enumOfUpdate(this)?.let {
         return if (to.isOnly(ONLY_REAL_ENUMS) || to.isOnly(ORDERED) && !isOrdered(it)) it else null
     }
-    val expected = to as? IrSimpleType ?: return null
-    // `List<Enum<*>>`, and `EnumEntries<*>`, which is another class in an update
-    val of = found.arguments.map { it.typeOrNull }
-    if (expected.classFqName?.asString() == ENUM_ENTRIES)
-        return of.firstNotNullOfOrNull { it.enumOfUpdate(g) }
-    if (expected.arguments.size != of.size) return null
-    return expected.arguments.zip(of).firstNotNullOfOrNull { (t, f) ->
-        t.typeOrNull?.let { lost(it, f) }
+    val given = (from as? IrSimpleType)?.arguments ?: return null
+    val expected = (to as? IrSimpleType)?.arguments ?: return null
+    if (given.size != expected.size) return null
+    val parameters = to.classOrNull?.owner?.typeParameters.orEmpty()
+    return given.indices.firstNotNullOfOrNull { i ->
+        val a = given[i].typeOrNull ?: return@firstNotNullOfOrNull null
+        val b = expected[i].typeOrNull ?: return@firstNotNullOfOrNull null
+        // `(Enum<*>) -> String` for `(Mode) -> String`: the entries go the other way
+        val isInput =
+            parameters.getOrNull(i)?.variance == Variance.IN_VARIANCE ||
+                (expected[i] as? IrTypeProjection)?.variance == Variance.IN_VARIANCE ||
+                i < given.lastIndex && to.isFunctionOrKFunction()
+        if (isInput) lostEnum(b, a) else lostEnum(a, b)
     }
 }
 
@@ -46,14 +53,19 @@ private fun FnGen.lost(to: IrType, from: IrType?): IrClass? {
  * Whether native code can compare the entries. A new enum with an interface may only have a class
  * without that.
  */
-private fun FnGen.isOrdered(c: IrClass): Boolean {
+internal fun Gen.isOrdered(c: IrClass): Boolean {
     val e = if (c.kind == ClassKind.ENUM_ENTRY) c.parentAsClass else c
-    val bridge = g.cls(e, emptyMap()).nativeBridge ?: return true
-    return g.bridgeInfo[bridge]!!.second.any { it.kotlinFqName.asString() in ORDERED }
+    val bridge = cls(e, emptyMap()).nativeBridge ?: return true
+    return bridgeInfo[bridge]!!.second.any { it.kotlinFqName.asString() in ORDERED }
 }
 
-private fun FnGen.refuse(what: Any, c: Any): Nothing =
-    no("$what needs a real enum, and $c exists only in the update or is replaced by it")
+private fun FnGen.lost(to: IrType, value: IrExpression?): IrClass? =
+    value?.results().orEmpty().firstNotNullOfOrNull { g.lostEnum(subst(it.type), subst(to)) }
+
+private fun FnGen.refuse(what: Any, c: IrClass): Nothing = no(needsRealEnum(what, c))
+
+internal fun needsRealEnum(what: Any, c: IrClass) =
+    "$what needs a real enum, and ${c.name} exists only in the update or is replaced by it"
 
 /** Before the native [fn] gets its arguments. */
 internal fun FnGen.noRealEnum(
@@ -61,25 +73,55 @@ internal fun FnGen.noRealEnum(
     targs: List<IrType?>,
     peek: ((Int) -> IrExpression?)?,
 ) {
-    if (peek == null) noEnumReference(fn)
     val types = (fn as? IrConstructor)?.parentAsClass?.typeParameters.orEmpty() + fn.typeParameters
+    val given =
+        types.zip(targs).mapNotNull { (p, t) -> t?.let { p.symbol to subst(it) } }.toMap() +
+            ofReceiver(fn, peek)
     val c =
-        types.zip(targs).firstNotNullOfOrNull { (p, t) -> lost(p.defaultType, t) }
+        types.firstNotNullOfOrNull { p ->
+            given[p.symbol]?.let { g.lostEnum(it, p.defaultType) ?: ofSorted(fn, it) }
+        }
             ?: fn.parameters.indices.firstNotNullOfOrNull { i ->
                 // `vararg` looks at each of its elements
-                fn.parameters[i]
-                    .takeIf { it.varargElementType == null }
-                    ?.let { p ->
-                        peek?.invoke(i)?.results().orEmpty().firstNotNullOfOrNull {
-                            lost(p.type, it.type)
-                        }
-                    }
+                val p = fn.parameters[i].takeIf { it.varargElementType == null }
+                val value = peek?.invoke(i) ?: p?.defaultValue?.expression
+                p?.let { lost(it.type.substitute(given), value) ?: ofList(it.type, value) }
             }
             ?: return
-    refuse(nameOf(fn), c.name)
+    refuse(nameOf(fn), c)
 }
 
-private fun nameOf(fn: IrFunction): Any =
+/** Its elements have to be comparable, although its type does not say so. */
+private fun FnGen.ofSorted(fn: IrFunction, element: IrType): IrClass? =
+    element.enumOfUpdate(g)?.takeIf {
+        fn is IrConstructor &&
+            fn.parentAsClass.kotlinFqName.asString() in SORTED &&
+            !g.isOrdered(it)
+    }
+
+/** What the type parameters of its class are, as in `list.add(Mode.A)`. */
+private fun FnGen.ofReceiver(
+    fn: IrFunction,
+    peek: ((Int) -> IrExpression?)?,
+): Map<IrTypeParameterSymbol, IrType> {
+    if (fn.dispatchReceiverParameter == null) return emptyMap()
+    val c = fn.parentAsClass
+    val type = peek?.invoke(0)?.type?.let(::subst) as? IrSimpleType
+    if (type?.classOrNull != c.symbol) return emptyMap()
+    return c.typeParameters
+        .zip(type.arguments) { p, a -> a.typeOrNull?.let { p.symbol to it } }
+        .filterNotNull()
+        .toMap()
+}
+
+/** `Mode.entries` is another class in an update. */
+private fun FnGen.ofList(to: IrType, value: IrExpression?): IrClass? {
+    if (to.classFqName?.asString() != ENUM_ENTRIES) return null
+    val of = (value?.type?.let(::subst) as? IrSimpleType)?.arguments.orEmpty()
+    return of.firstNotNullOfOrNull { it.typeOrNull.enumOfUpdate(g) }
+}
+
+internal fun nameOf(fn: IrFunction): Any =
     when {
         fn.kotlinFqName.asString().startsWith("kotlinx.serialization.") -> "its serializer"
         fn is IrConstructor -> fn.parentAsClass.name
@@ -89,25 +131,13 @@ private fun nameOf(fn: IrFunction): Any =
         else -> fn.name
     }
 
-/** Nobody knows what calls [fn] as a lambda or through a reference such as `::show`. */
-internal fun FnGen.noEnumReference(fn: IrFunction) {
-    if (g.hasEnums && fn.parameters.any { it.type.isOnly(ENUM) }) refuse(nameOf(fn), "an enum")
-}
-
 /** What the function [fn] returns. */
 internal fun FnGen.noRealEnumFrom(fn: IrFunction, value: IrExpression?) =
     noRealEnum(nameOf(fn), fn.returnType, value)
 
 /** Where a variable, a property or a result has the type `Enum`, nobody knows what is in it. */
 internal fun FnGen.noRealEnum(name: Any, type: IrType, value: IrExpression?) {
-    if (type.isOnly(ENUM))
-        value
-            ?.results()
-            .orEmpty()
-            .firstNotNullOfOrNull { lost(type, it.type) }
-            ?.let {
-                refuse(name, it.name)
-            }
+    lost(type, value)?.let { refuse(name, it) }
 }
 
 /** The start value of a property or field. */
@@ -120,16 +150,29 @@ private fun IrExpression.results(): List<IrExpression> =
         is IrWhen -> branches.flatMap { it.result.results() }
         is IrContainerExpression -> (statements.lastOrNull() as? IrExpression)?.results().orEmpty()
         is IrTry -> tryResult.results() + catches.flatMap { it.result.results() }
-        is IrTypeOperatorCall if operator == IrTypeOperator.IMPLICIT_CAST -> argument.results()
+        is IrTypeOperatorCall if operator == IrTypeOperator.IMPLICIT_CAST ->
+            argument.results() + this
         else -> listOf(this)
     }
 
 /** `x is Enum<*>` would be false for the entries of the update. */
-internal fun FnGen.noEnumCheck(c: IrClass) {
-    if (c.kotlinFqName.asString() in ONLY_REAL_ENUMS && g.hasEnums)
+internal fun FnGen.noEnumCheck(c: IrClass, value: IrType) {
+    val name = c.kotlinFqName.asString()
+    if (name in ONLY_REAL_ENUMS && g.enums.any { subst(value).canHold(it) })
         no(
             "a check for ${c.name} does not find the entries of an enum that the update changes or adds"
         )
+    if (name in ORDERED)
+        g.ownEnums
+            .firstOrNull { !g.isOrdered(it) && subst(value).canHold(superNames(it)) }
+            ?.let { refuse("a check for ${c.name}", it) }
+}
+
+/** @param supers the names of a class and of all above it */
+private fun IrType.canHold(supers: Set<String>): Boolean {
+    val c = (this as? IrSimpleType)?.classifier ?: return true
+    return if (c is IrTypeParameterSymbol) c.owner.superTypes.all { it.canHold(supers) }
+    else (c.owner as? IrClass)?.kotlinFqName?.asString() in supers
 }
 
 /**
@@ -144,7 +187,35 @@ internal fun FnGen.ofAny(f: IrFunction): IrSimpleFunction? {
     return r.allOverridden().firstOrNull { it.parent == any }
 }
 
-private val ENUM = setOf("kotlin.Enum", "java.lang.Enum")
-internal val ONLY_REAL_ENUMS = ENUM + "java.io.Serializable"
+/**
+ * For [Look.types]: what native code with a check of [value] for this class does not see, or null.
+ * Not if the value cannot be an entry, as in `list as Serializable`.
+ */
+internal fun IrType.missingEnums(value: IrType): String? {
+    val name = classFqName?.asString()
+    val kind =
+        when (name) {
+            in ONLY_REAL_ENUMS -> "kotlin.Enum"
+            in ORDERED -> UNORDERED
+            else -> return null
+        }
+    val of = value.classFqName?.asString() ?: return kind
+    return kind + Look.AND + of
+}
+
+private val ONLY_REAL_ENUMS = setOf("kotlin.Enum", "java.lang.Enum", "java.io.Serializable")
 private val ORDERED = setOf("kotlin.Comparable", "java.lang.Comparable")
+private val SORTED =
+    listOf(
+            "TreeSet",
+            "TreeMap",
+            "PriorityQueue",
+            "concurrent.PriorityBlockingQueue",
+            "concurrent.ConcurrentSkipListSet",
+            "concurrent.ConcurrentSkipListMap",
+        )
+        .mapTo(HashSet()) { "java.util.$it" }
 private const val ENUM_ENTRIES = "kotlin.enums.EnumEntries"
+
+/** Among the names of a class: an enum that native code cannot compare, see [isOrdered]. */
+internal const val UNORDERED = "no Comparable"

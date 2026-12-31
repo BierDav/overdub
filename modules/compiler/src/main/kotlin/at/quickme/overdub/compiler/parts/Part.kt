@@ -42,10 +42,15 @@ internal class Look(
     val types: Set<String>,
 ) {
     /** @param supers the names of a class and of all above it */
-    fun sees(supers: Set<String>) = types.any { it == ANY || it in supers }
+    fun sees(supers: Set<String>) = types.any {
+        it == ANY || it.split(AND).all { name -> name in supers }
+    }
 
     companion object {
         const val ANY = "kotlin.Any"
+
+        /** Between two names: only a class with both of them matters. */
+        const val AND = "&"
     }
 }
 

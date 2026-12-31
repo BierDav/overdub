@@ -99,6 +99,10 @@ private fun FnGen.call0(e: IrCall, w: Int): Pair<Int, Int> {
     }
     if (n == "invoke" && pcn != null && isFn(fn0.parentAsClass)) {
         val rc = a[0]
+        val inputs = (rc?.type as? IrSimpleType)?.arguments.orEmpty()
+        for ((given, type) in a.drop(1).zip(inputs)) type.typeOrNull?.let {
+            noRealEnum("a lambda", it, given)
+        }
         val lam = (rc as? IrGetValue)?.let { vars[it.symbol] as? LamArg }
         if (lam != null)
             return inlineLambda(lam, a.drop(1).map { it!! }, w, kindOf(e.type)) to kindOf(e.type)
@@ -1060,6 +1064,7 @@ private fun FnGen.inline(t: IrSimpleFunction, e: IrFunctionAccessExpression, w: 
     for ((i, p) in
         t.parameters.withIndex().sortedBy { if (e.arguments[it.index] != null) 0 else 1 }) {
         val a = e.arguments[i] // defaults run after all given arguments
+        noRealEnum(nameOf(t), p.type.substitute(nt), a)
         if (g.inlinableParam(t, i)) {
             if (a is IrFunctionExpression) {
                 binds.add(p.symbol to LamArg(a, saved, sT, source))

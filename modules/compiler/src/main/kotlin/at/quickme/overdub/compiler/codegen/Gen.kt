@@ -5,6 +5,7 @@ package at.quickme.overdub.compiler.codegen
 import at.quickme.overdub.compiler.host.AbsentLibraries
 import at.quickme.overdub.compiler.parts.Others
 import at.quickme.overdub.compiler.parts.Version
+import at.quickme.overdub.compiler.parts.superNames
 import at.quickme.overdub.op.Op
 import org.jetbrains.kotlin.descriptors.*
 import org.jetbrains.kotlin.ir.*
@@ -109,10 +110,12 @@ internal constructor(
     fun isInterp(c: IrClass): Boolean =
         c in interp || (isApp(c) && c.isInsideCode()) || others.replaced(c)
 
-    /** Whether the update has an enum, whose entries are then no objects of `kotlin.Enum`. */
-    val hasEnums by lazy {
-        interp.any { it.kind == ClassKind.ENUM_CLASS } ||
-            others.parts.any { p -> p.classes.values.any { "kotlin.Enum" in it } }
+    val ownEnums by lazy { interp.filter { it.kind == ClassKind.ENUM_CLASS } }
+
+    /** The enums in the update, each with the names of all above it. */
+    val enums: List<Set<String>> by lazy {
+        ownEnums.map(::superNames) +
+            others.parts.flatMap { p -> p.classes.values.filter { "kotlin.Enum" in it } }
     }
 
     /** Whether there is code to call, also if only another module has it. */
@@ -871,6 +874,9 @@ internal constructor(
                 if (oi || isNewMember(o)) g.methods.getOrPut(Keys.member(o)) { adapt(m, o) }
                 else {
                     g.bridge["bm:" + Keys.fn(o)] = m
+                    lostEnum(r.returnType, o.returnType)?.let {
+                        m.bad = needsRealEnum(nameOf(r), it)
+                    }
                     if (
                         jvm &&
                             (isApp(o.parentAsClass) || isOther(o.parentAsClass)) &&

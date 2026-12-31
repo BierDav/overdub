@@ -33,7 +33,7 @@ private fun FnGen.opType(t: IrType): IrType =
     if (((t as? IrSimpleType)?.classifier as? IrTypeParameterSymbol)?.owner?.isReified == false) t
     else subst(t)
 
-fun FnGen.isType(r: Int, t0: IrType, d: Int) {
+fun FnGen.isType(r: Int, t0: IrType, d: Int, of: IrType? = null) {
     val t = opType(t0) as? IrSimpleType ?: no("dynamic")
     val nul = t.isMarkedNullable()
     val end = Label()
@@ -44,7 +44,7 @@ fun FnGen.isType(r: Int, t0: IrType, d: Int) {
             emit(Op.LDI, d, 1)
             return
         }
-        return isType(r, if (t.isMarkedNullable()) b.makeNullable() else b, d)
+        return isType(r, if (t.isMarkedNullable()) b.makeNullable() else b, d, of)
     }
     if (nul) {
         emit(Op.LDI, d, 1)
@@ -59,7 +59,7 @@ fun FnGen.isType(r: Int, t0: IrType, d: Int) {
         emit(Op.LDI, d, 0)
         mark(y)
     } else {
-        noEnumCheck(o)
+        of?.let { noEnumCheck(o, it) }
         val b = tmp()
         emit(Op.MOVO, b, r)
         native(Native("is:" + Keys.cls(o), if (g.isApp(o)) o.outerFile() else null, "is", o), b)
@@ -106,7 +106,7 @@ internal fun FnGen.typeOp(e: IrTypeOperatorCall, w: Int): Int {
             val t = tmp()
             evTo(a, t, 0)
             val r = tmp()
-            isType(t, e.typeOperand, r)
+            isType(t, e.typeOperand, r, a.type)
             if (e.operator == IrTypeOperator.NOT_INSTANCEOF) emit(Op.NOT, r, r)
             return r
         }
@@ -131,7 +131,7 @@ internal fun FnGen.typeOp(e: IrTypeOperatorCall, w: Int): Int {
                 return r
             }
             val b = tmp()
-            isType(t, to, b)
+            isType(t, to, b, a.type)
             val ok = Label()
             jmp(ok, Op.JNZ, b)
             val p = f.n
@@ -147,7 +147,7 @@ internal fun FnGen.typeOp(e: IrTypeOperatorCall, w: Int): Int {
             val t = tmp()
             evTo(a, t, 0)
             val b = tmp()
-            isType(t, e.typeOperand, b)
+            isType(t, e.typeOperand, b, a.type)
             val ok = Label()
             jmp(ok, Op.JNZ, b)
             emit(Op.NUL, t)
@@ -626,7 +626,6 @@ private fun FnGen.bounds(l: List<IrExpression>, fn: IrSimpleFunction) = l.mapInd
 
 internal fun FnGen.richFn(e: IrRichFunctionReference, w: Int): Int {
     val fn = e.invokeFunction
-    noEnumReference(fn)
     val d = d(w)
     val br = bounds(e.boundValues, fn)
     val sam =
@@ -736,7 +735,6 @@ internal fun FnGen.lambda(
     suspends: Boolean = e.function.isSusp,
 ): Int {
     val fn = e.function
-    noEnumReference(fn)
     val m = top
     val c = child(fn, suspends)
     closure(d, c, capRegs(c.capsList), fn.parameters.size, suspends, null)
@@ -769,7 +767,6 @@ internal fun FnGen.localFn(fn: IrFunction): GFn {
 
 internal fun FnGen.fnRef(e: IrFunctionReference, w: Int): Int {
     val fn = e.symbol.owner
-    noEnumReference(fn)
     val n = fn.parameters.size
     val bound = (0 until n).filter { e.arguments.getOrNull(it) != null }
     val br = bound.map { i ->
