@@ -53,6 +53,9 @@ internal class StartArguments(
         }
 
         private fun of(c: IrClass, all: List<Item>): StartArguments? {
+            // Kotlin/JVM takes only the init blocks out of the constructor of a value class. It has
+            // one field, so there is nothing to share.
+            if (c.isValue) return null
             val start = c.primaryConstructor ?: return null
             val parts = all.filter {
                 if (it.kind == "ctor") it.owner === start
