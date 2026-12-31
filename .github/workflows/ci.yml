@@ -249,12 +249,18 @@ jobs:
 
   verify:
     name: Verify
-    # Without the Macs there is nothing to say yet.
-    if: ${{ always() && !inputs.version && !github.event.pull_request.draft }}
+    # Also fails for a draft, on purpose. Without the Mac jobs it must not look ready to merge.
+    if: ${{ always() && !inputs.version }}
     needs: [lint, compiler, plugin, plugin-mac, apps, apps-mac]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - run: test "$RESULTS" = "success success success success success success"
+      - run: |
+          if [ "$DRAFT" = true ]; then
+            echo "::error title=Still a draft::The Mac jobs have not run. Mark the pull request as ready to start all jobs."
+            exit 1
+          fi
+          test "$RESULTS" = "success success success success success success"
         env:
+          DRAFT: ${{ github.event.pull_request.draft }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
