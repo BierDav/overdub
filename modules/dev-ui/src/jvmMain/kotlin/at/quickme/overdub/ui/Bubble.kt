@@ -73,7 +73,13 @@ internal fun Bubble(
     // Without this the controls would disappear before the bubble has closed.
     var page by remember { mutableStateOf(state.page) }
     if (open) page = state.page
-    MaterialTheme(colorScheme = sheetColors(), motionScheme = devMotion) {
+    MaterialTheme(
+        colorScheme = sheetColors(),
+        motionScheme = devMotion,
+        // Nucleus hands the theme of the app on to every window that is opened inside of it.
+        shapes = Shapes(),
+        typography = Typography(),
+    ) {
         Box(
             Modifier.fillMaxSize().pointerInput(Unit) {
                 awaitPointerEventScope {

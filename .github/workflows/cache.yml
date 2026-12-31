@@ -26,7 +26,7 @@ jobs:
               releaseFiles :overdub-cli:installDist :overdub-compiler:testClasses :overdub-compiler:conformanceTestClasses
               :overdub-compiler:fetchKotlinTests :overdub-gradle-plugin:testClasses :overdub-cli:testClasses
               :overdub-apk:testClasses :overdub-apk-tools:testClasses :overdub-runtime:jvmTestClasses
-              :overdub-dev:jvmTestClasses :overdub-dev-ui:jvmTestClasses spotlessCheck detekt
+              :overdub-dev:jvmTestClasses :overdub-dev-ui:jvmTestClasses :overdub-dev-ui:jvmNucleusTestClasses spotlessCheck detekt
             # One after the other. Together they need more memory than there is.
             more: updates modules resources other
           - cache: android
@@ -44,11 +44,12 @@ jobs:
             os: macos-15
             tasks: >-
               releaseFiles :overdub-cli:installDist :overdub-gradle-plugin:testClasses :overdub-runtime:macosArm64Test
+              :overdub-dev-ui:jvmNucleusTestClasses
             sample: iosSimulatorApp -PagentTools=true
             more: apple-resources apple-modules apple-apps
           - cache: windows
             os: windows-latest
-            tasks: :overdub-cli:installDist :overdub-cli:testClasses
+            tasks: :overdub-cli:installDist :overdub-cli:testClasses :overdub-dev-ui:jvmNucleusTestClasses
             agents: true
     steps:
       - uses: actions/checkout@v7
