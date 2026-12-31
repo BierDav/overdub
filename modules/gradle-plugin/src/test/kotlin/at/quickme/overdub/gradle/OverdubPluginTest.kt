@@ -81,6 +81,31 @@ class OverdubPluginTest {
         app.delete()
     }
 
+    /** The order in `plugins` is the one in which the compiler would run them. */
+    @Test
+    fun `an app can apply the serialization plugin after Overdub`() {
+        val overdub = """id("at.quickme.overdub") version "${app.version}""""
+        app.write(
+            "build.gradle.kts",
+            build("1.10.2")
+                .replace(overdub, "$overdub\nkotlin(\"plugin.serialization\") version \"2.5.0\"")
+                .replace("allWarningsAsErrors = true", "")
+                .replace(
+                    "sourceSets.commonMain.dependencies {",
+                    "sourceSets.commonMain.dependencies {\nimplementation(\"org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0\")",
+                ),
+        )
+        app.write(
+            "src/commonMain/kotlin/Size.kt",
+            """
+            @kotlinx.serialization.Serializable
+            class Size(val width: Int) { init { require(width > 0) } }
+            """,
+        )
+        app.run("compileKotlinDesktop")
+        app.delete()
+    }
+
     @Test
     fun `store build, update and update with another library`() {
         app.write(

@@ -51,6 +51,7 @@ dependencies {
     testImplementation(libs.r8)
     // The compiler loads its plugins anew every time, unless the test process has them already.
     testRuntimeOnly(libs.compose.compiler)
+    testRuntimeOnly(libs.serialization.compiler)
 
     // What the small apps in the tests are compiled against.
     fixtureClasspath(kotlin("stdlib", libs.versions.kotlin.get()))
@@ -60,6 +61,8 @@ dependencies {
     fixtureClasspath(libs.compose.ui.text.desktop)
     fixtureClasspath(libs.coroutines.core.jvm)
     fixtureClasspath(libs.compose.compiler)
+    fixtureClasspath(libs.serialization.compiler)
+    fixtureClasspath(libs.serialization.core.jvm)
 }
 
 /** What the test harness needs to know, see `Compiler.kt`. */
