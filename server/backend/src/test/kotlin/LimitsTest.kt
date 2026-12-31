@@ -286,15 +286,19 @@ internal class LimitsTest : TestServer() {
                 }
             }
             isCounting.await()
-            val time = measureTime {
-                assertEquals(update, device(1))
-                newKey()
-                number += 10
-                withdraw()
-                assertEquals(number, device(2))
+            try {
+                val time = measureTime {
+                    assertEquals(update, device(1))
+                    newKey()
+                    number += 10
+                    withdraw()
+                    assertEquals(number, device(2))
+                }
+                assertTrue(time < 20.seconds, "$time")
+            } finally {
+                // whoever counts does not end by itself, also if something above has failed
+                isDone.complete(Unit)
             }
-            isDone.complete(Unit)
-            assertTrue(time < 20.seconds, "$time")
         }
     }
 
