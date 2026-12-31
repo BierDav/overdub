@@ -90,7 +90,7 @@ internal const val IS_SHIPPED = "CASE WHEN f.label = '' THEN 1 ELSE 0 END AS is_
 internal fun Transaction.end(app: String, build: String): Rollouts.File? =
     one(
         """SELECT r.*, f.name AS file, $IS_SHIPPED FROM rollouts r JOIN files f ON f.rollout = r.id
-            WHERE r.app = ? AND r.track = ? AND r.state = ? AND r.plan = ? AND f.build = ?
+            WHERE r.app = ? AND r.track = ? AND r.feed = '' AND r.state = ? AND r.plan = ? AND f.build = ?
             AND f.is_back = 0 AND f.label = '' ORDER BY r.place DESC, r.number DESC LIMIT 1""",
         app,
         MAIN_TRACK,

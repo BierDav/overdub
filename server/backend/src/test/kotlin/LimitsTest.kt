@@ -16,6 +16,8 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTime
 
 /**
  * Anybody can make up devices, and whoever has stolen a key and a token can upload as much as they
@@ -161,5 +163,35 @@ internal class LimitsTest : TestServer() {
         pass(1)
         val left = db.use { count("SELECT count(*) FROM rollouts WHERE state <> 'DONE'") }
         assertEquals(0, left)
+    }
+
+    /** Each of them has the only connection to SQLite, and the owner waits. */
+    @Test
+    fun `very many updates of a thief slow nothing down`() = test {
+        connect()
+        val update = publish()
+        val many = 20_000
+        db.use {
+            run(
+                """INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan,
+                created_by, created_at, key_since)
+                WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < $many)
+                SELECT 'x' || i, app, title, number + 9 + i, 'REPLACED', 0, 1, plan, 'x', created_at,
+                key_since FROM rollouts, s"""
+            )
+            run(
+                """INSERT INTO files (name, rollout, build, label, is_back, content)
+                SELECT id, id, '$BUILD', 'x', 0, content FROM rollouts r,
+                (SELECT content FROM files LIMIT 1) c WHERE id LIKE 'x%'"""
+            )
+        }
+        newKey()
+        number = update + 1_000_000
+        withdraw()
+        val time = measureTime {
+            tracks.cleanUp()
+            for (i in 1..50) assertEquals(number, device(i))
+        }
+        assertTrue(time < 5.seconds, "$time")
     }
 }

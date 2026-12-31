@@ -145,6 +145,8 @@ internal class WithdrawalTest : TestServer() {
             val update = publish(BUILD, OTHER)
             assertEquals(update, device(1))
             earlier(update, highest)
+            // nothing is left to do for a start, however often
+            repeat(2) { Database(url).close() }
             assertNull(device(2))
             // whoever has it is not forgotten
             assertContains(
@@ -190,6 +192,30 @@ internal class WithdrawalTest : TestServer() {
         assertEquals(repair, device(1, "running $end worked"))
         assertEquals(repair, device(3))
         assertEquals(1, ask<App>("GET", "/apps/shop").rollouts.count { it.state == State.RUNNING })
+    }
+
+    /**
+     * An earlier release trusts the keys one and two, the next one two and three. The place of a
+     * key in their lists is not the same, so the server goes by when its owner has entered it.
+     */
+    @Test
+    fun `releases may trust different lists of keys`() = test {
+        connect()
+        val first = publish(BUILD, OTHER)
+        newKey()
+        // the earlier release has had both keys, the later one trusts only the second of them
+        val second = publish(OTHER)
+        assertEquals(first, device(1))
+        assertEquals(second, device(2, build = OTHER))
+        assertEquals(second, device(3, "running $first worked", build = OTHER))
+        val refused = publish(listOf(signed(OTHER, number + 5)), to = "withdrawals")
+        assertEquals(BUILD, refused.bodyAsText().lines().last())
+        newKey()
+        number += 10
+        val both = listOf(BUILD, OTHER).map { signed(it, number) }
+        assertEquals(HttpStatusCode.OK, publish(both, to = "withdrawals").status)
+        assertEquals(number, device(1, "running $first worked"))
+        assertEquals(number, device(2, "running $second worked", build = OTHER))
     }
 
     /** Then it does not know since when. */

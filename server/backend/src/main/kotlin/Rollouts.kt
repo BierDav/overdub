@@ -80,7 +80,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             // It counts for no plan. As a device of the same build it would only change the numbers
             // of a rollout on Main.
             note(app, report, time)
-            val files = offered(app, if (isApk) null else track, build)
+            val files = offered(app, track, build)
             // after the end, only whoever runs the last one still hears of it
             val open = files.filter { ended == false || it.rollout.number == report.running }
             return@use offer(open, build, report, time)
@@ -112,7 +112,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         note(app, report, time)
         // First, so that nobody has to read what is older: it can be very much.
         val end = if (isApk) null else end(app, build)
-        val rollouts = offered(app, if (isApk) null else MAIN_TRACK, build, end?.rollout?.order)
+        val rollouts = offered(app, MAIN_TRACK, build, end?.rollout?.order)
         // It has to go back before it gets anything newer: a later update may crash, and then the
         // app returns to this one, and refuses the way back because its number is too small.
         // One that arrives after we have asked for it comes with the next check.
@@ -133,25 +133,27 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         offer(rollouts, build, report, time)
     }
 
-    /** The newest first. */
+    /** The newest first. An APK has its track in the name of its [build]. */
     private fun Transaction.offered(
         app: String,
-        track: String?,
+        track: String,
         build: String,
         since: Order? = null,
-    ): List<File> =
-        query(
+    ): List<File> {
+        val isApk = build.startsWith("apk/")
+        return query(
             """SELECT r.*, f.name AS file, $IS_SHIPPED FROM rollouts r JOIN files f ON f.rollout = r.id
-            WHERE r.app = ? AND f.build = ? AND f.is_back = 0 AND (r.place, r.number) >= (?, ?)
-            AND (r.track = ? OR ? = '') ORDER BY r.place DESC, r.number DESC LIMIT 20""",
+            WHERE r.app = ? AND r.track = ? AND r.feed = ? AND f.build = ? AND f.is_back = 0
+            AND (r.place, r.number) >= (?, ?) ORDER BY r.place DESC, r.number DESC LIMIT 20""",
             app,
+            if (isApk) build.substringAfterLast('/') else track,
+            if (isApk) build else "",
             build,
             since?.place ?: 0,
             since?.number ?: 0,
-            track.orEmpty(),
-            track.orEmpty(),
             row = ::File,
         )
+    }
 
     private fun Transaction.offer(
         rollouts: List<File>,
@@ -160,15 +162,21 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         time: Long,
     ): String {
         val lane = rollouts.firstOrNull()?.rollout ?: return ""
+        // what is older than all of these changes nothing, and it can be very much
+        val since = rollouts.minOf { it.rollout.order }
         val offers =
             query(
                     """SELECT o.rollout, r.place, r.number, o.failed_at FROM offers o JOIN rollouts r ON r.id = o.rollout
-                WHERE o.device = ? AND o.build = ? AND r.app = ? AND r.track = ?
+                WHERE o.device = ? AND o.build = ? AND r.app = ? AND r.track = ? AND r.feed = ?
+                AND (r.place, r.number) >= (?, ?)
                 ORDER BY r.place DESC, r.number DESC LIMIT 100""",
                     report.device,
                     build,
                     lane.app,
                     lane.track,
+                    lane.feed,
+                    since.place,
+                    since.number,
                 ) {
                     it.getString("rollout") to
                         Offer(

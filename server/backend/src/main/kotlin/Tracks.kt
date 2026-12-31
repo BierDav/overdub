@@ -400,11 +400,14 @@ internal constructor(
     /**
      * All but the last two of each channel, and the last one that is done: until the next one is,
      * whoever is not in it yet gets that one, also from the page that installs Main.
+     *
+     * CROSS JOIN tells SQLite to begin with the APKs. From the rollouts, it would compare every
+     * update of a thief with all others, and nobody else has the database meanwhile.
      */
     private fun Transaction.oldMainApks(): List<String> =
         query(
-            """SELECT r.id FROM apks a JOIN rollouts r ON r.id = a.rollout
-            WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.app = r.app AND t.name = r.track)
+            """SELECT r.id FROM apks a CROSS JOIN rollouts r
+            WHERE r.id = a.rollout AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.app = r.app AND t.name = r.track)
             AND EXISTS (SELECT 1 FROM rollouts n JOIN apks b ON b.rollout = n.id
                 WHERE n.app = r.app AND n.track = r.track AND n.feed = r.feed AND (n.place, n.number) > (r.place, r.number)
                 ORDER BY n.place, n.number LIMIT 1 OFFSET 1)

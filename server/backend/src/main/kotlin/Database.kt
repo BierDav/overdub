@@ -181,7 +181,7 @@ class Database(url: String) : AutoCloseable {
                 name TEXT NOT NULL, rollout TEXT NOT NULL REFERENCES rollouts(id) ON DELETE CASCADE,
                 build TEXT NOT NULL, label TEXT NOT NULL, is_back INTEGER NOT NULL,
                 content BLOB NOT NULL, PRIMARY KEY (rollout, build, is_back));
-            CREATE INDEX IF NOT EXISTS files_by_build ON files (build);
+            CREATE INDEX IF NOT EXISTS files_by_build ON files (build, name);
             CREATE TABLE IF NOT EXISTS apks (
                 rollout TEXT PRIMARY KEY REFERENCES rollouts(id) ON DELETE CASCADE,
                 name TEXT NOT NULL, size BIGINT NOT NULL, version_code BIGINT NOT NULL, certificate TEXT NOT NULL);
