@@ -129,7 +129,8 @@ class HotReloadRefreshTest {
             """
             $ROWS
             val content: @Composable () -> Unit = { Rows { row(word()) } }
-            object Page { val content: @Composable () -> Unit = { Rows { row(word()) } } }
+            // Compose does not keep this lambda itself, like all of them on iOS.
+            object Page { val content: @Composable () -> Unit = { Rows(@DontMemoize { row(word()) }) } }
             """,
             show = { "$it $it" },
         )

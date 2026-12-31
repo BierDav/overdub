@@ -79,7 +79,7 @@ private constructor(
         val target = if (partial) PartFile.read(saved, part.installed) else part
         part.names = names
         val state = old?.merge(target, part, this) ?: if (partial) return false else this
-        // The function around it can be in a file that this comparison did not see.
+        // The function around a site can be in a file that this comparison did not see.
         if (partial && missesSite(target, ext.others.parts)) return false
         val patched = state.rows.filter { it.id >= 0 }.associateBy { it.id }
         val keys = target.entries.mapTo(linkedSetOf()) { patched.getValue(it.id).key }
@@ -216,7 +216,8 @@ private constructor(
         private fun callerInput(part: Part): String {
             val graph =
                 part.reload.map { item ->
-                    listOf(item.reason != null, item.names, item.uses).joinToString("\t")
+                    listOf(item.reason != null, item.keepsForCallers, item.names, item.uses)
+                        .joinToString("\t")
                 }
             return Manifest.idOf(listOf(signature(listOf(part), emptySet())), graph)
         }
@@ -243,18 +244,28 @@ private constructor(
         private fun List<ReloadItem>.unprepared() = flatMap { it.sites }.filter { !it.isPrepared }
 
         /** What must not change without another look at all sites. */
-        private fun behindSites(items: List<ReloadItem>): Set<String> {
+        private fun behindSites(items: List<ReloadItem>, others: List<Part>): Set<String> {
             val uses = items.unprepared().flatMapTo(HashSet()) { it.uses }
-            for (i in ReloadItem.behind(uses, ReloadItem.byName(items))) uses += i.uses
+            val byName = ReloadItem.byName(others.flatMap { it.reload } + items)
+            for (i in ReloadItem.behind(uses, byName)) uses += i.uses
+            // those with a group run again on their own, such as the screens of a NavHost
+            uses.removeAll { name -> byName[name]?.all { it.group != null } == true }
             return uses
         }
 
-        private fun missesSite(target: Part, others: List<Part>): Boolean {
+        /**
+         * Whether a full comparison would choose other functions for the sites than [target] has: a
+         * change reaches a new one, or a function has to come or go because of what it calls.
+         */
+        fun missesSite(target: Part, others: List<Part>): Boolean {
             val items = target.reload
             val all = others.flatMap { it.reload } + items
             val ids = target.entries.mapTo(HashSet()) { it.id }
-            val callers = ReloadItem.callers(all).intersect(items.toSet())
-            if (callers.any { it.group!!.entry >= 0 && it.group.entry !in ids }) return true
+            val callers = ReloadItem.callers(all)
+            for (i in items) {
+                if (i in callers && !i.isStuck && i.group!!.entry !in ids) return true
+                if (i.refreshed >= 0 && i !in callers && i.sites.none { it.isPrepared }) return true
+            }
             val reached = ReloadItem.reached(all)
             return items.unprepared().any { site -> site.uses.any { it in reached } }
         }
@@ -295,7 +306,7 @@ private constructor(
             }
             if (rows.distinctBy { it.key }.size != rows.size) return null
             val sensitive = buildSet {
-                addAll(behindSites(part.reload))
+                addAll(behindSites(part.reload, ext.others.parts))
                 for (i in items) if (i.reinit()) {
                     val effect = safety.effect(i.e!!)
                     effect.calls.mapTo(this) { Keys.forAll("fn:" + Keys.fn(it)) }

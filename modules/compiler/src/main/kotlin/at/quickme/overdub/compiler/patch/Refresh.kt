@@ -281,8 +281,11 @@ internal class Refresh(
     /** They would need a property that cannot get a new value. */
     private val stuckSites = HashSet<Int>()
 
-    /** Functions that have to run from the update. */
+    /** Functions that have to run from the update because of their own sites. */
     private val needed = HashSet<String>()
+
+    /** And those that keep something for a function without a group, see [ReloadItem.callers]. */
+    private var calling = emptySet<String>()
 
     /** Functions that are in the update only for that. */
     private var added = emptySet<Item>()
@@ -344,15 +347,18 @@ internal class Refresh(
             s.cache?.let { watch(i.fn!!, it) }
             s.call?.let { call -> call.flags?.let { flags[it] = call.name } }
         }
-        val callers = ReloadItem.callers(if (prepared.isEmpty()) all else graph())
-        val names = callers.flatMapTo(HashSet()) { it.names }
-        for (i in items) if (
-            i.fn != null && Keys.forAll("fn:" + Keys.fn(i.fn)) in names && canPrepare(i)
-        )
-            needed += i.key
+        calling = callers(items, if (prepared.isEmpty()) all else graph())
         // A partial comparison does not see the others.
         if (!before.containsAll(prepared)) write(before + prepared)
         return prepared.isNotEmpty()
+    }
+
+    private fun callers(items: List<Item>, graph: List<ReloadItem>): Set<String> {
+        val names = ReloadItem.callers(graph).flatMapTo(HashSet()) { it.names }
+        return items
+            .filter { it.fn != null && Keys.forAll("fn:" + Keys.fn(it.fn)) in names }
+            .filter(::canPrepare)
+            .mapTo(HashSet()) { it.key }
     }
 
     /** `cache(changed(key)) { … }` becomes `cache(changed(key) or (6 < 6)) { … }`. */
@@ -388,15 +394,26 @@ internal class Refresh(
         for ((cache, condition) in conditions) cache.arguments[1] = condition
         val same = same.orEmpty()
         changed.removeAll { it.key in same }
-        val some = items.filter { it.key in needed && it.key in same }
+        val some = items.filter { (it.key in needed || it.key in calling) && it.key in same }
         added = some.toSet()
         return some
     }
 
-    /** The update does not contain [i] because of its sites, so they keep what they have. */
-    fun leaveStale(i: Item) {
-        stuck += i.key
-        added -= i
+    /**
+     * The update cannot contain [some] because of their sites, so they keep what they have. Then
+     * others do not have to run again for them either.
+     *
+     * @return what is in the update only because of sites
+     */
+    fun leaveStale(some: List<Item>, graph: () -> List<ReloadItem>): Set<Item> {
+        if (some.isEmpty()) return added
+        some.mapTo(stuck) { it.key }
+        val calling = callers(added.toList(), graph())
+        added =
+            added.filterTo(LinkedHashSet()) {
+                it.key !in stuck && (it.key in needed || it.key in calling)
+            }
+        return added
     }
 
     fun isOnlyRefreshed(i: Item) = i in added

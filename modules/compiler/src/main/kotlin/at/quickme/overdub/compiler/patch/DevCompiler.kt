@@ -204,12 +204,13 @@ private class Comparison(
     }
 
     private fun reuse(state: DevState): Boolean {
+        val part = PartFile.read(saved, Manifest(file("manifest").readLines()))
+        if (DevState.missesSite(part, options.modules)) return false
         if ("part" in options.main) {
             info("unchanged exports, reusing " + options.main["part"])
             saved.copyTo(file("out"), overwrite = true)
             return true
         }
-        val part = PartFile.read(saved, Manifest(file("manifest").readLines()))
         if (!state.relink(part, options)) return false
         info("linked new parts without compiling the app")
         return true

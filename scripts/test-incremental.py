@@ -57,6 +57,7 @@ import shop.*
 fun show() = total() + twice(price()) + TAX
 fun title() = "title"
 fun label() = "label"
+@androidx.compose.runtime.Composable fun rememberLabel(): String = androidx.compose.runtime.remember { label() }
 fun read() = initial()
 fun other() = label(more().first())
 fun optionLabel() = option(1)
@@ -81,6 +82,24 @@ import card.*
 @Composable fun keptFromAfar(): String = remember { label() }
 @Composable fun Frame(content: @Composable () -> Unit) { content() }
 @Composable fun Moved() { Frame { val text = remember { movedHint() }; SideEffect { println(text) } } }
+""",
+    # Functions without a group of their own: what they keep belongs to the caller.
+    APP + "Caller.kt": """package client
+import androidx.compose.runtime.*
+import card.*
+@Composable fun Near() { println(keptHere()) }
+@Composable fun Far() { println(rememberLabel()) }
+""",
+    # Rows run again on their own, so the list does not have to be looked at again.
+    APP + "Rows.kt": """package client
+import androidx.compose.runtime.*
+class Rows { fun item(row: @Composable () -> Unit) { println(row) } }
+@Composable fun Rows(content: Rows.() -> Unit) { Rows().content() }
+@Composable fun Listing() { Rows { item { Row() } } }
+""",
+    APP + "Row.kt": """package client
+import androidx.compose.runtime.*
+@Composable fun Row() { println("row") }
 """,
     APP + "Hint.kt": 'package client\nfun hint() = "hint"\nfun movedHint() = "moved"\n',
     APP + "Badge.kt": 'package client\nfun badge() = "new"\n',
@@ -246,13 +265,26 @@ def exercise(directory):
             # The first edit has to look at functions in files that did not change.
             if KOTLIN == "2.5.0":
                 assert ("[overdub] full module comparison" in log) == (n == 0), (label, n)
-            assert "keptHere" in reports() if path == hint else "keptFromAfar" in reports()
+            for name in ["keptHere", "Near"] if path == hint else ["keptFromAfar", "rememberLabel", "Far"]:
+                assert name + "(" in reports(), name
         edit(screen, "count + top", "count + top + 1")
         check("edit next to it")
         put(screen, BASE[screen])
         put(path, BASE[path])
         check("undo")
         assert "keptHere" in reports()
+    kept = APP + "Kept.kt"
+    edit(kept, "remember { hint() }", "hint()")
+    check("a caller is not needed any more")
+    assert "Near(" not in reports()
+    put(kept, BASE[kept])
+    check("and needed again")
+    for n, new in enumerate(('"b"', '"c"')):
+        edit(APP + "Row.kt", '"row"', new)
+        log = check(f"row of a list, edit {n + 1}")
+        if KOTLIN == "2.5.0":
+            assert "[overdub] full module comparison" not in log
+    put(APP + "Row.kt", BASE[APP + "Row.kt"])
     edit(hint, '"hint"', '"lost"')
     shutil.rmtree(fast / "app/build/overdub/incremental")
     assert WHOLE in check("remembered value after a lost cache")

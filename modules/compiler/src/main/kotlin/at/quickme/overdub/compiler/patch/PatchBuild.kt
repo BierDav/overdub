@@ -564,7 +564,13 @@ internal fun OverdubExtension.patch(
     }
     if (refreshed.isNotEmpty()) {
         val problems = linkProblems(g, its, { it in offered }, roots = refreshed)
-        for (i in refreshed) if (problems[i.g!!] == null) add(i) else refresh.leaveStale(i)
+        val stuck = refreshed.filter { problems[it.g!!] != null }
+        refresh
+            .leaveStale(stuck) {
+                others.parts.flatMap { it.reload } +
+                    reload!!.items((changed + fresh).toSet(), { -1 }, emptyMap())
+            }
+            .forEach(::add)
     }
     val universal = installed.family != null || o["universal"] != null
     val bodies = HashMap<Int, String>()

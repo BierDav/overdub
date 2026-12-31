@@ -301,6 +301,7 @@ internal class SiteUse(val name: Int, val isPrepared: Boolean, val uses: Set<Str
  *   it can never be made again
  * @param refreshed its number in the installed app if it is in the update only because of sites, or
  *   -1
+ * @param isStuck whether the update cannot contain it because of sites
  */
 internal class ReloadItem(
     val names: Set<String>,
@@ -309,8 +310,9 @@ internal class ReloadItem(
     val group: DirtyGroup?,
     val sites: List<SiteUse> = emptyList(),
     val refreshed: Int = -1,
+    val isStuck: Boolean = false,
 ) {
-    private val keepsForCallers
+    val keepsForCallers
         get() = group == null && sites.any { it.isPrepared }
 
     fun write(o: DataOutputStream) {
@@ -323,6 +325,7 @@ internal class ReloadItem(
             o.many(s.uses) { o.text(it) }
         }
         o.writeInt(refreshed)
+        o.writeBoolean(isStuck)
         o.writeBoolean(group != null)
         if (group == null) return
         o.writeInt(group.key)
@@ -344,14 +347,16 @@ internal class ReloadItem(
                 SiteUse(i.readInt(), i.readBoolean(), i.many { i.text() }.toSet())
             }
             val refreshed = i.readInt()
-            if (!i.readBoolean()) return ReloadItem(names, uses, reason, null, sites, refreshed)
+            val isStuck = i.readBoolean()
+            if (!i.readBoolean())
+                return ReloadItem(names, uses, reason, null, sites, refreshed, isStuck)
             val key = i.readInt()
             val entry = i.readInt()
             val shape = i.text()
             val installedShape = i.text().ifEmpty { null }
             val (calls, installedCalls) = List(2) { i.many { i.readInt() to i.readInt() }.toMap() }
             val group = DirtyGroup(key, entry, "", shape, installedShape, calls, installedCalls)
-            return ReloadItem(names, uses, reason, group, sites, refreshed)
+            return ReloadItem(names, uses, reason, group, sites, refreshed, isStuck)
         }
 
         /** An unchanged helper in a dependency can still call an edited function. */
@@ -541,6 +546,7 @@ internal class HotReload(
                         else SiteUse(s.name, false, emptySet())
                     },
                 if (refresh.isOnlyRefreshed(i)) i.id else -1,
+                isStuck = i.fn != null && !refresh.canPrepare(i),
             )
         } + more.map { (name, f) -> ReloadItem(setOf(name).forAll(), uses(f).forAll(), null, null) }
     }
