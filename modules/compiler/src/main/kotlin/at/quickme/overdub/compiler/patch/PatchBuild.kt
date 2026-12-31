@@ -820,7 +820,16 @@ internal fun OverdubExtension.patch(
     )
     val (warnings, minor) =
         if (reload != null) emptyList<String>() to emptyList()
-        else unequalReferences(changed + fresh, interp, its)
+        else {
+            val references = References(interp)
+            val inUpdate = references.inUpdate(reallyChanged, np, extended.keys)
+            if (inUpdate.isEmpty()) emptyList<String>() to emptyList()
+            else
+                unequal(
+                    inUpdate,
+                    references.unchanged(its.filter { it !in reallyChanged }, own, extended),
+                )
+        }
     for (x in notes + minor) rep.append("  note: $x\n")
     for (x in warnings) rep.append("  warning: $x\n")
     if (others.name != "") {
