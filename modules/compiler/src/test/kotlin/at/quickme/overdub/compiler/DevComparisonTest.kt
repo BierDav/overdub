@@ -1,7 +1,13 @@
 package at.quickme.overdub.compiler
 
+import at.quickme.overdub.compiler.patch.replace
 import java.io.File
+import java.nio.file.AccessDeniedException
+import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -78,5 +84,30 @@ class DevComparisonTest {
         val before = exports.readText()
         compare(ints.replace("Int", "String"))
         assertNotEquals(before, exports.readText())
+    }
+
+    /** Windows refuses it with the same exception while somebody has the old file open. */
+    @Test
+    fun `an update that cannot be replaced for a moment is replaced after that`() {
+        val folder = Files.createTempDirectory("overdub-replace").toFile()
+        val (old, new) = listOf("dev", "cache").map { File(folder, it).apply { mkdir() } }
+        val update = File(old, "update.ovd").apply { writeText("old") }
+        val pending = File(new, "pending").apply { writeText("new") }
+        try {
+            old.setWritable(false)
+            if (Files.isWritable(old.toPath())) return // Windows ignores it, and root may anyway
+            assertFailsWith<AccessDeniedException> { pending.replace(update, patience = 50) }
+            assertEquals("old", update.readText())
+            val free = CompletableFuture.runAsync {
+                Thread.sleep(200)
+                old.setWritable(true)
+            }
+            pending.replace(update)
+            free.join()
+            assertEquals("new", update.readText())
+        } finally {
+            old.setWritable(true)
+            folder.deleteRecursively()
+        }
     }
 }
