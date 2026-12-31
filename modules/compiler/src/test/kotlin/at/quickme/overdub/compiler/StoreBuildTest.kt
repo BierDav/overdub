@@ -1,10 +1,12 @@
 package at.quickme.overdub.compiler
 
 import at.quickme.overdub.compiler.host.asksForPermission
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** What other compiler plugins, the JVM and the stores expect of the build that users install. */
 class StoreBuildTest {
@@ -174,6 +176,62 @@ class StoreBuildTest {
             ${lines(500) { "init { calls++ }" }} }
             """
         )
+    }
+
+    @Test
+    fun `a constructor grows with its fields and not with their square`() {
+        fun app(fields: Int, value: String): String {
+            val all = (1..fields).joinToString { "val c$it: Int" }
+            val arguments = (1..fields).joinToString()
+            return "class Row($all) { val more = $value }\n" +
+                "fun result() = \"\" + Row($arguments).run { c$fields + more }"
+        }
+        fun size(fields: Int): Long {
+            val app = Build(app(fields, "c1"))
+            app.compileHost()
+            app.compilePatch(app(fields, "c2"))
+            assertEquals("${fields + 2}", app.run(app.host, patched = true))
+            return File(app.host, "sample/Row.class").length()
+        }
+        val small = size(25)
+        val large = size(50)
+        assertTrue(large < 2.2 * small, "$small bytes for 25 fields, $large for 50")
+        size(200)
+    }
+
+    @Test
+    fun `an update that starts inside of a constructor counts from there`() {
+        fun app(version: String) =
+            """
+            var start: Runnable? = null
+            fun begin(): Int { start?.run(); return 0 }
+            class InBlock(val a: Int, val b: Int) {
+                val before = "first"
+                init { start?.run() }
+                val after = "$version" + a
+                init { last = "$version" + b }
+            }
+            class InField(val a: Int, val b: Int) {
+                val before = "first"
+                val begun = begin()
+                val after = "$version" + a
+                val more = "$version" + b
+            }
+            var last = ""
+            fun inBlock() = InBlock(1, 2).run { before + " " + after + " " + last }
+            fun inField() = InField(1, 2).run { before + " " + after + " " + more }
+            """
+        val app = Build(app("old"))
+        app.compileHost()
+        app.compilePatch(app("new"))
+        for (name in listOf("inBlock", "inField")) Compiler.classLoader(app.host).use { loader ->
+            val code = loader.loadClass("sample.AppKt")
+            val install = Runnable {
+                Compiler.install(loader, app.patch.readBytes(), "sample.Host")
+            }
+            code.getMethod("setStart", Runnable::class.java).invoke(null, install)
+            assertEquals("first new1 new2", code.getMethod(name).invoke(null))
+        }
     }
 
     private fun lines(count: Int, line: (Int) -> String) =

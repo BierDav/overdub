@@ -435,6 +435,15 @@ suspend fun overdubBridgeS(h: IO, id: Int, vararg a: Any?): Any? {
 // Called from generated bridge classes in a module that does not start the app.
 @OverdubCompilerApi fun overdubId(host: OverdubHost, id: Int): Int = host.number shl Op.PART or id
 
+/** [overdubCheckAny] in such a module. */
+@OverdubCompilerApi
+fun overdubCheckAnyIn(host: OverdubHost, first: Int, last: Int): Boolean {
+    val n = host.number
+    if (n == 0) return false
+    val t = overdubTabs?.get(n)
+    return overdubSeenIn != null || t != null && (first..last).any { t[it] != null }
+}
+
 // Called from the entry checks of such a module.
 @OverdubCompilerApi
 fun overdubCheckIn(host: OverdubHost, id: Int): Boolean {

@@ -48,15 +48,18 @@ private val PERMISSION =
 
 /**
  * A constructor contains the start values of all fields. The JVM takes no method over 64 KiB, and
- * the checks alone can fill it: each one also takes the parameters. Then they are left out: an
- * update that changes one of these start values is refused.
+ * the checks alone can fill it. Then they are left out: an update that changes one of these start
+ * values is refused.
  */
 internal fun itemsOfLargeConstructors(items: List<Item>): Set<Item> =
     items
         .filter { it.kind == "init" || it.kind == "anon" }
         .groupBy { it.owner.parent to ((it.owner as? IrField)?.isStatic == true) }
         .values
-        .filter { group -> group.sumOf { CHECK + it.params.size * ARGUMENT + size(it.e!!) } > MOST }
+        .filter { group ->
+            val arguments = group.maxOf { it.params.size } * ARGUMENT
+            group.sumOf { CHECK + size(it.e!!) } + StartArguments.arrays(group) * arguments > MOST
+        }
         .flatten()
         .toSet()
 
