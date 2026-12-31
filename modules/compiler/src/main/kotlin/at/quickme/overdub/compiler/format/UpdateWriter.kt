@@ -51,6 +51,17 @@ internal open class UpdateWriter : ByteArrayOutputStream() {
         v(size)
     }
 
+    /** Pairs of a position and a line, each as the distance to the one before. */
+    fun lines(all: List<IntArray>) {
+        v(all.size)
+        var last = intArrayOf(0, 0)
+        for (line in all) {
+            v(line[0] - last[0])
+            v(line[1] - last[1])
+            last = line
+        }
+    }
+
     fun long(x: Long) {
         repeat(8) { write((x ushr (8 * it)).toInt()) }
     }

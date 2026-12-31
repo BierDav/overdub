@@ -178,6 +178,7 @@ internal fun OverdubExtension.patch(
         val t0 = Safety(g0, ::constKey)
         val i0 = items(m, host, g0).filter { kept(it.owner) }
         for (i in i0) build(g0, i)
+        errs += startsTwice(installed.order, m, classes, t0)
         hashes(Hash(g0, ::constKey), i0, t0)
         for (i in i0) if (fns[i.key]?.second != i.hash && i.fn?.isInline != true)
             errs.add(
@@ -194,6 +195,7 @@ internal fun OverdubExtension.patch(
         en.mapTo(part.entries) { (id, f) -> Entry(id, f, lc[f] ?: "") }
         val l = Link(x.g, part)
         l.debugNames = o["names"] != "false"
+        l.hasLines = l.debugNames
         val bytes = l.write(o["label"] ?: "patch")
         errs.addAll(l.errors)
         val rep =
@@ -789,6 +791,8 @@ internal fun OverdubExtension.patch(
     errs += clashes.changes()
     val l = Link(g, part, parts)
     l.debugNames = o["names"] != "false"
+    // the developer sees the build, and an incremental one keeps the code of unchanged files
+    l.hasLines = l.debugNames && reload == null
     l.throughApp = reload != null || universal
     if (universal) l.universal = UniversalWriter(installed, bodies, fresh)
     l.doubled = clashes.installed
@@ -802,6 +806,40 @@ internal fun OverdubExtension.patch(
     if (errs.isNotEmpty()) return refuse(errs)
     File(o["out"]!!).writeBytes(bytes)
     info("patch: " + rep)
+}
+
+/**
+ * For a full patch: the installed app still starts its own files and objects, and the functions
+ * that it calls there are those of the patch. So an effect would come twice. Only the init blocks
+ * of objects are replaced as well.
+ */
+private fun OverdubExtension.startsTwice(
+    installed: Map<String, List<String>>,
+    m: IrModuleFragment,
+    classes: List<IrClass>,
+    safety: Safety,
+): List<String> {
+    val places =
+        m.files.associate { Keys.touch(it) to it.declarations } +
+            classes
+                .filter { it.kind == ClassKind.OBJECT }
+                .associate { Keys.cls(it).removeSuffix("'") to it.declarations }
+    return installed.mapNotNull { (place, old) ->
+        val now = safety.seq(places[place].orEmpty()).associateBy { it.name }
+        val isFile = place.startsWith("touch:")
+        val start =
+            old.find {
+                val e = now[it.drop(1)]
+                val isReplaced = !isFile && it.drop(1) == "{}"
+                (it[0] == '!' || e?.tag == "!") && !isReplaced && (e == null || !kept(e.decl))
+            } ?: return@mapNotNull null
+        val name = start.drop(1)
+        val at = now[name]?.let { loc(it.decl) } ?: place.substringAfterLast('/')
+        val what =
+            if (name == "{}") "an init block"
+            else "the start value of ${name.substringAfterLast('/').substringAfterLast('.')}"
+        "$at: $what has an effect, and a full patch would repeat it. Use a normal patch or ship a new store build"
+    }
 }
 
 /**

@@ -84,6 +84,7 @@ primitives:
       - docs/diagnostics.md
     adrs:
       - docs/decisions/0001-interpret-updates-on-the-apps-heap.md
+      - docs/decisions/0020-format-6.md
 
   - id: modules
     group: build
@@ -131,6 +132,7 @@ primitives:
     adrs:
       - docs/decisions/0001-interpret-updates-on-the-apps-heap.md
       - docs/decisions/0007-signed-static-files.md
+      - docs/decisions/0020-format-6.md
 
   - id: universal
     group: delivery

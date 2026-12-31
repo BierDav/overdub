@@ -151,8 +151,9 @@ tasks.register<Test>("conformanceTest") {
     providers.gradleProperty("overdub.conformance.shard").orNull?.let {
         systemProperty("overdub.conformance.shard", it)
     }
-    val filter = providers.gradleProperty("overdub.conformance").orElse("")
-    inputs.property("filter", filter)
+    val filter = providers.gradleProperty("overdub.conformance").getOrElse("")
+    // not "filter": the task has one of its own, and Gradle then forgets this one
+    inputs.property("programFilter", filter)
     testLogging { showStandardStreams = true }
     doFirst {
         val root = programs.get().asFile
@@ -169,6 +170,6 @@ tasks.register<Test>("conformanceTest") {
         systemProperty("overdub.conformance.helpers", root.resolve(FetchKotlinTests.HELPERS))
         systemProperty("overdub.conformance.known", known.asFile.path)
         systemProperty("overdub.conformance.report", report.get().asFile.path)
-        systemProperty("overdub.conformance.filter", filter.get())
+        systemProperty("overdub.conformance.filter", filter)
     }
 }

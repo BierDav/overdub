@@ -4,6 +4,12 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+- **Updates have [format 6](docs/decisions/0020-format-6.md).** Apps built with an earlier version need a new store build before they can get updates from this one.
+- Interpreted functions let go of objects that they do not need any more, like native code. A function that waited in `delay` or `collect`, or ran a long loop, kept everything it had ever used in memory.
+- `@Volatile` works in classes that exist only in an update and on fields that an update adds. If an update adds or removes the annotation on a field of the app, that takes effect as well. Before, it was ignored without a word.
+- A crash in an update names the file and the line: `in shop/total (Cart.kt:12)`, in `Overdub.describeFailure` and on the deployment server.
+- A full update (`-Poverdub.full=true`) is refused if a start value or an init block of the app has an effect. The installed app still runs its own, so the effect came twice.
+- An update that asks for the Java class of a class that exists only in it, such as `EnumMap(Size::class.java)` with a new entry in `Size`, is refused. Before, it crashed on the device.
 - **Several processes of an app can use its updates,** such as `android:process=":push"` or a desktop app that is open twice. Before, a good update could be lost: a start in another process counted as a failed one, and an old process could write over what a newer one had stored. On Android, a process with a colon in its name counts as one without a UI, whatever `withUi` says.
 - **iOS: the store build does not contain what asks the user for something unless your app calls it.** App Store Connect rejected apps that only use `AVAudioSession` to play sound, because Overdub also offered `requestRecordPermission` to updates (ITMS-90683). To offer such functions anyway, name the class or the function in `overdub { api.add(…) }`.
 - **Serialization works whatever the order of the Gradle plugins.** If the plugin for kotlinx.serialization was applied after Overdub, updates got serializers without code and wrote empty objects. The build now fails if another compiler plugin writes code after Overdub, and names it. Parcelize and Metro also run before Overdub now.

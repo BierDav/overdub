@@ -16,6 +16,7 @@ import at.quickme.overdub.compiler.codegen.delegation
 import at.quickme.overdub.compiler.codegen.isDefaultAccessor
 import at.quickme.overdub.compiler.codegen.isExtendable
 import at.quickme.overdub.compiler.codegen.isInsideCode
+import at.quickme.overdub.compiler.codegen.isVolatile
 import at.quickme.overdub.compiler.codegen.kindOf
 import at.quickme.overdub.compiler.codegen.loc
 import at.quickme.overdub.compiler.codegen.outerFile
@@ -460,7 +461,9 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
 
     internal fun propSig(p: IrProperty): String {
         val i = p.backingField?.initializer?.expression
-        return (p.backingField?.let { Keys.ty(it.type) } ?: "-") +
+        // in front of the value, like the type: the installed field cannot become another one
+        return (p.backingField?.let { Keys.ty(it.type) + if (it.isVolatile()) "@V" else "" }
+            ?: "-") +
             // Without a start value, an `init` block may set it: that is another constructor.
             (i?.let { "=" + (it.constant()?.oneLine() ?: "?") } ?: "") +
             (if (p.isLateinit) "L" else "")

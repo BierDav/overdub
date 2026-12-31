@@ -21,8 +21,32 @@ class Fn(
     val handlers: IntArray,
     /** Holds the monitor of the first argument while it runs. */
     val sync: Boolean,
+    /** Pairs of a position in [code] and a line of [file], each as the distance to the last one. */
+    val lines: IntArray = IntArray(0),
 ) {
     lateinit var m: Module
+
+    /** The source file, null if the update does not say it or nobody wrote the function. */
+    var file: String? = null
+        internal set
+
+    var firstLine = 0
+        internal set
+
+    /** The name as in the source, with the place if it is known: `total (Cart.kt:12)`. */
+    internal fun at(pc: Int): String {
+        val short = name.substringBefore('(')
+        if (file == null) return short
+        var line = firstLine
+        var at = 0
+        for (i in lines.indices step 2) {
+            at += lines[i]
+            if (at > pc) break
+            line += lines[i + 1]
+        }
+        return "$short ($file:$line)"
+    }
+
     val allRef = pk.all { it.toInt() == 0 }
 }
 
@@ -35,8 +59,17 @@ class ICls(
     val flags: Int,
     val methods: IntArray,
     val bridge: IntArray,
+    /** Its own `@Volatile` fields: these have a [Cell] in the place of the value. */
+    val volatile: IntArray = IntArray(0),
 ) {
     lateinit var m: Module
+    internal var cells = volatile
+        private set
+
+    internal fun inherit(sup: ICls) {
+        if (sup.cells.isNotEmpty()) cells = sup.cells + cells
+    }
+
     lateinit var vt: Array<Fn?>
     lateinit var supers: BooleanArray
     val bt = HashMap<Int, Fn>()
@@ -118,6 +151,12 @@ internal class Static(@kotlin.jvm.JvmField val init: Fn, @kotlin.jvm.JvmField va
     }
 }
 
+/** The value of a `@Volatile` property that exists only in the update. */
+internal class Cell {
+    @kotlin.jvm.JvmField @Volatile var o: Any? = null
+    @kotlin.jvm.JvmField @Volatile var p = 0L
+}
+
 /** What the first use of something throws if its initializer has thrown [cause]. */
 internal expect fun failedNow(cause: Throwable): Throwable
 
@@ -189,6 +228,7 @@ class Module(
                 c.bt.putAll(ic.bt)
             }
             if (sup != null) {
+                c.inherit(sup)
                 for (k in sup.supers.indices) if (sup.supers[k]) c.supers[k] = true
                 for (k in sup.vt.indices) if (sup.vt[k] != null) c.vt[k] = sup.vt[k]
                 c.bt.putAll(sup.bt)
@@ -318,6 +358,10 @@ interface IObj {
 open class IO(@kotlin.jvm.JvmField val c: ICls, @kotlin.jvm.JvmField val m: Module) : IObj {
     @kotlin.jvm.JvmField val f: Array<Any?> = arrayOfNulls(c.nf)
     @kotlin.jvm.JvmField val q: LongArray = LongArray(c.nf)
+
+    init {
+        for (i in c.cells) f[i] = Cell()
+    }
 
     override fun overdubH() = this
 

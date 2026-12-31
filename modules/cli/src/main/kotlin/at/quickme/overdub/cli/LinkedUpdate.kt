@@ -36,6 +36,7 @@ private class LinkedUpdate(private val module: Module, archive: UniversalUpdate)
                 val fn = module.fns.getOrNull(id) ?: damaged()
                 if (fn.code.isEmpty()) damaged()
                 name(fn.name)
+                fn.file?.let(::name)
                 todo.addLast(id)
                 functions.size
             }
@@ -94,6 +95,7 @@ private class LinkedUpdate(private val module: Module, archive: UniversalUpdate)
             v(c.flags)
             methods(c.methods)
             methods(c.bridge)
+            list(c.volatile)
         }
         v(functions.size)
         for (id in functions.keys) {
@@ -106,6 +108,7 @@ private class LinkedUpdate(private val module: Module, archive: UniversalUpdate)
             v((if (f.suspend) 1 else 0) + (if (f.sync) 2 else 0))
             list(f.code)
             list(f.handlers, 4)
+            list(f.lines, 2)
         }
         v(m.nKeys)
         v(m.sInit.size)
@@ -131,6 +134,14 @@ private class LinkedUpdate(private val module: Module, archive: UniversalUpdate)
             fileHeader(f.path, f.name, f.needsDisk, f.size)
             write(f.read())
         }
+        val hasLines = m.fns.any { it.file != null }
+        v(if (hasLines) functions.size else 0)
+        if (hasLines)
+            for (id in functions.keys) {
+                val file = m.fns[id].file
+                v(if (file == null) -1 else name(file))
+                if (file != null) v(m.fns[id].firstLine)
+            }
         if (m.live and Op.HAS_PARTS != 0) {
             v(m.parts.size)
             for ((i, part) in m.parts.withIndex()) {

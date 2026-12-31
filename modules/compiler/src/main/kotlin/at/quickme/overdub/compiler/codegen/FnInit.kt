@@ -248,12 +248,7 @@ private fun FnGen.fieldInit(fl: IrField, k: IrClass) {
     val t = tmp()
     val kk = kindOf(fl.type)
     evTo(i, t, kk)
-    emit(
-        if (kk == 0) Op.SFO else Op.SFP,
-        thisReg,
-        g.cls(k, curT, curInst).fieldIdx[fl.symbol]!!,
-        t,
-    )
+    write(fl, thisReg, g.cls(k, curT, curInst).fieldIdx[fl.symbol]!!, t)
 }
 
 private fun FnGen.delegating(s: IrFunctionAccessExpression, k: IrClass) {

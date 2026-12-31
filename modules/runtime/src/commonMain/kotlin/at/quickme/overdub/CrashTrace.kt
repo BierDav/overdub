@@ -17,13 +17,13 @@ internal object CrashTrace {
         val functions = last?.takeIf { it.exception === exception }?.functions.orEmpty()
         if (functions.size >= MAX) return
         val more = generateSequence(root.cur) { if (it === root) null else it.up }
-        last = Seen(exception, functions + more.take(MAX - functions.size).map { it.fn.name })
+        last = Seen(exception, functions + more.take(MAX - functions.size).map { it.fn.at(it.pc) })
     }
 
     /**
-     * The class of the exception, the interpreted functions and the places in the code, and the
-     * same for its causes. Messages are left out, because they often contain what somebody has
-     * typed.
+     * The class of the exception, the interpreted functions with their lines and the places in the
+     * code, and the same for its causes. The interpreter itself is left out, because it says
+     * nothing about the app. So are messages, because they often contain what somebody has typed.
      */
     fun describe(exception: Throwable): String {
         val seen = last
@@ -33,14 +33,18 @@ internal object CrashTrace {
                 val name = cause::class.let { it.qualifiedName ?: it.simpleName ?: "an exception" }
                 val functions = if (seen?.exception === cause) seen.functions else emptyList()
                 listOf(if (i == 0) name else "Caused by: $name") +
-                    functions.map { "    in ${it.substringBefore('(')}" } +
+                    functions.map { "    in $it" } +
                     // the cause says more than how the system has called the app
-                    placesOf(cause).take(PLACES).map { "    at $it" }
+                    placesOf(cause)
+                        .filterNot { functions.isNotEmpty() && INTERPRETER.any(it::contains) }
+                        .take(PLACES)
+                        .map { "    at $it" }
             }
             .joinToString("\n")
             .take(LENGTH)
     }
 
+    private val INTERPRETER = listOf("at.quickme.overdub.Interp", ".overdubCall")
     private const val MAX = 40
     private const val MAX_CAUSES = 5
     private const val PLACES = 24

@@ -49,11 +49,31 @@ class FnGen(
         f.add(-1)
     }
 
-    fun op(op: Int, kind: Char, v: Any, b: Int) {
+    /** The arguments of calls, by position. */
+    private val arguments = Arguments()
+
+    /**
+     * @param isGiven false for arguments that are not there, because the function never reads them
+     */
+    fun op(op: Int, kind: Char, v: Any, b: Int, isGiven: (Int) -> Boolean = { true }) {
         val p = f.n
+        when (v) {
+            is GFn -> arguments.exact[p] = objects(b, v.pk, isGiven)
+            is IrFunction ->
+                arguments.exact[p] = objects(b, v.parameters.map { kindOf(it.type) }, isGiven)
+            else -> arguments.atMost[p] = maxOf(top, b + 1)
+        }
         f.add(op)
         fix(kind, v, p)
         f.add(b)
+    }
+
+    private fun objects(b: Int, kinds: List<Int>, isGiven: (Int) -> Boolean = { true }) =
+        kinds.indices.filter { kinds[it] == 0 && isGiven(it) }.map { b + it }.toIntArray()
+
+    /** The next instruction reads registers of these [kinds] from [b] on. */
+    fun reads(b: Int, kinds: List<Int>) {
+        arguments.exact[f.n] = objects(b, kinds)
     }
 
     fun emit2(op: Int, d: Int, kind: Char, v: Any) {
@@ -80,6 +100,39 @@ class FnGen(
     }
 
     fun tmp() = alloc(1)
+
+    // ---- places in the source, for crash reports
+    /** Where the code comes from. Null inside of a copied inline function: the call counts then. */
+    internal var source: IrFileEntry? = null
+
+    private fun startsAt(d: IrDeclaration) {
+        val file = d.outerFile()?.fileEntry ?: return
+        if (d.startOffset < 0) return
+        source = file
+        f.file = file.name.substringAfterLast('/')
+        f.firstLine = file.getLineNumber(d.startOffset) + 1
+    }
+
+    private inline fun <T> at(e: IrElement, generate: () -> T): T {
+        val before = f.line
+        source
+            ?.takeIf { e.startOffset >= 0 }
+            ?.let {
+                f.line = it.getLineNumber(e.startOffset) + 1 - f.firstLine
+            }
+        return generate().also { f.line = before }
+    }
+
+    /**
+     * For code of another function, maybe of another file: a crash in there is one in the line with
+     * the call.
+     */
+    internal inline fun fromElsewhere(generate: () -> Unit) {
+        val file = source
+        source = null
+        generate()
+        source = file
+    }
 
     fun mark(l: Label) {
         l.pos = f.n
@@ -113,7 +166,9 @@ class FnGen(
                 return
             } // unknown stability: "unstable" is always safe, Compose then compares by identity
         g.native(n)
+        val at = f.n
         op(if (n.suspend) Op.CALNS else Op.CALN, 'N', n.key, b)
+        n.arguments?.let { arguments.atMost[at] = b + it }
         if (n.suspend) needSuspend(n.key)
     }
 
@@ -123,8 +178,15 @@ class FnGen(
     }
 
     fun finish() {
+        val jumps = labels.flatMapTo(HashSet()) { it.uses }
         for (l in labels) for (u in l.uses) f.code[u] = l.pos
+        dropDeadReferences(jumps, arguments)
         f.code = f.code.copyOf(f.n)
+    }
+
+    init {
+        val d = node as? IrDeclaration
+        if (d != null) startsAt(d)
     }
 
     // ---- entry points
@@ -382,31 +444,32 @@ class FnGen(
     }
 
     // ---- statements
-    fun stmt(s: IrStatement) {
-        when (s) {
-            is IrVariable -> declare(s)
-            // unlike those of a block, its variables belong to the scope around it
-            is IrComposite -> s.statements.forEach(::stmt)
-            is IrExpression -> {
-                if (
-                    s is IrTypeOperatorCall &&
-                        s.operator == IrTypeOperator.IMPLICIT_COERCION_TO_UNIT &&
-                        s.argument is IrComposite
-                )
-                    return stmt(s.argument)
-                val m = top
-                effect(s)
-                top = m
+    fun stmt(s: IrStatement): Unit =
+        at(s) {
+            when (s) {
+                is IrVariable -> declare(s)
+                // unlike those of a block, its variables belong to the scope around it
+                is IrComposite -> s.statements.forEach(::stmt)
+                is IrExpression -> {
+                    if (
+                        s is IrTypeOperatorCall &&
+                            s.operator == IrTypeOperator.IMPLICIT_COERCION_TO_UNIT &&
+                            s.argument is IrComposite
+                    )
+                        return@at stmt(s.argument)
+                    val m = top
+                    effect(s)
+                    top = m
+                }
+                is IrFunction,
+                is IrClass,
+                is IrTypeAlias -> {}
+                is IrLocalDelegatedProperty -> {
+                    s.delegate?.let { declare(it) }
+                }
+                else -> no("statement ${s::class.simpleName}")
             }
-            is IrFunction,
-            is IrClass,
-            is IrTypeAlias -> {}
-            is IrLocalDelegatedProperty -> {
-                s.delegate?.let { declare(it) }
-            }
-            else -> no("statement ${s::class.simpleName}")
         }
-    }
 
     internal fun scoped(b: () -> Unit) {
         val m = top
@@ -417,72 +480,73 @@ class FnGen(
     /** The expression whose value nobody reads. */
     internal var ignored: IrExpression? = null
 
-    fun effect(e: IrExpression) {
-        when (e) {
-            is IrConst,
-            is IrGetValue -> {}
-            is IrReturnableBlock -> {
-                val l = Label()
-                targets[e.symbol] = Target(-1, 0, l, tries.size, false)
-                val m = top
-                for (s in e.statements) stmt(s)
-                top = m
-                mark(l)
-            }
-            is IrContainerExpression -> {
-                if (e.origin == IrStatementOrigin.FOR_LOOP && forLoop(e)) return
-                val m = top
-                for (s in e.statements) stmt(s)
-                top = m
-            }
-            is IrWhen -> {
-                val end = Label()
-                for ((i, b) in e.branches.withIndex()) {
-                    val next = Label()
-                    val c = b.condition
-                    if (!(c is IrConst && c.value == true)) scoped { cond(c, next, false) }
-                    scoped { effect(b.result) }
-                    if (i < e.branches.size - 1) jmp(end)
-                    mark(next)
+    fun effect(e: IrExpression): Unit =
+        at(e) {
+            when (e) {
+                is IrConst,
+                is IrGetValue -> {}
+                is IrReturnableBlock -> {
+                    val l = Label()
+                    targets[e.symbol] = Target(-1, 0, l, tries.size, false)
+                    val m = top
+                    for (s in e.statements) stmt(s)
+                    top = m
+                    mark(l)
                 }
-                mark(end)
-            }
-            is IrWhileLoop -> {
-                val c = Label()
-                val b = Label()
-                loops[e] = LoopT(b, c, tries.size)
-                mark(c)
-                scoped { cond(e.condition, b, false) }
-                scoped { e.body?.let { effect(it) } }
-                jmp(c)
-                mark(b)
-            }
-            is IrDoWhileLoop -> {
-                val s = Label()
-                val c = Label()
-                val b = Label()
-                loops[e] = LoopT(b, c, tries.size)
-                mark(s)
-                val m = top
-                val body = e.body
-                if (body is IrContainerExpression) for (x in body.statements) stmt(x)
-                else body?.let { effect(it) }
-                mark(c)
-                cond(e.condition, s, true)
-                top = m
-                mark(b)
-            }
-            is IrTypeOperatorCall ->
-                if (e.operator == IrTypeOperator.IMPLICIT_COERCION_TO_UNIT) effect(e.argument)
-                else ev(e)
-            is IrSetValue -> setVar(e.symbol, e.value)
-            is IrTry -> tryExpr(e, -1, 0)
-            else -> {
-                ignored = e
-                ev(e)
+                is IrContainerExpression -> {
+                    if (e.origin == IrStatementOrigin.FOR_LOOP && forLoop(e)) return@at
+                    val m = top
+                    for (s in e.statements) stmt(s)
+                    top = m
+                }
+                is IrWhen -> {
+                    val end = Label()
+                    for ((i, b) in e.branches.withIndex()) {
+                        val next = Label()
+                        val c = b.condition
+                        if (!(c is IrConst && c.value == true)) scoped { cond(c, next, false) }
+                        scoped { effect(b.result) }
+                        if (i < e.branches.size - 1) jmp(end)
+                        mark(next)
+                    }
+                    mark(end)
+                }
+                is IrWhileLoop -> {
+                    val c = Label()
+                    val b = Label()
+                    loops[e] = LoopT(b, c, tries.size)
+                    mark(c)
+                    scoped { cond(e.condition, b, false) }
+                    scoped { e.body?.let { effect(it) } }
+                    jmp(c)
+                    mark(b)
+                }
+                is IrDoWhileLoop -> {
+                    val s = Label()
+                    val c = Label()
+                    val b = Label()
+                    loops[e] = LoopT(b, c, tries.size)
+                    mark(s)
+                    val m = top
+                    val body = e.body
+                    if (body is IrContainerExpression) for (x in body.statements) stmt(x)
+                    else body?.let { effect(it) }
+                    mark(c)
+                    cond(e.condition, s, true)
+                    top = m
+                    mark(b)
+                }
+                is IrTypeOperatorCall ->
+                    if (e.operator == IrTypeOperator.IMPLICIT_COERCION_TO_UNIT) effect(e.argument)
+                    else ev(e)
+                is IrSetValue -> setVar(e.symbol, e.value)
+                is IrTry -> tryExpr(e, -1, 0)
+                else -> {
+                    ignored = e
+                    ev(e)
+                }
             }
         }
-    }
 
     // ---- expressions
     fun evTo(e: IrExpression, d: Int, k: Int) {
@@ -561,7 +625,9 @@ class FnGen(
     internal fun d(want: Int) = if (want >= 0) want else tmp()
 
     /** Evaluates into some register, in the kind of e.type. */
-    fun ev(e: IrExpression, w: Int = -1): Int =
+    fun ev(e: IrExpression, w: Int = -1): Int = at(e) { evaluate(e, w) }
+
+    private fun evaluate(e: IrExpression, w: Int): Int =
         when (e) {
             is IrConst -> {
                 val u = (e.type as? IrSimpleType)?.classOrNull?.owner?.name?.asString()

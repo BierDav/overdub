@@ -30,6 +30,14 @@ Desktop, 1 screen:
 
 An update for the iPhone has about the same size: from 98 bytes for a function that returns another number to 20 KB for everything.
 
+**The file and line of every call**, which [format 6](decisions/0020-format-6.md) added for crash reports, cost 2.4 to 2.6 % (3.6 to 4.0 % zipped). Measured on 2026-12-31 with archives that every phone can link, which always hold all functions that could differ:
+
+| Change | Format 5 | Format 6 | Zipped | Zipped |
+| --- | --- | --- | --- | --- |
+| a text on a screen | 62,589 | 64,102 | 26,344 | 27,297 |
+| a new field in a data class | 64,015 | 65,544 | 26,970 | 27,936 |
+| a new screen | 87,977 | 90,250 | 31,084 | 32,210 |
+
 ## Hot reload: from saving a file to the new picture
 
 Middle of all changes, with the fastest and the slowest:
@@ -102,6 +110,8 @@ Best time in microseconds. *Store build* is machine code with Overdub's check at
 | the same screen after a change | – | – | – | 2,735 | 3,047 | 3,850 | **1.3 ×** |
 
 The JVM is the one of the mini at a load of 4 to 7. A new screen is mostly work of Compose, which stays machine code. That is why a slow interpreter is hard to see in a UI and easy to see in a calculation.
+
+**Format 6 did not make it slower.** It clears variables that nobody reads any more, so that the app can free their objects. Six runs of the old and the new version in turns, on the mini at a load of 14 to 37, had best times between 14 % less and 5 % more, which is within what two runs of the same version differ.
 
 **The check costs** about 0.1 nanoseconds per call on the JVM and 2 as machine code. Only the function that does nothing but call itself notices: on macOS it takes 5 times as long as without Overdub.
 

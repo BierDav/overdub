@@ -29,6 +29,8 @@ class LamArg(
     val e: IrFunctionExpression,
     val vars: Map<Any, Any>,
     val tsub: Map<IrTypeParameterSymbol, IrType>,
+    /** The file that the lambda is in, see [FnGen.source]. */
+    val source: IrFileEntry?,
 )
 
 class Target(val dst: Int, val k: Int, val label: Label, val depth: Int, val isFn: Boolean)
@@ -226,7 +228,10 @@ internal constructor(
     fun addedCls(x: Extended): GCls =
         classes.getOrPut("added" to x.c) {
             GCls(Keys.cls(x.c) + ".<added>", null).also {
-                for (f in x.added) it.fieldIdx[f] = it.nf++
+                for (f in x.added) {
+                    if (f.isVolatile()) it.cells += it.nf
+                    it.fieldIdx[f] = it.nf++
+                }
             }
         }
 
@@ -721,6 +726,7 @@ internal constructor(
         }
         for (d in c.declarations) {
             val fl = (d as? IrProperty)?.backingField ?: d as? IrField ?: continue
+            if (fl.isVolatile()) g.cells += g.nf
             g.fieldIdx[fl.symbol] = g.nf++
         }
     }
@@ -1007,9 +1013,15 @@ internal constructor(
             gen(g) {
                 val x = FnGen(this, g, g, null, null)
                 val r = x.tmp()
+                // The start values can already read and write all of them.
+                for (p in ps) if (p.backingField!!.isVolatile()) {
+                    x.emit(Op.NUL, r)
+                    x.newCell(r)
+                    x.fix1(Op.SST, 'V', propStatic(p), r)
+                }
                 for ((p, i) in inits) {
                     x.op(Op.CALI, 'I', i, r)
-                    x.fix1(Op.SST, 'V', propStatic(p), r)
+                    x.setStatic(p, r)
                 }
                 x.emit(Op.NUL, r)
                 x.emit(Op.RTO, r)
@@ -1057,15 +1069,20 @@ internal constructor(
                         x.emit(Op.RTO, r)
                         x.finish()
                     }
-                else if (ini != null) initFn("init " + p.name, p, ini, emptyList(), 0)
-                else
-                    GFn("null", emptyList(), 0, false).also {
-                        val x = FnGen(this, it, it, null, null)
-                        val r = x.tmp()
-                        x.emit(Op.NUL, r)
-                        x.emit(Op.RTO, r)
-                        x.finish()
-                    }
+                else {
+                    val isVolatile = p.backingField!!.isVolatile()
+                    val first = ini?.let { initFn("init " + p.name, p, it, emptyList(), 0) }
+                    if (first != null && !isVolatile) first
+                    else
+                        GFn(first?.name ?: "null", emptyList(), 0, false).also {
+                            val x = FnGen(this, it, it, null, null)
+                            val r = x.tmp()
+                            if (first != null) x.op(Op.CALI, 'I', first, r) else x.emit(Op.NUL, r)
+                            if (isVolatile) x.newCell(r)
+                            x.emit(Op.RTO, r)
+                            x.finish()
+                        }
+                }
             s
         }
 }

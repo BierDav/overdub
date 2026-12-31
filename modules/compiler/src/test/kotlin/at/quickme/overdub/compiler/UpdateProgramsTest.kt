@@ -14,8 +14,9 @@ import org.junit.jupiter.api.TestFactory
 /**
  * Runs the programs in `src/test/updates`. Each is two versions in one file: `<<old|new>>` is `old`
  * in the installed app and `new` in the update. Its function `result()` has to return the same with
- * the update as in a native build of the new version, and also if everything is interpreted. With
- * `// REFUSED: <text>` in the first line, the update has to be refused with this text instead.
+ * the update as in a native build of the new version, and also if the update replaces the whole
+ * module and if everything is interpreted. With `// REFUSED: <text>` in the first line, the update
+ * has to be refused with this text instead.
  *
  * `OVERDUB_UPDATES=<folder>` runs the programs in another folder.
  */
@@ -48,6 +49,8 @@ class UpdateProgramsTest {
         val before = inTime { app.run(app.host, patched = false) }
         assertNotEquals(before, native, "the versions do the same, so this proves nothing")
         assertEquals(native, inTime { app.run(app.host, patched = true) }, "with the update")
+        app.compilePatch(new, full = true)
+        assertEquals(native, inTime { app.run(app.host, patched = true) }, "with a full update")
         val all = Build(new)
         all.compile(all.host, "mode" to "force", "out" to all.patch.path)
         assertEquals(native, inTime { all.run(all.host, patched = true) }, "all interpreted")

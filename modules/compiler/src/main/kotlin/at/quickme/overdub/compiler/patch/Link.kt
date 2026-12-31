@@ -371,6 +371,8 @@ internal class Link(
         o.header(hostId, label)
         val ns = fns.map { s(if (debugNames) it.name else "") }
         val cn = classes.map { s(it.name) }
+        // apart from the code: a new line in a file moves all functions behind it
+        val places = fns.map { f -> f.file.takeIf { hasLines }?.let(::s) to f.firstLine }
         v(strs.size)
         for (x in strs.keys) str(x)
         v(longs.size)
@@ -404,6 +406,8 @@ internal class Link(
                 v(a)
                 v(b)
             }
+            v(c.cells.size)
+            for (x in c.cells) v(x)
         }
         o.functions(ns)
         v(keys.size)
@@ -454,6 +458,12 @@ internal class Link(
             if (x.content.isNotEmpty()) universal?.file(o.size(), x.content.size)
             o.write(x.content)
         }
+        v(if (hasLines) places.size else 0)
+        if (hasLines)
+            for ((file, line) in places) {
+                v(file ?: -1)
+                if (file != null) v(line)
+            }
         if (own.installed.uses.isNotEmpty()) {
             v(own.installed.uses.size)
             for ((name, id) in own.installed.uses) {
@@ -479,11 +489,15 @@ internal class Link(
             for (x in f.code) v(x)
             v(f.handlers.size)
             for (h in f.handlers) for (x in h) v(x)
+            lines(if (hasLines && f.file != null) f.lines else emptyList())
             universal?.function(i, f, start, size())
         }
     }
 
     var debugNames = true
+
+    /** Whether the update says where its code comes from. */
+    var hasLines = true
 
     fun dump(): String =
         fns.joinToString("\n") { f ->
@@ -608,7 +622,8 @@ class Hash(val g: Gen, val constKey: (IrFunction) -> String) {
                     c.methods.map { it.key + of(it.value) } +
                     // native code only finds these members by the names of what they override
                     c.bridge.keys.sorted() +
-                    c.nativeBridge
+                    c.nativeBridge +
+                    c.cells.joinToString("") { "V$it" }
             )
         open.remove(c)
         if (open.isEmpty()) memo[c] = r

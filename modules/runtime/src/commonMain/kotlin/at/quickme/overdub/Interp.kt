@@ -411,7 +411,10 @@ internal object Interp {
         val b = c[pc + 3]
         val n = c[pc + 4]
         val rk = c[pc + 7]
-        val co = if (n == 0) NoO else Array(n) { o[b + it] }
+        // the register of a number may still have an object from before
+        val first = fn.pk.size - n
+        val co =
+            if (n == 0) NoO else Array(n) { if (fn.pk[first + it] == OBJECT) o[b + it] else null }
         val cp = if (n == 0) NoP else LongArray(n) { p[b + it] }
         if (rk < 0) return mkClo(c[pc + 5], c[pc + 6] != 0, fn, co, cp, null)
         val k = m.strs[rk]
@@ -425,6 +428,7 @@ internal object Interp {
             )
     }
 
+    private const val OBJECT: Byte = 0
     private val NoO = arrayOfNulls<Any?>(0)
     private val NoP = LongArray(0)
 
@@ -436,6 +440,7 @@ internal object Interp {
             no[i] = o[b + i]
             np[i] = p[b + i]
         }
+        o.fill(null, b)
         val nf = Frame(fn, no, np)
         nf.comp = f.cont()
         val st = run(nf)
@@ -493,6 +498,17 @@ internal object Interp {
         return if (mine) c[pc + 4] else pc + 5
     }
 
+    private fun cell(c: IntArray, pc: Int, o: Array<Any?>, p: LongArray) {
+        val x = c[pc + 1]
+        when (c[pc]) {
+            Op.CEL -> o[x] = Cell()
+            Op.CGO -> o[x] = (o[c[pc + 2]] as Cell).o
+            Op.CSO -> (o[x] as Cell).o = o[c[pc + 2]]
+            Op.CGP -> p[x] = (o[c[pc + 2]] as Cell).p
+            else -> (o[x] as Cell).p = p[c[pc + 2]]
+        }
+    }
+
     private fun ckc(m: Module, c: IntArray, pc: Int, o: Array<Any?>) {
         val v = o[c[pc + 1]]
         if (!(v is IObj && sub(v.overdubH(), m, c[pc + 2]))) cce(v, m.classes[c[pc + 2]].name)
@@ -502,7 +518,11 @@ internal object Interp {
         o[b] = callF(g, n, o, b)
     }
 
-    /** The four suspending calls; true = suspended. */
+    /**
+     * The four suspending calls; true = suspended. Then another thread may already continue this
+     * frame, so nothing here touches it any more. The frame gives its arguments away before the
+     * call: while it waits, it must not keep what only the called function needed.
+     */
     private fun susp(
         f: Frame,
         m: Module,
@@ -545,16 +565,35 @@ internal object Interp {
         b: Int,
         c: Continuation<Any?>,
     ): Any? {
-        val s: suspend () -> Any? = { host.callS(id, o, p, b) }
-        return s.startCoroutineUninterceptedOrReturn(c)
+        val a = taken(o, b)
+        val s: suspend () -> Any? = { host.callS(id, a, p, b) }
+        return started(s, a, c)
+    }
+
+    /** The registers from [b] on, moved out of [o] to the same places. */
+    private fun taken(o: Array<Any?>, b: Int): Array<Any?> {
+        val a = arrayOfNulls<Any?>(o.size)
+        for (i in b until o.size) {
+            a[i] = o[i]
+            o[i] = null
+        }
+        return a
+    }
+
+    /** The call has read its arguments [a] before it suspends, but [s] would keep them. */
+    private fun started(s: suspend () -> Any?, a: Array<Any?>, c: Continuation<Any?>): Any? {
+        val r = s.startCoroutineUninterceptedOrReturn(c)
+        if (r === COROUTINE_SUSPENDED) a.fill(null)
+        return r
     }
 
     private fun startF(n: Int, o: Array<Any?>, b: Int, c: Continuation<Any?>): Any? {
         val fv = o[b]
+        val a = taken(o, b)
         if (fv is Clo && fv.fn.suspend)
-            return startS(fv.fn, Array(n) { o[b + 1 + it] }, fv.co, fv.cp, c)
-        val s: suspend () -> Any? = { callFS(fv, n, o, b) }
-        return s.startCoroutineUninterceptedOrReturn(c)
+            return startS(fv.fn, Array(n) { a[b + 1 + it] }, fv.co, fv.cp, c)
+        val s: suspend () -> Any? = { callFS(a[b], n, a, b) }
+        return started(s, a, c)
     }
 
     /**
@@ -612,6 +651,10 @@ internal object Interp {
                 Op.NUL -> {
                     o[c[pc + 1]] = null
                     pc += 2
+                }
+                Op.CLR -> {
+                    o.fill(null, c[pc + 1], c[pc + 1] + c[pc + 2])
+                    pc += 3
                 }
                 Op.UNT -> {
                     o[c[pc + 1]] = Unit
@@ -1083,6 +1126,15 @@ internal object Interp {
                 Op.PREF -> {
                     pref(m, c, pc, o)
                     pc += 5
+                }
+                Op.CEL,
+                Op.CGO,
+                Op.CSO,
+                Op.CGP,
+                Op.CSP -> {
+                    f.pc = pc
+                    cell(c, pc, o, p)
+                    pc += if (c[pc] == Op.CEL) 2 else 3
                 }
                 else -> bad(fn, c[pc], pc)
             }
