@@ -21,11 +21,13 @@ The times are from an Apple laptop with a warm Gradle daemon.
 
 The commands above run the full suites for your platform. To repeat one job, copy its Gradle tasks and properties from [CI](../.github/workflows/ci.yml). For example, run `./gradlew :overdub-gradle-plugin:test -Poverdub.pluginTests=updates` for the update commands. The `other` groups include any new compiler or plugin test class until you assign it to a group.
 
-Linux runs the portable plugin tests. Three Mac jobs build the iOS sample, run both Compose resource executables together, and check the other executables and Apple publications. The jobs cache Kotlin/Native tools and compiled dependencies in `~/.konan`. The iOS and macOS job has 25 minutes because it links and updates a native app with both [Kotlin compilers](kotlin-versions.md), even on a cold runner. Tag each new Mac-only test with `apple-resources` or `apple-modules` alongside `@EnabledOnOs(OS.MAC)`.
+Linux runs the portable plugin tests. Four Mac jobs build the iOS sample, run both Compose resource executables, check several modules and the Apple publications, and link an app with both [Kotlin compilers](kotlin-versions.md). Tag each new Mac-only test with `apple-resources`, `apple-modules` or `apple-apps` alongside `@EnabledOnOs(OS.MAC)`.
 
-The Linux test jobs use Google's Maven Central mirror because Central rate-limited the parallel builds. Gradle TestKit shares the runner's Gradle home, so the generated apps use the same mirror and cache. This setting only applies to the CI test matrix.
+CI should answer in five minutes ([ADR 0021](decisions/0021-one-cache-for-ci.md)). All jobs read the caches that [`cache.yml`](../.github/workflows/cache.yml) writes on `main`. In the log of a job, `FROM-CACHE` marks what was not compiled again. If a group of tests takes much longer than the others, move a class to another group in the build file of its module.
 
-The two conformance jobs split whole compilation batches between them. Each checks its own failures against the same list. Run without `-Poverdub.conformance.shard` for a single report covering every program. The `Verify` check requires lint and every job in the test matrix to pass.
+The jobs use Google's Maven Central mirror because Central rate-limited the parallel builds. Gradle TestKit shares the runner's Gradle home, so the generated apps use the same mirror and cache. Plugin tests run in pairs, except on a Mac. Give each test an app folder of its own.
+
+The two conformance jobs split whole compilation batches between them. Each checks its own failures against the same list. Run without `-Poverdub.conformance.shard` for a single report covering every program. The `Verify` check requires lint and every other job to pass.
 
 ## DotKt on .NET 10
 

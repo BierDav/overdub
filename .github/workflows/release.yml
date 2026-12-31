@@ -6,17 +6,21 @@ on:
 permissions:
   contents: read
 jobs:
+  # The same jobs as in ci.yml, now with the files of this version.
+  test:
+    name: Use this version in small apps
+    uses: ./.github/workflows/ci.yml
+    with:
+      version: ${{ github.ref_name }}
+
   build:
     name: Build
     runs-on: macos-15 # Linux cannot build the targets for iOS and macOS.
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      # The Mac comes with Java, so a release does not depend on the server it would be loaded from.
-      - run: echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
-      - uses: gradle/actions/setup-gradle@v6
-      - name: Use this version in small apps
-        run: ./gradlew :overdub-gradle-plugin:test "-Poverdub.version=${GITHUB_REF_NAME#v}" --console=plain
+      - uses: ./.github/actions/gradle
+        with: { cache: macos }
       - name: Build and sign the files of the release
         run: ./gradlew releaseFiles -Poverdub.android=true "-Poverdub.version=${GITHUB_REF_NAME#v}" --console=plain
         env:
@@ -30,7 +34,7 @@ jobs:
 
   central:
     name: Maven Central
-    needs: build
+    needs: [test, build]
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -62,9 +66,9 @@ jobs:
   # Prereleases skip Central. A failed stable upload must still stop publication.
   release:
     name: GitHub release
-    needs: [build, central]
+    needs: [test, build, central]
     if: >-
-      ${{ !cancelled() && needs.build.result == 'success' &&
+      ${{ !cancelled() && needs.test.result == 'success' && needs.build.result == 'success' &&
           (needs.central.result == 'success' ||
            (needs.central.result == 'skipped' && contains(github.ref_name, '-'))) }}
     runs-on: ubuntu-24.04

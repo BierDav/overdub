@@ -1,9 +1,18 @@
-# Everything that has to work before a change is merged. `Verify` is the one check to require.
+# Everything that has to work before a change is merged, in less than five minutes. `Verify` is the
+# one check to require. See docs/testing.md before you add a job: 20 of them run at the same time,
+# and 5 of these on Macs.
 name: CI
 on:
   pull_request:
   push:
     branches: [main]
+  # A release tests its own version in the small apps.
+  workflow_call:
+    inputs:
+      version:
+        description: Such as v0.2.0. Leaves out the jobs that do not use it
+        type: string
+        required: true
 permissions:
   contents: read
 concurrency:
@@ -12,6 +21,7 @@ concurrency:
 jobs:
   lint:
     name: Lint
+    if: ${{ !inputs.version }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -19,114 +29,80 @@ jobs:
       - run: python3 scripts/check-docs.py
       - run: scripts/install-crane.sh
       - run: python3 scripts/test-release.py
-      - uses: actions/setup-java@v6
-        with: { distribution: temurin, java-version: 21 }
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: ./.github/actions/gradle
+        with: { cache: linux }
       - run: ./gradlew spotlessCheck detekt --continue --console=plain
-
       - name: Check generated closure adapters
         run: |
           python3 scripts/generate-closures.py
           ./gradlew :overdub-runtime:spotlessApply --console=plain
           git diff --exit-code -- modules/runtime/src
 
-  test:
+  compiler:
     name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
-    timeout-minutes: ${{ matrix.timeout || 15 }}
+    if: ${{ !inputs.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Class groups are disjoint. Both "other" jobs also pick up new test classes.
-          - name: Compiler changes
-            tasks: :overdub-compiler:test -Poverdub.compilerTests=changes
-          - name: Compiler modules
-            tasks: :overdub-compiler:test -Poverdub.compilerTests=modules
-          - name: Compiler classes and resources
-            tasks: :overdub-compiler:test -Poverdub.compilerTests=classes
-          - name: Compiler
-            tasks: :overdub-compiler:test -Poverdub.compilerTests=other
+          # Class groups are disjoint. "other" also picks up new test classes.
+          - { name: Compiler changes, tasks: 'test -Poverdub.compilerTests=changes' }
+          - { name: Compiler modules, tasks: 'test -Poverdub.compilerTests=modules' }
+          - { name: Compiler files, tasks: 'test -Poverdub.compilerTests=files' }
+          - { name: Compiler classes, tasks: 'test -Poverdub.compilerTests=classes' }
+          - { name: Compiler, tasks: 'test -Poverdub.compilerTests=other' }
           # Each job owns whole batches, including their known failures (ADR 0004).
-          - name: Conformance 1
-            tasks: :overdub-compiler:conformanceTest -Poverdub.conformance.shard=0
-          - name: Conformance 2
-            tasks: :overdub-compiler:conformanceTest -Poverdub.conformance.shard=1
-          - name: Gradle updates
-            tasks: :overdub-gradle-plugin:test -Poverdub.pluginTests=updates
-          - name: Gradle modules
-            tasks: :overdub-gradle-plugin:test -Poverdub.pluginTests=modules
-          - name: Gradle resources and previews
-            tasks: :overdub-gradle-plugin:test -Poverdub.pluginTests=resources
-          - name: Runtime, plugin and CLI
-            tasks: >-
-              :overdub-apk:test :overdub-apk-tools:test :overdub-runtime:jvmTest :overdub-cli:test :overdub-dev:jvmTest :overdub-dev-ui:jvmTest :overdub-cli:installDist
-              :overdub-gradle-plugin:test -Poverdub.pluginTests=other
-          - name: Development APKs
-            tasks: >-
-              -Poverdub.android=true -PsampleMode=SHIZUKU :overdub-dev-ui:compileAndroidMain :overdub-dev-shizuku:assembleRelease :apk-sample:assembleDebug
-              :apk-sample:assembleDebugAndroidTest :apk-sample:assembleRelease :overdub-gradle-plugin:test --tests at.quickme.overdub.gradle.ApkPluginTest
-          - name: Windows agent tools
-            os: windows-latest
-            tasks: :overdub-cli:installDist :overdub-cli:test --tests '*GradleProcessTest*'
-          - name: Counter with development controls
-            directory: samples/counter
-            tasks: -Pcontrols=true -Poverdub.android=true --no-configuration-cache :androidApp:assembleDebug
-          - name: Sample
-            directory: samples/counter
-            tasks: compileKotlinDesktop overdubRelease :androidApp:assembleDebug
-          # An older Xcode than the newest on purpose: it finds classes of a newer iOS that Overdub
-          # must not link, see isObjCClass().
-          - name: Sample for iOS
-            os: macos-15
-            directory: samples/counter
-            tasks: iosSimulatorApp -PagentTools=true
-          # Keep the two Compose executables on one Mac so they share compiled libraries.
-          # Three Macs including the sample can start together even with two runners busy.
-          - name: Native resources
-            os: macos-15
-            tasks: :overdub-gradle-plugin:test -Poverdub.pluginTests=apple-resources
-          - name: iOS and macOS
-            os: macos-15
-            # A cold run now links and updates a native app with both Kotlin toolchains.
-            timeout: 25
-            tasks: >-
-              :overdub-runtime:macosArm64Test :overdub-runtime:compileKotlinIosArm64
-              :overdub-runtime:compileKotlinIosSimulatorArm64 :overdub-dev:compileKotlinIosArm64
-              :overdub-dev:compileKotlinIosSimulatorArm64 :overdub-dev-ui:compileKotlinIosArm64
-              :overdub-dev-ui:compileKotlinIosSimulatorArm64 :overdub-gradle-plugin:test
-              -Poverdub.pluginTests=apple-modules
+          - { name: Conformance 1, tasks: 'conformanceTest -Poverdub.conformance.shard=0' }
+          - { name: Conformance 2, tasks: 'conformanceTest -Poverdub.conformance.shard=1' }
     steps:
       - uses: actions/checkout@v7
-      # Macs come with it, so they do not depend on the server that it would be loaded from.
-      - if: runner.os == 'macOS'
-        run: echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
-      - name: Reuse Kotlin/Native tools and compiled dependencies
-        if: runner.os == 'macOS'
-        uses: actions/cache@v6
+      - uses: ./.github/actions/gradle
+        with: { cache: linux }
+      - name: Test
+        run: ./gradlew :overdub-compiler:${{ matrix.tasks }} --continue --console=plain
+      - name: Keep the reports
+        if: failure()
+        uses: actions/upload-artifact@v7
         with:
-          path: ~/.konan
-          key: konan-${{ matrix.os }}-${{ runner.arch }}-${{ matrix.name }}-${{ hashFiles('gradle/libs.versions.toml') }}
-      - if: runner.os != 'macOS'
-        uses: actions/setup-java@v6
-        with: { distribution: temurin, java-version: 21 }
-      - uses: gradle/actions/setup-gradle@v6
-      # Parallel Linux jobs share rate limits on Central. TestKit uses this Gradle home too.
-      - name: Use Google's Maven Central mirror
-        if: runner.os == 'Linux'
-        run: |
-          mkdir -p "$HOME/.m2" "$GRADLE_USER_HOME"
-          cat > "$HOME/.m2/settings.xml" <<'EOF'
-          <settings><mirrors><mirror>
-            <id>google-central</id>
-            <mirrorOf>central</mirrorOf>
-            <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
-          </mirror></mirrors></settings>
-          EOF
-          echo 'org.gradle.mirror.maven.settings=true' >> "$GRADLE_USER_HOME/gradle.properties"
+          name: reports of ${{ matrix.name }}
+          path: '**/build/reports/'
+
+  plugin:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
+    # Without a cache, a Mac takes this long.
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Gradle updates
+            tests: updates
+          - name: Gradle modules
+            tests: modules
+          - name: Gradle resources and previews
+            tests: resources
+          - name: Runtime, plugin and CLI
+            tests: other
+            tasks: >-
+              :overdub-apk:test :overdub-apk-tools:test :overdub-runtime:jvmTest :overdub-cli:test :overdub-dev:jvmTest :overdub-dev-ui:jvmTest
+          - name: Native resources
+            tests: apple-resources
+            os: macos-15
+          - name: Native modules
+            tests: apple-modules
+            os: macos-15
+          - name: Native apps
+            tests: apple-apps
+            os: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/gradle
+        with: { cache: "${{ matrix.os && 'macos' || 'linux' }}" }
       # A release signs its files, which can fail by itself. This key is only for this run.
       - name: Make a key to sign with
-        if: contains(matrix.tasks, ':overdub-gradle-plugin:test')
         run: |
           gpg() { command gpg --batch --pinentry-mode loopback --passphrase test "$@"; }
           gpg --quick-generate-key 'Test <test@example.invalid>' rsa3072 sign never
@@ -137,8 +113,64 @@ jobs:
             echo END
           } >> "$GITHUB_ENV"
       - name: Test
+        run: >-
+          ./gradlew ${{ matrix.tasks }} :overdub-gradle-plugin:test -Poverdub.pluginTests=${{ matrix.tests }}
+          ${VERSION:+"-Poverdub.version=${VERSION#v}"} --continue --console=plain
+        env:
+          VERSION: ${{ inputs.version }}
+      - name: Keep the reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reports of ${{ matrix.name }}
+          path: '**/build/reports/'
+
+  apps:
+    name: ${{ matrix.name }}
+    if: ${{ !inputs.version }}
+    runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Development APKs
+            cache: android
+            tasks: >-
+              -Poverdub.android=true -PsampleMode=SHIZUKU :overdub-dev-ui:compileAndroidMain :overdub-dev-shizuku:assembleRelease :apk-sample:assembleDebug
+              :apk-sample:assembleDebugAndroidTest :apk-sample:assembleRelease :overdub-gradle-plugin:test --tests at.quickme.overdub.gradle.ApkPluginTest
+          - name: Counter with development controls
+            cache: android
+            directory: samples/counter
+            tasks: -Pcontrols=true -Poverdub.android=true --no-configuration-cache :androidApp:assembleDebug
+          - name: Sample
+            cache: android
+            directory: samples/counter
+            tasks: compileKotlinDesktop overdubRelease :androidApp:assembleDebug
+          - name: Windows agent tools
+            os: windows-latest
+            cache: windows
+            tasks: :overdub-cli:installDist :overdub-cli:test --tests '*GradleProcessTest*'
+          # An older Xcode than the newest on purpose: it finds classes of a newer iOS that Overdub
+          # must not link, see isObjCClass().
+          - name: Sample for iOS
+            os: macos-15
+            cache: macos
+            directory: samples/counter
+            tasks: iosSimulatorApp -PagentTools=true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/gradle
+        with: { cache: '${{ matrix.cache }}' }
+      - name: Build
         working-directory: ${{ matrix.directory || '.' }}
+        shell: bash
         run: ./gradlew ${{ matrix.tasks }} --continue --console=plain
+      - name: Test the runtime on this Mac
+        if: matrix.name == 'Sample for iOS'
+        run: >-
+          ./gradlew :overdub-runtime:macosArm64Test :overdub-dev-ui:compileKotlinIosArm64
+          :overdub-dev-ui:compileKotlinIosSimulatorArm64 --continue --console=plain
       - name: Check paired diagnostics and parallel agent scenes
         if: matrix.name == 'Sample' || matrix.name == 'Windows agent tools'
         shell: bash
@@ -170,9 +202,11 @@ jobs:
 
   verify:
     name: Verify
-    if: always()
-    needs: [lint, test]
+    if: ${{ always() && !inputs.version }}
+    needs: [lint, compiler, plugin, apps]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - run: test "${{ needs.lint.result }} ${{ needs.test.result }}" = "success success"
+      - run: test "$RESULTS" = "success success success success"
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
