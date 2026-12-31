@@ -78,9 +78,11 @@ jobs:
           # Another plugin makes the store builds, as for an app that is in the store already (ADR 0024).
           - name: Compiler with another plugin
             tasks: "test -Poverdub.otherPlugin=true --tests '*PatchTest*' --tests '*ModulesTest*'"
-          # The same with a version that is out.
-          - name: Compiler with the released plugin
-            tasks: "test -Poverdub.otherPlugin=released --tests '*PatchTest*' --tests '*ModulesTest*' --tests '*ReferencesTest*' --tests '*AnnotatedObjectsTest*'"
+          # The same with a version that is out. The two halves take about the same time.
+          - name: Compiler with the released plugin 1
+            tasks: "test -Poverdub.otherPlugin=released --tests '*PatchTest*'"
+          - name: Compiler with the released plugin 2
+            tasks: "test -Poverdub.otherPlugin=released --tests '*ModulesTest*' --tests '*ReferencesTest*' --tests '*AnnotatedObjectsTest*'"
           # Each job owns whole batches, including their known failures (ADR 0004).
           - { name: Conformance 1, tasks: 'conformanceTest -Poverdub.conformance.shard=0' }
           - { name: Conformance 2, tasks: 'conformanceTest -Poverdub.conformance.shard=1' }
