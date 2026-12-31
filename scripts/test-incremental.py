@@ -57,8 +57,6 @@ import shop.*
 fun show() = total() + twice(price()) + TAX
 fun title() = "title"
 fun label() = "label"
-fun far() = "far"
-@androidx.compose.runtime.Composable fun rememberFar(): String = androidx.compose.runtime.remember { far() }
 fun read() = initial()
 fun other() = label(more().first())
 fun optionLabel() = option(1)
@@ -76,33 +74,36 @@ val top = read()
 }
 """,
     # What hot reload makes again when a function behind it changes, without the function itself.
-    APP + "Kept.kt": """package client
+    # Here and not in the app: a module with resources is always compared as a whole.
+    UI + "Hint.kt": 'package card\nfun hint() = "hint"\nfun movedHint() = "moved"\nfun far() = "far"\n',
+    UI + "Kept.kt": """package card
 import androidx.compose.runtime.*
-import card.*
 @Composable fun keptHere(): String = remember { hint() }
-@Composable fun keptFromAfar(): String = remember { label() }
+@Composable fun rememberFar(): String = remember { far() }
 @Composable fun Frame(content: @Composable () -> Unit) { content() }
 @Composable fun Moved() { Frame { val text = remember { movedHint() }; SideEffect { println(text) } } }
-""",
-    # Functions without a group of their own: what they keep belongs to the caller.
-    APP + "Caller.kt": """package client
-import androidx.compose.runtime.*
-import card.*
-@Composable fun Near() { println(keptHere()) }
-@Composable fun Far() { println(rememberFar()) }
-""",
-    # Rows run again on their own, so the list does not have to be looked at again.
-    APP + "Rows.kt": """package client
-import androidx.compose.runtime.*
 class Rows { fun item(row: @Composable () -> Unit) { println(row) } }
 @Composable fun Rows(content: Rows.() -> Unit) { Rows().content() }
+""",
+    # A function with a result has no group of its own, so what it keeps belongs to its caller.
+    # Rows do have one and run again on their own.
+    UI + "Near.kt": """package card
+import androidx.compose.runtime.*
+@Composable fun Near() { println(keptHere()) }
 @Composable fun Listing() { Rows { item { Row() } } }
 """,
-    APP + "Row.kt": """package client
+    UI + "Row.kt": """package card
 import androidx.compose.runtime.*
 @Composable fun Row() { println("row") }
 """,
-    APP + "Hint.kt": 'package client\nfun hint() = "hint"\nfun movedHint() = "moved"\n',
+    APP + "Far.kt": """package client
+import androidx.compose.runtime.*
+import card.*
+fun toRow() = "row"
+@Composable fun keptFromAfar(): String = remember { label() }
+@Composable fun Far() { println(rememberFar()) }
+@Composable fun FarListing() { Rows { item { println(toRow()); Row() } } }
+""",
     APP + "Badge.kt": 'package client\nfun badge() = "new"\n',
     RESOURCE: '<resources><string name="hello">Hello</string></resources>',
 }
@@ -253,11 +254,11 @@ def exercise(directory):
         check("revert " + label)
 
     # A remembered value keeps its place in the update, so that undoing the edit shows, too.
-    hint = APP + "Hint.kt"
+    hint = UI + "Hint.kt"
     for label, path, before in [
         ("same module", hint, '"hint"'),
         ("another module", card, '"label"'),
-        ("another module, kept for a caller", card, '"far"'),
+        ("another module, kept for a caller", hint, '"far"'),
     ]:
         for n, new in enumerate(('"b"', '"c"')):
             edit(path, before, new)
@@ -270,19 +271,19 @@ def exercise(directory):
         put(screen, BASE[screen])
         put(path, BASE[path])
         check("undo")
-    kept = APP + "Kept.kt"
+    kept = UI + "Kept.kt"
     edit(kept, "remember { hint() }", "hint()")
     check("a caller is not needed any more")
     put(kept, BASE[kept])
     check("and needed again")
     for n, new in enumerate(('"b"', '"c"')):
-        edit(APP + "Row.kt", '"row"', new)
+        edit(UI + "Row.kt", '"row"', new)
         log = check(f"row of a list, edit {n + 1}")
         if KOTLIN == "2.5.0":
             assert "[overdub] full module comparison" not in log
-    put(APP + "Row.kt", BASE[APP + "Row.kt"])
+    put(UI + "Row.kt", BASE[UI + "Row.kt"])
     edit(hint, '"hint"', '"lost"')
-    shutil.rmtree(fast / "app/build/overdub/incremental")
+    shutil.rmtree(fast / "ui/build/overdub/incremental")
     assert WHOLE in check("remembered value after a lost cache")
     edit(hint, '"moved"', '"b"')
     check("remembered value in moved content")
