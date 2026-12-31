@@ -97,6 +97,17 @@ class Client(val platform: Platform) {
 
     suspend fun revokeAll(app: String) = change { send(HttpMethod.Delete, "/apps/$app/tokens") }
 
+    /** @param file what is in `overdub.keys` */
+    suspend fun addKeys(app: String, file: String) = change {
+        send(HttpMethod.Post, "/apps/$app/keys", Json.encodeToString(Name(file)))
+    }
+
+    /** The file with all copies. */
+    suspend fun keys(path: String): String = send(HttpMethod.Get, path)
+
+    suspend fun removedKeys(): List<RemovedKeys> =
+        json.decodeFromString(send(HttpMethod.Get, "/removed-keys"))
+
     suspend fun rollout(id: String): Rollout =
         json.decodeFromString(send(HttpMethod.Get, "/rollouts/$id"))
 

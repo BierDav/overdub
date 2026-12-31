@@ -35,6 +35,7 @@ fun AppScreen(client: Client, id: String, tab: String) = Page {
     if (state == null) Waiting()
     val app = state?.value ?: return@Page
     Title(app.name)
+    KeyWarning(client, app, isInSettings = tab == "settings")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((path, name) in
             listOf(
@@ -123,7 +124,7 @@ private fun HowTo(client: Client, app: App) {
     Card {
         Heading("1. In the app")
         Soft(
-            "Run overdub keygen for both keys. The app asks for updates at its start, and once more after a new one has worked, so that you see it here."
+            "Run overdub keygen for both keys, with --server $address so that a copy of them is safe here. The app asks for updates at its start, and once more after a new one has worked, so that you see it here."
         )
         Code(
             """
@@ -205,6 +206,7 @@ private fun Settings(client: Client, app: App) {
             doing { client.change(app.id, AppSettings(name, key, app.plan)) }
         }
     }
+    Keys(client, app)
     Messages(client, app)
     Tokens(client, app)
     Card {
@@ -245,7 +247,7 @@ private fun Settings(client: Client, app: App) {
             { isRemoving = false },
         ) {
             Text(
-                "Its ${count(app.rollouts.size, "rollout")} and all numbers are deleted. This cannot be undone."
+                "Its ${count(app.rollouts.size, "rollout")} and all numbers are deleted. This cannot be undone. Only the encrypted keys stay here for 30 days."
             )
         }
 }

@@ -114,6 +114,25 @@ data class App(
     val tokens: List<Token> = emptyList(),
     /** Those of branches that go on. */
     val tracks: List<Track> = emptyList(),
+    /** The newest one first. */
+    val keys: List<KeyCopy> = emptyList(),
+)
+
+/**
+ * The signing keys, encrypted. The server cannot open them, so it only knows what they claim.
+ *
+ * @property publicKeys of the keys that it should have
+ */
+@Serializable data class KeyCopy(val createdAt: Long, val who: String, val publicKeys: List<String>)
+
+/** Copies of an app that was disconnected. They stay for 30 days. */
+@Serializable
+data class RemovedKeys(
+    val id: String,
+    val app: String,
+    val removedAt: Long,
+    val removedBy: String,
+    val copies: List<KeyCopy>,
 )
 
 /**

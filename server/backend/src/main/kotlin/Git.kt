@@ -50,6 +50,8 @@ class Git(
     private class Known<T>(val value: T, val until: Long)
 
     private val access = ConcurrentHashMap<String, Known<Boolean>>()
+    private val pushable = ConcurrentHashMap<String, Known<Pushable>>()
+    private val singles = ConcurrentHashMap<String, Asked>()
     private val manifests = ConcurrentHashMap<String, Known<List<Manifest>>>()
 
     private class Found(val repository: Repository, val changed: Instant)
@@ -69,17 +71,106 @@ class Git(
         )
     }
 
+    /**
+     * What an account can push to.
+     *
+     * @property names in lower case, because GitHub does not care
+     * @property problem if it did not answer
+     * @property isOpen if not, only another sign-in helps
+     */
+    class Pushable(
+        val host: String,
+        val names: Set<String>,
+        val problem: String?,
+        val isOpen: Boolean = true,
+    )
+
+    /**
+     * For each account of the user. The same as [repositories], but without a look into them. The
+     * console asks every few seconds, so a failure counts for a minute, and only for its account.
+     */
+    suspend fun pushable(user: User, cookie: String?): List<Pushable> = coroutineScope {
+        user.accounts.map { async { pushable(user, it, cookie) } }.awaitAll()
+    }
+
+    private suspend fun pushable(user: User, account: GitAccount, cookie: String?): Pushable {
+        val host = URI(account.host).host
+        val key = "${user.id} $host ${account.target}"
+        pushable[key]
+            ?.takeIf { it.until > now() }
+            ?.let {
+                return it.value
+            }
+        // not remembered: the next sign-in may have one
+        val token =
+            auth.gitToken(cookie, account)
+                ?: return Pushable(host, emptySet(), refusedBy(host).problem, isOpen = false)
+        val list = listed(host, token)
+        val names = list.items.filter(::canPush).map { "$host/${it.text("full_name")}".lowercase() }
+        val found = Pushable(host, names.toSet(), list.problem.takeIf { list.isFailed })
+        pushable[key] =
+            if (found.problem == null) known(found)
+            else Known(found, now() + 1.minutes.inWholeMilliseconds)
+        return found
+    }
+
+    /** What was asked one by one for a user, and whether they can push there. */
+    private class Asked(val until: Long) {
+        val answers = ConcurrentHashMap<String, Boolean>()
+        @Volatile var problem: String? = null
+    }
+
+    /**
+     * Which of the [names] the user can push to. Others may have chosen these, and can change them
+     * all the time. So it asks only for the first [MAX_ASKED] in five minutes, and also remembers
+     * if there was no answer.
+     *
+     * @param kind has a limit of its own
+     */
+    suspend fun pushable(
+        user: User,
+        cookie: String?,
+        names: List<String>,
+        kind: String,
+    ): Pair<Set<String>, String?> {
+        val asked =
+            checkNotNull(
+                singles.compute("${user.id} $kind") { _, old ->
+                    old?.takeIf { it.until > now() } ?: Asked(now() + 5.minutes.inWholeMilliseconds)
+                }
+            )
+        // taken before anything is asked, because two requests can come at the same time
+        val mine =
+            synchronized(asked) {
+                names
+                    .filterNot { asked.answers.containsKey(it) }
+                    .take(MAX_ASKED - asked.answers.size)
+                    .onEach { asked.answers[it] = false }
+            }
+        // a yes counts only as long as that of canPush, which knows it for the same time
+        for (name in mine + names.filter { asked.answers[it] == true }) try {
+            asked.answers[name] = canPush(user, cookie, name)
+        } catch (e: Refused) {
+            asked.answers[name] = false
+            asked.problem = e.message
+        } catch (_: IOException) {
+            asked.answers[name] = false
+            asked.problem = "The sign-in does not answer. Try it again."
+        }
+        return names.filter { asked.answers[it] == true }.toSet() to asked.problem
+    }
+
     /** @return the repositories of one account, and what went wrong */
     private suspend fun found(account: GitAccount, cookie: String?): Pair<List<Found>, String?> =
         coroutineScope {
             val host = URI(account.host).host
             val token =
                 auth.gitToken(cookie, account)
-                    ?: return@coroutineScope emptyList<Found>() to refusedBy(host)
-            val (items, problem) = listed(host, token)
+                    ?: return@coroutineScope emptyList<Found>() to refusedBy(host).problem
+            val list = listed(host, token)
             // for each account, or one with many repositories leaves nothing for the others
             val permits = Semaphore(PARALLEL)
-            items
+            list.items
                 .filter(::canPush)
                 .mapIndexed { i, item ->
                     async {
@@ -96,38 +187,52 @@ class Git(
                         )
                     }
                 }
-                .awaitAll() to problem
+                .awaitAll() to list.problem
         }
 
-    /** All pages, the newest changes first, and what is missing. */
-    private suspend fun listed(host: String, token: String): Pair<List<JsonObject>, String?> =
-        coroutineScope {
-            val nothing = emptyList<JsonObject>() to refusedBy(host)
-            val address =
-                if (host == GITHUB) "${api(host)}/user/repos?sort=pushed&per_page=100"
-                else {
-                    // Gitea has the same address, but cannot sort there
-                    val user = read("${api(host)}/user", token) as? JsonObject
-                    val id = user?.text("id") ?: return@coroutineScope nothing
-                    "${api(host)}/repos/search?uid=$id&sort=updated&order=desc&limit=50"
-                }
-            val first = page("$address&page=1", token) ?: return@coroutineScope nothing
-            val others =
-                (2..minOf(first.last, MAX_PAGES))
-                    .map { async { page("$address&page=$it", token) } }
-                    .awaitAll()
-            val items = first.items + others.flatMap { it?.items.orEmpty() }
-            // something may have been pushed in between, and then a page repeats one
-            items.distinctBy { it.text("full_name") } to
-                when {
-                    null in others -> "$host did not list all of your repositories. Try it again."
-                    first.last > MAX_PAGES ->
-                        "You have more than ${items.size} repositories on $host. Only those with the newest changes are here."
-                    else -> null
-                }
-        }
+    /**
+     * @property problem what is missing
+     * @property isFailed whether it may be there the next time
+     */
+    private class Listed(
+        val items: List<JsonObject>,
+        val problem: String? = null,
+        val isFailed: Boolean = false,
+    )
 
-    private fun refusedBy(host: String) = "$host did not list your repositories. Sign in again."
+    /** All pages, the newest changes first. */
+    private suspend fun listed(host: String, token: String): Listed = coroutineScope {
+        val nothing = refusedBy(host)
+        val address =
+            if (host == GITHUB) "${api(host)}/user/repos?sort=pushed&per_page=100"
+            else {
+                // Gitea has the same address, but cannot sort there
+                val user = read("${api(host)}/user", token) as? JsonObject
+                val id = user?.text("id") ?: return@coroutineScope nothing
+                "${api(host)}/repos/search?uid=$id&sort=updated&order=desc&limit=50"
+            }
+        val first = page("$address&page=1", token) ?: return@coroutineScope nothing
+        val others =
+            (2..minOf(first.last, MAX_PAGES))
+                .map { async { page("$address&page=$it", token) } }
+                .awaitAll()
+        val items = first.items + others.flatMap { it?.items.orEmpty() }
+        // something may have been pushed in between, and then a page repeats one
+        val all = items.distinctBy { it.text("full_name") }
+        when {
+            null in others ->
+                Listed(all, "$host did not list all of your repositories. Try it again.", true)
+            first.last > MAX_PAGES ->
+                Listed(
+                    all,
+                    "You have more than ${items.size} repositories on $host. Only those with the newest changes are here.",
+                )
+            else -> Listed(all)
+        }
+    }
+
+    private fun refusedBy(host: String) =
+        Listed(emptyList(), "$host did not list your repositories. Sign in again.", true)
 
     private class ListPage(val items: List<JsonObject>, val last: Int)
 
@@ -291,7 +396,10 @@ class Git(
 
     companion object {
         const val GITHUB = "github.com"
+        /** Without anything that makes one repository look like many. */
+        val NAME = Regex("[A-Za-z0-9.:-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
         private const val UNAVAILABLE = 503
+        private const val MAX_ASKED = 20
         val BUILD = Regex("[0-9a-f]{16}")
         private val MANIFEST = Regex("(?:^|/)overdub/([^/]+)/([^/]+)\\.manifest$")
         private const val PARALLEL = 8

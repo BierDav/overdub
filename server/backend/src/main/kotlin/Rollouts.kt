@@ -10,6 +10,7 @@ import at.quickme.overdub.console.Rollout
 import at.quickme.overdub.console.Seen
 import at.quickme.overdub.console.State
 import at.quickme.overdub.console.Step
+import at.quickme.overdub.server.KeyCopies.Companion.forgetKeys
 import java.security.MessageDigest
 import java.sql.ResultSet
 import java.util.UUID
@@ -575,6 +576,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         if (now() < forgotten + 1.days.inWholeMilliseconds) return
         forgotten = now()
         run("DELETE FROM devices WHERE seen_at < ?", now() - 180.days.inWholeMilliseconds)
+        forgetKeys(now())
     }
 
     private var forgotten = 0L

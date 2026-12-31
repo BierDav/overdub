@@ -54,7 +54,7 @@ The application at the provider needs the scope `identities` and refresh tokens,
 
 ## Use it in an app
 
-1. Connect the app in the console and paste its public key, the first of `publicKeys` in the build file. If the first key is ever lost or stolen, enter that of the backup key in the settings of the app, and follow [the list for that day](../README.md#the-two-keys).
+1. Connect the app in the console and paste its public key, the first of `publicKeys` in the build file. If the first key is ever lost or stolen, enter that of the backup key in the settings of the app, and follow [the list for that day](../README.md#when-a-key-is-stolen).
 2. Use the address that the console shows, `https://overdub.example.com/<app>`, as `server` in `overdub { }`.
 3. Publish. In GitHub Actions no token is needed, only `permissions: id-token: write`:
 
@@ -70,6 +70,24 @@ For one app, `publish` takes the exact files from the last successful `overdub u
 Taking a rollout back returns to the app as it was shipped, also without earlier updates. If you have published some, pass the last one with `--before old/update.ovd`, one for each build.
 
 The app asks at every start, and once more as soon as a new update has worked. So the server knows about it at once. With `checkNow = false` the app has to call `Updates.check()` itself.
+
+## The signing keys
+
+**The server never gets a key that it could use.** `overdub keygen --server …` and `overdub key save … --server …` encrypt the keys on your computer and send only the encrypted file. It is in the database, so it is in every backup of it. A [recovery code](../README.md#the-two-keys) opens it, and only the `overdub` command ever asks for one.
+
+- **A new app** is connected without a public key, because `keygen` needs the server. Enter the first of `publicKeys` in the settings afterwards.
+- **The console** has a red line as long as no copy says that it has the current key, and `overdub publish` says it as well. A copy only claims to have a key. Whether it opens, only `overdub key check --server …` can prove.
+- **Nothing is replaced or deleted.** A token can add up to 20 copies, and whoever is signed in 20 more, so a thief with a token does not take the last place. Tokens for tracks and jobs of GitHub Actions cannot get them.
+- **If somebody disconnects the app,** its copies stay for 30 days, with who did it and when. They are on the first page of the console for whoever can push to the repository, or has connected the app if it has none. The 30 days also go on in a backup: if you restore one that is older than that, the new server deletes them at its first start. Then take them from the table `key_copies` before you start it. If an app is missing there, for example because you can push to more than 1,000 repositories, sign in with the admin token: that shows those of everybody, up to 1,000, and of each account the oldest first.
+- **Try your backup once:** start a second server with it, sign in, download `overdub.keys` and run `overdub key check --file …`.
+
+Whoever takes over the running server can destroy the copies, so keep `overdub.keys` in a second place, too.
+
+| | |
+| --- | --- |
+| `GET /<app>/keys` | all copies as one file, the newest one first. Only with a token of the app |
+| `POST /<app>/keys` | adds one. Only with a token of the app |
+| `GET /<app>/keys/claims` | which public keys they claim to have. Also from GitHub Actions |
 
 ## Android development APKs
 
@@ -119,7 +137,7 @@ The pages and the list are public like the files: whoever knows the address of a
 
 A replaced APK is deleted after an hour, and that of an ended track after a day. A track ends by itself if nothing was published to it for 14 days. Of Main, the server keeps the last two APKs of each channel. The console still shows what happened.
 
-**Upgrading from beta.9 or beta.10** adds three columns and three indexes at the first start. Make a backup all the same. If you have to go back, the earlier server starts with the new database and goes on with it, with SQLite and with PostgreSQL. With PostgreSQL both may run at the same time while one replaces the other. The first upload to the earlier one after the new server has started can then fail once with error 500, because the table has new columns. Send it again. beta.9 took updates with any number, and beta.10 some that no app knows. The new server cuts names of updates that are very long, and deletes updates for builds with an ID that no app can have. If somebody has left gigabytes of them, its first start can take some minutes. It goes on where it was if you stop it. If the number is more than a day ahead of the time of the upload, nobody gets that update any more, and the console says so: if it is not yours, somebody has your key. An earlier server that you go back to is blocked by it again, so do not go back then. If you go back to an earlier server and publish there, publish once more after the next upgrade: the new server takes everything from an earlier one for older than its own. Until then the console cannot take that update back either.
+**Upgrading from beta.9 or beta.10** adds three columns, five indexes and a table at the first start. An earlier server leaves the encrypted keys alone. Make a backup all the same. If you have to go back, the earlier server starts with the new database and goes on with it, with SQLite and with PostgreSQL. With PostgreSQL both may run at the same time while one replaces the other. The first upload to the earlier one after the new server has started can then fail once with error 500, because the table has new columns. Send it again. beta.9 took updates with any number, and beta.10 some that no app knows. The new server cuts names of updates that are very long, and deletes updates for builds with an ID that no app can have. If somebody has left gigabytes of them, its first start can take some minutes. It goes on where it was if you stop it. If the number is more than a day ahead of the time of the upload, nobody gets that update any more, and the console says so: if it is not yours, somebody has your key. An earlier server that you go back to is blocked by it again, so do not go back then. If you go back to an earlier server and publish there, publish once more after the next upgrade: the new server takes everything from an earlier one for older than its own. Until then the console cannot take that update back either.
 
 **Upgrading from beta.5** changes the database at the first start. Make a backup before: the older server does not start with it any more.
 

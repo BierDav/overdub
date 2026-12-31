@@ -183,6 +183,25 @@ internal class Publish : SigningCommand("publish") {
             val number = shop.nextNumber()
             echo(shop.publish(title ?: lastCommit() ?: "Update", files, signing, old, undo, number))
             echo("Its number is $number.")
+            warning(shop, builds)?.let { echo(it, err = true) }
+        }
+    }
+
+    /** Never stops anything: a repair must not wait for this. */
+    private fun warning(shop: DeploymentServer, builds: List<String>): String? {
+        val copies =
+            try {
+                shop.keyClaims()?.copies ?: return null
+            } catch (_: PrintMessage) {
+                return null
+            }
+        val missing = keys.trustedBy(builds) - copies.flatten().toSet()
+        val safe = "Whoever loses it can never update these apps again. See `overdub key save`."
+        return when {
+            copies.isEmpty() -> "No copy of the signing keys is stored on the server. $safe"
+            missing.isEmpty() -> null
+            else ->
+                "The apps also trust ${missing.joinToString(" and ")}, and no copy on the server says that it has that key. $safe"
         }
     }
 

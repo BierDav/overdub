@@ -83,7 +83,7 @@ class UpdateTest {
     fun `publish uses only unchanged outputs of a completed update`() {
         val key = File(dir, "test.key")
         val site = File(dir, "site")
-        overdub().test(listOf("keygen", key.path))
+        overdub().test(listOf("keygen", "--one", key.path))
         fun publish() =
             overdub()
                 .test(
@@ -425,7 +425,7 @@ class UpdateTest {
         assertEquals(0, run().statusCode)
         val key = File(dir, "test.key")
         val site = File(dir, "preview")
-        overdub().test(listOf("keygen", key.path))
+        overdub().test(listOf("keygen", "--one", key.path))
         val publish = listOf("publish", "--project", dir.path, "--key", key.path, "--to", site.path)
         assertTrue(overdub().test(publish).statusCode != 0)
         val result = overdub().test(publish + "--preview")

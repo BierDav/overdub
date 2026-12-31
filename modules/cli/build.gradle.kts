@@ -44,6 +44,12 @@ configurations
     .matching { it.isCanBeResolved && it.name.endsWith("Classpath") }
     .configureEach { attributes { attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 21) } }
 
+// `-Poverdub.testJava=<its JAVA_HOME>` runs the tests with another Java than the build. Each writes
+// the encrypted keys in its own way.
+providers.gradleProperty("overdub.testJava").orNull?.let { home ->
+    tasks.test { executable(File(home, "bin/java")) }
+}
+
 tasks.processResources {
     val version = project.version.toString()
     // The setup preview must accept exactly the compiler versions the plugin will select.

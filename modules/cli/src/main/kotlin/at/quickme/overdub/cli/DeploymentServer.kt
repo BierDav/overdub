@@ -13,11 +13,16 @@ import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpRequest.BodyPublishers
+import java.net.http.HttpResponse
 import java.net.http.HttpResponse.BodyHandlers
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.time.Instant
 import java.util.Base64
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -25,6 +30,7 @@ import kotlinx.serialization.json.put
 internal class DeploymentServer(
     address: String,
     private val environment: Map<String, String> = System.getenv(),
+    private val short: Duration = Duration.ofSeconds(20),
 ) {
     private val address = address.trimEnd('/')
     private val client = HttpClient.newHttpClient()
@@ -48,7 +54,7 @@ internal class DeploymentServer(
             listOf(key.signed(number, file.payload)) +
                 if (undo) listOf(key.signed(number + 1 or SignedUpdate.BACK, back)) else emptyList()
         }
-        return send("rollouts", title, signed)
+        return said(send("rollouts", title, signed))
     }
 
     /**
@@ -61,7 +67,7 @@ internal class DeploymentServer(
         val number = nextNumber()
         val signed = builds.map { key.signed(number, Overdub.nothing(it)) }
         val others = if (leaveOthers) "&others=stay" else ""
-        return send("withdrawals", "Back to the shipped app", signed, others)
+        return said(send("withdrawals", "Back to the shipped app", signed, others))
     }
 
     /**
@@ -107,24 +113,68 @@ internal class DeploymentServer(
         )
 
     fun publishApk(metadata: ByteArray, file: java.nio.file.Path): String =
-        send(
-            HttpRequest.newBuilder(URI("$address/apk"))
-                .header("Authorization", "Bearer ${token()}")
-                .POST(
-                    BodyPublishers.concat(
-                        BodyPublishers.ofByteArray(bytesOf(metadata.size)),
-                        BodyPublishers.ofByteArray(metadata),
-                        BodyPublishers.ofFile(file),
+        said(
+            send(
+                HttpRequest.newBuilder(URI("$address/apk"))
+                    .header("Authorization", "Bearer ${token()}")
+                    .POST(
+                        BodyPublishers.concat(
+                            BodyPublishers.ofByteArray(bytesOf(metadata.size)),
+                            BodyPublishers.ofByteArray(metadata),
+                            BodyPublishers.ofFile(file),
+                        )
                     )
-                )
+            )
         )
+
+    /** @param file of `overdub key save`. The server adds it to those that it has */
+    fun keepKeys(file: String) {
+        send(
+            HttpRequest.newBuilder(URI("$address/keys"))
+                .header("Authorization", "Bearer ${token()}")
+                .POST(BodyPublishers.ofString(file))
+        )
+    }
+
+    /** All copies of the encrypted keys, the newest one first. Empty if there is none. */
+    fun keys(): String =
+        send(
+                HttpRequest.newBuilder(URI("$address/keys"))
+                    .header("Authorization", "Bearer ${token()}"),
+                isOptional = true,
+            )
+            .orEmpty()
+
+    /**
+     * @property current the public key that the app has on the server, empty for none
+     * @property copies the public keys that each copy claims to have
+     */
+    class KeyClaims(val current: String, val copies: List<Set<String>>)
+
+    /** Null if the server is one from before, or something else. */
+    fun keyClaims(): KeyClaims? {
+        val request =
+            HttpRequest.newBuilder(URI("$address/keys/claims"))
+                .header("Authorization", "Bearer ${token()}")
+                // `publish` asks this when everything else is done, and must not hang here
+                .timeout(short)
+        val lines = send(request, isOptional = true)?.lines() ?: return null
+        // it ends up in what this command says, so nothing but keys may be in it
+        if (!CLAIMS.matches(lines.first())) return null
+        return KeyClaims(
+            lines.first().removePrefix("app").trim(),
+            lines.drop(1).filter(CLAIMS::matches).map { it.split(' ').drop(1).toSet() },
+        )
+    }
 
     /** Keeps what live previews of this release need, see [ReleaseFiles]. */
     fun keepRelease(name: String, files: ByteArray): String =
-        send(
-            HttpRequest.newBuilder(URI("$address/releases/$name"))
-                .header("Authorization", "Bearer ${token()}")
-                .PUT(BodyPublishers.ofByteArray(files))
+        said(
+            send(
+                HttpRequest.newBuilder(URI("$address/releases/$name"))
+                    .header("Authorization", "Bearer ${token()}")
+                    .PUT(BodyPublishers.ofByteArray(files))
+            )
         )
 
     /** The newest one first. */
@@ -243,24 +293,72 @@ internal class DeploymentServer(
 
     /** Null if there is nothing, and that [isOptional]. */
     private fun send(request: HttpRequest.Builder, isOptional: Boolean): String? =
-        bytes(request, isOptional)?.decodeToString()
+        bytes(request, isOptional)?.let(::printable)
+
+    /** Somebody may have taken the server over, and could write over what this command has said. */
+    private fun printable(text: ByteArray) =
+        text.decodeToString().filterNot { it != '\n' && it.category == CharCategory.CONTROL }
+
+    /**
+     * For people. Somebody who has taken the server over could ask for the recovery codes, right
+     * after this command has. So each line says that it is from the server, and spaces do not push
+     * the rest of one into a line of its own.
+     */
+    private fun said(text: String) =
+        text
+            .take(MAX_SAID)
+            .lines()
+            .map { it.trim().replace(SPACES, " ") }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n") { "$address: $it" }
 
     private fun bytes(request: HttpRequest.Builder, isOptional: Boolean): ByteArray? =
         try {
-            val answer = client.send(request.build(), BodyHandlers.ofByteArray())
+            val answer = answer(request.build())
             when {
                 answer.statusCode() in SUCCESS -> answer.body()
                 isOptional && answer.statusCode() == NOT_FOUND -> null
                 else ->
                     throw PrintMessage(
-                        "$address: ${answer.body().decodeToString().ifBlank { "error ${answer.statusCode()}" }}",
+                        said(printable(answer.body()).ifBlank { "error ${answer.statusCode()}" }),
                         1,
                         true,
                     )
             }
         } catch (e: IOException) {
-            throw PrintMessage("$address does not answer: $e", 1, true)
+            throw noAnswer(e)
+        } catch (e: IllegalArgumentException) {
+            // Java, about a header that makes no sense
+            throw noAnswer(e)
         }
+
+    /** Only what kind of problem it is: Java also quotes what the server has sent. */
+    private fun noAnswer(e: Exception) =
+        PrintMessage(
+            "$address gives no proper answer: " +
+                generateSequence<Throwable>(e) { it.cause }
+                    .take(3)
+                    .map { it.javaClass.simpleName }
+                    .distinct()
+                    .joinToString(),
+            1,
+            true,
+        )
+
+    /** The time limit of a request ends when the first bytes are there. Here it is for all. */
+    private fun answer(request: HttpRequest): HttpResponse<ByteArray> {
+        val limit = request.timeout().orElse(null)
+        if (limit == null) return client.send(request, BodyHandlers.ofByteArray())
+        val answer = client.sendAsync(request, BodyHandlers.ofByteArray())
+        try {
+            return answer.get(limit.toMillis(), TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            answer.cancel(true)
+            throw IOException("it took too long")
+        } catch (e: ExecutionException) {
+            throw IOException(e.cause)
+        }
+    }
 
     /** A token of the app, or in GitHub Actions the identity of the job, which needs no secret. */
     private fun token(): String {
@@ -316,6 +414,15 @@ internal class DeploymentServer(
     private companion object {
         val SUCCESS = 200..299
         const val NOT_FOUND = 404
+        /** `app` with the key of the app, or `copy` with those of a copy. */
+        val CLAIMS = Regex("(app|copy)( [A-Za-z0-9+/]{87}=)* ?")
+        /** More than the longest list of builds that a withdrawal leaves out. */
+        const val MAX_SAID = 20_000
+        /** Everything that leaves a gap, also what Unicode calls a letter or a symbol. */
+        val SPACES =
+            Regex(
+                "(?:[^\\p{L}\\p{M}\\p{N}\\p{P}\\p{S}]|[\u115F\u1160\u2800\u3164\uFFA0\\x{1D159}\\x{13441}\\x{13442}])+"
+            )
         /** A server takes one day, and the clock of this computer may be behind. */
         const val MAX_AHEAD = 2L * 24 * 60 * 60 * 1000
     }

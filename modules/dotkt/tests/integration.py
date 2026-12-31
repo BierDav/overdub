@@ -67,7 +67,7 @@ def test(work, package):
     assert expected.startswith('4,10,4|51|56|75,v4|tri21,shape9|'), expected
     assert expected.endswith('|32|2147483640'), expected
     key = work / 'test.key'
-    public = output(CLI, 'keygen', key, cwd=work).split('listOf("')[1].split('"')[0]
+    public = output(CLI, 'keygen', '--one', key, cwd=work).splitlines()[-1].strip('"')
     site = work / 'site'
     output(CLI, 'publish', work / 'release/update.ovd', '--key', key, '--to', site, cwd=work)
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=site)

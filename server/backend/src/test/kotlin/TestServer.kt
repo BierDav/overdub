@@ -12,6 +12,8 @@ import at.quickme.overdub.console.Seen
 import at.quickme.overdub.console.Step
 import at.quickme.overdub.console.Stop
 import com.auth0.jwk.Jwk
+import com.auth0.jwt.JWT
+import com.auth0.jwt.algorithms.Algorithm
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
@@ -38,10 +40,12 @@ import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.security.KeyPairGenerator
 import java.security.Signature
+import java.security.interfaces.RSAPrivateKey
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 import java.util.Collections
+import java.util.Date
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.runBlocking
@@ -90,6 +94,7 @@ internal abstract class TestServer {
                 db.use {
                     run("DELETE FROM apps")
                     run("DELETE FROM sessions")
+                    run("DELETE FROM key_copies")
                 }
             }
         }
@@ -114,6 +119,8 @@ internal abstract class TestServer {
     val messages = messages()
 
     var pusher = "jane"
+    /** How often the server has asked GitHub, which has a limit for each user. */
+    @Volatile var asked = 0
     var isDown = false
 
     /** The accounts that everybody has linked. */
@@ -156,6 +163,7 @@ internal abstract class TestServer {
     private val outside =
         HttpClient(
             MockEngine { request ->
+                if (request.url.host == "api.github.com") asked++
                 page(request.url)?.let {
                     return@MockEngine it
                 }
@@ -182,9 +190,11 @@ internal abstract class TestServer {
                             """{"sub": "$who", "name": "${who.replaceFirstChar(Char::uppercase)}", "identities": {${linked.joinToString { """"$it": {"details": {"rawData": {"login": "$who"}}}""" }}}}"""
                         path.startsWith("/api/my-account/identities/") ->
                             """{"access_token": "git-$who"}"""
+                        isDown || path.startsWith("/repos/down/") ->
+                            return@MockEngine respond("", HttpStatusCode.BadGateway)
                         path == "/user/repos" -> "[$shop]"
-                        isDown -> return@MockEngine respond("", HttpStatusCode.BadGateway)
-                        path == "/repos/jane/shop" -> shop
+                        // GitHub leads from an old name to the new one
+                        path in listOf("/repos/jane/shop", "/repos/jane/old-name") -> shop
                         path.startsWith("/repos/jane/shop/git/trees/") ->
                             """{"tree": [{"path": "README.md"}, {"path": "app/overdub/1.4/android.manifest"}]}"""
                         path == "/repos/jane/shop/contents/app/overdub/1.4/android.manifest" ->
@@ -219,6 +229,20 @@ internal abstract class TestServer {
                 )
             )
         }
+
+    /** What GitHub gives a job of the [repository], also one of a pull request. */
+    fun job(
+        repository: String = "jane/shop",
+        audience: String = settings.address,
+        until: Long = System.currentTimeMillis() + 60_000,
+    ): String =
+        JWT.create()
+            .withKeyId("1")
+            .withIssuer("https://token.actions.githubusercontent.com")
+            .withAudience(audience)
+            .withClaim("repository", repository)
+            .withExpiresAt(Date(until))
+            .sign(Algorithm.RSA256(null, github.private as RSAPrivateKey))
 
     fun test(action: suspend Server.() -> Unit) = testApplication {
         application { overdub(settings, auth, apps, rollouts, tracks, signing, actions) }

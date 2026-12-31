@@ -370,6 +370,23 @@ primitives:
     adrs:
       - docs/decisions/0019-tracks-for-branches.md
 
+  - id: key-copies
+    group: delivery
+    name: Encrypted signing keys
+    summary: Encrypts the signing keys on the computer of the owner, stores the file on the deployment server, and brings a key back with its recovery code.
+    code:
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/KeyFile.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/RecoveryCode.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/KeyCopy.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Terminal.kt
+      - server/backend/src/main/kotlin/KeyCopies.kt
+      - server/ui/Keys.kt
+    docs:
+      - README.md
+      - server/README.md
+    adrs:
+      - docs/decisions/0026-keep-the-key.md
+
   - id: android-apk
     group: delivery
     name: Android development builds

@@ -3,16 +3,15 @@ package at.quickme.overdub.server
 import at.quickme.overdub.console.App
 import at.quickme.overdub.console.AppSettings
 import at.quickme.overdub.console.Name
-import com.auth0.jwt.JWT
-import com.auth0.jwt.algorithms.Algorithm
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
-import java.util.Date
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -125,6 +124,90 @@ internal class AccessTest : TestServer() {
     }
 
     @Test
+    fun `an app stays in the list after its repository got another name`() = test {
+        connect()
+        db.use { run("UPDATE apps SET repository = 'github.com/jane/old-name'") }
+        pusher = "joe"
+        signIn("joe")
+        assertEquals("shop", ask<List<App>>("GET", "/apps").single().id)
+    }
+
+    /** The console asks every few seconds. */
+    @Test
+    fun `while Gitea does not answer, GitHub is not asked again and again`() = test {
+        linked = listOf("github", "gitea")
+        connect()
+        val before = asked
+        repeat(20) { assertEquals(1, ask<List<App>>("GET", "/apps").size) }
+        assertTrue(asked - before < 10, "it was asked ${asked - before} times")
+    }
+
+    @Test
+    fun `whoever loses the repository sees the app for five more minutes at most`() = test {
+        connect()
+        ask<App>("GET", "/apps/shop")
+        pusher = "joe"
+        time += 290.seconds.inWholeMilliseconds
+        assertEquals(1, ask<List<App>>("GET", "/apps").size, "GitHub was asked a moment ago")
+        time += 290.seconds.inWholeMilliseconds
+        assertEquals("[]", send("GET", "/apps").bodyAsText())
+    }
+
+    /** Mallory connects others all the time, or GitHub answers with an error. */
+    @Test
+    fun `nobody uses up the requests of others`() = test {
+        connect()
+        db.use {
+            run(
+                """WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400)
+                INSERT INTO apps (id, name, public_key, plan, repository, created_by, created_at)
+                SELECT 'm' || i, 'A', public_key, plan, 'github.com/' || CASE WHEN i % 2 = 0 THEN 'a' ELSE 'down' END || '/' || i,
+                'mallory', i FROM n, apps WHERE id = 'shop'"""
+            )
+        }
+        val before = asked
+        repeat(10) {
+            assertEquals(1, ask<List<App>>("GET", "/apps").size)
+            db.use {
+                run(
+                    "DELETE FROM apps WHERE created_by = 'mallory' AND created_at <= ?",
+                    20L * (it + 1),
+                )
+            }
+        }
+        assertTrue(asked - before < 30, "GitHub was asked ${asked - before} times")
+    }
+
+    /** Whoever the server lets in can connect as many as they like. */
+    @Test
+    fun `nobody hides the apps of others behind their own`() = test {
+        connect()
+        for ((owner, repository) in listOf("mallory" to "NULL", "eve" to "'github.com/a/' || i")) db
+            .use {
+                run(
+                    """WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 6000)
+                INSERT INTO apps (id, name, public_key, plan, repository, created_by, created_at)
+                SELECT '$owner' || i, 'A', public_key, plan, $repository, '$owner', i FROM n, apps WHERE id = 'shop'"""
+                )
+            }
+        time += 1.hours.inWholeMilliseconds
+        signIn("jane")
+        val before = asked
+        assertEquals(listOf("shop"), ask<List<App>>("GET", "/apps").map { it.id })
+        // about 20 names of others, because one can be the old name of a repository
+        assertTrue(asked - before < 30, "GitHub was asked ${asked - before} times")
+        val after = asked
+        ask<List<App>>("GET", "/apps")
+        assertEquals(after, asked, "the answers are known for some minutes")
+        time += 1.hours.inWholeMilliseconds
+        isDown = true
+        assertEquals(HttpStatusCode.ServiceUnavailable, send("GET", "/apps").status)
+        isDown = false
+        time += 2.minutes.inWholeMilliseconds
+        assertEquals(1, ask<List<App>>("GET", "/apps").size, "a failure counts for a minute")
+    }
+
+    @Test
     fun `a sign-in that somebody else began does not work`() = test {
         val answer = get("/api/auth/callback?code=jane&state=made-up")
         assertTrue(answer.headers.getAll("Set-Cookie").orEmpty().none { "overdub_session=" in it })
@@ -134,20 +217,6 @@ internal class AccessTest : TestServer() {
     @Test
     fun `GitHub Actions publishes for its own repository without a token`() = test {
         connect()
-        fun job(
-            repository: String,
-            audience: String = settings.address,
-            until: Long = System.currentTimeMillis() + 60_000,
-        ) =
-            JWT.create()
-                .withKeyId("1")
-                .withIssuer("https://token.actions.githubusercontent.com")
-                .withAudience(audience)
-                .withClaim("repository", repository)
-                .withExpiresAt(Date(until))
-                .sign(
-                    Algorithm.RSA256(null, github.private as java.security.interfaces.RSAPrivateKey)
-                )
         val file = listOf(signed(BUILD, 5))
         assertEquals(HttpStatusCode.Forbidden, publish(file, job("joe/shop")).status)
         assertEquals(

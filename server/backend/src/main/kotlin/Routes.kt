@@ -127,6 +127,7 @@ fun Application.overdub(
         tracks(settings, tracks, signing, uploads) { publisher(it) }
         links(tracks, rollouts)
         releases(rollouts.releases) { publisher(it) }
+        keys(apps.keys) { publisher(it) }
         post("/{app}/apk") {
             val rollout =
                 uploads.turn({ publisher() }) { who ->
@@ -374,6 +375,16 @@ private fun Route.console(auth: Auth, apps: Apps, rollouts: Rollouts, tracks: Tr
             tracks.end(part("app"), part("track"))
             call.respond(HttpStatusCode.NoContent)
         }
+        get("/keys") {
+            apps.check(user(auth), call.cookie(), part("app"))
+            call.respondKeys(apps.keys.file(part("app")))
+        }
+        post("/keys") {
+            val user = user(auth)
+            apps.check(user, call.cookie(), part("app"))
+            apps.keys.add(part("app"), call.receive<Name>().name, user.name, byToken = false)
+            call.respond(HttpStatusCode.NoContent)
+        }
         delete("/tokens") {
             apps.revokeAll(user(auth), call.cookie(), part("app"))
             call.respond(HttpStatusCode.NoContent)
@@ -382,6 +393,10 @@ private fun Route.console(auth: Auth, apps: Apps, rollouts: Rollouts, tracks: Tr
             apps.revoke(user(auth), call.cookie(), part("app"), part("token"))
             call.respond(HttpStatusCode.NoContent)
         }
+    }
+    get("/removed-keys") { call.respond(apps.removedKeys(user(auth), call.cookie())) }
+    get("/removed-keys/{id}") {
+        call.respondKeys(apps.removedKeys(user(auth), call.cookie(), part("id")))
     }
     route("/rollouts/{rollout}") {
         suspend fun RoutingContext.allowed(): User {

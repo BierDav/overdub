@@ -38,6 +38,14 @@ internal class ReleaseKeys(private val project: File) {
             .toList()
     }
 
+    /** The keys that apps of these [builds] trust. */
+    fun trustedBy(builds: List<String>): Set<String> =
+        releases.filter { it.build in builds }.flatMap { it.keys }.toSet()
+
+    /** The keys of every kept release, in its order. */
+    val trusted: List<List<String>>
+        get() = releases.map { it.keys }.distinct()
+
     fun knows(build: String): Boolean = releases.any { it.build == build }
 
     /**
