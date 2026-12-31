@@ -58,7 +58,7 @@ internal class DevServer(
     private inner class Published(
         val index: ByteArray,
         val archive: UniversalUpdate?,
-        val revision: String?,
+        val save: Save,
     ) {
         val files = archive?.files.orEmpty()
         private val linked = ConcurrentHashMap<String, ByteArray>()
@@ -78,6 +78,13 @@ internal class DevServer(
         }
     }
 
+    /** @property all what an app that shows this may still not show, since the installed one */
+    private class Save(val revision: String?, val all: Later) {
+        /** What of that is new, as soon as the first app shows it. Every app gets the same. */
+        var new: Later? = null
+        var isSaid = false
+    }
+
     private val updates = MutableStateFlow(emptyMap<String, Published>())
     private val buildProgress = BuildProgress(root)
 
@@ -94,10 +101,13 @@ internal class DevServer(
     private val waiting = HashMap<String, Long>()
 
     /** The updates that apps got, by the first line of their question and the hash. */
-    private val given = HashMap<Pair<String, Int>, String?>()
+    private val given = HashMap<Pair<String, Int>, Save>()
 
     /** Those of [given] that failed. The next question of the app does not mean they are shown. */
     private val failed = HashSet<Pair<String, Int>>()
+
+    /** What somebody has heard of already, by build. */
+    private val settled = HashMap<String, Later>()
     private var endpoint: Endpoint? = null
 
     /**
@@ -157,7 +167,13 @@ internal class DevServer(
         running.mapNotNull { all -> all.firstOrNull { it in builds } }.first()
     }
 
-    fun offer(build: String, update: ByteArray, revision: String? = null) {
+    /** @param later all that this update cannot show, also if an earlier one said so */
+    fun offer(
+        build: String,
+        update: ByteArray,
+        revision: String? = null,
+        later: Later = Later.NOTHING,
+    ) {
         val archive = UniversalUpdate.of(update)
         val index = archive?.index ?: update
         synchronized(this) {
@@ -166,7 +182,10 @@ internal class DevServer(
             waiting[build] = System.nanoTime()
             // Together with the time, or an answer about the update before would count for this
             // one.
-            updates.update { it + (build to Published(index, archive, revision)) }
+            // What the first one has is older than this command.
+            settled.getOrPut(build) { later }
+            val published = Published(index, archive, Save(revision, later))
+            updates.update { it + (build to published) }
         }
     }
 
@@ -200,8 +219,7 @@ internal class DevServer(
                 if (build == ERRORS) {
                     buildProgress.current.value.errors.encodeToByteArray()
                 } else if (build == Outcome.QUESTION) {
-                    Outcome.of(question)?.let(::told)
-                    ByteArray(0)
+                    Outcome.of(question)?.let(::told).orEmpty().encodeToByteArray()
                 } else if ('/' in build) {
                     val current = updates.value[build.substringBefore('/')]
                     current?.files?.get(build.substringAfter('/')) ?: ByteArray(0)
@@ -275,48 +293,61 @@ internal class DevServer(
         // an app that has just started did not wait for what is already there
         if (after == 0) waiting.remove(build)
         // An older app only asks for the next update as soon as it has done with the last one.
-        val current = updates.value[build]?.payload(id)
+        val newest = updates.value[build] ?: return
+        val current = newest.payload(id)
         if (
             current !== NEEDS_BUILD &&
-                after == current?.contentHashCode() &&
+                after == current.contentHashCode() &&
                 question(build, id) to after !in failed
         )
-            shown(build)
+            shown(build, newest.save)
     }
 
-    private fun shown(build: String) {
-        waiting.remove(build)?.let {
-            val time = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - it)
-            log("on the screen after $time ms")
-        }
+    private fun newIn(build: String, save: Save): Later =
+        save.new
+            ?: save.all.since(settled.getValue(build)).also {
+                save.new = it
+                settled[build] = save.all.after(settled.getValue(build))
+            }
+
+    private fun shown(build: String, save: Save) {
+        val later = newIn(build, save).text
+        val since = if (save === updates.value[build]?.save) waiting.remove(build) else null
+        if (since != null) {
+            val time = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - since)
+            log("on the screen after $time ms$later")
+        } else if (later.isNotEmpty() && !save.isSaid) log("on the screen$later")
+        save.isSaid = true
     }
 
     private fun question(build: String, id: String) = if (id.isEmpty()) build else "$build:$id"
 
     @Synchronized
-    private fun give(build: String, id: String, update: ByteArray, revision: String?) {
+    private fun give(build: String, id: String, update: ByteArray, published: Published) {
         if (update !== NEEDS_BUILD)
-            given[question(build, id) to update.contentHashCode()] = revision
+            given[question(build, id) to update.contentHashCode()] = published.save
     }
 
     /**
      * Anyone with the link can say something. Only what is about an update that they got counts.
+     *
+     * @return what the app can say about an update that it shows
      */
     @Synchronized
-    private fun told(outcome: Outcome) {
+    private fun told(outcome: Outcome): String {
         val update = outcome.build to outcome.update
-        if (update !in given) return
-        events?.add(outcome.event, outcome.details(given[update]))
+        val save = given[update] ?: return ""
         val family = outcome.build.substringBefore(':')
-        val newest = updates.value[family]?.payload(outcome.build.substringAfter(':', ""))
-        val isNewest = newest?.contentHashCode() == outcome.update
+        val later = if (outcome.isShown) newIn(family, save).sentences else ""
+        events?.add(outcome.event, outcome.details(save.revision, later))
         if (outcome.isShown) {
             failed -= update
-            if (isNewest) shown(family)
+            shown(family, save)
         } else {
             failed += update
             log(outcome.text)
         }
+        return later
     }
 
     /** Status changes wake a long poll even when a failed build produced no new bytes. */
@@ -340,7 +371,7 @@ internal class DevServer(
                 current != null ->
                     current
                         .takeUnless { it.contentHashCode() == after }
-                        ?.also { give(build, id, it, newest.revision) }
+                        ?.also { give(build, id, it, newest) }
                 isReady && build.startsWith("u") && !isCurrent(build) ->
                     NEEDS_BUILD.takeUnless { it.contentHashCode() == after }
                 else -> null
@@ -362,17 +393,17 @@ internal class DevServer(
                         // Incompatible revisions can produce identical refusal bytes.
                         it.payload(id).contentHashCode() != after ||
                             (!acknowledged.isNullOrEmpty() &&
-                                it.revision != null &&
-                                it.revision != acknowledged)
+                                it.save.revision != null &&
+                                it.save.revision != acknowledged)
                     }
             }
         val bytes =
-            current?.payload(id)?.also { give(build, id, it, current.revision) }
+            current?.payload(id)?.also { give(build, id, it, current) }
                 ?: if (build.startsWith("u") && build !in updates.value && !isCurrent(build))
                     NEEDS_BUILD
                 else return ByteArray(0)
         return if (acknowledged == null) bytes
-        else "revision ${current?.revision ?: "-"}\n".encodeToByteArray() + bytes
+        else "revision ${current?.save?.revision ?: "-"}\n".encodeToByteArray() + bytes
     }
 
     companion object {

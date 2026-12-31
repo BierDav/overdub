@@ -111,7 +111,7 @@ internal class DevSession(
                             }
                             last = computer.acknowledge(update)
                             activity?.invoke(screen)
-                            if (result == DevStatus.ACTIVE) screen = DevActivity(DevPhase.LIVE)
+                            if (result == DevStatus.ACTIVE) goLive(screen)
                             result
                         }
                     }
@@ -125,6 +125,18 @@ internal class DevSession(
             watching.cancel()
             computer.close()
         }
+    }
+
+    /** An edit that is on the screen, but maybe not all of it. */
+    private suspend fun goLive(applied: DevActivity) {
+        val live = DevActivity(DevPhase.LIVE)
+        screen = live
+        if (activity == null) return
+        val notes = withContext(Dispatchers.Default) { computer.notes() } ?: return
+        // It can have crashed meanwhile.
+        if (screen !== live) return
+        screen = live.copy(reason = notes)
+        activity.invoke(applied.copy(reason = notes))
     }
 
     /** Do not acknowledge missing pieces. A later save may already have replaced this index. */

@@ -343,6 +343,7 @@ internal class SiteUse(val name: Int, val isPrepared: Boolean, val uses: Set<Str
  * @param layout without a group: [Slots.layout] if it is another one than in the installed app,
  *   empty if it is the same, null if nobody knows
  * @param isChanged false if the [reason] is only that it can be another one on another phone
+ * @param later what the running app may not show, only in a finished part
  */
 internal class ReloadItem(
     val names: Set<String>,
@@ -354,6 +355,7 @@ internal class ReloadItem(
     val isStuck: Boolean = false,
     val isChanged: Boolean = false,
     val layout: String? = null,
+    val later: Later? = null,
 ) {
     val keepsForCallers
         get() = group == null && sites.any { it.isPrepared }
@@ -371,6 +373,8 @@ internal class ReloadItem(
         o.writeBoolean(isStuck)
         o.writeBoolean(isChanged)
         o.textOrNull(layout)
+        o.writeBoolean(later != null)
+        later?.write(o)
         o.writeBoolean(group != null)
         if (group == null) return
         o.writeInt(group.key)
@@ -395,8 +399,20 @@ internal class ReloadItem(
             val isStuck = i.readBoolean()
             val isChanged = i.readBoolean()
             val layout = i.textOrNull()
+            val later = if (i.readBoolean()) Later.read(i) else null
             fun item(group: DirtyGroup?) =
-                ReloadItem(names, uses, reason, group, sites, refreshed, isStuck, isChanged, layout)
+                ReloadItem(
+                    names,
+                    uses,
+                    reason,
+                    group,
+                    sites,
+                    refreshed,
+                    isStuck,
+                    isChanged,
+                    layout,
+                    later,
+                )
             if (!i.readBoolean()) return item(null)
             val key = i.readInt()
             val entry = i.readInt()
@@ -583,12 +599,14 @@ internal class HotReload(
      * @param at the number of a function in the installed app, -1 for a new one
      * @param more code that other modules use, by name
      * @param changed those of [different] that are not there only for another phone
+     * @param later see [ReloadItem.later]
      */
     fun items(
         different: Set<Item>,
         at: (Item) -> Int,
         more: Map<String, GFn>,
         changed: Set<Item> = different,
+        later: (Item) -> Later? = { null },
     ): List<ReloadItem> {
         fun Set<String>.forAll() = mapTo(LinkedHashSet(), Keys::forAll)
         return items.map { i ->
@@ -612,6 +630,7 @@ internal class HotReload(
                 isStuck = i.fn != null && !refresh.canPrepare(i),
                 isChanged = i in changed,
                 layout = layout,
+                later = later(i),
             )
         } + more.map { (name, f) -> ReloadItem(setOf(name).forAll(), uses(f).forAll(), null, null) }
     }

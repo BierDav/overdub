@@ -104,8 +104,14 @@ internal class Controls(val servers: DevServers, val builtIn: String?) {
                 REFUSED,
                 NEEDS_BUILD,
                 BUILD_FAILED -> if (preview) "Last preview" else "Installed app"
-                else -> servers.active?.name ?: "Installed app"
+                LIVE,
+                APPLIED,
+                RESTARTED -> if (activity.reason != null) "Not all of it" else source
+                else -> source
             }
+
+    private val source
+        get() = servers.active?.name ?: "Installed app"
 
     fun receive(event: DevActivity) {
         when (event.phase) {

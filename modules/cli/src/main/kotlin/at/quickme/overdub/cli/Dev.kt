@@ -281,7 +281,7 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
                 m.entries.filterIndexed { i, _ -> i % 2 == 1 }.map { m.fns[it].name }
             }
         val revision = agents?.revisions?.publish(app, update, bytes, names)
-        server.offer(update.build, bytes, revision)
+        server.offer(update.build, bytes, revision, app.later())
         val text =
             if (names.isEmpty()) "like the installed app"
             else
@@ -393,6 +393,14 @@ internal class InstalledApp(
             } catch (_: IOException) {
                 null // Gradle has just deleted it for the next one
             }
+
+    /** What this update cannot show. The compiler writes it before the update. */
+    fun later(): Later =
+        try {
+            Later.of(File(update.parentFile, "report.txt").readText())
+        } catch (_: IOException) {
+            Later.NOTHING
+        }
 
     fun shown() {
         last = state()

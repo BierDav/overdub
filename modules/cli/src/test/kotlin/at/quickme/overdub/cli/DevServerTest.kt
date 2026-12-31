@@ -380,6 +380,53 @@ class DevServerTest {
     }
 
     @Test
+    fun `it names once what an update could not change`() {
+        server.start()
+        val app = connect(key.port)
+        app.ask(0)
+        fun save(name: String, vararg notes: String): String {
+            val update = name.encodeToByteArray()
+            val report = notes.joinToString("") { "later: start\t$it\t1\n" }
+            server.offer("host", update, later = Later.of(report))
+            app.ask(1)
+            return app.tell(update, "shown").decodeToString()
+        }
+        // This was so before the command started.
+        assertEquals("", save("first", "old"))
+        assertEquals(
+            "Not shown yet: setup. Build and start the app again.",
+            save("second", "old", "setup"),
+        )
+        assertContains(said.last(), " ms, except setup: build and start the app again")
+        assertEquals("", save("third", "old", "setup"))
+        assertTrue(said.last().endsWith(" ms"), said.last())
+
+        // Two saves before the app shows the first. Only that one has the news.
+        val (one, two) = listOf("one", "two").map { it.encodeToByteArray() }
+        val both = Later.of("later: start\tboth\t1\n")
+        server.offer("host", one, later = both)
+        app.ask(1)
+        server.offer("host", two, later = both)
+        assertContains(app.tell(one, "shown").decodeToString(), "both")
+        assertEquals("on the screen, except both: build and start the app again", said.last())
+        app.ask(1)
+        assertEquals("", app.tell(two, "shown").decodeToString())
+
+        // The app never shows this one, so the next one says it again.
+        val refused = "refused".encodeToByteArray()
+        val report = "later: start\tmain\t1\n"
+        server.offer("host", refused, later = Later.of(report))
+        app.ask(1)
+        assertEquals("", app.tell(refused, "refused").decodeToString())
+        assertContains(save("fourth", "main"), "main")
+        val told = events.after(obj())["events"]!!.jsonArray.map { it.jsonObject.str("notes") }
+        assertEquals(
+            listOf(null, true, null, true, null, null, true),
+            told.map { it?.contains("Not shown") },
+        )
+    }
+
+    @Test
     fun `only an app that got the update can say something about it`() {
         server.start()
         val app = connect(key.port)

@@ -23,7 +23,8 @@ def check(folder):
     shutil.copytree(ROOT / "samples/counter", app, ignore=shutil.ignore_patterns(
         ".gradle", ".kotlin", "build", "overdub", "local.properties"))
     source = app / "src/commonMain/kotlin/App.kt"
-    source.write_text(source.read_text() + "\nval welcome = greeting(1)\nval port = \"1\".toInt()\n")
+    source.write_text(source.read_text() + "\nval welcome = greeting(1)\nval port = \"1\".toInt()\n"
+                      "var place by androidx.compose.runtime.mutableStateOf(\"first place\")\n")
     fixtures = app / "src/agent/kotlin/Fixtures.kt"
     shutil.copy(ROOT / "scripts/AgentFixtures.kt", fixtures.parent)
     fixtures.write_text(fixtures.read_text().replace("args, OverdubApp,",
@@ -235,7 +236,11 @@ def check(folder):
             assert crash["type"] == "crashed" and crash["restored"] is True, crash
             assert "in /greeting" in crash["reason"], crash
             assert "redact-this-message" not in crash["reason"], crash
-        assert outcome(save(good.replace("Tapped once", "Tapped again")))["type"] == "shown"
+        moved = good.replace("first place", "second place")
+        told = outcome(save(moved))
+        assert told["type"] == "shown" and "already used place," in told["notes"], told
+        told = outcome(save(moved.replace("Tapped once", "Tapped again")))
+        assert told["type"] == "shown" and "notes" not in told, told
         assert not agent("list")["sessions"]
         if os.environ.get("OVERDUB_AGENT_EVIDENCE"):
             for name in ("initial.png", "updated.png"):
