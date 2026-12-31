@@ -19,10 +19,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlin.time.measureTimedValue
 
 /**
  * Anybody can make up devices, and whoever has stolen a key and a token can upload as much as they
@@ -255,51 +252,90 @@ internal class LimitsTest : TestServer() {
         assertTrue(files < 20, "$files")
     }
 
-    /** Somebody else is counting, and that takes long. */
-    @Test
-    fun `nobody waits for whoever counts the tables`() = test {
+    /**
+     * PostgreSQL expects what it has counted, and nobody may depend on that. Of the [updates] of a
+     * thief, only [forBuild] are for the build of the devices.
+     */
+    private fun flood(
+        updates: Int = 40_000,
+        forBuild: Int = updates,
+        count: suspend Server.() -> Unit,
+    ) = test {
         if (System.getenv("OVERDUB_TEST_DATABASE") == null) return@test
         connect()
         publish(listOf(signed(BUILD, number, update(BUILD))))
         val update = number
+        // otherwise it may count in the middle of this
+        for (table in listOf("rollouts", "files")) db.use {
+            run("ALTER TABLE $table SET (autovacuum_enabled = false)")
+        }
+        count()
+        // an earlier server has taken them, and has none of these
+        val indexes = listOf("files_by_build", "rollouts_by_feed")
         db.use {
-            run("ANALYZE")
+            for (index in indexes) run("DROP INDEX $index")
             run(
                 """INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan, created_by, created_at)
                 SELECT 'x' || i, app, title, number - 5 * i, 'DONE', 0, 1, ?, 'x', created_at
-                FROM rollouts, generate_series(1, 40000) AS s(i)""",
+                FROM rollouts, generate_series(1, $updates) AS s(i) WHERE app = 'shop'""",
                 AT_ONCE,
             )
             run(
                 """INSERT INTO files (name, rollout, build, label, is_back, content)
-                SELECT id, id, '$BUILD', 'x', 0, '' FROM rollouts WHERE id LIKE 'x%'"""
+                SELECT 'x' || i, 'x' || i, CASE WHEN i <= $forBuild THEN '$BUILD' ELSE lpad(to_hex(i), 16, '0') END,
+                'x', 0, '' FROM generate_series(1, $updates) AS s(i)"""
             )
         }
-        coroutineScope {
-            val isCounting = CompletableDeferred<Unit>()
-            val isDone = CompletableDeferred<Unit>()
-            launch {
-                db.use {
-                    run("LOCK TABLE rollouts, files IN SHARE UPDATE EXCLUSIVE MODE")
-                    isCounting.complete(Unit)
-                    runBlocking { isDone.await() }
-                }
-            }
-            isCounting.await()
-            try {
-                val time = measureTime {
-                    assertEquals(update, device(1))
-                    newKey()
-                    number += 10
-                    withdraw()
-                    assertEquals(number, device(2))
-                }
-                assertTrue(time < 20.seconds, "$time")
-            } finally {
-                // whoever counts does not end by itself, also if something above has failed
-                isDone.complete(Unit)
-            }
+        // the start makes them, and then the number of rows is right, but all else is old
+        Database(url).close()
+        val took = mutableListOf<String>()
+        suspend fun <T> quickly(what: String, action: suspend () -> T): T {
+            val (result, time) = measureTimedValue { action() }
+            took += "$what $time"
+            println("$what $time")
+            assertTrue(time < 2.seconds, "$took")
+            return result
         }
+        // more than once, because the database may keep a plan
+        repeat(7) { assertEquals(update, quickly("check-in") { device(1 + it) }) }
+        newKey()
+        number += 10
+        quickly("withdrawal") { withdraw(more = "&others=stay") }
+        repeat(7) { assertEquals(number, quickly("check-in") { device(11 + it) }) }
+    }
+
+    @Test fun `it has counted one update before a new index`() = flood { db.use { run("ANALYZE") } }
+
+    @Test fun `it has never counted`() = flood {}
+
+    @Test
+    fun `it has counted those of another app`() = flood {
+        others("SELECT 'other' FROM generate_series(1, 300)")
+        db.use { run("ANALYZE") }
+    }
+
+    @Test
+    fun `it has counted many apps with one update each`() =
+        flood(forBuild = 900) {
+            others("SELECT 'app' || i FROM generate_series(1, 1000) AS s(i)")
+            db.use { run("ANALYZE") }
+        }
+
+    /** One update of a build of its own for each row of [apps]. */
+    private suspend fun Server.others(apps: String) = db.use {
+        run(
+            """INSERT INTO apps (id, name, public_key, plan, created_by, created_at)
+            SELECT DISTINCT o.id, o.id, public_key, plan, created_by, created_at FROM apps, ($apps) AS o(id)"""
+        )
+        run(
+            """INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan, created_by, created_at)
+            SELECT 'o' || row_number() OVER (), o.id, title, row_number() OVER (), 'DONE', 0, 1, plan, 'x', created_at
+            FROM rollouts, ($apps) AS o(id)"""
+        )
+        run(
+            """INSERT INTO files (name, rollout, build, label, is_back, content)
+            SELECT id, id, lpad(substr(id, 2), 16, 'e'), 'x', 0, '' FROM rollouts WHERE id LIKE 'o%'"""
+        )
     }
 
     /** Two files for each rollout: there are fewer of these, and that is no reason to count. */

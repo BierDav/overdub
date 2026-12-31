@@ -310,23 +310,23 @@ class Transaction(private val connection: Connection) {
     fun run(sql: String, vararg values: Any?): Int =
         prepared(sql, values).use { it.executeUpdate() }
 
+    val isPostgres: Boolean
+        get() = connection.metaData.databaseProductName == "PostgreSQL"
+
     /**
-     * PostgreSQL plans with what it has counted in a table some time ago. If somebody has left very
-     * many rows since then, it still expects one, and compares all rollouts with all files. That
-     * takes minutes. Counting again takes less than a second. SQLite does not plan like that.
+     * From here until the end of this transaction, a query reads each table at most once.
      *
-     * It waits for nobody. If somebody else is counting right now, it only does without such plans
-     * until the end of this transaction.
+     * PostgreSQL plans with what it has counted some time ago. If somebody has left very many rows
+     * since then, it still expects one, and compares all rollouts with all files. That takes
+     * minutes. No count is safe from that: a new index makes an old one look fresh, and so do the
+     * rows of another app. So it must never plan like that where there can be many. SQLite does
+     * not.
      */
-    fun countAgain() {
-        if (connection.metaData.databaseProductName != "PostgreSQL") return
-        fun isOld() =
-            count(
-                """SELECT count(*) FROM pg_class
-                WHERE oid IN ('rollouts'::regclass, 'files'::regclass) AND reltuples < $FEW_ROWS"""
-            ) > 0
-        if (isOld()) run("ANALYZE (SKIP_LOCKED) rollouts, files")
-        if (isOld()) run("SET LOCAL enable_nestloop = off")
+    fun readOnce() {
+        if (!isPostgres) return
+        run("SET LOCAL enable_nestloop = off")
+        // otherwise it keeps a plan from before
+        run("SET LOCAL plan_cache_mode = force_custom_plan")
     }
 
     private fun prepared(sql: String, values: Array<out Any?>) =
@@ -334,8 +334,5 @@ class Transaction(private val connection: Connection) {
             for ((i, value) in values.withIndex()) statement.setObject(i + 1, value)
         }
 }
-
-/** Fewer than there are if a build has very many files, see [updatesOf]. */
-private const val FEW_ROWS = 250
 
 fun ResultSet.longOrNull(column: String): Long? = getLong(column).takeUnless { wasNull() }

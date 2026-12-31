@@ -13,7 +13,7 @@ class Withdrawal(val leavesOthers: Boolean)
 
 /** Stops if the owner has mistyped a build or forgotten one. */
 internal fun Transaction.check(withdrawal: Withdrawal, app: String, builds: List<String>) {
-    countAgain()
+    readOnce()
     val unknown = builds.filter { !knows(app, it) }
     if (unknown.isNotEmpty())
         throw Refused(
@@ -51,8 +51,9 @@ private fun Transaction.knows(app: String, build: String) =
  * Somebody can have made up millions of builds. So the database counts, there are not many more
  * than [MAX_BUILDS], and the first ones are those that the repository knows.
  */
-internal fun Transaction.withUpdates(app: String): List<String> =
-    query(
+internal fun Transaction.withUpdates(app: String): List<String> {
+    readOnce()
+    return query(
         """SELECT f.build FROM apps a JOIN rollouts r ON r.app = a.id JOIN files f ON f.rollout = r.id
             WHERE a.id = ? AND r.track = ? AND r.feed = '' AND f.is_back = 0
             AND length(f.build) = 16 AND ltrim(f.build, '0123456789abcdef') = ''
@@ -71,6 +72,7 @@ internal fun Transaction.withUpdates(app: String): List<String> =
     ) {
         it.getString(1)
     }
+}
 
 private const val IS_CURRENT_END =
     "r.state = ? AND r.plan = ? AND octet_length(f.label) = 0 AND r.place = a.key_since"
@@ -113,6 +115,9 @@ internal fun Transaction.end(app: String, build: String): Rollouts.File? =
  * A thief can leave very many, for this build or for others. So few files come first and then their
  * rollouts, and otherwise the newest rollouts. PostgreSQL keeps to the LIMIT, and because of the
  * order it uses the index: it expects very many for every build, and would read them all.
+ *
+ * It may also find each of the few among all rollouts of the app. It cannot look into a query with
+ * an OFFSET, so there it has only the ID.
  */
 internal fun Transaction.updatesOf(build: String): String? {
     val files =
@@ -120,14 +125,17 @@ internal fun Transaction.updatesOf(build: String): String? {
             "SELECT count(*) FROM (SELECT 1 FROM files WHERE build = ? ORDER BY name LIMIT $FEW) f",
             build,
         )
-    // each rollout has at most two of them, so there are at least 500
-    if (files == FEW) countAgain()
+    if (files == FEW) readOnce()
     val some = "SELECT f.rollout, f.name, f.is_back, $IS_SHIPPED FROM files f WHERE f.build = ?"
     return when (files) {
         0 -> null
         // more than it has counted, in case another one comes meanwhile
-        in 1..<FEW ->
-            "($some ORDER BY f.name LIMIT ${2 * FEW}) f CROSS JOIN rollouts r WHERE r.id = f.rollout"
+        in 1..<FEW -> {
+            val few = "($some ORDER BY f.name LIMIT ${2 * FEW}) f CROSS JOIN"
+            if (isPostgres)
+                "$few LATERAL (SELECT * FROM rollouts WHERE id = f.rollout OFFSET 0) r WHERE r.id = f.rollout"
+            else "$few rollouts r WHERE r.id = f.rollout"
+        }
         else -> "rollouts r CROSS JOIN ($some) f WHERE f.rollout = r.id"
     }
 }
