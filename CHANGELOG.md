@@ -6,6 +6,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 - An `object`, a companion or an enum that exists only in an update fails like in a native build if its initializer throws: with an `Error` that has the exception as its cause, and it does not run again. Before, the app got the exception itself, and the initializer ran at every use.
 - An update can go away while other threads run it. A call that had just begun could end in a `NullPointerException`. Other threads now also see an object of an update with everything that its initializer has set.
+- Hot reload keeps the state of the screen when you edit a constant top-level `val`, such as `val title = "Shop"`, again and again. Before, the whole UI started anew with the second edit.
 
 ## 0.1.0-beta.9 (2026-12-30)
 

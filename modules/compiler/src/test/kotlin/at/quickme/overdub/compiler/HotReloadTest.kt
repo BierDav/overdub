@@ -121,6 +121,28 @@ class HotReloadTest {
     }
 
     @Test
+    fun `an edited constant of a file or an object keeps the state in the next edits`() {
+        val app = { word: String, size: Int ->
+            """
+            val title = "$word"
+            object Theme { val size = $size }
+            @Composable fun Show(text: String, size: Int) { Text(text + size) }
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Show(title, Theme.size)
+                Text("taps ${'$'}taps")
+            }
+            """
+        }
+        assertEquals(
+            listOf("a1,taps 0", "a1,taps 1", "b1,taps 1", "b1,taps 2", "c1,taps 2", "c1,taps 3") +
+                listOf("c2,taps 3", "c2,taps 4", "c3,taps 4", "c3,taps 5"),
+            screens(app("a", 1), app("b", 1), app("c", 1), app("c", 2), app("c", 3)),
+        )
+    }
+
+    @Test
     fun `other remembered values start again`() {
         val app = { start: Int ->
             """
