@@ -170,6 +170,55 @@ internal class WithdrawalTest : TestServer() {
         assertEquals(OTHER, list.lines().last())
     }
 
+    /** The thief knows how to withdraw, too, and devices may already run something newer. */
+    @Test
+    fun `a withdrawal of an earlier key hides nothing`() = test {
+        connect()
+        number += 10
+        publish(listOf(BUILD, OTHER).map { signed(it, number, update(it)) })
+        number += 10
+        withdraw(OTHER, more = "&others=stay")
+        newKey()
+        number += 10
+        val refused = publish(listOf(signed(BUILD, number)), to = "withdrawals")
+        assertEquals(OTHER, refused.bodyAsText().lines().last())
+        val both = listOf(BUILD, OTHER).map { signed(it, number) }
+        assertEquals(HttpStatusCode.OK, publish(both, to = "withdrawals").status)
+        number += 10
+        withdraw()
+    }
+
+    @Test
+    fun `made-up builds do not hide those of the releases`() = test {
+        connect()
+        number += 10
+        publish(listOf(BUILD, OTHER).map { signed(it, number, update(it)) })
+        db.use {
+            repeat(1_001) {
+                run(
+                    """INSERT INTO files (name, rollout, build, label, is_back, content)
+                    SELECT 'x', id, ?, 'x', 0, ? FROM rollouts WHERE number = ?""",
+                    it.toString().padStart(16, '0'),
+                    ByteArray(1),
+                    number,
+                )
+            }
+        }
+        number += 10
+        val list = publish(listOf(signed(OTHER, number)), to = "withdrawals").bodyAsText().lines()
+        // the repository has a release with it
+        assertEquals(BUILD, list[1].substringBefore(' '))
+        assertEquals(1_000, list[1].split(' ').size)
+        assertContains(list[2], "even more")
+    }
+
+    /**
+     * Rows in the database have it. With another text, old withdrawals would not count any more.
+     */
+    @Test
+    fun `the plan of a withdrawal stays the same text`() =
+        assertEquals("""{"steps":[{"percent":100,"hours":0}]}""", AT_ONCE)
+
     @Test
     fun `a withdrawal says which builds it leaves on their updates`() = test {
         connect()

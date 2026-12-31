@@ -19,11 +19,12 @@ internal fun Transaction.check(withdrawal: Withdrawal, app: String, builds: List
             "Nothing has changed: nobody has asked for updates of these builds yet, and there are none. " +
                 "Look for typos, or leave them out.\n${unknown.joinToString(" ")}"
         )
+    if (withdrawal.leavesOthers) return
     val others = withUpdates(app) - builds.toSet()
-    if (others.isNotEmpty() && !withdrawal.leavesOthers)
+    if (others.isNotEmpty())
         throw Refused(
             "Nothing has changed: these builds have updates, too, and would keep them. Name them as " +
-                "well, or pass --leave-others.\n${others.joinToString(" ")}",
+                "well, or pass --leave-others.\n${shown(others)}",
             status = 409,
         )
 }
@@ -42,22 +43,38 @@ private fun Transaction.knows(app: String, build: String) =
     ) > 0
 
 /**
- * Builds on Main whose last rollout is no [Withdrawal]. Also if that was taken back, or if it is
- * the shipped app but not for everybody: whoever has the key can publish that, too.
+ * Builds on Main with something newer than their last [Withdrawal]. One of an earlier key does not
+ * count: whoever has stolen that could use it to hide what they have published. Nor does the
+ * shipped app as a normal rollout, which not everybody has got.
+ *
+ * Somebody can have made up millions of builds. So the database counts, there are not many more
+ * than [MAX_BUILDS], and the first ones are those that the repository knows.
  */
 internal fun Transaction.withUpdates(app: String): List<String> =
     query(
-            """SELECT f.build, r.*, f.name AS file, f.label AS label FROM rollouts r JOIN files f ON f.rollout = r.id
-            WHERE r.app = ? AND r.track = ? AND r.feed = '' AND f.is_back = 0 ORDER BY r.number""",
+            """SELECT f.build FROM apps a JOIN rollouts r ON r.app = a.id JOIN files f ON f.rollout = r.id
+            WHERE a.id = ? AND r.track = ? AND r.feed = '' AND f.is_back = 0
+            GROUP BY f.build HAVING max(r.number) > max(CASE WHEN r.state = ? AND r.plan = ?
+            AND f.label = '' AND r.created_at >= a.key_since THEN r.number ELSE 0 END)
+            ORDER BY CASE WHEN f.build IN (SELECT build FROM releases WHERE app = ?) THEN 0 ELSE 1 END, f.build
+            LIMIT ${MAX_BUILDS + 1}""",
             app,
             MAIN_TRACK,
+            State.DONE.name,
+            AT_ONCE,
+            app,
         ) {
-            it.getString("build") to Rollouts.File(it).isEnd
+            it.getString(1)
         }
-        .toMap()
-        .filter { (build, isEnd) -> !isEnd && Git.BUILD.matches(build) }
-        .keys
-        .sorted()
+        .filter(Git.BUILD::matches)
+
+/** For people, who copy it into their command line. */
+internal fun shown(builds: List<String>) =
+    builds.take(MAX_BUILDS).joinToString(" ") +
+        if (builds.size <= MAX_BUILDS) ""
+        else "\nThere are even more. Those of the releases in your repository come first."
+
+private const val MAX_BUILDS = 1_000
 
 /** The last [Withdrawal] of the [build]. */
 internal fun Transaction.end(app: String, build: String): Rollouts.File? =

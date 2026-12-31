@@ -58,12 +58,15 @@ private val postgres: String? = System.getenv("OVERDUB_TEST_DATABASE")
 internal abstract class TestServer {
     var time = 1_800_000_000_000L
     var number = 1_700_000_000_000L
-    private val keys =
+    private var keys = newKeys()
+    val publicKey
+        get() = Base64.getEncoder().encodeToString(keys.public.encoded.takeLast(65).toByteArray())
+
+    private fun newKeys() =
         KeyPairGenerator.getInstance("EC")
             .apply { initialize(ECGenParameterSpec("secp256r1")) }
             .generateKeyPair()
-    val publicKey =
-        Base64.getEncoder().encodeToString(keys.public.encoded.takeLast(65).toByteArray())
+
     val hook = Hook()
     val github = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
     val settings =
@@ -286,6 +289,13 @@ internal abstract class TestServer {
                 "/apps",
                 Json.encodeToString(AppSettings("Shop", publicKey, plan, REPOSITORY)),
             )
+        }
+
+        /** The owner enters the public key of the backup key. */
+        suspend fun newKey(plan: Plan = everybody) {
+            keys = newKeys()
+            val settings = AppSettings("Shop", publicKey, plan, REPOSITORY)
+            ask<App>("PUT", "/apps/shop", Json.encodeToString(settings))
         }
 
         suspend fun publish(

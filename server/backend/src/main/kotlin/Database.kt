@@ -91,6 +91,8 @@ class Database(url: String) : AutoCloseable {
                     rollout,
                 )
         }
+        if (!has("apps", "key_since"))
+            execute("ALTER TABLE apps ADD COLUMN key_since BIGINT NOT NULL DEFAULT 0")
         if (!has("tokens", "tracks_only"))
             execute("ALTER TABLE tokens ADD COLUMN tracks_only INTEGER NOT NULL DEFAULT 0")
         if (!has("tokens", "signing_key")) execute("ALTER TABLE tokens ADD COLUMN signing_key TEXT")
@@ -136,7 +138,8 @@ class Database(url: String) : AutoCloseable {
             """
             CREATE TABLE IF NOT EXISTS apps (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL, plan TEXT NOT NULL,
-                repository TEXT, created_by TEXT NOT NULL, created_at BIGINT NOT NULL);
+                repository TEXT, created_by TEXT NOT NULL, created_at BIGINT NOT NULL,
+                key_since BIGINT NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS rollouts (
                 id TEXT PRIMARY KEY, app TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
                 title TEXT NOT NULL, number BIGINT NOT NULL, state TEXT NOT NULL, step INTEGER NOT NULL,
@@ -159,6 +162,7 @@ class Database(url: String) : AutoCloseable {
                 name TEXT NOT NULL, rollout TEXT NOT NULL REFERENCES rollouts(id) ON DELETE CASCADE,
                 build TEXT NOT NULL, label TEXT NOT NULL, is_back INTEGER NOT NULL,
                 content BLOB NOT NULL, PRIMARY KEY (rollout, build, is_back));
+            CREATE INDEX IF NOT EXISTS files_by_build ON files (build);
             CREATE TABLE IF NOT EXISTS apks (
                 rollout TEXT PRIMARY KEY REFERENCES rollouts(id) ON DELETE CASCADE,
                 name TEXT NOT NULL, size BIGINT NOT NULL, version_code BIGINT NOT NULL, certificate TEXT NOT NULL);

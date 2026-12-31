@@ -157,8 +157,7 @@ fun Application.overdub(
             val rollout = publish(Withdrawal(leavesOthers))
             val others = rollouts.withUpdates(rollout.app)
             val note =
-                if (others.isEmpty()) ""
-                else "\nThese builds keep their updates: ${others.joinToString(" ")}"
+                if (others.isEmpty()) "" else "\nThese builds keep their updates: ${shown(others)}"
             call.respondText(
                 "“${rollout.title}” is for everybody: ${settings.address}/#/rollouts/${rollout.id}$note"
             )
@@ -369,6 +368,10 @@ private fun Route.console(auth: Auth, apps: Apps, rollouts: Rollouts, tracks: Tr
         delete("/tracks/{track}") {
             apps.check(user(auth), call.cookie(), part("app"))
             tracks.end(part("app"), part("track"))
+            call.respond(HttpStatusCode.NoContent)
+        }
+        delete("/tokens") {
+            apps.revokeAll(user(auth), call.cookie(), part("app"))
             call.respond(HttpStatusCode.NoContent)
         }
         delete("/tokens/{token}") {

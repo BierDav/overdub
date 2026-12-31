@@ -91,9 +91,10 @@ class Apps(
             }
         }
         val others =
-            (devices.keys - known.map { it.build }.toSet()).map {
-                Release(it, devices = devices.getValue(it))
-            }
+            (devices.keys - known.map { it.build }.toSet())
+                .map { Release(it, devices = devices.getValue(it)) }
+                .sortedByDescending { it.devices }
+                .take(MAX_SHOWN)
         return app.copy(
             devices = devices.values.sum(),
             rollouts = rollouts.all(id),
@@ -103,7 +104,7 @@ class Apps(
             tokens =
                 db.use {
                     query(
-                        "SELECT id, name, created_at, used_at, tracks_only FROM tokens WHERE app = ? ORDER BY created_at DESC",
+                        "SELECT id, name, created_at, used_at, tracks_only FROM tokens WHERE app = ? ORDER BY created_at DESC LIMIT $MAX_SHOWN",
                         id,
                     ) {
                         Token(
@@ -187,10 +188,13 @@ class Apps(
         val hook = hook(settings, db.use { hook(id) })
         db.use {
             run(
-                "UPDATE apps SET name = ?, public_key = ?, plan = ? WHERE id = ?",
+                """UPDATE apps SET name = ?, public_key = ?, plan = ?,
+                key_since = CASE WHEN public_key = ? THEN key_since ELSE ? END WHERE id = ?""",
                 settings.name.trim(),
                 settings.publicKey.trim(),
                 Json.encodeToString(settings.plan),
+                settings.publicKey.trim(),
+                now(),
                 id,
             )
             hook?.let { setHook(id, it) }
@@ -260,6 +264,12 @@ class Apps(
         db.use { run("DELETE FROM tokens WHERE app = ? AND id = ?", id, token) }
     }
 
+    /** Also those for tracks. Whoever has stolen a token may have made many more with it. */
+    suspend fun revokeAll(user: User, cookie: String?, id: String) {
+        check(user, cookie, id)
+        db.use { run("DELETE FROM tokens WHERE app = ?", id) }
+    }
+
     /** What somebody wants to do with a token. */
     enum class Right {
         /** To Main, with updates that are signed with its key. */
@@ -319,6 +329,8 @@ class Apps(
         const val FORBIDDEN = 403
         const val NOT_FOUND = 404
         const val MAX_NAME = 80
+        /** Anybody can make up devices, and somebody with a token more tokens. */
+        const val MAX_SHOWN = 200
         const val MAX_ID = 40
         const val KEY_SIZE = 65
         const val UNCOMPRESSED = 4
