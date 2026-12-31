@@ -112,9 +112,11 @@ class BuildFileTest {
         }
     }
 
-    private companion object {
+    internal companion object {
         /** The base point of the curve P-256. */
         const val KEY =
             "BGsX0fLhLEJH+Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT+NC4v4af5uO5+tKfA+eFivOM1drMV7Oy7ZAaDe/UfU="
+        const val OTHER_KEY =
+            "BMp37rnbaItkxEbjWE1hRXDY83H0g+qgNx38ZS0keSrMSXvyWTLVWvx9B4iLk137xvEKIL7CUmR9bkMQwLWISFw="
     }
 }

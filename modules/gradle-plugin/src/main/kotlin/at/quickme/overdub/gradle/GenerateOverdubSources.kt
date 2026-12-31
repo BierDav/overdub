@@ -2,13 +2,17 @@ package at.quickme.overdub.gradle
 
 import javax.inject.Inject
 import org.gradle.api.DefaultTask
+import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileSystemOperations
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 
 /**
@@ -30,6 +34,11 @@ abstract class GenerateOverdubSources : DefaultTask() {
     @get:Input abstract val publicKeys: ListProperty<String>
 
     @get:Input @get:Optional abstract val server: org.gradle.api.provider.Property<String>
+
+    /** The manifests of the app that an update is for. None in a normal build. */
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val installed: ConfigurableFileCollection
 
     @get:OutputDirectory abstract val output: DirectoryProperty
 
@@ -54,7 +63,15 @@ abstract class GenerateOverdubSources : DefaultTask() {
                     appendLine("    override val devServer: String get() = \"$it\"")
                 }
                 val keys = publicKeys.get().also(PublicKeys::check)
-                append(start(keys, server.orNull?.also(::checkServer)))
+                // An update for an app that has some must not say that there are none.
+                val isUnknown = keys.isEmpty() && !installed.isEmpty
+                if (canAsk()) append(keysOf(null)) else if (!isUnknown) append(keysOf(keys))
+                append(
+                    START.replace(
+                        "<server>",
+                        server.orNull?.also(::checkServer)?.let(::quoted) ?: "null",
+                    )
+                )
                 if ("Compose.kt" in templates.get()) append(EFFECT)
             }
             if (texts) append(TEXTS.replace(TEMPLATES, templatesOf(module)))
@@ -70,7 +87,15 @@ abstract class GenerateOverdubSources : DefaultTask() {
         for (name in templates.get()) dir.resolve(name).writeText(template(name, module))
     }
 
+    /** Not if the store build is from 0.1.0-beta.10 or before. */
+    private fun canAsk(): Boolean {
+        val all = installed.files
+        return all.isNotEmpty() && all.all { file -> file.useLines { l -> l.any { KEYS in it } } }
+    }
+
     internal companion object {
+        /** The function in [START_BODY], as it is in a manifest. */
+        private const val KEYS = "keysOfInstalledApp("
         private const val APP = "at.quickme.overdub.app"
         private const val TEMPLATES = "at.quickme.overdub.templates"
 
@@ -124,14 +149,16 @@ abstract class GenerateOverdubSources : DefaultTask() {
 
         /**
          * The values of the build file are in members of the host, which no update replaces: they
-         * belong to the app in the store.
+         * belong to the app in the store. But an update has its own version of a member that it
+         * calls, so that one asks the installed app.
+         *
+         * @param keys null in such an update
          */
-        private fun start(keys: List<String>, server: String?): String {
-            val list = keys.joinToString { quoted(it) }
-            val constant =
-                if (keys.isEmpty()) ""
-                else "\n    override val publicKeys: List<String> get() = listOf($list)\n"
-            return constant + START.replace("<server>", server?.let(::quoted) ?: "null")
+        private fun keysOf(keys: List<String>?): String {
+            val value =
+                keys?.joinToString(prefix = "listOf(", postfix = ")") { quoted(it) }
+                    ?: "keysOfInstalledApp(this)"
+            return "\n    override val publicKeys: List<String> get() = $value\n"
         }
 
         private fun quoted(text: String) =
@@ -170,6 +197,10 @@ abstract class GenerateOverdubSources : DefaultTask() {
         /** An update can only call what the app has an entry for, also if the app never did. */
         private const val START_BODY =
             """
+/** In an update, the host is still the one of the installed app. */
+@Suppress("unused")
+private fun keysOfInstalledApp(host: OverdubHost): List<String> = host.publicKeys
+
 private fun startUpdates(
     directory: String,
     publicKeys: List<String>,
