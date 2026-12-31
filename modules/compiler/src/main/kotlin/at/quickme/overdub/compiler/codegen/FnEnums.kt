@@ -33,8 +33,8 @@ internal fun Gen.lostEnum(from: IrType, to: IrType): IrClass? {
     from.enumOfUpdate(this)?.let {
         return if (to.isOnly(ONLY_REAL_ENUMS) || to.isOnly(ORDERED) && !isOrdered(it)) it else null
     }
-    val given = (from as? IrSimpleType)?.arguments ?: return null
     val expected = (to as? IrSimpleType)?.arguments ?: return null
+    val given = (from as? IrSimpleType)?.seenAs(to)?.arguments ?: return null
     if (given.size != expected.size) return null
     val parameters = to.classOrNull?.owner?.typeParameters.orEmpty()
     return given.indices.firstNotNullOfOrNull { i ->
@@ -46,6 +46,26 @@ internal fun Gen.lostEnum(from: IrType, to: IrType): IrClass? {
                 (expected[i] as? IrTypeProjection)?.variance == Variance.IN_VARIANCE ||
                 i < given.lastIndex && to.isFunctionOrKFunction()
         if (isInput) lostEnum(b, a) else lostEnum(a, b)
+    }
+}
+
+/** `ArrayList<Mode>` where a `List` is expected is a `List<Mode>`. */
+private fun IrSimpleType.seenAs(other: IrSimpleType): IrSimpleType? {
+    val c = other.classOrNull?.owner ?: return null
+    return asSuper(c)
+        ?: takeIf { (isFunctionOrKFunction() || isKProperty()) && other.isFunctionOrKFunction() }
+}
+
+private fun IrSimpleType.asSuper(c: IrClass): IrSimpleType? {
+    val own = classOrNull?.owner ?: return null
+    if (own.symbol == c.symbol) return this
+    val given =
+        own.typeParameters
+            .zip(arguments) { p, a -> a.typeOrNull?.let { p.symbol to it } }
+            .filterNotNull()
+            .toMap()
+    return own.superTypes.firstNotNullOfOrNull {
+        (it.substitute(given) as? IrSimpleType)?.asSuper(c)
     }
 }
 
@@ -106,8 +126,8 @@ private fun FnGen.ofReceiver(
 ): Map<IrTypeParameterSymbol, IrType> {
     if (fn.dispatchReceiverParameter == null) return emptyMap()
     val c = fn.parentAsClass
-    val type = peek?.invoke(0)?.type?.let(::subst) as? IrSimpleType
-    if (type?.classOrNull != c.symbol) return emptyMap()
+    val type = (peek?.invoke(0)?.type?.let(::subst) as? IrSimpleType)?.asSuper(c)
+    if (type == null) return emptyMap()
     return c.typeParameters
         .zip(type.arguments) { p, a -> a.typeOrNull?.let { p.symbol to it } }
         .filterNotNull()
@@ -160,7 +180,7 @@ internal fun FnGen.noEnumCheck(c: IrClass, value: IrType) {
     val name = c.kotlinFqName.asString()
     if (name in ONLY_REAL_ENUMS && g.enums.any { subst(value).canHold(it) })
         no(
-            "a check for ${c.name} does not find the entries of an enum that the update changes or adds"
+            "a check for ${c.name} does not find the entries of an enum that the update changes or adds. If the value is never one, declare a narrower type for it"
         )
     if (name in ORDERED)
         g.ownEnums

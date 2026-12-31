@@ -177,8 +177,10 @@ class RefusedPatchTest {
             fun kind(x: Any?) = if (x is Enum<*>) "enum" else "other"
             fun show(x: Enum<*>) = x.name
             val some: Enum<*> = Mode.A
+            data class Pick(val mode: Mode, val any: Enum<*>)
+            fun pick() = Pick(Mode.A, Mode.A).any.name
             fun current(): Enum<*> = Mode.A
-            fun result() = kind(Mode.A) + Mode.entries.map(::show) + some + current()
+            fun result() = kind(Mode.A) + Mode.entries.map(::show) + some + current() + pick()
             """
         val app = Build(app("A, B"), Build.DEFAULTS)
         app.compileHost()
@@ -187,6 +189,7 @@ class RefusedPatchTest {
         assertContains(messages, "a check for Enum does not find the entries of an enum")
         assertContains(messages, "map needs a real enum, and Mode $onlyInUpdate")
         assertContains(messages, "current needs a real enum, and Mode $onlyInUpdate")
+        assertContains(messages, "Pick needs a real enum, and Mode $onlyInUpdate")
         assertContains(messages, "some needs a real enum, and Mode $onlyInUpdate")
     }
 

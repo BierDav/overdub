@@ -560,6 +560,10 @@ internal fun OverdubExtension.patch(
                 val unordered = it.kind == ClassKind.ENUM_CLASS && !g.isOrdered(it)
                 Keys.cls(it) to superNames(it) + if (unordered) setOf(UNORDERED) else emptySet()
             }
+    // Native code casts to the old class what it takes out of a list. A parameter with the class
+    // itself has another key instead.
+    if (interp.isNotEmpty() || others.parts.any { it.classes.isNotEmpty() })
+        for (i in its) if (i.fn?.isInline != true && usesReplaced(i, g)) add(i)
     // the code of an inline function belongs to its callers
     val looks =
         its.filter { it.fn?.isInline != true }.mapNotNull { i -> look(i, fns[i.key]?.first ?: -1) }
@@ -993,6 +997,34 @@ private fun OverdubExtension.changedFiles(installed: Manifest): List<String> {
 }
 
 private fun IrClass.isDeclared() = kind != ClassKind.ANNOTATION_CLASS
+
+/** Whether [i] has values of a class that the update replaces. */
+private fun usesReplaced(i: Item, g: Gen): Boolean {
+    var found = false
+    fun look(t: IrType) {
+        val c = t.classOrNull?.owner ?: return
+        if (g.isInterp(c) && !c.isInsideCode()) found = true
+        if (t.isArray()) (t as IrSimpleType).arguments.single().typeOrNull?.let(::look)
+    }
+    (i.fn ?: i.e)!!.acceptVoid(
+        object : IrVisitorVoid() {
+            override fun visitElement(element: IrElement) {
+                if (!found) element.acceptChildrenVoid(this)
+            }
+
+            override fun visitExpression(expression: IrExpression) {
+                look(expression.type)
+                super.visitExpression(expression)
+            }
+
+            override fun visitValueParameter(declaration: IrValueParameter) {
+                look(declaration.type)
+                super.visitValueParameter(declaration)
+            }
+        }
+    )
+    return found
+}
 
 /** Set if [i] contains `x::class`, see [Look]. */
 private fun look(i: Item, id: Int): Look? {

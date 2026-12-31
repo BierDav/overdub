@@ -304,6 +304,7 @@ internal fun FnGen.invoke(
         }
     if (fn0 is IrConstructor) {
         val c = fn0.parentAsClass
+        noRealEnum(fn0, targs, peek)
         if (g.isInterp(c) && !g.isOther(c)) return newObjA(c, fn0, arg) to 0
         val ps = fn0.parameters
         val b = alloc(maxOf(1, ps.size))
@@ -312,7 +313,6 @@ internal fun FnGen.invoke(
             op(Op.CALI, 'I', g.create(fn0), b)
             return b to 0
         }
-        noRealEnum(fn0, targs, peek)
         val filler = filler(fn0, peek)
         val plain = tmp()
         if (filler != null) {
@@ -410,6 +410,7 @@ internal fun FnGen.invoke(
     if (
         pc != null && ps.firstOrNull()?.kind == IrParameterKind.DispatchReceiver && g.isInterp(pc)
     ) { // method of a patch class
+        noRealEnum(fn, targs, peek)
         val b = alloc(ps.size)
         args(fn, b, arg)
         val direct =
@@ -443,6 +444,7 @@ internal fun FnGen.invoke(
         return b to rk
     }
     if (fn.isLocalFn()) {
+        noRealEnum(fn, targs, peek)
         val lf = localFn(fn)
         val n = ps.size + lf.capsList.size
         val b = alloc(maxOf(1, n))
