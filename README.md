@@ -268,6 +268,7 @@ The app in the store trusts exactly the keys that it was built with. Nobody can 
 If that day comes, do this for **every release that people still use**:
 
 1. **Close the door.** Take the first key and every token out of your CI. With a [deployment server](server/README.md), which has to be of the same version as your `overdub`:
+   - If somebody else may have your computer, sign it out first. The console may be open on it, for up to seven days, and "Revoke all tokens" does not end that. End its access to GitHub or Gitea and to the provider that you sign in with. Then change `OAUTH_SESSION_SECRET` of the server, also `OVERDUB_ADMIN_TOKEN` if it was on that computer, and restart the server.
    - Enter the public key of the backup key in the settings of the app. From then on the server takes nothing of the first key. A rollout that already runs goes on until step 2, so do that right away.
    - Press "Revoke all tokens" there: with a stolen one, the thief may have made more. Look at the page again: none may be left. Then make a new one for yourself as `OVERDUB_TOKEN`. Not for CI yet. If you use tracks, [set them up again](server/README.md#tracks-for-branches) with `--replace` later.
    - If the app has a repository, press "Read … again" under "Builds in use", signed in with an account that can read it. Then step 2 can name the builds of your releases first.
