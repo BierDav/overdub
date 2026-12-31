@@ -235,8 +235,7 @@ class WholeWayTest {
         try {
             val key = File(folder, "overdub.key").path
             val cli = "at.quickme.overdub.cli.MainKt"
-            val publicKey =
-                java(cli, "keygen", "--one", key).trim().lines().last().trim('"')
+            val publicKey = java(cli, "keygen", "--one", key).trim().lines().last().trim('"')
             val admin = User("admin", "Administrator", isAdmin = true)
             val plan = Plan(listOf(Step(groups = listOf("staff")), Step(100)), Stop(devices = 0))
             apps.connect(admin, null, AppSettings("Shop", publicKey, plan))

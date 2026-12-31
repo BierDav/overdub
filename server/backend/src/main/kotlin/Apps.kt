@@ -3,8 +3,10 @@ package at.quickme.overdub.server
 import at.quickme.overdub.console.App
 import at.quickme.overdub.console.AppSettings
 import at.quickme.overdub.console.Release
+import at.quickme.overdub.console.RemovedKeys
 import at.quickme.overdub.console.Token
 import at.quickme.overdub.console.Track
+import at.quickme.overdub.server.KeyCopies.Companion.leaveKeys
 import java.text.Normalizer
 import java.util.Base64
 import java.util.UUID
@@ -19,6 +21,8 @@ class Apps(
     private val messages: Messages,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
+    val keys = KeyCopies(db, now)
+
     private class Row(val app: App, val createdBy: String)
 
     private suspend fun rows(id: String? = null): List<Row> = db.use {
@@ -41,9 +45,12 @@ class Apps(
     }
 
     private suspend fun may(user: User, cookie: String?, row: Row): Boolean =
+        may(user, cookie, row.app.repository, row.createdBy)
+
+    private suspend fun may(user: User, cookie: String?, repository: String?, owner: String) =
         user.isAdmin ||
             // whoever leaves the repository also leaves the app, even if they have connected it
-            row.app.repository?.let { git.canPush(user, cookie, it) } ?: (row.createdBy == user.id)
+            repository?.let { git.canPush(user, cookie, it) } ?: (owner == user.id)
 
     /** Those that the user has not heard of do not exist for them. */
     suspend fun check(user: User, cookie: String?, id: String): App =
@@ -62,17 +69,19 @@ class Apps(
         }
 
     /** If GitHub does not answer, the apps on Gitea are still there. */
-    private suspend fun visible(user: User, cookie: String?): List<Row> {
+    private suspend fun visible(user: User, cookie: String?): List<Row> =
+        rows().visible { may(user, cookie, it) }
+
+    private suspend fun <T> List<T>.visible(may: suspend (T) -> Boolean): List<T> {
         var problem: Refused? = null
-        val found =
-            rows().filter {
-                try {
-                    may(user, cookie, it)
-                } catch (e: Refused) {
-                    problem = e
-                    false
-                }
+        val found = filter {
+            try {
+                may(it)
+            } catch (e: Refused) {
+                problem = e
+                false
             }
+        }
         problem?.let { if (found.isEmpty()) throw it }
         return found
     }
@@ -85,6 +94,7 @@ class Apps(
             hook = db.use { hook(id) },
             tracks = tracks(id),
             releases = releases(id),
+            keys = keys.all(id),
             tokens =
                 db.use {
                     query(
@@ -241,8 +251,21 @@ class Apps(
 
     suspend fun remove(user: User, cookie: String?, id: String) {
         check(user, cookie, id)
-        db.use { run("DELETE FROM apps WHERE id = ?", id) }
+        db.use {
+            leaveKeys(id, user.name, now())
+            run("DELETE FROM apps WHERE id = ?", id)
+        }
     }
+
+    /** Of apps that are gone, for those who could still manage them. */
+    suspend fun removedKeys(user: User, cookie: String?): List<RemovedKeys> =
+        mayRestore(user, cookie).map { keys.shown(it) }
+
+    suspend fun removedKeys(user: User, cookie: String?, id: String): String =
+        mayRestore(user, cookie).find { it.id == id }?.let { keys.file(it) }.orEmpty()
+
+    private suspend fun mayRestore(user: User, cookie: String?): List<KeyCopies.Removed> =
+        keys.removed().visible { may(user, cookie, it.repository, it.owner) }
 
     /** Reads from the repository which build is which release. */
     suspend fun sync(user: User, cookie: String?, id: String) {
@@ -295,6 +318,8 @@ class Apps(
         NAME_TRACK,
         /** Bring the key for tracks, or make tokens that open it. */
         SET_UP_TRACKS,
+        /** Add encrypted copies of the signing keys, and get them. */
+        KEEP_KEYS,
     }
 
     /** @return who publishes, for the log */
@@ -322,7 +347,7 @@ class Apps(
                         it.getString(1) to (it.getInt(2) == 1)
                     }
                 } ?: throw Refused("The token is not one of $id.", UNAUTHORIZED)
-            if (tracksOnly && (right == Right.PUBLISH || right == Right.SET_UP_TRACKS))
+            if (tracksOnly && right != Right.PUBLISH_TRACK && right != Right.NAME_TRACK)
                 throw Refused("This token can only publish tracks.", FORBIDDEN)
             return name
         }
@@ -330,7 +355,7 @@ class Apps(
             actions.repository(token) ?: throw Refused("The token is not right.", UNAUTHORIZED)
         if (!repository.equals(rows(id).firstOrNull()?.app?.repository, ignoreCase = true))
             throw Refused("$repository is not the repository of $id.", FORBIDDEN)
-        if (right == Right.PUBLISH_TRACK || right == Right.SET_UP_TRACKS)
+        if (right != Right.PUBLISH && right != Right.NAME_TRACK)
             throw Refused("This needs a token of the app, not a job of GitHub Actions.", FORBIDDEN)
         return "GitHub Actions"
     }

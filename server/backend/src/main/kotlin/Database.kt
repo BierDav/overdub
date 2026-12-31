@@ -277,6 +277,12 @@ class Database(url: String) : AutoCloseable {
                 app TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE, name TEXT NOT NULL,
                 created_at BIGINT NOT NULL, used_at BIGINT,
                 tracks_only INTEGER NOT NULL DEFAULT 0, signing_key TEXT);
+            CREATE TABLE IF NOT EXISTS key_copies (
+                id TEXT PRIMARY KEY, app TEXT REFERENCES apps(id) ON DELETE SET NULL,
+                app_id TEXT NOT NULL, app_name TEXT NOT NULL, app_since BIGINT NOT NULL,
+                repository TEXT, owner TEXT NOT NULL, content TEXT NOT NULL, who TEXT NOT NULL,
+                by_token INTEGER NOT NULL, created_at BIGINT NOT NULL, removed_at BIGINT, removed_by TEXT);
+            CREATE INDEX IF NOT EXISTS key_copies_by_app ON key_copies (app);
             CREATE TABLE IF NOT EXISTS hooks (
                 app TEXT PRIMARY KEY REFERENCES apps(id) ON DELETE CASCADE, address TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS messages (

@@ -12,6 +12,8 @@ import at.quickme.overdub.console.Seen
 import at.quickme.overdub.console.Step
 import at.quickme.overdub.console.Stop
 import com.auth0.jwk.Jwk
+import com.auth0.jwt.JWT
+import com.auth0.jwt.algorithms.Algorithm
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
@@ -38,10 +40,12 @@ import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.security.KeyPairGenerator
 import java.security.Signature
+import java.security.interfaces.RSAPrivateKey
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 import java.util.Collections
+import java.util.Date
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.runBlocking
@@ -90,6 +94,7 @@ internal abstract class TestServer {
                 db.use {
                     run("DELETE FROM apps")
                     run("DELETE FROM sessions")
+                    run("DELETE FROM key_copies")
                 }
             }
         }
@@ -219,6 +224,20 @@ internal abstract class TestServer {
                 )
             )
         }
+
+    /** What GitHub gives a job of the [repository], also one of a pull request. */
+    fun job(
+        repository: String = "jane/shop",
+        audience: String = settings.address,
+        until: Long = System.currentTimeMillis() + 60_000,
+    ): String =
+        JWT.create()
+            .withKeyId("1")
+            .withIssuer("https://token.actions.githubusercontent.com")
+            .withAudience(audience)
+            .withClaim("repository", repository)
+            .withExpiresAt(Date(until))
+            .sign(Algorithm.RSA256(null, github.private as RSAPrivateKey))
 
     fun test(action: suspend Server.() -> Unit) = testApplication {
         application { overdub(settings, auth, apps, rollouts, tracks, signing, actions) }

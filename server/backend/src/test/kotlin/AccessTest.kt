@@ -3,11 +3,8 @@ package at.quickme.overdub.server
 import at.quickme.overdub.console.App
 import at.quickme.overdub.console.AppSettings
 import at.quickme.overdub.console.Name
-import com.auth0.jwt.JWT
-import com.auth0.jwt.algorithms.Algorithm
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
-import java.util.Date
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -134,20 +131,6 @@ internal class AccessTest : TestServer() {
     @Test
     fun `GitHub Actions publishes for its own repository without a token`() = test {
         connect()
-        fun job(
-            repository: String,
-            audience: String = settings.address,
-            until: Long = System.currentTimeMillis() + 60_000,
-        ) =
-            JWT.create()
-                .withKeyId("1")
-                .withIssuer("https://token.actions.githubusercontent.com")
-                .withAudience(audience)
-                .withClaim("repository", repository)
-                .withExpiresAt(Date(until))
-                .sign(
-                    Algorithm.RSA256(null, github.private as java.security.interfaces.RSAPrivateKey)
-                )
         val file = listOf(signed(BUILD, 5))
         assertEquals(HttpStatusCode.Forbidden, publish(file, job("joe/shop")).status)
         assertEquals(

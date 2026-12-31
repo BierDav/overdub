@@ -10,8 +10,6 @@ import at.quickme.overdub.apk.TrackInfo
 import at.quickme.overdub.apk.trackOf
 import at.quickme.overdub.console.App
 import at.quickme.overdub.console.State
-import com.auth0.jwt.JWT
-import com.auth0.jwt.algorithms.Algorithm
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
@@ -25,8 +23,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.file.Files
-import java.security.interfaces.RSAPrivateKey
-import java.util.Date
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertContentEquals
@@ -247,14 +243,7 @@ internal class TrackTest : TestServer() {
         val mainApk = post("/shop/apk", "x", "Authorization" to "Bearer $device")
         assertEquals(HttpStatusCode.Forbidden, mainApk.status)
 
-        val job =
-            JWT.create()
-                .withKeyId("1")
-                .withIssuer("https://token.actions.githubusercontent.com")
-                .withAudience(settings.address)
-                .withClaim("repository", "jane/shop")
-                .withExpiresAt(Date(System.currentTimeMillis() + 60_000))
-                .sign(Algorithm.RSA256(null, github.private as RSAPrivateKey))
+        val job = job()
         assertEquals(HttpStatusCode.Forbidden, uploadApk(apk("good"), token = job).status)
         assertEquals(HttpStatusCode.Forbidden, setUp(job).status)
         assertEquals(HttpStatusCode.Forbidden, device(with = job).status)
