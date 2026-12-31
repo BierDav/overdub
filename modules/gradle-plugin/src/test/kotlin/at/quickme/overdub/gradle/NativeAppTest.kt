@@ -17,18 +17,19 @@ import org.junit.jupiter.api.condition.OS
  * The same round as on the JVM, but as machine code. Everything else in this repository runs the
  * interpreter for the JVM, and iOS uses the same one as macOS.
  */
-@Tag("apple-apps")
 @EnabledOnOs(OS.MAC)
 class NativeAppTest {
     private val app = TestApp()
 
     @Test
+    @Tag("apple-kotlin24")
     fun `earlier Kotlin links the published Native libraries and installs an update`() {
         checkUpdate("2.4.21")
         app.delete()
     }
 
     @Test
+    @Tag("apple-apps")
     fun `an executable takes an update, at its start and while it runs`() {
         checkUpdate("2.5.0")
         app.write("src/macosMain/kotlin/Button.kt", button(BUTTON))

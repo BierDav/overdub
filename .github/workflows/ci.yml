@@ -96,6 +96,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: Gradle plugin
+            tests: plugin
           - name: Gradle updates
             tests: updates
           - name: Gradle modules
@@ -108,12 +110,19 @@ jobs:
               :overdub-apk:test :overdub-apk-tools:test :overdub-runtime:jvmTest :overdub-cli:test :overdub-dev:jvmTest :overdub-dev-ui:jvmTest
           - name: Native resources
             tests: apple-resources
+            tasks: -Poverdub.apple=macos
             os: macos-15
+          # The only one of these that builds the files for iOS, too.
           - name: Native modules
             tests: apple-modules
             os: macos-15
+          - name: Native apps with Kotlin 2.4
+            tests: apple-kotlin24
+            tasks: -Poverdub.apple=macos :overdub-runtime:macosArm64Test :overdub-dev-ui:jvmNucleusTest
+            os: macos-15
           - name: Native apps
             tests: apple-apps
+            tasks: -Poverdub.apple=macos
             os: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -184,11 +193,6 @@ jobs:
         working-directory: ${{ matrix.directory || '.' }}
         shell: bash
         run: ./gradlew ${{ matrix.tasks }} --continue --console=plain
-      - name: Test the runtime and the controls in Nucleus windows on this Mac
-        if: matrix.name == 'Sample for iOS'
-        run: >-
-          ./gradlew :overdub-runtime:macosArm64Test :overdub-dev-ui:compileKotlinIosArm64
-          :overdub-dev-ui:compileKotlinIosSimulatorArm64 :overdub-dev-ui:jvmNucleusTest --continue --console=plain
       - name: Check paired diagnostics and parallel agent scenes
         if: matrix.name == 'Sample' || matrix.name == 'Windows agent tools'
         shell: bash

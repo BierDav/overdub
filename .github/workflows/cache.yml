@@ -28,7 +28,7 @@ jobs:
               :overdub-apk:testClasses :overdub-apk-tools:testClasses :overdub-runtime:jvmTestClasses
               :overdub-dev:jvmTestClasses :overdub-dev-ui:jvmTestClasses :overdub-dev-ui:jvmNucleusTestClasses spotlessCheck detekt
             # One after the other. Together they need more memory than there is.
-            more: updates modules resources other
+            more: plugin updates modules resources other
           - cache: android
             os: ubuntu-24.04
             tasks: >-
@@ -46,7 +46,7 @@ jobs:
               releaseFiles :overdub-cli:installDist :overdub-gradle-plugin:testClasses :overdub-runtime:macosArm64Test
               :overdub-dev-ui:jvmNucleusTestClasses
             sample: iosSimulatorApp -PagentTools=true
-            more: apple-resources apple-modules apple-apps
+            more: apple-resources apple-modules apple-kotlin24 apple-apps
           - cache: windows
             os: windows-latest
             tasks: :overdub-cli:installDist :overdub-cli:testClasses :overdub-dev-ui:jvmNucleusTestClasses
@@ -72,7 +72,7 @@ jobs:
         run: ./gradlew overdubSceneDesktop -PagentTools=true --console=plain
       - uses: actions/cache/save@v6
         with:
-          path: ~/.gradle/caches/build-cache-1
+          path: ${{ env.GRADLE_FILES }}/caches/build-cache-1
           key: build-${{ matrix.cache }}-${{ github.sha }}
       - name: Load what the small apps in the tests need
         if: matrix.more && steps.gradle.outputs.dependencies != 'true'
@@ -84,12 +84,12 @@ jobs:
         if: steps.gradle.outputs.dependencies != 'true'
         with:
           path: |
-            ~/.gradle/wrapper/dists
-            ~/.gradle/caches/modules-2
-            ~/.gradle/caches/jars-9
-            ~/.gradle/caches/*/generated-gradle-jars
-            ~/.gradle/caches/*/kotlin-dsl
-            !~/.gradle/caches/**/*.lock
+            ${{ env.GRADLE_FILES }}/wrapper/dists
+            ${{ env.GRADLE_FILES }}/caches/modules-2
+            ${{ env.GRADLE_FILES }}/caches/jars-9
+            ${{ env.GRADLE_FILES }}/caches/*/generated-gradle-jars
+            ${{ env.GRADLE_FILES }}/caches/*/kotlin-dsl
+            !${{ env.GRADLE_FILES }}/caches/**/*.lock
           key: ${{ steps.gradle.outputs.dependencies-key }}
       - uses: actions/cache/save@v6
         if: matrix.cache == 'macos' && steps.gradle.outputs.dependencies != 'true'
