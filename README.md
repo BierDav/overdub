@@ -267,14 +267,26 @@ The app in the store trusts exactly the keys that it was built with. Nobody can 
 
 If that day comes, do this for **every release that people still use**:
 
-```sh
-overdub update
-overdub publish --key overdub.backup.key --retire-earlier-keys --to public/
-# for a release without changes, or if its update is refused: ends the key, and the app runs as it was shipped
-overdub withdraw <build> --key overdub.backup.key --retire-earlier-keys --from public/
-```
+1. **Close the door.** Take the first key and every token out of your CI. With a [deployment server](server/README.md), which has to be of the same version as your `overdub`:
+   - If somebody else may have your computer, sign it out first. The console may be open on it, for up to seven days, and "Revoke all tokens" does not end that. End its access to GitHub or Gitea and to the provider that you sign in with. Then change `OAUTH_SESSION_SECRET` of the server, also `OVERDUB_ADMIN_TOKEN` if it was on that computer, and restart the server.
+   - Enter the public key of the backup key in the settings of the app. From then on the server takes nothing of the first key. A rollout that already runs goes on until step 2, so do that right away.
+   - Press "Revoke all tokens" there: with a stolen one, the thief may have made more. Look at the page again: none may be left. Then make a new one for yourself as `OVERDUB_TOKEN`. Not for CI yet. If you use tracks, [set them up again](server/README.md#tracks-for-branches) with `--replace` later.
+   - If the app has a repository, press "Read … again" under "Builds in use", signed in with an account that can read it. Then step 2 can name the builds of your releases first.
+   - If step 2 gets no answer, look whether there are tokens that are not yours, and restart the server: an upload that began before may still hold it up. If its disk is full, nothing works, so give it more room first.
+2. **If the key was stolen, end it for everybody at once.** Name all builds of these releases, each is in the first line of `overdub/<release>/<target>.manifest`. A server stops and lists builds that would keep their updates. If only builds that are not yours are left in that list, add `--leave-others`. The apps run as they were shipped from the start after their next check. After a loss you can skip this.
 
-The build is in the first line of `overdub/<release>/<target>.manifest`. Every app that takes such an update never takes one of the first key again, not even with a higher number, and does not go back to an earlier one. Then make a new backup key with `overdub keygen --one next.backup.key`, and build the next store release with `publicKeys = listOf(<the backup key>, <the new one>)`. The new one goes into the safe.
+   ```sh
+   overdub withdraw <build> <build> --key overdub.backup.key --retire-earlier-keys --from public/
+   overdub withdraw <build> <build> --key overdub.backup.key --retire-earlier-keys --server https://overdub.example.com/shop
+   ```
+
+   "Take back" in the console is not enough: the way back of a rollout was signed with the same key as the rollout. If somebody has already pressed it, do this step all the same. It goes first.
+3. **Publish your update again** with `overdub update` and `overdub publish --key overdub.backup.key --retire-earlier-keys`, and `--to` or `--server` as always. On a server it follows the plan of the app. If you did not change that, it takes at least three days until everybody has it, and longer while too few devices have run it. Go on by hand in the console to be faster.
+4. **Make the next backup key** with `overdub keygen --one next.backup.key`, and build the next store release with `publicKeys = listOf(<the backup key>, <the new one>)`. The new one goes into the safe.
+5. **Only for [APKs and tracks](docs/tracks.md) on Android:** their `publicKey` is one key. Set it to the backup key. Installed apps refuse an APK that is signed with it, so people install the next one by hand or from the store. Updates reach them as described above. 
+   Step 2 does not end an APK that the thief has uploaded, so look for one in the console. Android refuses it where the app is installed, but new people get it from the link to the newest APK. Publish your own at once and go on by hand until everybody gets it. It needs a higher `versionCode`, or with tracks the same one as always. If the server refuses it because the thief has used the highest number or has set up tracks, publish to another channel and change your links.
+
+Every app that takes an update of the backup key never takes one of the first key again, not even with a higher number, and does not go back to an earlier one. An app that has already downloaded an update of the first key may start once more with it.
 
 An app that has not yet seen an update of the backup key still trusts the first one. So whoever has the stolen key **and** can write to your server can still reach new installations of that release. Only a store release without the stolen key ends that.
 

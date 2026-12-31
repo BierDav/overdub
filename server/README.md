@@ -21,10 +21,10 @@ docker run --restart unless-stopped -p 3000:3000 -v overdub:/data \
   ghcr.io/bierdav/overdub-server:main
 ```
 
-Put a proxy with HTTPS in front of it, and let it limit how often one address may send a `check-in`: these come from the apps, so nobody has to sign in for them. Let it also limit `/api/auth/token`, or somebody could try out admin tokens quickly.
+Put a proxy with HTTPS in front of it, and let it limit how often one address may send a `check-in` or ask for `/<app>/tracks`: these come from the apps, so nobody has to sign in for them. Let it also limit `/api/auth/token`, or somebody could try out admin tokens quickly.
 
 - **Memory:** 768 MB, with `-e JAVA_OPTS=-XX:MaxRAMPercentage=60`; without it, Java uses only a quarter for data. That was measured with two uploads of 60 MB at once, while 300 devices asked for a file of 20 MB and read it slowly. With 512 MB the slow downloads alone do no harm, but the two uploads ended the server in some of the runs. If it runs out of memory, it ends, so let something start it again.
-- **Many devices at once:** a file is in memory once for all of them, and each slow download was measured to take up to 1.8 MB more. With gzip it would be twice as much, so updates go out without it. If a third of Java's memory is in use for downloads, the next device gets 503 with `Retry-After`, and asks again at its next `Updates.check`. A device has its place until it has the whole file, goes away, or takes nothing for 10 seconds. With 768 MB, 57 devices can load a file of 20 MB at the same time. An update usually has only some KB: 1,000 devices got one within 5 seconds.
+- **Many devices at once:** a file is in memory once for all of them, and each slow download was measured to take up to 1.8 MB more. With gzip it would be twice as much, so updates go out without it. If a third of Java's memory is in use for downloads, the next device gets 503 with `Retry-After`, and asks again at its next `Updates.check`. Files up to 64 KB go out all the same, so a withdrawal always arrives. A device has its place until it has the whole file, goes away, or takes nothing for 10 seconds. With 768 MB, 57 devices can load a file of 20 MB at the same time. An update usually has only some KB: 1,000 devices got one within 5 seconds.
 - **Files:** with PostgreSQL it writes none, and also runs with `--read-only`.
 - **Health:** `/health` says `ok`, or answers with 503 if the database is away. Do not restart the server for that, it goes on when the database is back. For the question whether the server itself runs, ask for `/`.
 
@@ -54,7 +54,7 @@ The application at the provider needs the scope `identities` and refresh tokens,
 
 ## Use it in an app
 
-1. Connect the app in the console and paste its public key, the first of `publicKeys` in the build file. If you ever have to publish with the backup key, change it in the settings of the app first.
+1. Connect the app in the console and paste its public key, the first of `publicKeys` in the build file. If the first key is ever lost or stolen, enter that of the backup key in the settings of the app, and follow [the list for that day](../README.md#the-two-keys).
 2. Use the address that the console shows, `https://overdub.example.com/<app>`, as `server` in `overdub { }`.
 3. Publish. In GitHub Actions no token is needed, only `permissions: id-token: write`:
 
@@ -64,6 +64,8 @@ overdub publish --key overdub.key --server https://overdub.example.com/shop
 ```
 
 For one app, `publish` takes the exact files from the last successful `overdub update`. If several apps share the project or two computers build different targets, pass the files for one app explicitly, for example `overdub publish desktop.ovd iosArm64.ovd --key overdub.key --server https://overdub.example.com/shop`.
+
+`overdub withdraw <build> --key overdub.key --server …` brings the shipped app back for everybody at once, without the steps of the plan. It needs your key and takes the place of the rollout that runs, so name all of its builds. The answer lists the builds that keep their updates. With `--retire-earlier-keys` the server refuses to leave any, unless you pass `--leave-others`. It also refuses a build that no app has asked for and that has no update. Whoever has not been there gets the withdrawal first, also if you have published something newer since.
 
 Taking a rollout back returns to the app as it was shipped, also without earlier updates. If you have published some, pass the last one with `--before old/update.ovd`, one for each build.
 
@@ -116,6 +118,8 @@ Whoever takes over a server with these keys can build an APK that Android takes 
 The pages and the list are public like the files: whoever knows the address of an app sees the names of its branches.
 
 A replaced APK is deleted after an hour, and that of an ended track after a day. A track ends by itself if nothing was published to it for 14 days. Of Main, the server keeps the last two APKs of each channel. The console still shows what happened.
+
+**Upgrading from beta.9 or beta.10** adds three columns and three indexes at the first start. Make a backup all the same. If you have to go back, the earlier server starts with the new database and goes on with it, with SQLite and with PostgreSQL. With PostgreSQL both may run at the same time while one replaces the other. The first upload to the earlier one after the new server has started can then fail once with error 500, because the table has new columns. Send it again. beta.9 took updates with any number, and beta.10 some that no app knows. The new server cuts names of updates that are very long, and deletes updates for builds with an ID that no app can have. If somebody has left gigabytes of them, its first start can take some minutes. It goes on where it was if you stop it. If the number is more than a day ahead of the time of the upload, nobody gets that update any more, and the console says so: if it is not yours, somebody has your key. An earlier server that you go back to is blocked by it again, so do not go back then. If you go back to an earlier server and publish there, publish once more after the next upgrade: the new server takes everything from an earlier one for older than its own. Until then the console cannot take that update back either.
 
 **Upgrading from beta.5** changes the database at the first start. Make a backup before: the older server does not start with it any more.
 

@@ -7,6 +7,7 @@ import at.quickme.overdub.console.Name
 import at.quickme.overdub.console.NewToken
 import at.quickme.overdub.console.Plan
 import at.quickme.overdub.console.Problem
+import at.quickme.overdub.console.Rollout
 import at.quickme.overdub.console.Seen
 import at.quickme.overdub.console.Session
 import at.quickme.overdub.console.State
@@ -127,30 +128,50 @@ fun Application.overdub(
         links(tracks, rollouts)
         releases(rollouts.releases) { publisher(it) }
         post("/{app}/apk") {
-            val who = publisher()
-            val rollout = uploads.withPermit {
-                withTimeoutOrNull(UPLOAD_TIME) {
-                    rollouts.uploadApk(part("app"), who, call.receiveChannel())
-                } ?: throw Refused("The upload took too long.", 408)
-            }
+            val rollout =
+                uploads.turn({ publisher() }) { who ->
+                    withTimeoutOrNull(UPLOAD_TIME) {
+                        rollouts.uploadApk(part("app"), who, call.receiveChannel())
+                    } ?: throw Refused("The upload took too long.", 408)
+                }
             call.respondText(
                 "“${rollout.title}” goes out: ${settings.address}/#/rollouts/${rollout.id}"
             )
         }
-        post("/{app}/rollouts") {
-            val who = publisher()
+        suspend fun RoutingContext.publish(withdrawal: Withdrawal? = null): Rollout {
             val title = call.request.queryParameters["title"].orEmpty()
-            // each of them may take a lot of memory, so the others wait
-            val rollout = uploads.withPermit {
+            return uploads.turn({ publisher() }) { who ->
                 val files =
                     withTimeoutOrNull(UPLOAD_TIME) { files(call.receiveChannel()) }
                         ?: throw Refused("The upload took too long.", 408)
-                rollouts.publish(part("app"), title, files, who)
+                rollouts.publish(part("app"), title, files, who, withdrawal = withdrawal)
             }
-            val before = rollouts.all(rollout.app).drop(1).find { it.state != State.UNDONE }
-            // easy to forget, and later it is too late
+        }
+        get("/{app}/rollouts/last") {
+            publisher()
+            call.respondText("${rollouts.last(part("app"))}")
+        }
+        // a path of its own, so that a server from before refuses it and does not begin with 1 %
+        post("/{app}/withdrawals") {
+            val leavesOthers = call.request.queryParameters["others"] == "stay"
+            val rollout = publish(Withdrawal(leavesOthers))
+            val others = rollouts.withUpdates(rollout.app)
             val note =
-                if (before == null || rollout.undo != "") ""
+                if (others.isEmpty()) "" else "\nThese builds keep their updates: ${shown(others)}"
+            call.respondText(
+                "“${rollout.title}” is for everybody: ${settings.address}/#/rollouts/${rollout.id}$note"
+            )
+        }
+        post("/{app}/rollouts") {
+            val rollout = publish()
+            val before =
+                rollouts.all(rollout.app).drop(1).find {
+                    it.state != State.UNDONE && it.reason == null
+                }
+            // easy to forget, and later it is too late
+            val isWithdrawal = Json.encodeToString(before?.plan) == AT_ONCE
+            val note =
+                if (before == null || isWithdrawal || rollout.undo != "") ""
                 else
                     "\nTaking it back returns to the app as it was shipped, also without “${before.title}”. To return to that one, publish with --before."
             call.respondText(
@@ -159,6 +180,18 @@ fun Application.overdub(
         }
         staticResources("/", "console") { enableAutoHeadResponse() }
     }
+}
+
+/**
+ * Each upload may take a lot of memory, so the others wait. Meanwhile somebody may have revoked the
+ * token, and then it must not keep the place from its owner: [check] runs again.
+ */
+internal suspend fun <T> Semaphore.turn(
+    check: suspend () -> String,
+    action: suspend (String) -> T,
+): T {
+    check()
+    return withPermit { action(check()) }
 }
 
 internal fun RoutingContext.token(): String =
@@ -339,6 +372,10 @@ private fun Route.console(auth: Auth, apps: Apps, rollouts: Rollouts, tracks: Tr
         delete("/tracks/{track}") {
             apps.check(user(auth), call.cookie(), part("app"))
             tracks.end(part("app"), part("track"))
+            call.respond(HttpStatusCode.NoContent)
+        }
+        delete("/tokens") {
+            apps.revokeAll(user(auth), call.cookie(), part("app"))
             call.respond(HttpStatusCode.NoContent)
         }
         delete("/tokens/{token}") {

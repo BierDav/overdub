@@ -45,20 +45,19 @@ internal class KeptReleases(private val db: Database, private val now: () -> Lon
 
     suspend fun files(app: String, name: String): ByteArray =
         db.use {
-                query(
-                    "SELECT content FROM release_files WHERE app = ? AND name = ?",
-                    app,
-                    name,
-                ) {
-                    it.getBytes(1)
-                }
+            one(
+                "SELECT content FROM release_files WHERE app = ? AND name = ?",
+                app,
+                name,
+            ) {
+                it.getBytes(1)
             }
-            .firstOrNull() ?: throw Refused("There is no release $name.", Apps.NOT_FOUND)
+        } ?: throw Refused("There is no release $name.", Apps.NOT_FOUND)
 
     /** The newest one first. */
     private fun Transaction.names(app: String) =
         query(
-            "SELECT name FROM release_files WHERE app = ? ORDER BY created_at DESC, name DESC",
+            "SELECT name FROM release_files WHERE app = ? ORDER BY created_at DESC, name DESC LIMIT 1000",
             app,
         ) {
             it.getString(1)

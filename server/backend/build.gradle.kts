@@ -50,7 +50,14 @@ java {
     targetCompatibility = JavaVersion.VERSION_21
 }
 
-tasks.test { useJUnitPlatform() }
+tasks.test {
+    useJUnitPlatform()
+    // or Gradle takes the results of SQLite for those of PostgreSQL
+    inputs.property(
+        "database",
+        providers.environmentVariable("OVERDUB_TEST_DATABASE").orElse("SQLite"),
+    )
+}
 
 if (providers.gradleProperty("console").orNull != "off")
     tasks.processResources {

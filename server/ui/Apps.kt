@@ -177,8 +177,6 @@ private fun Settings(client: Client, app: App) {
     val doing = rememberDoing()
     var name by remember(app.id) { mutableStateOf(app.name) }
     var key by remember(app.id) { mutableStateOf(app.publicKey) }
-    var token by remember { mutableStateOf<String?>(null) }
-    var tokenName by remember { mutableStateOf("") }
     var isRemoving by remember { mutableStateOf(false) }
     doing.failure?.let { Trouble(it) }
     Card {
@@ -208,39 +206,7 @@ private fun Settings(client: Client, app: App) {
         }
     }
     Messages(client, app)
-    Card {
-        Heading("Tokens to publish")
-        Soft(
-            "A token can only publish to this app, and every update for everybody still needs your key. A computer that builds branches gets one from `overdub track token`: it lets the server sign those, and Main is out of its reach."
-        )
-        for (t in app.tokens) Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(if (t.tracksOnly) "${t.name}, only tracks" else t.name)
-                Soft(
-                    "Made ${ago(t.createdAt)}, " +
-                        (t.usedAt?.let { "used ${ago(it)}" } ?: "never used"),
-                    small = true,
-                )
-            }
-            TextButton({ doing { client.revoke(app.id, t.id) } }) {
-                Text("Revoke", color = colors.redInk)
-            }
-        }
-        OutlinedTextField(
-            tokenName,
-            { tokenName = it },
-            Modifier.fillMaxWidth(),
-            label = { Text("Name, such as the computer") },
-            singleLine = true,
-        )
-        Action("New token", Glyph.PLUS, enabled = !doing.isBusy) {
-            doing {
-                val name = tokenName.ifBlank { "Token ${app.tokens.size + 1}" }
-                token = client.token(app.id, name)
-                tokenName = ""
-            }
-        }
-    }
+    Tokens(client, app)
     Card {
         Heading("Builds in use")
         if (app.releases.isEmpty()) Soft("None has asked for an update yet.")
@@ -265,12 +231,6 @@ private fun Settings(client: Client, app: App) {
         Soft("Devices keep the update they have. All numbers are deleted.")
         Action("Disconnect ${app.name}") { isRemoving = true }
     }
-    token?.let {
-        Ask("Your new token", "Done", { token = null }, { token = null }) {
-            Soft("Copy it now. It is not shown again.")
-            Code(it)
-        }
-    }
     if (isRemoving)
         Ask(
             "Disconnect ${app.name}?",
@@ -286,6 +246,71 @@ private fun Settings(client: Client, app: App) {
         ) {
             Text(
                 "Its ${count(app.rollouts.size, "rollout")} and all numbers are deleted. This cannot be undone."
+            )
+        }
+}
+
+/** What a computer or CI needs to publish. */
+@Composable
+private fun Tokens(client: Client, app: App) {
+    val doing = rememberDoing()
+    var token by remember { mutableStateOf<String?>(null) }
+    var tokenName by remember { mutableStateOf("") }
+    var isRevoking by remember { mutableStateOf(false) }
+    Card {
+        Heading("Tokens to publish")
+        doing.failure?.let { Trouble(it) }
+        Soft(
+            "A token can only publish to this app, and every update for everybody still needs your key. A computer that builds branches gets one from `overdub track token`: it lets the server sign those, and Main is out of its reach."
+        )
+        for (t in app.tokens) Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(if (t.tracksOnly) "${t.name}, only tracks" else t.name)
+                Soft(
+                    "Made ${ago(t.createdAt)}, " +
+                        (t.usedAt?.let { "used ${ago(it)}" } ?: "never used"),
+                    small = true,
+                )
+            }
+            TextButton({ doing { client.revoke(app.id, t.id) } }) {
+                Text("Revoke", color = colors.redInk)
+            }
+        }
+        if (app.tokens.isNotEmpty())
+            Action("Revoke all tokens", enabled = !doing.isBusy) { isRevoking = true }
+        OutlinedTextField(
+            tokenName,
+            { tokenName = it },
+            Modifier.fillMaxWidth(),
+            label = { Text("Name, such as the computer") },
+            singleLine = true,
+        )
+        Action("New token", Glyph.PLUS, enabled = !doing.isBusy) {
+            doing {
+                val name = tokenName.ifBlank { "Token ${app.tokens.size + 1}" }
+                token = client.token(app.id, name)
+                tokenName = ""
+            }
+        }
+    }
+    token?.let {
+        Ask("Your new token", "Done", { token = null }, { token = null }) {
+            Soft("Copy it now. It is not shown again.")
+            Code(it)
+        }
+    }
+    if (isRevoking)
+        Ask(
+            "Revoke all tokens of ${app.name}?",
+            "Revoke all",
+            {
+                isRevoking = false
+                doing { client.revokeAll(app.id) }
+            },
+            { isRevoking = false },
+        ) {
+            Soft(
+                "Every computer that publishes needs a new one, also for tracks. Those begin again with overdub track setup --replace."
             )
         }
 }

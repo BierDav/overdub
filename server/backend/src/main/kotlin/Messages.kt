@@ -156,13 +156,12 @@ class Messages(
     suspend fun test(app: String) {
         val (address, name) =
             db.use {
-                query(
-                        "SELECT h.address, a.name FROM hooks h JOIN apps a ON a.id = h.app WHERE a.id = ?",
-                        app,
-                    ) {
-                        it.getString(1) to it.getString(2)
-                    }
-                    .firstOrNull()
+                one(
+                    "SELECT h.address, a.name FROM hooks h JOIN apps a ON a.id = h.app WHERE a.id = ?",
+                    app,
+                ) {
+                    it.getString(1) to it.getString(2)
+                }
             } ?: throw Refused("Enter an address first.")
         val text =
             "This is a test of Overdub. When a rollout of $name pauses by itself or waits for approval, you read it here."
@@ -273,21 +272,18 @@ internal fun Transaction.untell(rollout: String) =
 
 /** Why the last message about it has not arrived. Null if it has, or if there was none. */
 internal fun Transaction.undelivered(rollout: String): String? =
-    query(
-            "SELECT problem, next_at FROM messages WHERE rollout = ? ORDER BY created_at DESC LIMIT 1",
-            rollout,
-        ) {
-            val problem = it.getString(1)
-            if (problem == null || it.longOrNull("next_at") == null) problem
-            else "$problem It is sent again later."
-        }
-        .firstOrNull()
+    one(
+        "SELECT problem, next_at FROM messages WHERE rollout = ? ORDER BY created_at DESC LIMIT 1",
+        rollout,
+    ) {
+        val problem = it.getString(1)
+        if (problem == null || it.longOrNull("next_at") == null) problem
+        else "$problem It is sent again later."
+    }
 
 /** Empty if there is none. */
 internal fun Transaction.hook(app: String): String =
-    query("SELECT address FROM hooks WHERE app = ?", app) { it.getString(1) }
-        .firstOrNull()
-        .orEmpty()
+    one("SELECT address FROM hooks WHERE app = ?", app) { it.getString(1) }.orEmpty()
 
 internal fun Transaction.setHook(app: String, address: String) {
     val before = hook(app)

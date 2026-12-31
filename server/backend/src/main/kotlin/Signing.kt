@@ -174,15 +174,17 @@ class Signing(
     private fun Transaction.endTracks(app: String) {
         val time = now()
         run("UPDATE tracks SET ended_at = ? WHERE app = ? AND ended_at IS NULL", time, app)
-        run(
-            """UPDATE rollouts SET state = ?, step_since = ? WHERE app = ? AND state = ?
+        readOnce {
+            run(
+                """UPDATE rollouts SET state = ?, step_since = ? WHERE app = ? AND state = ?
             AND track IN (SELECT name FROM tracks WHERE app = ?)""",
-            State.REPLACED.name,
-            time,
-            app,
-            State.DONE.name,
-            app,
-        )
+                State.REPLACED.name,
+                time,
+                app,
+                State.DONE.name,
+                app,
+            )
+        }
     }
 
     private class Row(val applicationId: String, val publicKey: String, val secret: String) {
@@ -196,17 +198,15 @@ class Signing(
     }
 
     private fun Transaction.row(app: String): Row? =
-        query("SELECT package, public_key, secret FROM signing WHERE app = ?", app) {
-                Row(it.getString(1), it.getString(2), it.getString(3))
-            }
-            .firstOrNull()
+        one("SELECT package, public_key, secret FROM signing WHERE app = ?", app) {
+            Row(it.getString(1), it.getString(2), it.getString(3))
+        }
 
     /** Null if the token was not made for signing. */
     private fun Transaction.keyOf(app: String, token: String): String? =
-        query("SELECT signing_key FROM tokens WHERE app = ? AND hash = ?", app, Auth.hash(token)) {
+        one("SELECT signing_key FROM tokens WHERE app = ? AND hash = ?", app, Auth.hash(token)) {
                 it.getString(1)
             }
-            .firstOrNull()
             ?.let(ofToken(token)::open)
 
     private fun Transaction.unlocked(app: String, token: String): Pair<Row, String> {

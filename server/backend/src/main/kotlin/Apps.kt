@@ -23,7 +23,7 @@ class Apps(
 
     private suspend fun rows(id: String? = null): List<Row> = db.use {
         query(
-            "SELECT * FROM apps WHERE id = ? OR ? = '' ORDER BY name",
+            "SELECT * FROM apps WHERE id = ? OR ? = '' ORDER BY name LIMIT 10000",
             id.orEmpty(),
             id.orEmpty(),
         ) {
@@ -56,7 +56,7 @@ class Apps(
     suspend fun all(user: User, cookie: String?): List<App> =
         visible(user, cookie).map { row ->
             row.app.copy(
-                devices = devices(row.app.id).values.sum(),
+                devices = devices(row.app.id),
                 rollouts = rollouts.all(row.app.id).take(1),
             )
         }
@@ -79,31 +79,16 @@ class Apps(
 
     suspend fun one(user: User, cookie: String?, id: String): App {
         val app = check(user, cookie, id)
-        val devices = devices(id)
-        val known = db.use {
-            query("SELECT build, name, target FROM releases WHERE app = ?", id) {
-                Release(
-                    it.getString(1),
-                    it.getString(2),
-                    it.getString(3),
-                    devices[it.getString(1)] ?: 0,
-                )
-            }
-        }
-        val others =
-            (devices.keys - known.map { it.build }.toSet()).map {
-                Release(it, devices = devices.getValue(it))
-            }
         return app.copy(
-            devices = devices.values.sum(),
+            devices = devices(id),
             rollouts = rollouts.all(id),
             hook = db.use { hook(id) },
             tracks = tracks(id),
-            releases = (known + others).sortedByDescending { it.devices },
+            releases = releases(id),
             tokens =
                 db.use {
                     query(
-                        "SELECT id, name, created_at, used_at, tracks_only FROM tokens WHERE app = ? ORDER BY created_at DESC",
+                        "SELECT id, name, created_at, used_at, tracks_only FROM tokens WHERE app = ? ORDER BY created_at DESC LIMIT $MAX_SHOWN",
                         id,
                     ) {
                         Token(
@@ -136,16 +121,38 @@ class Apps(
         }
     }
 
-    private suspend fun devices(app: String): Map<String, Int> = db.use {
-        query(
-                "SELECT build, count(*) FROM devices WHERE app = ? AND seen_at > ? GROUP BY build",
-                app,
-                now() - 30.days.inWholeMilliseconds,
-            ) {
-                it.getString(1) to it.getInt(2)
-            }
-            .toMap()
+    /** Seen in the last 30 days. */
+    private suspend fun devices(app: String): Int = db.use {
+        count("SELECT count(*) FROM devices WHERE app = ? AND seen_at > ?", app, month())
     }
+
+    /** Those of the repository, and the most used ones of the others. */
+    private suspend fun releases(app: String): List<Release> = db.use {
+        val known =
+            query(
+                """SELECT r.build, r.name, r.target, (SELECT count(*) FROM devices d
+                WHERE d.app = r.app AND d.build = r.build AND d.seen_at > ?)
+                FROM releases r WHERE r.app = ? LIMIT 10000""",
+                month(),
+                app,
+            ) {
+                Release(it.getString(1), it.getString(2), it.getString(3), it.getInt(4))
+            }
+        val others =
+            query(
+                """SELECT build, count(*) FROM devices WHERE app = ? AND seen_at > ?
+                AND build NOT IN (SELECT build FROM releases WHERE app = ?)
+                GROUP BY build ORDER BY 2 DESC LIMIT $MAX_SHOWN""",
+                app,
+                month(),
+                app,
+            ) {
+                Release(it.getString(1), devices = it.getInt(2))
+            }
+        (known + others).sortedByDescending { it.devices }
+    }
+
+    private fun month() = now() - 30.days.inWholeMilliseconds
 
     suspend fun connect(user: User, cookie: String?, settings: AppSettings): App {
         check(settings)
@@ -159,10 +166,9 @@ class Apps(
                 .replace(Regex("\\p{M}"), "")
         val wish = name.replace(Regex("[^a-z0-9]+"), "-").trim('-').take(MAX_ID).ifEmpty { "app" }
         val id = db.use {
-            val taken = query("SELECT id FROM apps") { it.getString(1) }.toSet() + RESERVED
             val id =
                 (sequenceOf(wish) + generateSequence(2) { it + 1 }.map { "$wish-$it" }).first {
-                    it !in taken
+                    it !in RESERVED && count("SELECT count(*) FROM apps WHERE id = ?", it) == 0
                 }
             run(
                 "INSERT INTO apps (id, name, public_key, plan, repository, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -185,12 +191,19 @@ class Apps(
         check(user, cookie, id)
         check(settings)
         val hook = hook(settings, db.use { hook(id) })
+        // later than every key before it, also if the clock was set back
+        val time = now()
         db.use {
             run(
-                "UPDATE apps SET name = ?, public_key = ?, plan = ? WHERE id = ?",
+                """UPDATE apps SET name = ?, public_key = ?, plan = ?,
+                key_since = CASE WHEN public_key = ? THEN key_since
+                WHEN key_since < ? THEN ? ELSE key_since + 1 END WHERE id = ?""",
                 settings.name.trim(),
                 settings.publicKey.trim(),
                 Json.encodeToString(settings.plan),
+                settings.publicKey.trim(),
+                time,
+                time,
                 id,
             )
             hook?.let { setHook(id, it) }
@@ -260,6 +273,16 @@ class Apps(
         db.use { run("DELETE FROM tokens WHERE app = ? AND id = ?", id, token) }
     }
 
+    /** Also those for tracks. Whoever has stolen a token may have made many more with it. */
+    suspend fun revokeAll(user: User, cookie: String?, id: String) {
+        check(user, cookie, id)
+        db.use {
+            // PostgreSQL would not show one that somebody is making at the same time
+            run("UPDATE apps SET id = id WHERE id = ?", id)
+            run("DELETE FROM tokens WHERE app = ?", id)
+        }
+    }
+
     /** What somebody wants to do with a token. */
     enum class Right {
         /** To Main, with updates that are signed with its key. */
@@ -285,21 +308,20 @@ class Apps(
             val hash = Auth.hash(token)
             val (name, tracksOnly) =
                 db.use {
-                        run(
-                            "UPDATE tokens SET used_at = ? WHERE hash = ? AND app = ?",
-                            now(),
-                            hash,
-                            id,
-                        )
-                        query(
-                            "SELECT name, tracks_only FROM tokens WHERE hash = ? AND app = ?",
-                            hash,
-                            id,
-                        ) {
-                            it.getString(1) to (it.getInt(2) == 1)
-                        }
+                    run(
+                        "UPDATE tokens SET used_at = ? WHERE hash = ? AND app = ?",
+                        now(),
+                        hash,
+                        id,
+                    )
+                    one(
+                        "SELECT name, tracks_only FROM tokens WHERE hash = ? AND app = ?",
+                        hash,
+                        id,
+                    ) {
+                        it.getString(1) to (it.getInt(2) == 1)
                     }
-                    .firstOrNull() ?: throw Refused("The token is not one of $id.", UNAUTHORIZED)
+                } ?: throw Refused("The token is not one of $id.", UNAUTHORIZED)
             if (tracksOnly && (right == Right.PUBLISH || right == Right.SET_UP_TRACKS))
                 throw Refused("This token can only publish tracks.", FORBIDDEN)
             return name
@@ -319,6 +341,8 @@ class Apps(
         const val FORBIDDEN = 403
         const val NOT_FOUND = 404
         const val MAX_NAME = 80
+        /** Anybody can make up devices, and somebody with a token more tokens. */
+        const val MAX_SHOWN = 200
         const val MAX_ID = 40
         const val KEY_SIZE = 65
         const val UNCOMPRESSED = 4

@@ -31,6 +31,9 @@ class Database(url: String) : AutoCloseable {
                 // see [working]. A device asks again at its next start.
                 connectionTimeout = 5.seconds.inWholeMilliseconds
                 isAutoCommit = false
+                // commits what the pool asks by itself. Without it, a connection whose first
+                // transaction fails loses connectionInitSql.
+                isIsolateInternalQueries = true
                 if (isSqlite) {
                     // not as SQL: SQLite ignores it inside of a transaction
                     addDataSourceProperty("foreign_keys", "true")
@@ -39,16 +42,20 @@ class Database(url: String) : AutoCloseable {
                     // Files come as they are from the first time on. As text, which is what the
                     // driver begins with, one takes three times its size.
                     addDataSourceProperty("prepareThreshold", "-1")
+                    // It would keep a plan from when there was little. And to compile one that it
+                    // thinks is expensive takes longer than any query here.
+                    connectionInitSql = "SET plan_cache_mode = force_custom_plan; SET jit = off"
                 }
             }
         )
 
     init {
         pool.connection.use { connection ->
+            connection.shorten()
             connection.migrate()
             for (table in SCHEMA.split(";").map(String::trim).filter(String::isNotEmpty)) {
                 connection.createStatement().use {
-                    it.execute(if (isSqlite) table else table.replace("BLOB", "BYTEA"))
+                    it.execute(dialect(table))
                 }
             }
             connection.commit()
@@ -56,30 +63,85 @@ class Database(url: String) : AutoCloseable {
     }
 
     /**
+     * beta.9 has taken a name and a build of any length, and SQLite reads all of a text whenever a
+     * query touches it. So somebody could slow everything down. At every start, because an earlier
+     * server may have run in between. No app has such a build.
+     *
+     * One rollout at a time: it can be gigabytes, and a start that was stopped goes on there.
+     * Before the tables get a new index, which would only copy the builds. Once through all of them
+     * and not again: with PostgreSQL, somebody can still upload more to an earlier server.
+     */
+    private fun Connection.shorten() {
+        if (!has("files", "build")) return
+        val transaction = Transaction(this)
+        var last = ""
+        do {
+            val rollouts =
+                transaction.query(
+                    """SELECT DISTINCT rollout FROM files WHERE rollout > ? AND
+                    (octet_length(build) > $MAX_BUILD OR $IS_BAD_LABEL) ORDER BY rollout LIMIT $AT_ONCE""",
+                    last,
+                ) {
+                    it.getString(1)
+                }
+            for (id in rollouts) {
+                transaction.run(
+                    "DELETE FROM files WHERE rollout = ? AND octet_length(build) > $MAX_BUILD",
+                    id,
+                )
+                // never empty: that is the name of the shipped app
+                transaction.run(
+                    """UPDATE files SET label = coalesce(nullif(substr(label, 1, $MAX_LABEL), ''), 'without a name')
+                    WHERE rollout = ? AND ($IS_BAD_LABEL)""",
+                    id,
+                )
+                commit()
+                last = id
+            }
+        } while (rollouts.size == AT_ONCE)
+        commit()
+    }
+
+    private fun Connection.has(table: String, column: String) =
+        metaData.getColumns(null, schema, table, column).use { it.next() }
+
+    /**
      * Tables from before there were tracks. The way back to an older server needs a backup: it
      * wants its index on [ONE_AT_A_TIME] again, and that fails as soon as two tracks are active.
      */
     private fun Connection.migrate() {
-        fun has(table: String, column: String) =
-            metaData.getColumns(null, schema, table, column).use { it.next() }
         fun execute(sql: String) = createStatement().use { it.execute(sql) }
         if (!has("rollouts", "id")) return
         if (!has("rollouts", "track")) {
             execute("ALTER TABLE rollouts ADD COLUMN track TEXT NOT NULL DEFAULT 'main'")
             execute("ALTER TABLE rollouts ADD COLUMN feed TEXT NOT NULL DEFAULT ''")
-            val feeds =
-                Transaction(this).query(
-                    "SELECT a.rollout, f.build FROM apks a JOIN files f ON f.rollout = a.rollout"
-                ) {
-                    it.getString(1) to it.getString(2)
-                }
-            for ((rollout, feed) in feeds) Transaction(this)
-                .run(
-                    "UPDATE rollouts SET track = ?, feed = ? WHERE id = ?",
-                    feed.substringAfterLast('/'),
-                    feed,
-                    rollout,
-                )
+            while (true) {
+                val feeds =
+                    Transaction(this).query(
+                        """SELECT r.id, f.build FROM rollouts r JOIN files f ON f.rollout = r.id
+                        WHERE r.feed = '' AND r.id IN (SELECT rollout FROM apks) LIMIT 1000"""
+                    ) {
+                        it.getString(1) to it.getString(2)
+                    }
+                if (feeds.isEmpty()) break
+                for ((rollout, feed) in feeds) Transaction(this)
+                    .run(
+                        "UPDATE rollouts SET track = ?, feed = ? WHERE id = ?",
+                        feed.substringAfterLast('/'),
+                        feed,
+                        rollout,
+                    )
+            }
+        }
+        if (!has("apps", "key_since")) {
+            execute("ALTER TABLE apps ADD COLUMN key_since BIGINT NOT NULL DEFAULT 0")
+            // The key may have been changed there already. So everything from before is older than
+            // what comes now, also if the clock was ahead.
+            execute("UPDATE apps SET key_since = 1")
+        }
+        if (!has("rollouts", "key_since")) {
+            execute("ALTER TABLE rollouts ADD COLUMN key_since BIGINT")
+            execute(dialect("ALTER TABLE rollouts ADD COLUMN $PLACE"))
         }
         if (!has("tokens", "tracks_only"))
             execute("ALTER TABLE tokens ADD COLUMN tracks_only INTEGER NOT NULL DEFAULT 0")
@@ -120,22 +182,50 @@ class Database(url: String) : AutoCloseable {
 
     override fun close() = pool.close()
 
+    /**
+     * SQLite can add only a column that it computes each time, PostgreSQL only one that it keeps.
+     */
+    private fun dialect(sql: String) =
+        if (isSqlite) sql else sql.replace("BLOB", "BYTEA").replace(" VIRTUAL", " STORED")
+
     private companion object {
         const val ONE_AT_A_TIME = "one_rollout_at_a_time"
+        /** The feed of an APK is the longest. */
+        const val MAX_BUILD = 1_000
+        const val AT_ONCE = 1_000
+        /** For SQLite a text ends at a zero byte, so one that begins with it looks empty. */
+        const val IS_BAD_LABEL =
+            "octet_length(label) > ${4 * MAX_LABEL} OR octet_length(label) > 0 AND substr(label, 1, 1) = ''"
+
+        /**
+         * Apps compare the keys of two updates first and their numbers only after that, and so does
+         * everything here: by `place` and then by `number`. The place is the time since when the
+         * app has had the key of the rollout, see `apps.key_since`.
+         *
+         * An earlier server leaves `key_since` empty, also while this one already runs. Then the
+         * place is 0, before every key that was changed since. Or it is -1, if the number is more
+         * than a day ahead of the time when the server took it: nobody gets that one, and nothing
+         * has to be higher.
+         */
+        const val PLACE =
+            "place BIGINT GENERATED ALWAYS AS (coalesce(key_since, " +
+                "CASE WHEN number <= created_at + $MAX_AHEAD THEN 0 ELSE -1 END)) VIRTUAL"
         const val SCHEMA =
             """
             CREATE TABLE IF NOT EXISTS apps (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, public_key TEXT NOT NULL, plan TEXT NOT NULL,
-                repository TEXT, created_by TEXT NOT NULL, created_at BIGINT NOT NULL);
+                repository TEXT, created_by TEXT NOT NULL, created_at BIGINT NOT NULL,
+                key_since BIGINT NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS rollouts (
                 id TEXT PRIMARY KEY, app TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
                 title TEXT NOT NULL, number BIGINT NOT NULL, state TEXT NOT NULL, step INTEGER NOT NULL,
                 step_since BIGINT NOT NULL, plan TEXT NOT NULL, reason TEXT,
                 created_by TEXT NOT NULL, created_at BIGINT NOT NULL,
                 track TEXT NOT NULL DEFAULT 'main', feed TEXT NOT NULL DEFAULT '',
-                UNIQUE (app, number));
+                key_since BIGINT, $PLACE, UNIQUE (app, number));
             CREATE UNIQUE INDEX IF NOT EXISTS one_rollout_per_track ON rollouts (app, track, feed)
                 WHERE state IN ('RUNNING', 'WAITING', 'PAUSED');
+            CREATE INDEX IF NOT EXISTS rollouts_by_feed ON rollouts (app, track, feed, place, number);
             CREATE TABLE IF NOT EXISTS tracks (
                 app TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE, name TEXT NOT NULL,
                 branch TEXT NOT NULL, title TEXT NOT NULL, pull INTEGER, commit_id TEXT NOT NULL,
@@ -149,6 +239,7 @@ class Database(url: String) : AutoCloseable {
                 name TEXT NOT NULL, rollout TEXT NOT NULL REFERENCES rollouts(id) ON DELETE CASCADE,
                 build TEXT NOT NULL, label TEXT NOT NULL, is_back INTEGER NOT NULL,
                 content BLOB NOT NULL, PRIMARY KEY (rollout, build, is_back));
+            CREATE INDEX IF NOT EXISTS files_by_build ON files (build, name);
             CREATE TABLE IF NOT EXISTS apks (
                 rollout TEXT PRIMARY KEY REFERENCES rollouts(id) ON DELETE CASCADE,
                 name TEXT NOT NULL, size BIGINT NOT NULL, version_code BIGINT NOT NULL, certificate TEXT NOT NULL);
@@ -174,6 +265,7 @@ class Database(url: String) : AutoCloseable {
             CREATE TABLE IF NOT EXISTS events (
                 rollout TEXT NOT NULL REFERENCES rollouts(id) ON DELETE CASCADE,
                 happened_at BIGINT NOT NULL, who TEXT, what TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS events_by_rollout ON events (rollout);
             CREATE TABLE IF NOT EXISTS releases (
                 app TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE, build TEXT NOT NULL,
                 name TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (app, build));
@@ -199,6 +291,11 @@ class Database(url: String) : AutoCloseable {
 
 /** Everything in one [Database.use] happens, or nothing. */
 class Transaction(private val connection: Connection) {
+    /**
+     * All rows are in memory at the same time, and devices or somebody with a stolen token decide
+     * how many there are. So [sql] needs a LIMIT, see `LimitsTest`. For a single row there is
+     * [one].
+     */
     fun <T> query(sql: String, vararg values: Any?, row: (ResultSet) -> T): List<T> =
         prepared(sql, values).use { statement ->
             statement.executeQuery().use { rows ->
@@ -206,12 +303,38 @@ class Transaction(private val connection: Connection) {
             }
         }
 
-    fun count(sql: String, vararg values: Any?): Int =
-        query(sql, *values) { it.getInt(1) }.firstOrNull() ?: 0
+    /** The first row, null if there is none. */
+    fun <T> one(sql: String, vararg values: Any?, row: (ResultSet) -> T): T? =
+        prepared(sql, values).use { statement ->
+            statement.maxRows = 1
+            statement.executeQuery().use { rows -> if (rows.next()) row(rows) else null }
+        }
+
+    fun count(sql: String, vararg values: Any?): Int = one(sql, *values) { it.getInt(1) } ?: 0
 
     /** @return how many rows changed */
     fun run(sql: String, vararg values: Any?): Int =
         prepared(sql, values).use { it.executeUpdate() }
+
+    val isPostgres: Boolean
+        get() = connection.metaData.databaseProductName == "PostgreSQL"
+
+    /**
+     * A query in the [action] reads each table at most once, if it [isNeeded].
+     *
+     * PostgreSQL plans with what it has counted some time ago. If somebody has left very many rows
+     * since then, it still expects one, and compares all rollouts with all files. That takes
+     * minutes. No count is safe from that: a new index makes an old one look fresh, and so do the
+     * rows of another app. So it must never plan like that where there can be many. SQLite does
+     * not.
+     *
+     * Only for these queries: others find a few rows in a table that is far larger.
+     */
+    fun <T> readOnce(isNeeded: Boolean = true, action: () -> T): T {
+        if (!isNeeded || !isPostgres) return action()
+        run("SET LOCAL enable_nestloop = off")
+        return action().also { run("SET LOCAL enable_nestloop = on") }
+    }
 
     private fun prepared(sql: String, values: Array<out Any?>) =
         connection.prepareStatement(sql).also { statement ->

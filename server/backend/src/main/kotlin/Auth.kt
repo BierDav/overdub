@@ -209,7 +209,7 @@ class Auth(
     suspend fun user(cookie: String?): User? {
         if (cookie == null) return null
         return db.use {
-                query(
+                one(
                     "SELECT secret FROM sessions WHERE id = ? AND expires_at > ?",
                     hash(cookie),
                     now(),
@@ -217,7 +217,6 @@ class Auth(
                     it.getString(1)
                 }
             }
-            .firstOrNull()
             ?.let(secrets::open)
             ?.let { json.decodeFromString<User>(it) }
     }

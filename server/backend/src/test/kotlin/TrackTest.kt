@@ -20,6 +20,7 @@ import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.close
 import io.ktor.utils.io.writeFully
+import io.ktor.utils.io.writeInt
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -30,9 +31,17 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 
 private const val SHOP = "at.quickme.shop"
@@ -584,5 +593,31 @@ internal class TrackTest : TestServer() {
         val new = device(with = other).bodyAsText()
         val answer = uploadApk(apk("good"), token = new)
         assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
+    }
+
+    /** Whoever has stolen a token can make more with it, and each could keep the owner waiting. */
+    @Test
+    fun `one button ends all tokens and the uploads that wait with them`() = test {
+        begin()
+        val made = List(3) { device().bodyAsText() }
+        coroutineScope {
+            val bodies = List(2) { ByteChannel(autoFlush = true) }
+            val others = bodies.map { async { upload(it, owner).status } }
+            bodies.forEach { it.writeInt(1) }
+            delay(500.milliseconds)
+            val waiting = async { uploadApk(apk("good"), token = made[0]).status }
+            delay(500.milliseconds)
+            assertFalse(waiting.isCompleted)
+            assertEquals(HttpStatusCode.NoContent, send("DELETE", "/apps/shop/tokens").status)
+            bodies.forEach { it.flushAndClose() }
+            assertEquals(HttpStatusCode.Unauthorized, withTimeout(10.seconds) { waiting.await() })
+            others.awaitAll()
+        }
+        for (token in made + owner) assertEquals(
+            HttpStatusCode.Unauthorized,
+            uploadApk(apk("good"), token = token).status,
+        )
+        assertEquals(emptyList(), ask<App>("GET", "/apps/shop").tokens)
+        assertEquals(HttpStatusCode.OK, publish(listOf(signed(BUILD, 5))).status)
     }
 }

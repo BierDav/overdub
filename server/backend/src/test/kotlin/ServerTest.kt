@@ -1,6 +1,7 @@
 package at.quickme.overdub.server
 
 import at.quickme.overdub.Overdub
+import at.quickme.overdub.console.App
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.engine.embeddedServer
@@ -175,6 +176,28 @@ internal class ServerTest : TestServer() {
         }
     }
 
+    /** Many of them would keep the owner from ending a stolen key. */
+    @Test
+    fun `an upload loses its place with its token`() = test {
+        val app = connect()
+        val token = token()
+        val id = ask<App>("GET", "/apps/${app.id}").tokens.single().id
+        val mine = token()
+        coroutineScope {
+            val bodies = List(2) { ByteChannel(autoFlush = true) }
+            val others = bodies.map { async { upload(it, token).status } }
+            bodies.forEach { it.writeInt(1) }
+            delay(500.milliseconds)
+            val waiting = async { publish(listOf(signed(BUILD, 5)), token).status }
+            delay(500.milliseconds)
+            send("DELETE", "/apps/${app.id}/tokens/$id")
+            bodies.forEach { it.flushAndClose() }
+            assertEquals(HttpStatusCode.Unauthorized, withTimeout(10.seconds) { waiting.await() })
+            others.awaitAll()
+        }
+        assertEquals(HttpStatusCode.OK, publish(listOf(signed(BUILD, 5)), mine).status)
+    }
+
     @Test
     fun `a device has its place until it has the whole file or is gone`() = test {
         connect()
@@ -269,12 +292,19 @@ internal class ServerTest : TestServer() {
     @Test
     fun `too many downloads are asked to come back later`() = test {
         connect()
-        publish()
+        // a name of 70,000 characters, whose length has three bytes
+        val name = "f0a204" + "61".repeat(70_000)
+        val large = UPDATE.replace("05312e342e30", name).hexToByteArray()
+        publish(listOf(signed(BUILD, 5, large)))
         val path = "/shop/$BUILD/${checkIn(1)}"
+        number += 10
+        withdraw()
+        val end = "/shop/$BUILD/${checkIn(1)}"
         rollouts.downloads.use("another", Long.MAX_VALUE / 2, { ByteArray(0) }) {
             val answer = get(path)
             assertEquals(HttpStatusCode.ServiceUnavailable, answer.status)
             assertEquals("60", answer.headers["Retry-After"])
+            assertEquals(HttpStatusCode.OK, get(end).status, "a withdrawal has to arrive")
         }
         assertEquals(HttpStatusCode.OK, get(path).status)
     }

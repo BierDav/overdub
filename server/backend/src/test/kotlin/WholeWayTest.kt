@@ -2,10 +2,12 @@ package at.quickme.overdub.server
 
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.OverdubHost
+import at.quickme.overdub.SignedUpdate
 import at.quickme.overdub.UpdateEvent
 import at.quickme.overdub.Updates
 import at.quickme.overdub.console.AppSettings
 import at.quickme.overdub.console.Plan
+import at.quickme.overdub.console.Seen
 import at.quickme.overdub.console.State
 import at.quickme.overdub.console.Step
 import at.quickme.overdub.console.Stop
@@ -14,22 +16,33 @@ import io.ktor.client.engine.java.Java
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import java.io.File
+import java.security.KeyFactory
+import java.security.Signature
+import java.security.spec.PKCS8EncodedKeySpec
+import java.util.Base64
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.runBlocking
 
 /** One function that returns "patched" and replaces function 0 of the app. Its label is `1.4.0`. */
-private val UPDATE =
+internal val UPDATE =
     ("4f5644310c10" +
         BUILD.toByteArray().toHexString() +
         "05312e342e3002077061746368656400000200000002000a0a0000e8010000000800020000000204" +
         "06000000020d0000000000000000000000000000000000000000000000000000000000")
 
+/** The same for another build or with another name. */
+internal fun update(build: String, name: String = "1.4.0"): ByteArray {
+    fun hex(text: String) = (byteArrayOf(text.length.toByte()) + text.toByteArray()).toHexString()
+    return UPDATE.replace(hex(BUILD), hex(build)).replace(hex("1.4.0"), hex(name)).hexToByteArray()
+}
+
 /**
- * The app: `<folder> <public key> <server> <what it does>`. Every start is a process of its own.
+ * The app: `<folder> <public keys> <server> <what it does>`. Every start is a process of its own.
  */
 object App {
     @JvmStatic
@@ -48,7 +61,7 @@ object App {
         val (folder, key, server, action) = args
         val problems = ArrayList<UpdateEvent>()
         val fine = setOf(UpdateEvent.Kind.READY, UpdateEvent.Kind.UP_TO_DATE)
-        Updates.start(host, folder, listOf(key), server, setOf("staff"), checkNow = false) {
+        Updates.start(host, folder, key.split(','), server, setOf("staff"), checkNow = false) {
             if (it.kind !in fine) problems += it
         }
         println("runs ${Overdub.active?.label ?: "as shipped"}")
@@ -73,6 +86,8 @@ class WholeWayTest {
         val process =
             ProcessBuilder(
                     File(System.getProperty("java.home"), "bin/java").path,
+                    // or Java 24 and later warn about JNA in the middle of what we read
+                    "--enable-native-access=ALL-UNNAMED",
                     "-cp",
                     System.getProperty("java.class.path"),
                     main,
@@ -284,6 +299,133 @@ class WholeWayTest {
                 "java.lang.IllegalStateException\n    at at.quickme.overdub.server.App.main",
             )
             assertTrue("Jane" !in second.crashes.single().trace)
+        } finally {
+            server.stop(0, 0)
+            db.close()
+            folder.deleteRecursively()
+        }
+    }
+
+    /**
+     * Somebody has stolen the first key and a token, for example from CI. Their update cannot be
+     * taken back and has the highest number that the server takes. The owner has the backup key and
+     * the console.
+     */
+    @Test
+    fun `the backup key ends a stolen one for everybody`() = runBlocking {
+        val settings =
+            Settings(mapOf("OVERDUB_ADMIN_TOKEN" to "admin", "OVERDUB_URL" to "http://localhost"))
+        val db = Database("jdbc:sqlite:$folder/server.db")
+        val rollouts = Rollouts(db)
+        val auth = Auth(settings, db, HttpClient(Java))
+        val apps = Apps(db, Git(auth, HttpClient(Java)), rollouts, Messages(settings, db))
+        val server =
+            embeddedServer(Netty, port = 0, host = "127.0.0.1") {
+                    val signing = Signing(db, settings)
+                    val tracks = Tracks(db, rollouts, signing)
+                    overdub(settings, auth, apps, rollouts, tracks, signing, GitHubActions(""))
+                }
+                .start()
+        try {
+            val cli = "at.quickme.overdub.cli.MainKt"
+            val key = File(folder, "overdub.key")
+            val backup = File(folder, "overdub.backup.key")
+            val keys =
+                Regex("[A-Za-z0-9+/]{87}=")
+                    .findAll(java(cli, "keygen", key.path))
+                    .map { it.value }
+                    .toList()
+            val release = File(folder, "project/overdub/1.4.0").apply { mkdirs() }
+            File(release, "desktop.manifest").writeText("H\t$BUILD\n")
+            File(release, "keys").writeText(keys.joinToString("\n"))
+            val admin = User("admin", "Administrator", isAdmin = true)
+            val plan = Plan(listOf(Step(100)), Stop(devices = 0))
+            val careful = Plan(listOf(Step(1, approval = true), Step(100)), Stop(devices = 0))
+            apps.connect(admin, null, AppSettings("Shop", keys[0], plan))
+            val token = apps.token(admin, null, "shop", "test")
+            val address =
+                "http://127.0.0.1:${server.engine.resolvedConnectors().single().port}/shop"
+            fun start(device: String) =
+                java(
+                        "at.quickme.overdub.server.App",
+                        File(folder, device).apply { mkdirs() }.path,
+                        keys.joinToString(","),
+                        address,
+                        "work",
+                    )
+                    .trim()
+                    .lines()
+            fun send(command: String, what: String, key: File, vararg more: String) =
+                java(
+                    cli,
+                    command,
+                    what,
+                    "--project",
+                    File(folder, "project").path,
+                    "--key",
+                    key.path,
+                    "--server",
+                    address,
+                    *more,
+                    token = token,
+                )
+            fun update(version: String) =
+                File(folder, "$version.ovd").apply { writeBytes(update(BUILD, version)) }
+            fun stolen(): ByteArray {
+                val number = System.currentTimeMillis() + 24.hours.inWholeMilliseconds - 1
+                val payload = update("6.6.6").readBytes()
+                val pem = key.readText().lines().filter { "KEY" !in it }.joinToString("")
+                val signature =
+                    Signature.getInstance("SHA256withECDSA").run {
+                        val spec = PKCS8EncodedKeySpec(Base64.getDecoder().decode(pem))
+                        initSign(KeyFactory.getInstance("EC").generatePrivate(spec))
+                        update(SignedUpdate.signedPart(number, payload))
+                        sign()
+                    }
+                return SignedUpdate(signature, number, payload).toByteArray()
+            }
+
+            assertContains(send("publish", update("1.4.0").path, key), "goes out")
+            assertEquals(listOf("runs as shipped", "waiting true"), start("first"))
+            assertEquals(listOf("runs 1.4.0", "waiting false"), start("first"))
+            rollouts.publish("shop", "Free money", listOf(stolen()), "somebody")
+            assertEquals(listOf("runs 1.4.0", "waiting true"), start("first"))
+            assertEquals(listOf("runs 6.6.6", "waiting false"), start("first"))
+            assertEquals(listOf("runs as shipped", "waiting true"), start("second"))
+
+            // the emergency
+            val retire = "--retire-earlier-keys"
+            assertContains(send("withdraw", BUILD, backup, retire), "in the settings of the app")
+            apps.change(admin, null, "shop", AppSettings("Shop", keys[1], careful))
+            assertContains(send("withdraw", BUILD, backup), retire)
+            assertContains(send("withdraw", "f".repeat(16), backup, retire), "typo")
+            assertContains(send("withdraw", BUILD, backup, retire), "is for everybody")
+            assertTrue(
+                runCatching { rollouts.publish("shop", "More", listOf(stolen()), "somebody") }
+                    .exceptionOrNull() is Refused
+            )
+            assertEquals(listOf("runs 6.6.6", "waiting true"), start("first"))
+            // this one had it on the disk already, and hears of the end only now
+            assertEquals(listOf("runs 6.6.6", "waiting true"), start("second"))
+            assertEquals("runs as shipped", start("third").first())
+            for (device in listOf("first", "second", "third")) assertEquals(
+                listOf("runs as shipped", "waiting false"),
+                start(device),
+            )
+
+            // the repair, which may go slowly again
+            assertContains(send("publish", update("1.4.1").path, backup, retire), "goes out")
+            assertEquals(listOf("runs as shipped", "waiting false"), start("first"))
+            repeat(2) {
+                val rollout = checkNotNull(rollouts.rollout(rollouts.all("shop").first().id))
+                val seen = Seen(rollout.step, rollout.plan, rollout.stepSince)
+                val action = if (rollout.state == State.PAUSED) "resume" else "continue"
+                rollouts.act(rollout.id, action, "Jane", seen)
+            }
+            for (device in listOf("first", "second", "third", "fourth")) {
+                assertEquals(listOf("runs as shipped", "waiting true"), start(device))
+                assertEquals(listOf("runs 1.4.1", "waiting false"), start(device))
+            }
         } finally {
             server.stop(0, 0)
             db.close()

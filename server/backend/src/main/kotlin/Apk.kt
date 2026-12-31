@@ -73,51 +73,66 @@ internal class Apks(private val db: Database) {
 
     suspend fun verify(app: String, bytes: ByteArray): ApkRelease = db.use {
         val key =
-            query("SELECT public_key FROM apps WHERE id = ?", app) { it.getString(1) }
-                .singleOrNull() ?: throw Refused("No such app.", 404)
+            one("SELECT public_key FROM apps WHERE id = ?", app) { it.getString(1) }
+                ?: throw Refused("No such app.", 404)
         verifiedApk(bytes, key)
     }
 
     suspend fun find(app: String, feed: String, name: String) = db.use {
-        query(
-                """SELECT a.rollout, a.size FROM apks a JOIN rollouts r ON r.id=a.rollout
+        one(
+            """SELECT a.rollout, a.size FROM apks a JOIN rollouts r ON r.id=a.rollout
             JOIN files f ON f.rollout=r.id WHERE r.app=? AND f.build=? AND a.name=? LIMIT 1""",
-                app,
-                feed,
-                name,
-            ) {
-                it.getString(1) to it.getLong(2)
-            }
-            .firstOrNull()
+            app,
+            feed,
+            name,
+        ) {
+            it.getString(1) to it.getLong(2)
+        }
     }
 
     suspend fun chunk(id: String, index: Int) = db.use {
-        query("SELECT content FROM apk_parts WHERE rollout=? AND part=?", id, index) {
-                it.getBytes(1)
-            }
-            .singleOrNull() ?: throw Refused("APK was deleted.", 404)
+        one("SELECT content FROM apk_parts WHERE rollout=? AND part=?", id, index) {
+            it.getBytes(1)
+        } ?: throw Refused("APK was deleted.", 404)
     }
 }
 
 /** The versionCode and the certificate. */
 internal fun Transaction.newestApk(app: String, feed: String): Pair<Long, String>? =
-    query(
-            """SELECT a.version_code, a.certificate FROM apks a JOIN rollouts r ON r.id=a.rollout
-        WHERE r.app=? AND r.feed=? ORDER BY r.number DESC LIMIT 1""",
+    one(
+        """SELECT a.version_code, a.certificate FROM apks a JOIN rollouts r ON r.id=a.rollout
+        WHERE r.app=? AND r.feed=? AND r.place>=0 ORDER BY r.place DESC, r.number DESC LIMIT 1""",
+        app,
+        feed,
+    ) {
+        it.getLong(1) to it.getString(2)
+    }
+
+/** For the APKs of branches there are tracks. */
+private const val MAX_FEEDS = 100
+
+/** Only those of the current key count, so whoever has stolen the last one cannot fill it. */
+internal fun Transaction.checkFeeds(app: String) {
+    val feeds =
+        count(
+            """SELECT count(DISTINCT r.feed) FROM rollouts r JOIN apps a ON a.id = r.app
+            WHERE r.app = ? AND r.feed <> '' AND r.place = a.key_since
+            AND r.track NOT IN (SELECT name FROM tracks WHERE app = ?)""",
             app,
-            feed,
-        ) {
-            it.getLong(1) to it.getString(2)
-        }
-        .firstOrNull()
+            app,
+        )
+    if (feeds >= MAX_FEEDS)
+        throw Refused(
+            "$app has $feeds channels of APKs already. Use one of them, or tracks for branches."
+        )
+}
 
 /** Main and the tracks have to stay builds of one app, or Android refuses the way between them. */
 private fun Transaction.checkTracks(app: String, release: ApkRelease) {
     val (id, code, certificate) =
-        query("SELECT package, version_code, certificate FROM signing WHERE app = ?", app) {
-                Triple(it.getString(1), it.getLong(2), it.getString(3))
-            }
-            .firstOrNull() ?: return
+        one("SELECT package, version_code, certificate FROM signing WHERE app = ?", app) {
+            Triple(it.getString(1), it.getLong(2), it.getString(3))
+        } ?: return
     if (!release.switchable && release.feed != apkFeed(id, MAIN_TRACK)) return
     if (!release.switchable) throw Refused("Main needs a release build with the trackKey.")
     if (release.applicationId != id) throw Refused("The tracks of $app are for $id.")

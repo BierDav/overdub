@@ -3,8 +3,11 @@ package at.quickme.overdub.cli
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.SignedUpdate
 import at.quickme.overdub.apk.OverdubLink
+import com.github.ajalt.clikt.core.PrintMessage
 import com.github.ajalt.clikt.testing.test
+import com.sun.net.httpserver.HttpServer
 import java.io.File
+import java.net.InetSocketAddress
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
@@ -12,6 +15,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -332,6 +336,56 @@ class CliTest {
         assertContains(wrong.output, "an update for other, but there is no new one")
         val twice = run(*publish, "--before", update.path, "--before", update.path)
         assertContains(twice.output, "two updates are for build host")
+    }
+
+    @Test
+    fun `a withdrawal goes to one place`() {
+        val key = File(dir, "overdub.key")
+        release("1.4.0", "host", keys(key))
+        val backup = File(dir, "overdub.backup.key").path
+        val site = File(dir, "site").apply { mkdirs() }.path
+        val server = "http://[::1]:1/x"
+        val withdraw = arrayOf("withdraw", "host", "--project", dir.path, "--key", backup)
+        val retire = "--retire-earlier-keys"
+        assertContains(run(*withdraw, retire).output, "either --from or --server")
+        val both = run(*withdraw, retire, "--from", site, "--server", server)
+        assertContains(both.output, "either --from or --server")
+        assertContains(run(*withdraw, "--server", server).output, retire)
+        assertEquals(0, run(*withdraw, retire, "--from", site).statusCode)
+    }
+
+    /** Whoever controls it could use up the numbers of the backup key. */
+    @Test
+    fun `a server with a number far ahead gets nothing signed`() {
+        val asked = mutableListOf<String>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            asked += exchange.requestURI.path
+            val answer = "${SignedUpdate.BACK - 3}".toByteArray()
+            exchange.sendResponseHeaders(200, answer.size.toLong())
+            exchange.responseBody.use { it.write(answer) }
+        }
+        server.start()
+        try {
+            val shop =
+                DeploymentServer(
+                    "http://127.0.0.1:${server.address.port}/shop",
+                    mapOf("OVERDUB_TOKEN" to "token"),
+                )
+            val key = File(dir, "overdub.key").also { run("keygen", it.path) }
+            val problem =
+                assertFailsWith<PrintMessage> {
+                    shop.withdraw(
+                        listOf("host"),
+                        SigningKey.read(key.toPath()),
+                        leaveOthers = false,
+                    )
+                }
+            assertContains(problem.message.orEmpty(), "Nothing was signed")
+            assertEquals(listOf("/shop/rollouts/last"), asked)
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Test

@@ -8,9 +8,7 @@ import at.quickme.overdub.apk.ApkRelease
 import at.quickme.overdub.apk.MAIN_TRACK
 import at.quickme.overdub.apk.TrackInfo
 import at.quickme.overdub.apk.trackOf
-import at.quickme.overdub.console.Plan
 import at.quickme.overdub.console.State
-import at.quickme.overdub.console.Step
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import java.io.File
@@ -23,7 +21,6 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 
 /** @property hasMore than [commit]: the computer had changes that nobody else can see */
 class Change(val branch: String, val title: String, val commit: String, val hasMore: Boolean)
@@ -54,7 +51,7 @@ internal constructor(
             val id = db.use {
                 query(
                     """SELECT a.rollout FROM apks a JOIN rollouts r ON r.id = a.rollout WHERE r.app = ?
-                        ORDER BY CASE WHEN r.track = ? THEN 0 ELSE 1 END, r.number DESC LIMIT 1""",
+                        ORDER BY CASE WHEN r.track = ? THEN 0 ELSE 1 END, r.place DESC, r.number DESC LIMIT 1""",
                     app,
                     nameOf(branch),
                 ) {
@@ -66,7 +63,7 @@ internal constructor(
 
     private suspend fun <T> stored(app: String, id: String, use: (File) -> T): T {
         val size = db.use {
-            query(
+            one(
                 "SELECT a.size FROM apks a JOIN rollouts r ON r.id = a.rollout WHERE r.app = ? AND a.rollout = ?",
                 app,
                 id,
@@ -74,7 +71,7 @@ internal constructor(
                 it.getLong(1)
             }
         }
-        val all = size.firstOrNull() ?: throw Refused("The other APK was deleted. Try again.", 409)
+        val all = size ?: throw Refused("The other APK was deleted. Try again.", 409)
         val load: suspend (File) -> Unit = { file ->
             file.outputStream().use { out ->
                 var index = 0
@@ -165,7 +162,6 @@ internal constructor(
                 rollouts.checked(signer.signed(number, it), signer.publicKey)
             }
             // it could be the feed of an APK, and Main's would offer a file that no app takes
-            if (files.any { !Git.BUILD.matches(it.build) }) throw Refused("Invalid build.")
             if (files.distinctBy { it.build }.size != files.size)
                 throw Refused("Two updates are for the same build.")
             files to {}
@@ -216,10 +212,7 @@ internal constructor(
                 who,
                 time,
             )
-            val last =
-                query("SELECT max(number) FROM rollouts WHERE app = ?", app) { it.getLong(1) }
-                    .first()
-            val number = maxOf(time, last + 2)
+            val number = maxOf(time, lastNumber(app, time, branch = name) + 2)
             val (files, store) = make(id, number)
             run(
                 """UPDATE rollouts SET state = ?, step_since = ?
@@ -292,8 +285,7 @@ internal constructor(
         if (count("SELECT count(*) FROM apps WHERE id = ?", app) == 0)
             throw Refused("There is no app $app.", NOT_FOUND)
         val feed =
-            query("SELECT package FROM signing WHERE app = ?", app) { it.getString(1) }
-                .firstOrNull()
+            one("SELECT package FROM signing WHERE app = ?", app) { it.getString(1) }
                 ?.let { "apk/$it" }
         val found =
             query(
@@ -305,49 +297,54 @@ internal constructor(
                 row = ::info,
             )
         val main = if (name.isEmpty() || name == MAIN_TRACK) listOf(MAIN) else emptyList()
+        val updates = updatesOf(build)
         (main + found).map { track ->
             val apk = feed?.let { current(app, "$it/${track.name}") }?.second
             track.copy(
                 updatedAt = if (track.isMain) apk?.publishedAt ?: 0 else track.updatedAt,
                 apk = apk,
-                patch =
-                    query(
-                            """SELECT r.* FROM rollouts r JOIN files f ON f.rollout = r.id
-                                WHERE r.app = ? AND r.track = ? AND r.feed = '' AND r.state IN ($OPEN)
-                                AND f.build = ? AND f.is_back = 0 ORDER BY r.number DESC LIMIT 2""",
-                            app,
-                            track.name,
-                            build,
-                            row = ::Row,
-                        )
-                        .firstOrNull { it.isForAll }
-                        ?.number,
+                patch = updates?.let { patch(app, track.name, build, it) },
             )
         }
     }
 
+    /** The newest update that everybody gets. */
+    private fun Transaction.patch(app: String, track: String, build: String, updates: Updates) =
+        updates
+            .ask { tables ->
+                query(
+                    """SELECT r.* FROM $tables AND f.is_back = 0
+                AND r.app = ? AND r.track = ? AND r.feed = '' AND r.state IN ($OPEN)
+                AND r.place >= 0 ORDER BY r.place DESC, r.number DESC LIMIT 2""",
+                    build,
+                    app,
+                    track,
+                    row = ::Row,
+                )
+            }
+            .firstOrNull { it.isForAll }
+            ?.number
+
     /** For whoever has no app that could ask by itself. */
     suspend fun mainApk(app: String): Pair<String, Long>? = db.use {
-        query("SELECT package FROM signing WHERE app = ?", app) { it.getString(1) }
-            .firstOrNull()
+        one("SELECT package FROM signing WHERE app = ?", app) { it.getString(1) }
             ?.let { current(app, "apk/$it/$MAIN_TRACK") }
             ?.let { (rollout, apk) -> rollout to apk.size }
     }
 
     /** The name and the package of an app, for the pages behind its links. */
     internal suspend fun app(id: String): Pair<String, String>? = db.use {
-        query(
-                "SELECT a.name, s.package FROM apps a JOIN signing s ON s.app = a.id WHERE a.id = ?",
-                id,
-            ) {
-                it.getString(1) to it.getString(2)
-            }
-            .firstOrNull()
+        one(
+            "SELECT a.name, s.package FROM apps a JOIN signing s ON s.app = a.id WHERE a.id = ?",
+            id,
+        ) {
+            it.getString(1) to it.getString(2)
+        }
     }
 
     /** Which apps may open the links of this server: package and certificate. */
     internal suspend fun links(): List<Pair<String, String>> = db.use {
-        query("SELECT DISTINCT package, certificate FROM signing ORDER BY package") {
+        query("SELECT DISTINCT package, certificate FROM signing ORDER BY package LIMIT 1000") {
             it.getString(1) to it.getString(2)
         }
     }
@@ -357,8 +354,8 @@ internal constructor(
         query(
                 """SELECT r.*, a.size AS size, f.label AS label FROM rollouts r
                 JOIN apks a ON a.rollout = r.id JOIN files f ON f.rollout = r.id
-                WHERE r.app = ? AND r.feed = ? AND r.state IN ($OPEN)
-                ORDER BY r.number DESC LIMIT 2""",
+                WHERE r.app = ? AND r.feed = ? AND r.state IN ($OPEN) AND r.place >= 0
+                ORDER BY r.place DESC, r.number DESC LIMIT 2""",
                 app,
                 feed,
             ) {
@@ -376,54 +373,65 @@ internal constructor(
         val time = now()
         if (time < cleaned + 5.minutes.inWholeMilliseconds) return
         cleaned = time
-        val deleted = db.use {
+        db.use {
             run(
                 "UPDATE tracks SET ended_at = ? WHERE ended_at IS NULL AND updated_at < ?",
                 time,
                 time - FORGOTTEN,
             )
-            val old =
-                query(
-                    """SELECT r.id FROM rollouts r JOIN tracks t ON t.app = r.app AND t.name = r.track
-                    WHERE EXISTS (SELECT 1 FROM files f WHERE f.rollout = r.id)
-                    AND (t.ended_at < ? OR r.state = ? AND r.step_since < ?)""",
-                    time - ENDED,
-                    State.REPLACED.name,
-                    time - REPLACED,
-                ) {
-                    it.getString(1)
-                }
-            (old + oldMainApks()).onEach { id ->
-                run("DELETE FROM apks WHERE rollout = ?", id)
-                run("DELETE FROM files WHERE rollout = ?", id)
-            }
         }
-        recent.forget(deleted)
+        // each in a transaction of its own, so that nobody waits for all of them
+        do {
+            val deleted = db.use {
+                (oldFiles(time) + oldMainApks()).onEach { id ->
+                    run("DELETE FROM apks WHERE rollout = ?", id)
+                    run("DELETE FROM files WHERE rollout = ?", id)
+                }
+            }
+            recent.forget(deleted)
+        } while (deleted.isNotEmpty())
+    }
+
+    private fun Transaction.oldFiles(time: Long): List<String> = readOnce {
+        query(
+            """SELECT r.id FROM rollouts r JOIN tracks t ON t.app = r.app AND t.name = r.track
+            WHERE EXISTS (SELECT 1 FROM files f WHERE f.rollout = r.id)
+            AND (t.ended_at < ? OR r.state = ? AND r.step_since < ?) LIMIT $BATCH""",
+            time - ENDED,
+            State.REPLACED.name,
+            time - REPLACED,
+        ) {
+            it.getString(1)
+        }
     }
 
     /**
      * All but the last two of each channel, and the last one that is done: until the next one is,
      * whoever is not in it yet gets that one, also from the page that installs Main.
+     *
+     * CROSS JOIN tells SQLite to begin with the APKs. From the rollouts, it would compare every
+     * update of a thief with all others, and nobody else has the database meanwhile.
      */
     private fun Transaction.oldMainApks(): List<String> =
         query(
-                """SELECT r.id, r.app, r.feed, r.state FROM rollouts r JOIN apks a ON a.rollout = r.id
-                WHERE r.track NOT IN (SELECT name FROM tracks t WHERE t.app = r.app)
-                ORDER BY r.number DESC"""
-            ) {
-                Triple(it.getString(1), it.getString(2) to it.getString(3), it.getString(4))
-            }
-            .groupBy { it.second }
-            .flatMap { (_, apks) ->
-                val done = apks.find { it.third == State.DONE.name }
-                (apks.drop(2) - setOfNotNull(done)).map { it.first }
-            }
+            """SELECT r.id FROM apks a CROSS JOIN rollouts r
+            WHERE r.id = a.rollout AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.app = r.app AND t.name = r.track)
+            AND EXISTS (SELECT 1 FROM rollouts n JOIN apks b ON b.rollout = n.id
+                WHERE n.app = r.app AND n.track = r.track AND n.feed = r.feed AND (n.place, n.number) > (r.place, r.number)
+                ORDER BY n.place, n.number LIMIT 1 OFFSET 1)
+            AND (r.state <> ? OR EXISTS (SELECT 1 FROM rollouts n JOIN apks b ON b.rollout = n.id
+                WHERE n.app = r.app AND n.track = r.track AND n.feed = r.feed AND (n.place, n.number) > (r.place, r.number)
+                AND n.state = ?)) LIMIT $BATCH""",
+            State.DONE.name,
+            State.DONE.name,
+        ) {
+            it.getString(1)
+        }
 
     private suspend fun mainKey(app: String): String =
         db.use {
-                query("SELECT public_key FROM apps WHERE id = ?", app) { it.getString(1) }
-            }
-            .firstOrNull() ?: throw Refused("There is no app $app.", NOT_FOUND)
+            one("SELECT public_key FROM apps WHERE id = ?", app) { it.getString(1) }
+        } ?: throw Refused("There is no app $app.", NOT_FOUND)
 
     private fun nameOf(branch: String): String {
         if (branch.isBlank()) throw Refused("The name of the branch is missing.")
@@ -474,22 +482,20 @@ internal constructor(
         const val NOT_FOUND = 404
         const val MAX_TEXT = 120
         const val PIECE = 64 * 1024
+        const val BATCH = 100
         val OPEN = "'${State.DONE}', '${State.RUNNING}'"
         val REPLACED = 1.hours.inWholeMilliseconds
         val ENDED = 24.hours.inWholeMilliseconds
         val FORGOTTEN = 14.days.inWholeMilliseconds
         val MAIN = TrackInfo(MAIN_TRACK, title = "Main")
-        val AT_ONCE = Json.encodeToString(Plan(listOf(Step(Plan.EVERYBODY, hours = 0))))
     }
 }
 
 /** Null if there is no such track of a branch. */
 internal fun Transaction.ended(app: String, name: String): Boolean? =
-    query("SELECT ended_at FROM tracks WHERE app = ? AND name = ?", app, name) {
-            it.longOrNull("ended_at") != null
-        }
-        .firstOrNull()
+    one("SELECT ended_at FROM tracks WHERE app = ? AND name = ?", app, name) {
+        it.longOrNull("ended_at") != null
+    }
 
 internal fun Transaction.track(app: String, name: String): String? =
-    query("SELECT name FROM tracks WHERE app = ? AND name = ?", app, name) { it.getString(1) }
-        .firstOrNull()
+    one("SELECT name FROM tracks WHERE app = ? AND name = ?", app, name) { it.getString(1) }

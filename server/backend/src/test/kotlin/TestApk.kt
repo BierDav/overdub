@@ -46,7 +46,8 @@ internal fun testApk(name: String, main: String, track: String): ByteArray {
                     replace('M', main)
                     replace('T', track)
                 }
-                to.putNextEntry(ZipEntry(entry.name))
+                // the same bytes each time, also a second later
+                to.putNextEntry(ZipEntry(entry.name).apply { time = entry.time })
                 to.write(bytes)
             }
         }

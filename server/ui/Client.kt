@@ -95,6 +95,8 @@ class Client(val platform: Platform) {
         send(HttpMethod.Delete, "/apps/$app/tokens/$token")
     }
 
+    suspend fun revokeAll(app: String) = change { send(HttpMethod.Delete, "/apps/$app/tokens") }
+
     suspend fun rollout(id: String): Rollout =
         json.decodeFromString(send(HttpMethod.Get, "/rollouts/$id"))
 
