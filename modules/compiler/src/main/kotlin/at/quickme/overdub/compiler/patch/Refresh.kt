@@ -307,7 +307,8 @@ internal class Refresh(
         slots.getOrPut(i.fn!!) {
             val all = slotsWithin(i.fn, installed.slots[i.key]?.calls.orEmpty(), text)
             val sites = if (all == null || i.fn.isInline) emptyList() else sites(i.fn, all.calls)
-            // An `if` can bring groups into a function, but still none around it.
+            // What had no group in the installed app keeps going with its callers, also if an edit
+            // brings groups into it, such as those of an `if`.
             val isInCaller = all != null && (all.keys.isEmpty() || i.key !in installed.slots)
             if (isInCaller && !i.fn.isInline) ownLayouts[i.key] = sha(all.layout)
             all?.takeIf { it.keys.isNotEmpty() } to sites
