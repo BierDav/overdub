@@ -633,7 +633,7 @@ class HotReloadTest {
         return screens(Compiler.classLoader(app.host), updates)
     }
 
-    private fun screens(app: URLClassLoader, updates: List<ByteArray>): List<String> =
+    internal fun screens(app: URLClassLoader, updates: List<ByteArray>): List<String> =
         app.use { loader ->
             @Suppress("UNCHECKED_CAST")
             loader
@@ -642,11 +642,11 @@ class HotReloadTest {
                 .invoke(null, updates) as List<String>
         }
 
-    private fun source(ui: String) = composeApp(ui) + "\nvar tap: () -> Unit = {}\n" + SESSION
-
-    private companion object {
+    internal companion object {
         /** The part of an app that shows Compose as text. */
         val NODES = composeApp("").substringBefore("fun result()")
+
+        fun source(ui: String) = composeApp(ui) + "\nvar tap: () -> Unit = {}\n" + SESSION
 
         const val SESSION =
             """

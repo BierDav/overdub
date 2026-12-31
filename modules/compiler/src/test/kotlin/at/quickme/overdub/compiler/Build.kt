@@ -105,6 +105,8 @@ internal class Build(
             "manifest" to manifest.path,
             "out" to patch.path,
             "report" to report.path,
+            *(if (mode == "dev") arrayOf("refreshed" to File(dir, "refreshed").path)
+            else emptyArray()),
             source = changed,
             expectSuccess = expectSuccess,
         ) + if (expectSuccess) report.readText() else ""

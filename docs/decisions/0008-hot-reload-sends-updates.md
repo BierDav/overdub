@@ -4,6 +4,7 @@
 - **Date:** 2026-12-23
 - **Changed:** 2026-12-28: it can also compare with a kept release.
 - **Changed** 2026-12-30. JVM development builds reuse the last comparison.
+- **Changed** 2026-12-31. A single remembered value or lambda is made again when a function behind it changes.
 
 ## Context
 
@@ -17,6 +18,17 @@ Hot reload is an update like any other, made and delivered faster:
 - `overdub dev` runs Gradle continuously and offers every new update to the running apps. They ask over iroh since [ADR 0013](0013-hot-reload-over-iroh.md), before that over HTTP.
 - `OverdubDev { … }` from `overdub-dev` waits for updates in the app, installs them and lets Compose run the changed functions again. State stays where it can.
 
+When a function changes, Compose still has what it made with the old one: a remembered value, the lambda of a list or a drawing, an argument that it takes for constant. Hot reload makes just that again:
+
+- It follows the calls from the changed function to the composable functions that keep something of it. Those come into the update as well, also unchanged. The condition of a `remember` in them gets one more flag, and the runtime sets it once while it shows the update.
+- A composable function that returns a value, such as `fun rememberTheme() = remember { Theme() }`, can have no group of its own. What it keeps then belongs to the functions that call it. They come into the update with it, because only they can run again.
+- It never starts a function anew for that. State below it, such as a counter on a screen under a remembered theme, is worth more than a fresh value.
+- It only makes again what cannot hold state: numbers, texts, enums, value classes, lists, sets and maps of them, types with `@Immutable`, `derivedStateOf` and lambdas. In doubt the old value stays.
+- It never refuses an update for that. A function that cannot be translated keeps its old value. So does content in a `val` that cannot get another value, because the start of its file or another module has read it already.
+- What was made again once stays in every update until the next normal build, listed in `build/overdub/refreshed`. Otherwise undoing an edit would bring back the installed function, which cannot refresh anything, and the state would be lost.
+
+Updates for users do not contain any of this: they take over at a start, when nothing is remembered.
+
 There is no second mechanism. Whatever hot reload shows is what users will get, and every bug that it finds is one less in updates.
 
 ## Consequences
@@ -28,6 +40,7 @@ There is no second mechanism. Whatever hot reload shows is what users will get, 
 - A missing or damaged index, a new base, changes outside ordinary function bodies or changes that affect initial values or exports can require a full comparison. Gradle logs the choice with `--info`. Set `overdub.incremental=false` in `gradle.properties` to use the original full build. For local JVM targets the CLI enables incremental compilation of common sources only when incremental updates are enabled and the Kotlin property is unset.
 - Kotlin 2.5 can report mismatched actual declarations or an internal compiler failure after a common source edit. For these diagnostics in a failed local JVM build, the CLI restarts Gradle once with a changed input on the failed Kotlin task. Gradle recompiles that module in full, using its configured build directory. The input stays fixed on later saves. If the retry also fails, the preview waits for another edit.
 - A local preview with JVM class files opens its port immediately. A Kotlin/Native output directory alone keeps the existing native startup sequence. It answers polls during the first build without offering any old update. It announces readiness and serves the app only after Gradle reports success. A failed first build keeps watching for a repair, which may reuse the previous update without rewriting it. Kept releases, shared links and agent sessions retain their own startup sequence.
+- The first edit of a function behind a remembered value compares the whole module once, because the value can be in any file. If the value is inside of content without captured variables, which Compose moves into an object, every later save does that, as for a direct edit there.
 - Android and native targets, store builds and shipping updates still compile whole modules.
 - `overdub-dev` runs any code that the server sends, without a signature. It must never be part of a store build.
 - The status was *proposed* until 2026-12-24, when it was tried on an iPhone, the main reason to have it.

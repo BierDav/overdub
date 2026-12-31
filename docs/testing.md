@@ -12,7 +12,7 @@ An update has to behave exactly like a new native version. These are the tests t
 | `server/try-image.sh <image>` | Starts the image of the server and looks at it from outside: health, console, sign-in, data after a new container, and its end. Needs Docker. CI does it on amd64 and on arm64. | seconds |
 | `./gradlew :overdub-cli:test :overdub-dev:jvmTest` | Every command, and both ends of hot reload over iroh: who gets which update, the key, and the cable to Android devices, also after it was pulled out. Without any other computer. | seconds |
 | `./gradlew :overdub-gradle-plugin:test --tests '*UpdateCommandTest*'` | A part of the tests of the plugin: `overdub update` for two releases and for an app of two modules, with good and refused updates and code that does not compile. | 1 to 2 min |
-| `python3 scripts/test-incremental.py [2.4.21]` | Checks that the first dev build compiles each module once, then compares successive JVM dev updates byte for byte against a separate full build after each edit, revert, failed compilation and cache loss. Includes overload selection across files and modules when a generic return type, getter, annotation or nullability changes. | several minutes |
+| `python3 scripts/test-incremental.py [2.4.21]` | Checks that the first dev build compiles each module once, then compares successive JVM dev updates byte for byte against a separate full build after each edit, revert, failed compilation and cache loss. Includes remembered values behind an edited function and overload selection across files and modules when a generic return type, getter, annotation or nullability changes. | several minutes |
 | `python3 scripts/test-release.py` | Checks that prereleases stop before Central credentials are read and verifies the ZIPs and version tags in a temporary local registry. Requires crane, zip and jq. | seconds |
 
 The times are from an Apple laptop with a warm Gradle daemon.
@@ -40,7 +40,7 @@ Follow the [DotKt build and test instructions](../modules/dotkt/README.md). The 
 - **Anything in `modules/runtime`:** its own tests, and on a Mac the ones of the Gradle plugin. After a change to the interpreter also the [benchmarks](benchmarks.md), before and after.
 - **`Reports.kt`, `CrashTrace.kt` or anything else that the app sends:** also the tests of the server.
 - **`ResourceFiles.kt`, or a new version of Compose:** `:overdub-gradle-plugin:test --tests '*ResourcesTest*'`, and the check by hand below.
-- **`modules/dev`, `HotReload.kt`, `Dev.kt` or `DevServer.kt`:** `:overdub-compiler:test --tests '*HotReload*'`, `:overdub-cli:test :overdub-dev:jvmTest`, `:overdub-gradle-plugin:test --tests '*DevReleaseTest*'` (`overdub dev` with a running app and only kept releases), and on a Mac `:overdub-gradle-plugin:test --tests '*NativeAppTest*'`. Then try it in [`samples/counter`](../samples/counter) and look at the window: keep a counter above zero and check that it survives.
+- **`modules/dev`, `HotReload.kt`, `Refresh.kt`, `Dev.kt` or `DevServer.kt`:** `:overdub-compiler:test --tests '*HotReload*'`, `:overdub-cli:test :overdub-dev:jvmTest`, `:overdub-gradle-plugin:test --tests '*DevReleaseTest*'` (`overdub dev` with a running app and only kept releases), and on a Mac `:overdub-gradle-plugin:test --tests '*NativeAppTest*'`. Then try it in [`samples/counter`](../samples/counter) and look at the window: keep a counter above zero and check that it survives.
 
 ## Development UI
 
