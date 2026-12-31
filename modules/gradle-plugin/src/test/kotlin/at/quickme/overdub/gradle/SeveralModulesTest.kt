@@ -404,7 +404,8 @@ class SeveralModulesTest {
         val all = "plugins {\n$compose version \"1.13.0\" apply false"
         root.writeText(root.readText().replace("plugins {", all))
         val design = File(app.dir, "design/build.gradle.kts")
-        design.writeText(design.readText().replace("plugins {", "plugins {\n$compose"))
+        val both = "kotlin(\"plugin.compose\")\n$compose"
+        design.writeText(design.readText().replace("plugins {", "plugins {\n$both"))
         write(old = true)
         for (target in listOf("KotlinIosArm64", "KotlinIosSimulatorArm64") + more) {
             val update = "overdubUpdate" + target.removePrefix("Kotlin").removeSuffix("Main")

@@ -84,7 +84,6 @@ when (Updates.check().kind) {
 
 **Also:**
 
-- An update for iOS works if a module of the app also has a JVM or Android target. Before, the update build took the files of the wrong target and said "the release has no files of the module", so that the change needed a store release.
 - **An update gets the code of the right target if another module has several**, such as Android, iOS and a JVM target. Before, Overdub took the files of any of them: the update was refused because "the release has no files of the module", or it contained the code of the wrong target without a word. A release that was kept with the wrong files needs a new store build. A module without Overdub that uses the Compose plugin and has several iOS or macOS targets no longer stops the build with "several available matching variants".
 - An update can turn a lambda into a `fun interface` or a Java interface such as `Comparator` if the app does the same with a function reference, as in `Comparator(::compare)`. Before, it crashed with a `ClassCastException`. This needs a new store build.
 - **Android: an update is refused if a resource, an asset, a native library, a rule for R8 or a manifest has changed, whatever folder it is in.** Before, Overdub only looked into `src/androidMain`. A changed string in `src/main/res` or in generated resources gave an update without it, and nobody said so.
