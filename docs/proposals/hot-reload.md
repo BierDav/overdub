@@ -69,7 +69,7 @@ export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.project.overdub.android=true"
 
 If Gradle cannot restore `buildFusService` in the composite build, retry the APK build with `--no-configuration-cache`. Rebuild the app after changing the Overdub libraries themselves.
 
-Tap the bar and choose the computer. Opening controls keeps the app composed. A snapshot holds one running edit until you resume, switch or leave. It is never written to disk. A disconnect keeps the current code visible. Amber shows an interruption or recovery. A broken mark in red means the build, connection setup or edit failed. Diagnostics for compiler errors stay in the terminal.
+Tap the bar and choose the computer. Opening controls keeps the app composed. A snapshot holds one running edit until you resume, switch or leave. It is never written to disk. A disconnect keeps the current code visible. Amber shows an interruption or recovery. A broken mark in red means the build, connection setup or edit failed. If the code does not compile, the open controls show the first errors with file and line.
 
 The frame accepts a raw checkout key, `overdub://dev/…` or a signed HTTPS live link. Forward links with `incomingLink` and clear them in `onLinkHandled`. The app always asks before connecting. Compare the full raw key or the signed computer fingerprint with the terminal. The last five approved checkouts are saved locally. A computer is recognized while one of its signed checkouts remains. Desktop saves choices per checkout when a build computer is available and per build otherwise. Mobile apps use their own preferences. When Android recreates the activity, the app reconnects to the selected server. Recreation ends a snapshot and closes any pending review. A new process still starts disconnected.
 
@@ -148,7 +148,7 @@ Only a lost connection has an indefinite animation. The default `DevWaitTrack.Ti
 OverdubDevFrame(OverdubApp, waitTrack = DevWaitTrack.Breath) { App() }
 ```
 
-The client adds `ui/2` and the last build token to its ordinary poll. The reply header carries the token, byte count, elapsed milliseconds and expected milliseconds. The token changes on a new build, task milestone, success or failure. A change wakes the poll even without an update. Compiler text and source paths stay on the computer. Older hosts return the original unframed bytes. New hosts also send those bytes to clients without the UI.
+The client adds `ui/2` and the last build token to its ordinary poll. The reply header carries the token, byte count, elapsed milliseconds and expected milliseconds. The token changes on a new build, task milestone, success or failure. A change wakes the poll even without an update. The header never has compiler text. For a failed build the client asks once with `errors/1` and gets the first 2,000 characters of the errors, with paths relative to the project. `overdub share --live` keeps them on the computer, because others have that link. Older hosts answer nothing to this, and the controls then point to the terminal. Older hosts return the original unframed bytes. New hosts also send those bytes to clients without the UI.
 
 ## Try it
 

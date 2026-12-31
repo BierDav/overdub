@@ -237,6 +237,8 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
                 known = known,
                 phones = agents?.phones,
                 apkFeed = apkFeed?.toFile()?.canonicalFile,
+                // Whoever has a link to try the app need not see its source.
+                root = root.takeIf { !isShared },
             ) {
                 echo(it)
             }

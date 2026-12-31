@@ -5,6 +5,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 ## Unreleased
 
 - A `@Serializable` class with an `init` block compiles in every order of the plugins. Before, Kotlin stopped with "Exception while generating code for internal constructor" if the app applied `plugin.serialization` after Overdub.
+- If a hot reload build fails because of the code, the controls show the errors of the compiler with file and line. `overdub share --live` does not send them. Update both `overdub` and the app.
 - An `object`, a companion or an enum that exists only in an update fails like in a native build if its initializer throws: with an `Error` that has the exception as its cause, and it does not run again. Before, the app got the exception itself, and the initializer ran at every use.
 - An update can go away while other threads run it. A call that had just begun could end in a `NullPointerException`. Other threads now also see an object of an update with everything that its initializer has set.
 - Hot reload keeps the state of the screen when you edit a constant top-level `val`, such as `val title = "Shop"`, again and again. Before, the whole UI started anew with the second edit.

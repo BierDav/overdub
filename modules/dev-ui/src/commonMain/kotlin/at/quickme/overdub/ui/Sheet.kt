@@ -297,7 +297,10 @@ private fun Session(state: Controls) {
         CRASHED -> {
             Hint(
                 when (phase) {
-                    BUILD_FAILED -> "Check the build output on $name. Fix the error and save again."
+                    BUILD_FAILED ->
+                        if (state.activity.reason == null)
+                            "Check the build output on $name. Fix the error and save again."
+                        else "Fix the error and save again."
                     NEEDS_BUILD ->
                         "Build and install the app again, or undo the incompatible change and save."
                     REFUSED ->
@@ -308,7 +311,7 @@ private fun Session(state: Controls) {
                     else -> "Recovery failed. Stop the preview and reopen the app."
                 }
             )
-            state.activity.reason?.let { Code(it.take(500)) }
+            state.activity.reason?.let { Code(it.take(2000)) }
             Action("Switch server", Style.Secondary, switch)
         }
         else -> {

@@ -32,14 +32,19 @@ class DevReleaseTest {
         File(dir, "build/classpath.txt").copyTo(File(dir, "classpath.txt"))
         for (name in listOf("build", ".gradle")) File(dir, name).deleteRecursively()
         app.useGradleOfThisBuild()
-        screen("changed")
+        screen("changed\" + missing + \"")
 
         Dev().use { dev ->
             val link = dev.waitFor("overdub://dev/")
             dev.waitFor("waiting for the app, to see which build it is")
             val shown = CompletableFuture.supplyAsync { start("1.0", link) }
             assertEquals("waiting for changes of desktop 1.0", dev.waitFor("waiting for changes"))
-            assertEquals("one, changed", shown.get(3, TimeUnit.MINUTES))
+            assertEquals(
+                "src/commonMain/kotlin/App.kt:3:79 Unresolved reference 'missing'.",
+                errorsInApp(),
+            )
+            screen("changed")
+            assertEquals("one, changed", shown.get(6, TimeUnit.MINUTES))
         }
         assertFalse(File(dir, "build/overdub/installed").exists(), "the app is not built again")
 
@@ -156,6 +161,15 @@ class DevReleaseTest {
         }
     }
 
+    private fun errorsInApp(): String {
+        val file = File(dir, "errors.txt")
+        repeat(1200) {
+            if (file.exists() && file.length() > 0) return file.readText()
+            Thread.sleep(100)
+        }
+        error("the app got no errors")
+    }
+
     private fun installed(release: String) = File(dir, "installed/$release")
 
     private fun start(release: String, link: String) =
@@ -211,7 +225,7 @@ class DevReleaseTest {
             """
             import androidx.compose.runtime.*
             import at.quickme.overdub.app.OverdubApp
-            import at.quickme.overdub.dev.OverdubDev
+            import at.quickme.overdub.dev.*
             import kotlinx.coroutines.*
 
             private object Nothing : AbstractApplier<Unit>(Unit) {
@@ -228,9 +242,18 @@ class DevReleaseTest {
                 launch(clock, start = CoroutineStart.UNDISPATCHED) { recomposer.runRecomposeAndApplyChanges() }
                 val texts = LinkedHashSet<String>()
                 Composition(Nothing, recomposer).setContent {
-                    OverdubDev(OverdubApp, args[0]) { Screen { texts += it } }
+                    OverdubDevSession(
+                        OverdubApp,
+                        args[0],
+                        onActivity = {
+                            if (it.phase == DevPhase.BUILD_FAILED)
+                                java.io.File("errors.txt").writeText(it.reason.orEmpty())
+                        },
+                    ) {
+                        Screen { texts += it }
+                    }
                 }
-                for (frame in 1L..15_000L) {
+                for (frame in 1L..30_000L) {
                     delay(10)
                     clock.sendFrame(frame * 16_000_000)
                     if (texts.size == 2) break
