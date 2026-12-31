@@ -16,6 +16,12 @@ import kotlinx.serialization.json.Json
 private const val MAX_CRASHES = 20
 private const val SAME_CRASH = 4
 private const val POINTS = 48
+
+/** Of signals, for each rollout. */
+internal const val MAX_NAMES = 1_000
+
+/** Of an update, such as `1.4.0`. */
+internal const val MAX_LABEL = 200
 private val RECENT = 30.days.inWholeMilliseconds
 
 /** Counted like a signal, but no signal can have this name. */
@@ -48,14 +54,13 @@ internal class Row(r: ResultSet) {
 
 /** Only the one of the same track: others go on next to it. */
 internal fun Transaction.newest(app: String, track: String, feed: String): Row? =
-    query(
-            "SELECT * FROM rollouts WHERE app = ? AND track = ? AND feed = ? ORDER BY number DESC LIMIT 1",
-            app,
-            track,
-            feed,
-            row = ::Row,
-        )
-        .firstOrNull()
+    one(
+        "SELECT * FROM rollouts WHERE app = ? AND track = ? AND feed = ? ORDER BY number DESC LIMIT 1",
+        app,
+        track,
+        feed,
+        row = ::Row,
+    )
 
 internal fun Transaction.isNewest(row: Row) = newest(row.app, row.track, row.feed)?.id == row.id
 
@@ -83,13 +88,12 @@ internal fun Transaction.failed(rollout: Row) =
     )
 
 internal fun Transaction.resumedAt(rollout: Row): Long =
-    query(
-            "SELECT max(happened_at) FROM events WHERE rollout = ? AND what = 'resumed'",
-            rollout.id,
-        ) {
-            it.getLong(1)
-        }
-        .firstOrNull() ?: 0
+    one(
+        "SELECT max(happened_at) FROM events WHERE rollout = ? AND what = 'resumed'",
+        rollout.id,
+    ) {
+        it.getLong(1)
+    } ?: 0
 
 /** Devices of the same builds that were there since it began and do not have it. */
 internal fun Transaction.others(rollout: Row) =
@@ -102,11 +106,46 @@ internal fun Transaction.others(rollout: Row) =
         rollout.id,
     )
 
-internal fun Transaction.amounts(rollout: Row): Map<Pair<String, Boolean>, Long> =
-    query("SELECT name, has_update, amount FROM signals WHERE rollout = ?", rollout.id) {
+/** Anybody can make up names. At some point only those count that the plan looks at. */
+internal fun Transaction.add(rollout: Row, hasUpdate: Boolean, signals: List<Pair<String, Int>>) {
+    val isFull = count("SELECT count(*) FROM signals WHERE rollout = ?", rollout.id) >= MAX_NAMES
+    val kind = if (hasUpdate) 1 else 0
+    // in the same order for every device, or two of them wait for each other in PostgreSQL
+    for ((name, amount) in signals.sortedBy { it.first }) {
+        if (isFull && name != CHECK_INS && name !in rollout.plan.stop.signals)
+            run(
+                "UPDATE signals SET amount = amount + ? WHERE rollout = ? AND name = ? AND has_update = ?",
+                amount,
+                rollout.id,
+                name,
+                kind,
+            )
+        else
+            run(
+                """INSERT INTO signals (rollout, name, has_update, amount) VALUES (?, ?, ?, ?)
+                ON CONFLICT (rollout, name, has_update) DO UPDATE SET amount = signals.amount + excluded.amount""",
+                rollout.id,
+                name,
+                kind,
+                amount,
+            )
+    }
+}
+
+/** Those that the plan looks at, and the most frequent ones of the others. */
+internal fun Transaction.amounts(rollout: Row): Map<Pair<String, Boolean>, Long> {
+    val names = rollout.plan.stop.signals.keys + CHECK_INS
+    return query(
+            """SELECT name, has_update, amount FROM signals WHERE rollout = ? ORDER BY CASE WHEN name IN
+            (${names.joinToString { "?" }}) THEN 0 ELSE 1 END, amount DESC LIMIT ?""",
+            rollout.id,
+            *names.toTypedArray(),
+            2 * names.size + MAX_NAMES,
+        ) {
             (it.getString(1) to (it.getInt(2) == 1)) to it.getLong(3)
         }
         .toMap()
+}
 
 internal fun Transaction.signals(rollout: Row): List<Signal> {
     val amounts = amounts(rollout)
@@ -145,7 +184,7 @@ internal fun Transaction.summary(row: Row, time: Long) =
             ),
         undo =
             query(
-                    "SELECT DISTINCT label FROM files WHERE rollout = ? AND is_back = 1 ORDER BY label",
+                    "SELECT DISTINCT substr(label, 1, $MAX_LABEL) FROM files WHERE rollout = ? AND is_back = 1 ORDER BY 1 LIMIT 20",
                     row.id,
                 ) {
                     it.getString(1)
@@ -159,17 +198,19 @@ internal fun Transaction.summary(row: Row, time: Long) =
 internal fun Transaction.details(row: Row, time: Long): Rollout {
     val offers =
         query(
-            "SELECT build, running_at, failed_at FROM offers WHERE rollout = ? AND running_at IS NOT NULL",
-            row.id,
-        ) {
-            Triple(it.getString(1), it.getLong(2), it.longOrNull("failed_at"))
-        }
+                """SELECT build, count(*), count(failed_at) FROM offers
+                WHERE rollout = ? AND running_at IS NOT NULL GROUP BY build LIMIT 1000""",
+                row.id,
+            ) {
+                it.getString(1) to (it.getInt(2) to it.getInt(3))
+            }
+            .toMap()
     val builds =
         query(
-            """SELECT f.build, f.label, coalesce((SELECT size FROM apks WHERE rollout = f.rollout), length(f.content)) AS size, (SELECT min(target) FROM releases WHERE app = ? AND build = f.build) AS target,
+            """SELECT f.build, substr(f.label, 1, $MAX_LABEL) AS label, coalesce((SELECT size FROM apks WHERE rollout = f.rollout), length(f.content)) AS size, (SELECT min(target) FROM releases WHERE app = ? AND build = f.build) AS target,
             (SELECT count(*) FROM devices d WHERE d.app = ? AND d.build = f.build AND d.seen_at > ?) AS eligible,
             (SELECT max(platform) FROM devices d WHERE d.app = ? AND d.build = f.build) AS platform
-            FROM files f WHERE f.rollout = ? AND f.is_back = 0 ORDER BY f.label, f.build""",
+            FROM files f WHERE f.rollout = ? AND f.is_back = 0 ORDER BY 2, f.build LIMIT 1000""",
             row.app,
             row.app,
             time - RECENT,
@@ -183,8 +224,8 @@ internal fun Transaction.details(row: Row, time: Long): Rollout {
                 r.getString("target") ?: r.getString("platform"),
                 r.getInt("size"),
                 r.getInt("eligible"),
-                offers.count { it.first == build },
-                offers.count { it.first == build && it.third != null },
+                offers[build]?.first ?: 0,
+                offers[build]?.second ?: 0,
             )
         }
     return summary(row, time)
@@ -212,17 +253,42 @@ internal fun Transaction.details(row: Row, time: Long): Rollout {
                 ) {
                     Event(it.getLong(1), it.getString(2), it.getString(3))
                 },
-            history = history(row, time, offers.map { it.second }, offers.mapNotNull { it.third }),
+            history = history(row, time),
         )
 }
 
 /** At most [POINTS] of them, from the beginning to now or to the last change. */
-private fun history(row: Row, time: Long, ran: List<Long>, failed: List<Long>): List<Point> {
-    if (ran.isEmpty()) return emptyList()
-    val end = if (row.state.isActive) time else maxOf(ran.max(), failed.maxOrNull() ?: 0) + 1
+private fun Transaction.history(row: Row, time: Long): List<Point> {
+    val last =
+        one(
+            """SELECT coalesce(max(running_at), 0), coalesce(max(failed_at), 0) FROM offers
+            WHERE rollout = ? AND running_at IS NOT NULL""",
+            row.id,
+        ) {
+            maxOf(it.getLong(1), it.getLong(2))
+        } ?: 0
+    if (last == 0L) return emptyList()
+    val end = if (row.state.isActive) time else last + 1
     val width = maxOf((end - row.createdAt) / POINTS, 1)
+    // how many at each of the points, counted in the database: it can be every device there is
+    fun until(column: String): List<Int> {
+        val parts =
+            query(
+                """SELECT ($column - ? + ?) / ?, count(*) FROM offers
+                WHERE rollout = ? AND running_at IS NOT NULL AND $column IS NOT NULL
+                GROUP BY 1 LIMIT 1000""",
+                row.createdAt,
+                width - 1,
+                width,
+                row.id,
+            ) {
+                minOf(it.getInt(1), POINTS) to it.getInt(2)
+            }
+        return (0..POINTS).map { i -> parts.filter { it.first <= i }.sumOf { it.second } }
+    }
+    val ran = until("running_at")
+    val failed = until("failed_at")
     return (0..POINTS).map { i ->
-        val at = if (i == POINTS) end else row.createdAt + i * width
-        Point(at, ran.count { it <= at }, failed.count { it <= at })
+        Point(if (i == POINTS) end else row.createdAt + i * width, ran[i], failed[i])
     }
 }

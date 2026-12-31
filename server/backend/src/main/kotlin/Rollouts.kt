@@ -45,7 +45,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         ) : this(
             row.getString("file"),
             Row(row),
-            row.getString("label").isEmpty() &&
+            row.getInt("is_shipped") == 1 &&
                 row.getString("state") == State.DONE.name &&
                 row.getString("plan") == AT_ONCE,
         )
@@ -83,15 +83,14 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             return@use offer(open, build, report, time)
         }
         val before =
-            query(
-                    "SELECT number, measured_at FROM devices WHERE app = ? AND id = ? AND build = ?",
-                    app,
-                    report.device,
-                    build,
-                ) {
-                    Before(it.getLong(1), it.getLong(2))
-                }
-                .firstOrNull()
+            one(
+                "SELECT number, measured_at FROM devices WHERE app = ? AND id = ? AND build = ?",
+                app,
+                report.device,
+                build,
+            ) {
+                Before(it.getLong(1), it.getLong(2))
+            }
         val isLong = before != null && time - before.since >= 10.minutes.inWholeMilliseconds
         val goesOn = before != null && before.number == (report.running ?: 0L) && !isLong
         run(
@@ -116,14 +115,13 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         val end = if (isApk) null else end(app, build)
         if (end != null && report.running != null && report.running < end.rollout.number)
             return@use offer(listOf(end), build, report, time)
-        query(
+        one(
                 "SELECT * FROM rollouts WHERE app = ? AND number = ? AND state = ?",
                 app,
                 report.running ?: 0L,
                 State.UNDONE.name,
                 row = ::Row,
             )
-            .firstOrNull()
             ?.let {
                 return@use back(it, build)
             }
@@ -134,7 +132,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     /** The newest first. */
     private fun Transaction.offered(app: String, track: String?, build: String): List<File> =
         query(
-            """SELECT r.*, f.name AS file, f.label AS label FROM rollouts r JOIN files f ON f.rollout = r.id
+            """SELECT r.*, f.name AS file, $IS_SHIPPED FROM rollouts r JOIN files f ON f.rollout = r.id
             WHERE r.app = ? AND f.build = ? AND f.is_back = 0 AND (r.track = ? OR ? = '')
             ORDER BY r.number DESC LIMIT 20""",
             app,
@@ -154,7 +152,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         val offers =
             query(
                     """SELECT o.rollout, r.number, o.failed_at FROM offers o JOIN rollouts r ON r.id = o.rollout
-                WHERE o.device = ? AND o.build = ? AND r.app = ? AND r.track = ?""",
+                WHERE o.device = ? AND o.build = ? AND r.app = ? AND r.track = ? ORDER BY r.number DESC LIMIT 100""",
                     report.device,
                     build,
                     lane.app,
@@ -203,14 +201,13 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     }
 
     private fun Transaction.back(rollout: Row, build: String): String =
-        query(
+        one(
                 "SELECT name FROM files WHERE rollout = ? AND build = ? AND is_back = 1",
                 rollout.id,
                 build,
             ) {
                 it.getString(1)
             }
-            .firstOrNull()
             .orEmpty()
 
     /** Writes down what the device says about the updates that it was offered. */
@@ -231,13 +228,12 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         if (report.failed != null) {
             set("running_at", report.failed)
             if (set("failed_at", report.failed) > 0)
-                query(
+                one(
                         "SELECT * FROM rollouts WHERE app = ? AND number = ?",
                         app,
                         report.failed,
                         row = ::Row,
                     )
-                    .firstOrNull()
                     ?.let { check(it) }
         }
         val crash = report.crash ?: return
@@ -279,15 +275,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         if (before.since < maxOf(rollout.createdAt, resumedAt(rollout))) return
         val signals =
             report.signals.filter { (it.update ?: 0) == before.number }.map { it.name to it.amount }
-        // in the same order for every device, or two of them wait for each other in PostgreSQL
-        for ((name, amount) in (signals + (CHECK_INS to 1)).sortedBy { it.first }) run(
-            """INSERT INTO signals (rollout, name, has_update, amount) VALUES (?, ?, ?, ?)
-            ON CONFLICT (rollout, name, has_update) DO UPDATE SET amount = signals.amount + excluded.amount""",
-            rollout.id,
-            name,
-            if (before.number == rollout.number) 1 else 0,
-            amount,
-        )
+        add(rollout, before.number == rollout.number, signals + (CHECK_INS to 1))
     }
 
     /** A device keeps its place in a rollout, and has another one in the next. */
@@ -310,15 +298,14 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         action: suspend (ByteArray) -> Unit,
     ): Boolean {
         suspend fun <T> read(what: String, value: (ResultSet) -> T): T? = db.use {
-            query(
-                    """SELECT $what FROM files f JOIN rollouts r ON r.id = f.rollout
+            one(
+                """SELECT $what FROM files f JOIN rollouts r ON r.id = f.rollout
             WHERE r.app = ? AND f.build = ? AND f.name = ?""",
-                    app,
-                    build,
-                    name,
-                    row = value,
-                )
-                .firstOrNull()
+                app,
+                build,
+                name,
+                row = value,
+            )
         }
         val size = read("length(f.content)") { it.getLong(1) } ?: return false
         val load = suspend {
@@ -338,14 +325,15 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
      * it, and nothing could follow.
      */
     internal fun Transaction.lastNumber(app: String): Long =
-        query(
+        checkNotNull(
+            one(
                 "SELECT max(number) FROM rollouts WHERE app = ? AND number <= ?",
                 app,
                 now() + MAX_AHEAD,
             ) {
                 it.getLong(1)
             }
-            .first()
+        )
 
     /** The builds of the [app] whose updates a [Withdrawal] has left. */
     suspend fun withUpdates(app: String): List<String> = db.use { withUpdates(app) }
@@ -369,10 +357,9 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             // so that a second one waits here until this one is done, also with PostgreSQL
             run("UPDATE apps SET id = id WHERE id = ?", app)
             val (key, plan) =
-                query("SELECT public_key, plan FROM apps WHERE id = ?", app) {
-                        it.getString(1) to it.getString(2)
-                    }
-                    .firstOrNull() ?: throw Refused("There is no app $app.", NOT_FOUND)
+                one("SELECT public_key, plan FROM apps WHERE id = ?", app) {
+                    it.getString(1) to it.getString(2)
+                } ?: throw Refused("There is no app $app.", NOT_FOUND)
             val release = apk?.let { verifiedApk(files.single(), key) }
             val signed =
                 if (release == null) files.map { checked(it, key) }
@@ -384,6 +371,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             if (track(app, track) != null)
                 throw Refused("The track $track belongs to a branch. Use another channel.")
             val newest = newest(app, track, feed)
+            if (feed != "" && newest == null) checkFeeds(app)
             // the number is also how a device says what it runs, so no other track may have it
             val taken =
                 count(
@@ -523,7 +511,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             // whoever signs it can call it anything, also nothing
             val label =
                 if (update.payload.contentEquals(Overdub.nothing(build))) ""
-                else name.ifBlank { "without a name" }
+                else name.ifBlank { "without a name" }.take(MAX_LABEL)
             Checked(file, update.number, update.order, update.isBack, build, label)
         } catch (e: PatchError) {
             throw Refused(e.message.orEmpty(), cause = e)
@@ -535,32 +523,47 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     // ---- the procedure
 
     /** Looks at all rollouts that run. Call it every now and then. */
-    suspend fun tick() = db.use {
-        forget()
-        val ids =
-            query(
-                "SELECT id FROM rollouts WHERE state IN (?, ?) ORDER BY id",
-                State.RUNNING.name,
-                State.WAITING.name,
-            ) {
-                it.getString(1)
-            }
-        for (id in ids) {
-            val rollout = locked(id)
-            if (check(rollout) || rollout.state != State.RUNNING) continue
-            if (!isOver(rollout)) continue
-            val devices = devices(rollout)
-            val enough = rollout.plan.stop.devices
-            if (devices < enough) {
-                // also at the end: when it is done, nothing pauses it any more
-                val what =
-                    if (rollout.step < rollout.plan.steps.lastIndex) "The next step waits"
-                    else "It stays under watch"
-                val reason =
-                    "$what until $enough devices have run it, now $devices. You can also go on by hand."
-                run("UPDATE rollouts SET reason = ? WHERE id = ?", reason, rollout.id)
-            } else next(rollout, null)
+    suspend fun tick() {
+        db.use { forget() }
+        // updates first: there may be many channels of APKs
+        for (isApk in listOf(0, 1)) {
+            var last = ""
+            do {
+                val ids = db.use {
+                    query(
+                        """SELECT id FROM rollouts WHERE state IN (?, ?) AND id > ?
+                        AND CASE WHEN feed = '' THEN 0 ELSE 1 END = ? ORDER BY id LIMIT $BATCH""",
+                        State.RUNNING.name,
+                        State.WAITING.name,
+                        last,
+                        isApk,
+                    ) {
+                        it.getString(1)
+                    }
+                }
+                // each in a transaction of its own, or a withdrawal would wait for all of them
+                for (id in ids) db.use { look(id) }
+                last = ids.lastOrNull().orEmpty()
+            } while (ids.isNotEmpty())
         }
+    }
+
+    private fun Transaction.look(id: String) {
+        // its app may be gone by now
+        if (run("UPDATE rollouts SET id = id WHERE id = ?", id) == 0) return
+        val rollout = row(id)
+        if (check(rollout) || rollout.state != State.RUNNING || !isOver(rollout)) return
+        val devices = devices(rollout)
+        val enough = rollout.plan.stop.devices
+        if (devices < enough) {
+            // also at the end: when it is done, nothing pauses it any more
+            val what =
+                if (rollout.step < rollout.plan.steps.lastIndex) "The next step waits"
+                else "It stays under watch"
+            val reason =
+                "$what until $enough devices have run it, now $devices. You can also go on by hand."
+            run("UPDATE rollouts SET reason = ? WHERE id = ?", reason, rollout.id)
+        } else next(rollout, null)
     }
 
     private fun isOver(rollout: Row) =
@@ -734,7 +737,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     }
 
     private fun Transaction.row(id: String) =
-        query("SELECT * FROM rollouts WHERE id = ?", id, row = ::Row).firstOrNull()
+        one("SELECT * FROM rollouts WHERE id = ?", id, row = ::Row)
             ?: throw Refused("There is no such rollout.", NOT_FOUND)
 
     /** Only from the state that was read: two servers or two people may do it at the same time. */
@@ -757,7 +760,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         )
 
     suspend fun rollout(id: String): Rollout? = db.use {
-        query("SELECT * FROM rollouts WHERE id = ?", id, row = ::Row).firstOrNull()?.let {
+        one("SELECT * FROM rollouts WHERE id = ?", id, row = ::Row)?.let {
             details(it, now())
         }
     }
@@ -786,6 +789,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         /** One day, for time zones that somebody has set wrong. */
         private const val MAX_AHEAD = 24L * 60 * 60 * 1000
         private const val MAX_TITLE = 120
+        private const val BATCH = 500
         private const val NAME = 32
     }
 }

@@ -72,21 +72,24 @@ internal fun Transaction.withUpdates(app: String): List<String> =
 internal fun shown(builds: List<String>) =
     builds.take(MAX_BUILDS).joinToString(" ") +
         if (builds.size <= MAX_BUILDS) ""
-        else "\nThere are even more. Those of the releases in your repository come first."
+        else
+            "\nThere are even more. The first ones are those of the releases that the server has read from your repository."
 
 private const val MAX_BUILDS = 1_000
 
+/** Not the label itself: an earlier server has taken any length, and all devices ask for it. */
+internal const val IS_SHIPPED = "CASE WHEN f.label = '' THEN 1 ELSE 0 END AS is_shipped"
+
 /** The last [Withdrawal] of the [build]. */
 internal fun Transaction.end(app: String, build: String): Rollouts.File? =
-    query(
-            """SELECT r.*, f.name AS file, f.label AS label FROM rollouts r JOIN files f ON f.rollout = r.id
+    one(
+        """SELECT r.*, f.name AS file, $IS_SHIPPED FROM rollouts r JOIN files f ON f.rollout = r.id
             WHERE r.app = ? AND r.track = ? AND r.state = ? AND r.plan = ? AND f.build = ?
             AND f.is_back = 0 AND f.label = '' ORDER BY r.number DESC LIMIT 1""",
-            app,
-            MAIN_TRACK,
-            State.DONE.name,
-            AT_ONCE,
-            build,
-            row = Rollouts::File,
-        )
-        .firstOrNull()
+        app,
+        MAIN_TRACK,
+        State.DONE.name,
+        AT_ONCE,
+        build,
+        row = Rollouts::File,
+    )

@@ -27,6 +27,8 @@ class Report(
 
         const val MAX_SIZE = 32 * 1024
         private const val MAX_SIGNAL = 10_000
+        /** An app has at most 50. */
+        private const val MAX_SIGNALS = 100
         private val ID = Regex("[0-9a-f]{32}")
         private val PLATFORMS = setOf("android", "ios", "macos", "desktop")
 
@@ -52,7 +54,7 @@ class Report(
                     },
                 groups = all("group").filterTo(HashSet(), Plan.WORD::matches),
                 signals =
-                    all("signal").mapNotNull { line ->
+                    all("signal").take(MAX_SIGNALS).mapNotNull { line ->
                         val (update, amount, name) =
                             line.split(' ').takeIf { it.size == 3 } ?: return@mapNotNull null
                         val count = amount.toIntOrNull()?.coerceIn(0, MAX_SIGNAL)

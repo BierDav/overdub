@@ -196,17 +196,15 @@ class Signing(
     }
 
     private fun Transaction.row(app: String): Row? =
-        query("SELECT package, public_key, secret FROM signing WHERE app = ?", app) {
-                Row(it.getString(1), it.getString(2), it.getString(3))
-            }
-            .firstOrNull()
+        one("SELECT package, public_key, secret FROM signing WHERE app = ?", app) {
+            Row(it.getString(1), it.getString(2), it.getString(3))
+        }
 
     /** Null if the token was not made for signing. */
     private fun Transaction.keyOf(app: String, token: String): String? =
-        query("SELECT signing_key FROM tokens WHERE app = ? AND hash = ?", app, Auth.hash(token)) {
+        one("SELECT signing_key FROM tokens WHERE app = ? AND hash = ?", app, Auth.hash(token)) {
                 it.getString(1)
             }
-            .firstOrNull()
             ?.let(ofToken(token)::open)
 
     private fun Transaction.unlocked(app: String, token: String): Pair<Row, String> {

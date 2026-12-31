@@ -1,0 +1,162 @@
+package at.quickme.overdub.server
+
+import at.quickme.overdub.apk.ApkRelease
+import at.quickme.overdub.console.App
+import at.quickme.overdub.console.Plan
+import at.quickme.overdub.console.State
+import at.quickme.overdub.console.Step
+import at.quickme.overdub.console.Stop
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpStatusCode
+import java.io.File
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * Anybody can make up devices, and whoever has stolen a key and a token can upload as much as they
+ * like. The server has to go on, or nobody could end that key.
+ */
+internal class LimitsTest : TestServer() {
+    private val sources =
+        File("src/main/kotlin").listFiles().orEmpty().associate { it.name to it.readText() }
+
+    /** Of one row there is only one, see [Transaction.one]. */
+    @Test
+    fun `every query has a limit`() {
+        val sql =
+            Regex("\\bquery\\(\\s*(\"{3}.*?\"{3}|\"SELECT .*?\")", RegexOption.DOT_MATCHES_ALL)
+        val all = sources.flatMap { (file, text) ->
+            sql.findAll(text).map { "$file: ${it.groupValues[1]}" }
+        }
+        assertTrue(all.size > 15, "$all")
+        assertEquals(emptyList(), all.filter { "LIMIT" !in it })
+    }
+
+    /** An earlier server has taken names of any length. That of an APK is short. */
+    @Test
+    fun `no query reads the whole name of an update`() {
+        val allowed = listOf("substr(f.label", "f.label = ''", "a.size AS size, f.label AS label")
+        val rest =
+            sources.values
+                .flatMap { it.lines() }
+                .map { line ->
+                    allowed.fold(line) { left, one -> left.replace(one, "") }
+                }
+        assertEquals(emptyList(), rest.filter { "f.label" in it })
+    }
+
+    @Test
+    fun `a long name of an update is cut`() = test {
+        connect()
+        number += 10
+        // the length has two bytes from 128 on
+        val name = "a".repeat(300)
+        val code =
+            UPDATE.replace("05312e342e30", "ac02" + name.toByteArray().toHexString())
+                .hexToByteArray()
+        val answer = publish(listOf(signed(BUILD, number, code)))
+        assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
+        assertEquals(name.take(200), rollout().builds.single().name)
+        assertEquals(200, db.use { count("SELECT max(length(label)) FROM files") })
+    }
+
+    @Test
+    fun `made-up signals leave room for those of the plan`() = test {
+        val stop = Stop(devices = 0, signals = mapOf("sold" to 0.5))
+        connect(Plan(listOf(Step(50, hours = 9), Step(100)), stop))
+        publish()
+        val id = rollout().id
+        suspend fun signal(id: Int, names: List<String>) {
+            // only what is ten minutes later counts
+            device(id)
+            time += 700_000
+            device(id, *names.map { "signal - 1 $it" }.toTypedArray())
+        }
+        for (id in 1..12) signal(id, List(1_000) { "x$id-$it" })
+        val before = db.use { count("SELECT count(*) FROM signals") }
+        assertTrue(before in 1_000..1_100, "$before")
+        signal(50, listOf("sold", "y"))
+        assertEquals(1, db.use { count("SELECT count(*) FROM signals WHERE name = 'sold'") })
+        assertEquals(0, db.use { count("SELECT count(*) FROM signals WHERE name = 'y'") })
+        // an earlier server has taken all of them
+        db.use {
+            repeat(2_000) {
+                run(
+                    "INSERT INTO signals (rollout, name, has_update, amount) VALUES (?, ?, 0, 9)",
+                    id,
+                    "z$it",
+                )
+            }
+        }
+        val shown = rollout().signals
+        assertTrue(shown.size <= 1_004, "${shown.size}")
+        assertTrue(shown.single { it.name == "sold" }.without!! > 0, "the plan needs it")
+    }
+
+    @Test
+    fun `made-up builds leave room for those of the releases`() = test {
+        connect()
+        device(1)
+        repeat(210) { device(1_000 + it, build = it.toString().padStart(16, 'f')) }
+        val app = ask<App>("GET", "/apps/shop")
+        assertEquals(211, app.devices)
+        assertEquals(201, app.releases.size)
+        assertEquals("1.4", app.releases.single { it.build == BUILD }.name)
+        assertEquals(1, app.releases.single { it.build == BUILD }.devices)
+    }
+
+    private suspend fun Server.apk(channel: String): HttpResponse {
+        number += 10
+        val apk = ByteArray(10)
+        val hash = MessageDigest.getInstance("SHA-256").digest(apk).toHexString()
+        val release = ApkRelease("a.b", channel, 1, "1", 26, 10, hash, "b".repeat(64), number)
+        val metadata = signed(BUILD, number, release.payload())
+        val body = ByteBuffer.allocate(4).putInt(metadata.size).array() + metadata + apk
+        return post("/shop/apk", body, "Authorization" to "Bearer ${token()}")
+    }
+
+    @Test
+    fun `a thief cannot take all channels of APKs`() = test {
+        connect()
+        repeat(100) { assertEquals(HttpStatusCode.OK, apk("x$it").status) }
+        assertContains(apk("one-more").bodyAsText(), "100 channels")
+        newKey()
+        assertEquals(HttpStatusCode.OK, apk("mine").status)
+    }
+
+    /** They would hold up a withdrawal, and one that fails would undo what became of the others. */
+    @Test
+    fun `the timer looks at each rollout alone`() = test {
+        connect()
+        publish()
+        db.use {
+            for (i in 0..600) run(
+                """INSERT INTO rollouts (id, app, track, feed, title, number, state, step, step_since, plan, created_by, created_at)
+                SELECT ?, app, ?, ?, title, ?, state, step, step_since, plan, created_by, created_at
+                FROM rollouts WHERE number = ?""",
+                "a$i",
+                "x$i",
+                "apk/a.b/x$i",
+                i + 1L,
+                number,
+            )
+            run("UPDATE rollouts SET plan = '' WHERE id = 'a10'")
+        }
+        assertTrue(runCatching { pass(2) }.isFailure)
+        // it is in one batch with the broken one
+        assertEquals(
+            1,
+            db.use { count("SELECT count(*) FROM rollouts WHERE id = 'a0' AND state = 'DONE'") },
+        )
+        assertEquals(State.DONE, rollout().state)
+        db.use { run("DELETE FROM rollouts WHERE id = 'a10'") }
+        pass(1)
+        val left = db.use { count("SELECT count(*) FROM rollouts WHERE state <> 'DONE'") }
+        assertEquals(0, left)
+    }
+}

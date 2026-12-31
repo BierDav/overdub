@@ -77,19 +77,23 @@ class Database(url: String) : AutoCloseable {
         if (!has("rollouts", "track")) {
             execute("ALTER TABLE rollouts ADD COLUMN track TEXT NOT NULL DEFAULT 'main'")
             execute("ALTER TABLE rollouts ADD COLUMN feed TEXT NOT NULL DEFAULT ''")
-            val feeds =
-                Transaction(this).query(
-                    "SELECT a.rollout, f.build FROM apks a JOIN files f ON f.rollout = a.rollout"
-                ) {
-                    it.getString(1) to it.getString(2)
-                }
-            for ((rollout, feed) in feeds) Transaction(this)
-                .run(
-                    "UPDATE rollouts SET track = ?, feed = ? WHERE id = ?",
-                    feed.substringAfterLast('/'),
-                    feed,
-                    rollout,
-                )
+            while (true) {
+                val feeds =
+                    Transaction(this).query(
+                        """SELECT r.id, f.build FROM rollouts r JOIN files f ON f.rollout = r.id
+                        WHERE r.feed = '' AND r.id IN (SELECT rollout FROM apks) LIMIT 1000"""
+                    ) {
+                        it.getString(1) to it.getString(2)
+                    }
+                if (feeds.isEmpty()) break
+                for ((rollout, feed) in feeds) Transaction(this)
+                    .run(
+                        "UPDATE rollouts SET track = ?, feed = ? WHERE id = ?",
+                        feed.substringAfterLast('/'),
+                        feed,
+                        rollout,
+                    )
+            }
         }
         if (!has("apps", "key_since"))
             execute("ALTER TABLE apps ADD COLUMN key_since BIGINT NOT NULL DEFAULT 0")
@@ -149,6 +153,7 @@ class Database(url: String) : AutoCloseable {
                 UNIQUE (app, number));
             CREATE UNIQUE INDEX IF NOT EXISTS one_rollout_per_track ON rollouts (app, track, feed)
                 WHERE state IN ('RUNNING', 'WAITING', 'PAUSED');
+            CREATE INDEX IF NOT EXISTS rollouts_by_feed ON rollouts (app, track, feed, number);
             CREATE TABLE IF NOT EXISTS tracks (
                 app TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE, name TEXT NOT NULL,
                 branch TEXT NOT NULL, title TEXT NOT NULL, pull INTEGER, commit_id TEXT NOT NULL,
@@ -213,6 +218,11 @@ class Database(url: String) : AutoCloseable {
 
 /** Everything in one [Database.use] happens, or nothing. */
 class Transaction(private val connection: Connection) {
+    /**
+     * All rows are in memory at the same time, and devices or somebody with a stolen token decide
+     * how many there are. So [sql] needs a LIMIT, see `LimitsTest`. For a single row there is
+     * [one].
+     */
     fun <T> query(sql: String, vararg values: Any?, row: (ResultSet) -> T): List<T> =
         prepared(sql, values).use { statement ->
             statement.executeQuery().use { rows ->
@@ -220,8 +230,14 @@ class Transaction(private val connection: Connection) {
             }
         }
 
-    fun count(sql: String, vararg values: Any?): Int =
-        query(sql, *values) { it.getInt(1) }.firstOrNull() ?: 0
+    /** The first row, null if there is none. */
+    fun <T> one(sql: String, vararg values: Any?, row: (ResultSet) -> T): T? =
+        prepared(sql, values).use { statement ->
+            statement.maxRows = 1
+            statement.executeQuery().use { rows -> if (rows.next()) row(rows) else null }
+        }
+
+    fun count(sql: String, vararg values: Any?): Int = one(sql, *values) { it.getInt(1) } ?: 0
 
     /** @return how many rows changed */
     fun run(sql: String, vararg values: Any?): Int =
