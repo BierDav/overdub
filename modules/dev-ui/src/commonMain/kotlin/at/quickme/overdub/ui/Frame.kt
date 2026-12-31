@@ -27,7 +27,7 @@ internal expect fun PlatformFrame(
  * this process. A link opens review, never a connection.
  *
  * @param connectAtStart whether the app connects to the computer that built it without a tap, once
- *   for every start. Never to a link or another saved server. A stop lasts until the next start.
+ *   in every process. Never to a link or another saved server. A stop lasts until the next start.
  */
 @Composable
 fun OverdubDevFrame(
@@ -42,7 +42,10 @@ fun OverdubDevFrame(
     content: @Composable () -> Unit,
 ) {
     val servers = rememberServers(host.devServer ?: host.hostId)
-    val state = remember(host, servers) { Controls(servers, host.devServer, connectAtStart) }
+    val state =
+        remember(host, servers) {
+            Controls(servers, host.devServer, processStart.takeIf { connectAtStart })
+        }
     val selected = servers.active
     val visibleLink = incomingLink.takeUnless { tvMode == DevTvMode.Hidden }
     LaunchedEffect(visibleLink) {
@@ -85,11 +88,24 @@ internal enum class Page {
 /** The name of the server whose key the build contains. */
 internal const val BUILD_COMPUTER = "Build computer"
 
+/**
+ * The start of the process, which counts once. A new window or activity does not undo a stop. A
+ * save can also replace the frame itself. If it connected again then, the same save would come back
+ * and replace it again, without an end.
+ */
+internal class Start {
+    private var isOver = false
+
+    fun isFirst() = !isOver.also { isOver = true }
+}
+
+private val processStart = Start()
+
 @Stable
 internal class Controls(
     val servers: DevServers,
     val builtIn: String?,
-    connectAtStart: Boolean = false,
+    start: Start? = null,
 ) {
     var page by mutableStateOf(Page.Closed)
     var removing by mutableStateOf<Server?>(null)
@@ -103,8 +119,10 @@ internal class Controls(
     private var current by mutableStateOf(DevActivity(OFF))
 
     init {
-        if (connectAtStart && !builtIn.isNullOrEmpty() && servers.isFirstStart()) {
-            review(builtIn, BUILD_COMPUTER)
+        if (
+            builtIn != null && start?.isFirst() == true && servers.review(builtIn, BUILD_COMPUTER)
+        ) {
+            page = Page.Connect
             servers.pending?.let(::connect)
         }
     }
