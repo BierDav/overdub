@@ -241,6 +241,12 @@ internal class Withdraw : SigningCommand("withdraw") {
     private val from by option(help = "folder of the web server").path(mustExist = true)
     private val server by
         option(help = "address of an app on a deployment server. Everybody gets it at once")
+    private val leaveOthers by
+        option(
+                help =
+                    "for --server with --retire-earlier-keys: builds that you do not name keep their updates"
+            )
+            .flag()
 
     override fun run() {
         val folder = from
@@ -250,17 +256,13 @@ internal class Withdraw : SigningCommand("withdraw") {
         val signing = SigningKey.read(key)
         if (folder != null) for (build in builds.distinct()) withdraw(build, Site(folder), signing)
         if (address != null) {
-            // The server does not know which builds there are, and would say that all is well.
-            builds
-                .find { retire && !keys.knows(it) }
-                ?.let {
-                    throw PrintMessage("no release in the folder `overdub` is build $it", 1, true)
-                }
             builds
                 .mapNotNull { keys.check(it, signing, null, retire) }
                 .distinct()
                 .forEach { echo(it, err = true) }
-            echo(DeploymentServer(address).withdraw(builds.distinct(), signing))
+            // Only a stolen key has to end everywhere.
+            val leave = leaveOthers || !retire
+            echo(DeploymentServer(address).withdraw(builds.distinct(), signing, leave))
         }
     }
 

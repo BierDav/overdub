@@ -16,6 +16,7 @@ import java.net.http.HttpRequest.BodyPublishers
 import java.net.http.HttpResponse.BodyHandlers
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import java.util.Base64
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -50,11 +51,17 @@ internal class DeploymentServer(
         return send("rollouts", title, signed)
     }
 
-    /** The apps of all [builds] run as they were shipped. There are no steps: everybody gets it. */
-    fun withdraw(builds: List<String>, key: SigningKey): String {
+    /**
+     * The apps of all [builds] run as they were shipped. There are no steps: everybody gets it.
+     *
+     * @param leaveOthers other builds keep their updates. Without it, the server stops if there are
+     *   any.
+     */
+    fun withdraw(builds: List<String>, key: SigningKey, leaveOthers: Boolean): String {
         val number = nextNumber()
         val signed = builds.map { key.signed(number, Overdub.nothing(it)) }
-        return send("withdrawals", "Back to the shipped app", signed)
+        val others = if (leaveOthers) "&others=stay" else ""
+        return send("withdrawals", "Back to the shipped app", signed, others)
     }
 
     /**
@@ -67,14 +74,28 @@ internal class DeploymentServer(
                 .header("Authorization", "Bearer ${token()}")
         // a server from before does not say it
         val last = send(request, isOptional = true)?.trim()?.toLongOrNull() ?: 0
+        val time = System.currentTimeMillis()
+        // Apps would take nothing below it from this key any more, so it is not up to the server.
+        if (last > time + MAX_AHEAD)
+            throw PrintMessage(
+                "$address has an update from ${Instant.ofEpochMilli(last)}. Nothing was signed: either " +
+                    "the clock of this computer is behind, or something is wrong with the server",
+                1,
+                true,
+            )
         // the number after the last one is for taking it back
-        return maxOf(System.currentTimeMillis(), last + 2)
+        return maxOf(time, last + 2)
     }
 
-    private fun send(what: String, title: String, signed: List<ByteArray>): String =
+    private fun send(
+        what: String,
+        title: String,
+        signed: List<ByteArray>,
+        more: String = "",
+    ): String =
         send(
             HttpRequest.newBuilder(
-                    URI("$address/$what?title=" + URLEncoder.encode(title, Charsets.UTF_8))
+                    URI("$address/$what?title=${URLEncoder.encode(title, Charsets.UTF_8)}$more")
                 )
                 .header("Authorization", "Bearer ${token()}")
                 .POST(
@@ -295,6 +316,8 @@ internal class DeploymentServer(
     private companion object {
         val SUCCESS = 200..299
         const val NOT_FOUND = 404
+        /** A server takes one day, and the clock of this computer may be behind. */
+        const val MAX_AHEAD = 2L * 24 * 60 * 60 * 1000
     }
 }
 

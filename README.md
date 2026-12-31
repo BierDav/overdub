@@ -267,18 +267,20 @@ The app in the store trusts exactly the keys that it was built with. Nobody can 
 
 If that day comes, do this for **every release that people still use**:
 
-1. **Close the door.** Take the first key and every token out of your CI. With a [deployment server](server/README.md), revoke its tokens and enter the public key of the backup key in the settings of the app. From then on the server takes nothing of the first key.
-2. **If the key was stolen, end it for everybody at once.** Name all builds of the release, each is in the first line of `overdub/<release>/<target>.manifest`. The apps run as they were shipped from the start after their next check. After a loss you can skip this.
+1. **Close the door.** Take the first key and every token out of your CI. With a [deployment server](server/README.md), which has to be of the same version as your `overdub`:
+   - Enter the public key of the backup key in the settings of the app. From then on the server takes nothing of the first key. A rollout that already runs goes on until step 2, so do that right away.
+   - Revoke the tokens, and make a new one for yourself as `OVERDUB_TOKEN`. Not for CI yet. If the token of `overdub track setup` was among them, [set the tracks up again](server/README.md#tracks-for-branches) later.
+2. **If the key was stolen, end it for everybody at once.** Name all builds of these releases, each is in the first line of `overdub/<release>/<target>.manifest`. A server stops and lists those that you have forgotten. The apps run as they were shipped from the start after their next check. After a loss you can skip this.
 
    ```sh
    overdub withdraw <build> <build> --key overdub.backup.key --retire-earlier-keys --from public/
    overdub withdraw <build> <build> --key overdub.backup.key --retire-earlier-keys --server https://overdub.example.com/shop
    ```
 
-   Do not use "Take back" in the console for this: the way back of a rollout was signed with the same key as the rollout.
-3. **Publish your update again** with `overdub update` and `overdub publish --key overdub.backup.key --retire-earlier-keys`, and `--to` or `--server` as always. On a server it follows the plan of the app, which takes three days until everybody has it if you did not change it. Go on by hand in the console to be faster.
+   "Take back" in the console is not enough: the way back of a rollout was signed with the same key as the rollout. If somebody has already pressed it, do this step all the same. It goes first.
+3. **Publish your update again** with `overdub update` and `overdub publish --key overdub.backup.key --retire-earlier-keys`, and `--to` or `--server` as always. On a server it follows the plan of the app. If you did not change that, it takes at least three days until everybody has it, and longer while too few devices have run it. Go on by hand in the console to be faster.
 4. **Make the next backup key** with `overdub keygen --one next.backup.key`, and build the next store release with `publicKeys = listOf(<the backup key>, <the new one>)`. The new one goes into the safe.
-5. **Only for [APKs and tracks](docs/tracks.md) on Android:** their `publicKey` is one key. Set it to the backup key. Installed apps refuse an APK that is signed with it, so people install the next one by hand or from the store. Updates reach them as described above.
+5. **Only for [APKs and tracks](docs/tracks.md) on Android:** their `publicKey` is one key. Set it to the backup key. Installed apps refuse an APK that is signed with it, so people install the next one by hand or from the store. Updates reach them as described above. Look at the APKs in the console, too: step 2 does not end one that the thief has uploaded. Android installs a foreign one only where the app is not installed yet, so publish your own with a higher `versionCode` at once.
 
 Every app that takes an update of the backup key never takes one of the first key again, not even with a higher number, and does not go back to an earlier one. An app that has already downloaded an update of the first key may start once more with it.
 

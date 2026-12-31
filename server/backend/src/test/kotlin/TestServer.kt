@@ -292,6 +292,7 @@ internal abstract class TestServer {
             files: List<ByteArray>,
             token: String? = null,
             to: String = "rollouts",
+            more: String = "",
         ) =
             upload(
                 files
@@ -299,6 +300,7 @@ internal abstract class TestServer {
                     .fold(ByteBuffer.allocate(4).putInt(files.size).array(), ByteArray::plus),
                 token,
                 to = to,
+                more = more,
             )
 
         suspend fun token(): String =
@@ -315,9 +317,10 @@ internal abstract class TestServer {
             token: String? = null,
             encoding: String? = null,
             to: String = "rollouts",
+            more: String = "",
         ) =
             post(
-                "/shop/$to?title=Fix",
+                "/shop/$to?title=Fix$more",
                 body,
                 "Authorization" to "Bearer ${token ?: token()}",
                 "Content-Encoding" to encoding,
@@ -334,6 +337,11 @@ internal abstract class TestServer {
                 )
             assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
             return number
+        }
+
+        suspend fun withdraw(build: String = BUILD) {
+            val answer = publish(listOf(signed(build, number)), to = "withdrawals")
+            assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
         }
 
         suspend fun rollout(): Rollout =

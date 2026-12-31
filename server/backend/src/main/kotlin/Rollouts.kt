@@ -38,11 +38,16 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     /** What a device has said the last time, and when its signals began to count. */
     private class Before(val number: Long, val since: Long)
 
-    /**
-     * @property isShipped the app as it was shipped, so nothing can crash and go back to an older
-     *   one
-     */
-    private class File(val name: String, val rollout: Row, val isShipped: Boolean)
+    /** @property isEnd nobody gets anything older after this one, see [Withdrawal] */
+    internal class File(val name: String, val rollout: Row, val isEnd: Boolean) {
+        constructor(
+            row: ResultSet
+        ) : this(
+            row.getString("file"),
+            Row(row),
+            row.getString("label").isEmpty() && row.getString("state") == State.DONE.name,
+        )
+    }
 
     internal val apks = Apks(db)
     internal val releases = KeptReleases(db, now)
@@ -105,20 +110,21 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         // It has to go back before it gets anything newer: a later update may crash, and then the
         // app returns to this one, and refuses the way back because its number is too small.
         // Asked after the others, so that nothing newer can be among them if this comes too late.
-        // Not after a withdrawal: who signed the way back may be the reason for it.
-        val isWithdrawn = rollouts.firstOrNull()?.run { isShipped && rollout.state == State.DONE }
-        if (isWithdrawn != true)
-            query(
-                    "SELECT * FROM rollouts WHERE app = ? AND number = ? AND state = ?",
-                    app,
-                    report.running ?: 0L,
-                    State.UNDONE.name,
-                    row = ::Row,
-                )
-                .firstOrNull()
-                ?.let {
-                    return@use back(it, build)
-                }
+        // A withdrawal goes first: who signed the way back may be the reason for it.
+        val end = if (isApk) null else end(app, build)
+        if (end != null && report.running != null && report.running < end.rollout.number)
+            return@use offer(listOf(end), build, report, time)
+        query(
+                "SELECT * FROM rollouts WHERE app = ? AND number = ? AND state = ?",
+                app,
+                report.running ?: 0L,
+                State.UNDONE.name,
+                row = ::Row,
+            )
+            .firstOrNull()
+            ?.let {
+                return@use back(it, build)
+            }
         if (isLong) rollouts.firstOrNull()?.let { count(it.rollout, report, before) }
         offer(rollouts, build, report, time)
     }
@@ -133,9 +139,8 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             build,
             track.orEmpty(),
             track.orEmpty(),
-        ) {
-            File(it.getString("file"), Row(it), it.getString("label").isEmpty())
-        }
+            row = ::File,
+        )
 
     private fun Transaction.offer(
         rollouts: List<File>,
@@ -161,8 +166,10 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         for (file in rollouts) {
             val rollout = file.rollout
             val had = offers[rollout.id]
-            // it went back by itself, or knows something newer: it would only refuse this one
-            if (had?.failed == true || rollout.number < newest && had == null) continue
+            // It went back by itself, or knows something newer: it would only refuse this one. But
+            // it may not have loaded the newer one, and an end has to arrive.
+            val isRefused = had?.failed == true || rollout.number < newest && had == null
+            if (isRefused && !file.isEnd) continue
             // it may have loaded it for its next start
             if (had != null && rollout.state == State.UNDONE) return back(rollout, build)
             val runs = had != null && report.running == rollout.number
@@ -322,14 +329,29 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     // ---- publishing
 
     /** The highest number of the [app]. The next one has to be higher, whatever the time is. */
-    suspend fun last(app: String): Long = db.use {
-        query("SELECT max(number) FROM rollouts WHERE app = ?", app) { it.getLong(1) }.first()
-    }
+    suspend fun last(app: String): Long = db.use { lastNumber(app) }
+
+    /**
+     * Not one that is further ahead than [checkTime] allows: an APK of an earlier server can have
+     * it, and nothing could follow.
+     */
+    internal fun Transaction.lastNumber(app: String): Long =
+        query(
+                "SELECT max(number) FROM rollouts WHERE app = ? AND number <= ?",
+                app,
+                now() + MAX_AHEAD,
+            ) {
+                it.getLong(1)
+            }
+            .first()
+
+    /** The builds of the [app] whose updates a [Withdrawal] has left. */
+    suspend fun withUpdates(app: String): List<String> = db.use { withUpdates(app) }
 
     /**
      * One change: a signed update for every build, and the files that take them back.
      *
-     * @param isWithdrawal everybody gets it at once, so it can only be the app as it was shipped
+     * @param withdrawal if everybody gets it at once. It can only be the app as it was shipped.
      */
     suspend fun publish(
         app: String,
@@ -337,7 +359,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         files: List<ByteArray>,
         who: String,
         apk: java.io.File? = null,
-        isWithdrawal: Boolean = false,
+        withdrawal: Withdrawal? = null,
     ): Rollout {
         val id = UUID.randomUUID().toString()
         val time = now()
@@ -353,7 +375,8 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             val signed =
                 if (release == null) files.map { checked(it, key) }
                 else listOf(checked(files.single(), release))
-            val number = numberOf(signed, isWithdrawal)
+            val number = numberOf(signed, withdrawal != null)
+            if (withdrawal != null) check(withdrawal, app, signed.map { it.build })
             val feed = release?.feed.orEmpty()
             val track = release?.channel ?: MAIN_TRACK
             if (track(app, track) != null)
@@ -389,7 +412,8 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
                 untell(before.id)
             }
             add(
-                if (isWithdrawal) New(id, app, track, feed, title, number, State.DONE, AT_ONCE, who)
+                if (withdrawal != null)
+                    New(id, app, track, feed, title, number, State.DONE, AT_ONCE, who)
                 else New(id, app, track, feed, title, number, State.RUNNING, plan, who),
                 time,
                 signed,
@@ -397,7 +421,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             if (release != null) storeApk(app, id, release, checkNotNull(apk))
             log(id, who, "published")
             // nobody gets it before that, so it is not the same as waiting for the next step
-            if (!isWithdrawal && Json.decodeFromString<Plan>(plan).steps.first().approval) {
+            if (withdrawal == null && Json.decodeFromString<Plan>(plan).steps.first().approval) {
                 val reason = "The first step needs your approval."
                 val rollout = row(id)
                 move(rollout, State.PAUSED, reason)
@@ -405,24 +429,6 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             }
         }
         return checkNotNull(rollout(id))
-    }
-
-    /** The one number of all that belongs to a rollout. */
-    private fun numberOf(files: List<Checked>, isWithdrawal: Boolean): Long {
-        val (backs, updates) = files.partition { it.isBack }
-        val number =
-            updates.map { it.number }.distinct().singleOrNull()
-                ?: throw Refused("A rollout needs updates that were signed together.")
-        if (isWithdrawal && files.any { it.isBack || it.label != "" })
-            throw Refused("Only the app as it was shipped can go to everybody at once.")
-        val builds = updates.map { it.build }
-        if (builds.size != builds.toSet().size) throw Refused("Two updates are for the same build.")
-        if (backs.any { it.build !in builds || it.order <= number })
-            throw Refused("A file to go back does not belong to these updates.")
-        // none at all is --no-undo
-        if (backs.isNotEmpty() && backs.map { it.build }.sorted() != builds.sorted())
-            throw Refused("Every update needs one file to go back, or none of them has one.")
-        return number
     }
 
     /** What is needed to begin a rollout, see [Row] for what it becomes. */
@@ -479,8 +485,9 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         val label: String,
     )
 
-    internal fun checked(file: ByteArray, release: ApkRelease) =
-        Checked(
+    internal fun checked(file: ByteArray, release: ApkRelease): Checked {
+        checkTime(release.publishedAt)
+        return Checked(
             file,
             release.publishedAt,
             release.publishedAt,
@@ -488,6 +495,13 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             release.feed,
             "${release.versionName} (${release.versionCode})",
         )
+    }
+
+    /** Apps take only higher numbers, so nothing could follow until that time has come. */
+    private fun checkTime(number: Long) {
+        if (number > now() + MAX_AHEAD)
+            throw Refused("The clock of the computer that signed this update is ahead.")
+    }
 
     internal fun checked(file: ByteArray, key: String): Checked =
         try {
@@ -499,11 +513,12 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
                     "The update is not signed with the key of this app. If it is your backup key, " +
                         "first enter its public key in the settings of the app."
                 )
-            // Apps take only higher numbers, so nothing could follow until that time has come.
-            if (update.order > now() + MAX_AHEAD)
-                throw Refused("The clock of the computer that signed this update is ahead.")
+            checkTime(update.order)
             val (build, name) = Overdub.describe(update.payload)
-            val label = if (update.payload.contentEquals(Overdub.nothing(build))) "" else name
+            // whoever signs it can call it anything, also nothing
+            val label =
+                if (update.payload.contentEquals(Overdub.nothing(build))) ""
+                else name.ifBlank { "without a name" }
             Checked(file, update.number, update.order, update.isBack, build, label)
         } catch (e: PatchError) {
             throw Refused(e.message.orEmpty(), cause = e)
@@ -768,6 +783,24 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         private const val MAX_TITLE = 120
         private const val NAME = 32
     }
+}
+
+/** The one number of all that belongs to a rollout. */
+private fun numberOf(files: List<Rollouts.Checked>, isWithdrawal: Boolean): Long {
+    val (backs, updates) = files.partition { it.isBack }
+    val number =
+        updates.map { it.number }.distinct().singleOrNull()
+            ?: throw Refused("A rollout needs updates that were signed together.")
+    if (isWithdrawal && files.any { it.isBack || it.label != "" })
+        throw Refused("Only the app as it was shipped can go to everybody at once.")
+    val builds = updates.map { it.build }
+    if (builds.size != builds.toSet().size) throw Refused("Two updates are for the same build.")
+    if (backs.any { it.build !in builds || it.order <= number })
+        throw Refused("A file to go back does not belong to these updates.")
+    // none at all is --no-undo
+    if (backs.isNotEmpty() && backs.map { it.build }.sorted() != builds.sorted())
+        throw Refused("Every update needs one file to go back, or none of them has one.")
+    return number
 }
 
 private fun Double.shown() = "%.1f".format(java.util.Locale.ROOT, this).removeSuffix(".0")

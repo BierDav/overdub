@@ -213,10 +213,7 @@ internal constructor(
                 who,
                 time,
             )
-            val last =
-                query("SELECT max(number) FROM rollouts WHERE app = ?", app) { it.getLong(1) }
-                    .first()
-            val number = maxOf(time, last + 2)
+            val number = maxOf(time, with(rollouts) { lastNumber(app) } + 2)
             val (files, store) = make(id, number)
             run(
                 """UPDATE rollouts SET state = ?, step_since = ?

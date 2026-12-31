@@ -35,6 +35,12 @@ internal val UPDATE =
         "05312e342e3002077061746368656400000200000002000a0a0000e8010000000800020000000204" +
         "06000000020d0000000000000000000000000000000000000000000000000000000000")
 
+/** The same for another build or with another name. */
+internal fun update(build: String, name: String = "1.4.0"): ByteArray {
+    fun hex(text: String) = (byteArrayOf(text.length.toByte()) + text.toByteArray()).toHexString()
+    return UPDATE.replace(hex(BUILD), hex(build)).replace(hex("1.4.0"), hex(name)).hexToByteArray()
+}
+
 /**
  * The app: `<folder> <public keys> <server> <what it does>`. Every start is a process of its own.
  */
@@ -362,10 +368,7 @@ class WholeWayTest {
                     token = token,
                 )
             fun update(version: String) =
-                File(folder, "$version.ovd").apply {
-                    val label = { text: String -> text.toByteArray().toHexString() }
-                    writeBytes(UPDATE.replace(label("1.4.0"), label(version)).hexToByteArray())
-                }
+                File(folder, "$version.ovd").apply { writeBytes(update(BUILD, version)) }
             fun stolen(): ByteArray {
                 val number = System.currentTimeMillis() + 24.hours.inWholeMilliseconds - 1
                 val payload = update("6.6.6").readBytes()
@@ -393,7 +396,7 @@ class WholeWayTest {
             assertContains(send("withdraw", BUILD, backup, retire), "in the settings of the app")
             apps.change(admin, null, "shop", AppSettings("Shop", keys[1], careful))
             assertContains(send("withdraw", BUILD, backup), retire)
-            assertContains(send("withdraw", "typo", backup, retire), "no release")
+            assertContains(send("withdraw", "f".repeat(16), backup, retire), "typo")
             assertContains(send("withdraw", BUILD, backup, retire), "is for everybody")
             assertTrue(
                 runCatching { rollouts.publish("shop", "More", listOf(stolen()), "somebody") }

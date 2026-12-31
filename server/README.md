@@ -65,7 +65,7 @@ overdub publish --key overdub.key --server https://overdub.example.com/shop
 
 For one app, `publish` takes the exact files from the last successful `overdub update`. If several apps share the project or two computers build different targets, pass the files for one app explicitly, for example `overdub publish desktop.ovd iosArm64.ovd --key overdub.key --server https://overdub.example.com/shop`.
 
-`overdub withdraw <build> --key overdub.key --server …` brings the shipped app back for everybody at once, without the steps of the plan. It needs your key and takes the place of the rollout that runs, so name all of its builds.
+`overdub withdraw <build> --key overdub.key --server …` brings the shipped app back for everybody at once, without the steps of the plan. It needs your key and takes the place of the rollout that runs, so name all of its builds. The answer lists the builds that keep their updates. With `--retire-earlier-keys` the server refuses to leave any, unless you pass `--leave-others`. Whoever has not been there gets the withdrawal first, also if you have published something newer since.
 
 Taking a rollout back returns to the app as it was shipped, also without earlier updates. If you have published some, pass the last one with `--before old/update.ovd`, one for each build.
 

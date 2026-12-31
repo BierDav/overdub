@@ -138,7 +138,7 @@ fun Application.overdub(
                 "“${rollout.title}” goes out: ${settings.address}/#/rollouts/${rollout.id}"
             )
         }
-        suspend fun RoutingContext.publish(isWithdrawal: Boolean): Rollout {
+        suspend fun RoutingContext.publish(withdrawal: Withdrawal? = null): Rollout {
             val who = publisher()
             val title = call.request.queryParameters["title"].orEmpty()
             // each of them may take a lot of memory, so the others wait
@@ -146,7 +146,7 @@ fun Application.overdub(
                 val files =
                     withTimeoutOrNull(UPLOAD_TIME) { files(call.receiveChannel()) }
                         ?: throw Refused("The upload took too long.", 408)
-                rollouts.publish(part("app"), title, files, who, isWithdrawal = isWithdrawal)
+                rollouts.publish(part("app"), title, files, who, withdrawal = withdrawal)
             }
         }
         get("/{app}/rollouts/last") {
@@ -155,13 +155,18 @@ fun Application.overdub(
         }
         // a path of its own, so that a server from before refuses it and does not begin with 1 %
         post("/{app}/withdrawals") {
-            val rollout = publish(isWithdrawal = true)
+            val leavesOthers = call.request.queryParameters["others"] == "stay"
+            val rollout = publish(Withdrawal(leavesOthers))
+            val others = rollouts.withUpdates(rollout.app)
+            val note =
+                if (others.isEmpty()) ""
+                else "\nThese builds keep their updates: ${others.joinToString(" ")}"
             call.respondText(
-                "“${rollout.title}” is for everybody: ${settings.address}/#/rollouts/${rollout.id}"
+                "“${rollout.title}” is for everybody: ${settings.address}/#/rollouts/${rollout.id}$note"
             )
         }
         post("/{app}/rollouts") {
-            val rollout = publish(isWithdrawal = false)
+            val rollout = publish()
             val before = rollouts.all(rollout.app).drop(1).find { it.state != State.UNDONE }
             // easy to forget, and later it is too late
             val note =
