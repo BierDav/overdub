@@ -161,7 +161,8 @@ public object Updates {
 
     /**
      * Like [check] for apps that fetch the file of an update in their own way. It has to be the
-     * signed file of `overdub publish`.
+     * signed file of `overdub publish`. It checks and stores all of it before it returns, so do not
+     * call it on the main thread.
      *
      * @return [READY][UpdateEvent.Kind.READY] if it is used from the next start on, or if it says
      *   that something else is

@@ -1,10 +1,3 @@
-public final class at/quickme/overdub/BuildInventory$Companion {
-	public final fun forHost (Lat/quickme/overdub/OverdubHost;[B)Lat/quickme/overdub/BuildInventory;
-	public static synthetic fun forHost$default (Lat/quickme/overdub/BuildInventory$Companion;Lat/quickme/overdub/OverdubHost;[BILjava/lang/Object;)Lat/quickme/overdub/BuildInventory;
-	public final fun fromManifest (Ljava/util/List;)Lat/quickme/overdub/BuildInventory;
-	public final fun targetOf (Ljava/util/List;)Lkotlin/Pair;
-}
-
 public final class at/quickme/overdub/EntryKt {
 	public static final fun getOverdubTab ()[Lat/quickme/overdub/Fn;
 	public static final fun overdubCheck (I)Z
@@ -128,16 +121,6 @@ public final class at/quickme/overdub/ResourceFile {
 	public final fun read ()[B
 }
 
-public final class at/quickme/overdub/SignedUpdate$Companion {
-	public final fun of ([B)Lat/quickme/overdub/SignedUpdate;
-	public final fun orderOf (J)J
-	public final fun signedPart (J[B)[B
-}
-
-public final class at/quickme/overdub/UniversalUpdate$Companion {
-	public final fun of ([B)Lat/quickme/overdub/UniversalUpdate;
-}
-
 public final class at/quickme/overdub/UpdateEvent {
 	public final fun getKind ()Lat/quickme/overdub/UpdateEvent$Kind;
 	public final fun getMessage ()Ljava/lang/String;
@@ -145,17 +128,19 @@ public final class at/quickme/overdub/UpdateEvent {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class at/quickme/overdub/UpdateEvent$Kind : java/lang/Enum {
-	public static final field OFFLINE Lat/quickme/overdub/UpdateEvent$Kind;
-	public static final field READY Lat/quickme/overdub/UpdateEvent$Kind;
-	public static final field REFUSED Lat/quickme/overdub/UpdateEvent$Kind;
-	public static final field STORAGE Lat/quickme/overdub/UpdateEvent$Kind;
-	public static final field UP_TO_DATE Lat/quickme/overdub/UpdateEvent$Kind;
-	public static final field WARNING Lat/quickme/overdub/UpdateEvent$Kind;
-	public static final field WENT_BACK Lat/quickme/overdub/UpdateEvent$Kind;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public static fun valueOf (Ljava/lang/String;)Lat/quickme/overdub/UpdateEvent$Kind;
-	public static fun values ()[Lat/quickme/overdub/UpdateEvent$Kind;
+public final class at/quickme/overdub/UpdateEvent$Kind {
+	public static final field Companion Lat/quickme/overdub/UpdateEvent$Kind$Companion;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class at/quickme/overdub/UpdateEvent$Kind$Companion {
+	public final fun getOFFLINE ()Lat/quickme/overdub/UpdateEvent$Kind;
+	public final fun getREADY ()Lat/quickme/overdub/UpdateEvent$Kind;
+	public final fun getREFUSED ()Lat/quickme/overdub/UpdateEvent$Kind;
+	public final fun getSTORAGE ()Lat/quickme/overdub/UpdateEvent$Kind;
+	public final fun getUP_TO_DATE ()Lat/quickme/overdub/UpdateEvent$Kind;
+	public final fun getWARNING ()Lat/quickme/overdub/UpdateEvent$Kind;
+	public final fun getWENT_BACK ()Lat/quickme/overdub/UpdateEvent$Kind;
 }
 
 public final class at/quickme/overdub/UpdateResources {

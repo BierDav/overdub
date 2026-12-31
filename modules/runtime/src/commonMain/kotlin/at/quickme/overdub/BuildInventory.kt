@@ -33,6 +33,7 @@ class BuildInventory private constructor(val build: String, val data: String) {
         }
     }
 
+    @OverdubInternalApi
     companion object {
         private fun invalid(): Nothing = throw PatchError("invalid build inventory")
 
