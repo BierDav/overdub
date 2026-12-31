@@ -6,4 +6,8 @@ kotlin {
         compileSdk { version = release(37) { minorApiLevel = 1 } }
         minSdk = 26
     }
+    sourceSets.androidMain.dependencies {
+        // Compose brings it, in this version or a later one.
+        implementation 'androidx.core:core:1.16.0'
+    }
 }

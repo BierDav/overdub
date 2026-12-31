@@ -26,6 +26,9 @@ internal expect fun PlatformFrame(
  * Put around the root of an edge-to-edge development window. This must be the only live preview for
  * this process. A link opens review, never a connection.
  *
+ * @param darkTheme whether the controls are dark. On a phone the status icons follow it too while
+ *   the bar is below them, whatever color the app sets. Beside the rail in landscape the app
+ *   decides.
  * @param connectAtStart whether the app connects to the computer that built it without a tap, once
  *   in every process. Never to a link or another saved server. A stop lasts until the next start.
  */
