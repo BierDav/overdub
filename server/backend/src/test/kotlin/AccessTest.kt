@@ -11,6 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -139,6 +140,17 @@ internal class AccessTest : TestServer() {
         val before = asked
         repeat(20) { assertEquals(1, ask<List<App>>("GET", "/apps").size) }
         assertTrue(asked - before < 10, "it was asked ${asked - before} times")
+    }
+
+    @Test
+    fun `whoever loses the repository sees the app for five more minutes at most`() = test {
+        connect()
+        ask<App>("GET", "/apps/shop")
+        pusher = "joe"
+        time += 290.seconds.inWholeMilliseconds
+        assertEquals(1, ask<List<App>>("GET", "/apps").size, "GitHub was asked a moment ago")
+        time += 290.seconds.inWholeMilliseconds
+        assertEquals("[]", send("GET", "/apps").bodyAsText())
     }
 
     /** Mallory connects others all the time, or GitHub answers with an error. */

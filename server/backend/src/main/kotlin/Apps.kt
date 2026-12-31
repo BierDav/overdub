@@ -84,7 +84,7 @@ class Apps(
         val names = accounts.flatMap { it.names }.toMutableSet()
         var problem = accounts.firstNotNullOfOrNull { it.problem }
         // a list has the present name of each, and at most the 1,000 with the newest changes
-        val hosts = accounts.map { it.host }
+        val hosts = accounts.filter { it.isOpen }.map { it.host }
         val missing = connected.filter { (name, _) ->
             name !in names && name.substringBefore('/') in hosts
         }

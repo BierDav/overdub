@@ -76,8 +76,14 @@ class Git(
      *
      * @property names in lower case, because GitHub does not care
      * @property problem if it did not answer
+     * @property isOpen if not, only another sign-in helps
      */
-    class Pushable(val host: String, val names: Set<String>, val problem: String?)
+    class Pushable(
+        val host: String,
+        val names: Set<String>,
+        val problem: String?,
+        val isOpen: Boolean = true,
+    )
 
     /**
      * For each account of the user. The same as [repositories], but without a look into them. The
@@ -98,7 +104,7 @@ class Git(
         // not remembered: the next sign-in may have one
         val token =
             auth.gitToken(cookie, account)
-                ?: return Pushable(host, emptySet(), refusedBy(host).problem)
+                ?: return Pushable(host, emptySet(), refusedBy(host).problem, isOpen = false)
         val list = listed(host, token)
         val names = list.items.filter(::canPush).map { "$host/${it.text("full_name")}".lowercase() }
         val found = Pushable(host, names.toSet(), list.problem.takeIf { list.isFailed })
@@ -141,10 +147,15 @@ class Git(
                     .take(MAX_ASKED - asked.answers.size)
                     .onEach { asked.answers[it] = false }
             }
-        for (name in mine) try {
+        // a yes counts only as long as that of canPush, which knows it for the same time
+        for (name in mine + names.filter { asked.answers[it] == true }) try {
             asked.answers[name] = canPush(user, cookie, name)
         } catch (e: Refused) {
+            asked.answers[name] = false
             asked.problem = e.message
+        } catch (_: IOException) {
+            asked.answers[name] = false
+            asked.problem = "The sign-in does not answer. Try it again."
         }
         return names.filter { asked.answers[it] == true }.toSet() to asked.problem
     }
