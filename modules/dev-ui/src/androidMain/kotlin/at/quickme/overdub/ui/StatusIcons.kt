@@ -3,7 +3,6 @@ package at.quickme.overdub.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.view.View
 import android.view.ViewTreeObserver
 import android.view.Window
 import androidx.compose.runtime.*
@@ -15,7 +14,7 @@ internal actual fun statusIcons(): StatusIcons? {
     val view = LocalView.current
     return remember(view) {
         view.context.window()?.let { window ->
-            StatusIcons { overDark -> HeldIcons(view, window, isLight = !overDark) }
+            StatusIcons { overDark -> HeldIcons(window, isLight = !overDark) }
         }
     }
 }
@@ -36,17 +35,17 @@ private tailrec fun Context.window(): Window? =
  * AndroidX, as nearly every app does. Before Android 15 it sets another flag than the system's own
  * controller, and once that one was used the flag of the app has no effect any more.
  */
-private class HeldIcons(
-    private val view: View,
-    window: Window,
-    private val isLight: Boolean,
-) : ViewTreeObserver.OnPreDrawListener, AutoCloseable {
-    private val bars = WindowCompat.getInsetsController(window, window.decorView)
+private class HeldIcons(window: Window, private val isLight: Boolean) :
+    ViewTreeObserver.OnPreDrawListener, AutoCloseable {
+    // Not the view of Compose: when the app removes that one, it has left the window before this
+    // is closed, and could not take the listener back.
+    private val root = window.decorView
+    private val bars = WindowCompat.getInsetsController(window, root)
     private var isLightForApp = bars.isAppearanceLightStatusBars
 
     init {
         bars.isAppearanceLightStatusBars = isLight
-        view.viewTreeObserver.addOnPreDrawListener(this)
+        root.viewTreeObserver.addOnPreDrawListener(this)
     }
 
     override fun onPreDraw(): Boolean {
@@ -58,7 +57,7 @@ private class HeldIcons(
     }
 
     override fun close() {
-        view.viewTreeObserver.removeOnPreDrawListener(this)
+        root.viewTreeObserver.removeOnPreDrawListener(this)
         // The app can have set another color since the last frame.
         if (bars.isAppearanceLightStatusBars == isLight)
             bars.isAppearanceLightStatusBars = isLightForApp

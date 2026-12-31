@@ -59,7 +59,8 @@ private object StyleAnswers {
             answer(controller, name)
         }
     private val originals = mutableMapOf<NativePtr, CPointer<Answer>>()
-    private var asking: ObjCClass? = null
+    /** The controller whose original is being asked, and the class that this one belongs to. */
+    private var asking: Pair<NativePtr, ObjCClass>? = null
 
     fun replaceIn(type: ObjCClass?) {
         if (type == null || type.objcPtr() in originals) return
@@ -85,11 +86,11 @@ private object StyleAnswers {
         // The original can call super, which can be replaced too. Go on above it then.
         val before = asking
         val start =
-            if (before == null) object_getClass(interpretObjCPointer(controller.rawValue))
-            else class_getSuperclass(before)
+            if (before?.first == controller.rawValue) class_getSuperclass(before.second)
+            else object_getClass(interpretObjCPointer(controller.rawValue))
         val type =
             generateSequence(start) { class_getSuperclass(it) }.first { it.objcPtr() in originals }
-        asking = type
+        asking = controller.rawValue to type
         try {
             return originals.getValue(type.objcPtr()).invoke(controller, name)
         } finally {

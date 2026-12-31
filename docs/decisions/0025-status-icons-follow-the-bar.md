@@ -24,3 +24,4 @@ Three ways were possible: the bar takes the theme that fits the icons, the app g
 
 - On Android nobody can see that an app sets the color that the icons have already. If its theme changes to that of the bar and the phone is then rotated without a new activity, the icons keep the app's earlier color until the app sets it again.
 - An app that hides the status bar, or shows a dialog or another controller above the bar, is not affected.
+- On iOS we look for the controller once, when the bar takes the icons. If the app lets another one decide while the bar stays, that one sets the color.
