@@ -400,7 +400,9 @@ open class IO(@kotlin.jvm.JvmField val c: ICls, @kotlin.jvm.JvmField val m: Modu
     private val isFunction
         get() = c.flags and 4 != 0
 
-    private fun isSameFunction(other: Any?) = other is IO && other.c === c && other.f[0] == f[0]
+    /** Each module of an update has a class of its own for the same interface. */
+    private fun isSameFunction(other: Any?) =
+        other is IO && other.c.name == c.name && other.f[0] == f[0]
 
     override fun toString(): String {
         val fn = c.vt[m.kStr]

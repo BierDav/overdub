@@ -368,6 +368,39 @@ class ModulesTest {
         assertUpdateMatchesNative(app("A, B"), app("A, B, C"))
     }
 
+    /** Each module of the update has its own class for the listeners that it makes. */
+    @Test
+    fun `a listener that two modules make is equal`() {
+        val a =
+            """
+            // MODULE: core
+            object Bus { val all = ArrayList<Any>() }
+            class Screen { fun on() {} }
+            // MODULE: feature(core)
+            fun add(s: Screen, n: Long) = n
+            // MODULE: app(core, feature)
+            fun remove(s: Screen, d: Double) = d
+            fun result(): String {
+                val s = Screen()
+                return "${'$'}{add(s, 7)} ${'$'}{remove(s, 2.5)} left ${'$'}{Bus.all.size}"
+            }
+            """
+        val listener = "fun interface Listener { fun on() }"
+        val other = "fun interface Other { fun on() }"
+        assertUpdateMatchesNative(
+            a,
+            a.replace("class Screen", "$listener\n$other\nclass Screen")
+                .replace(
+                    "n: Long) = n",
+                    "n: Long): Long { val x = n * 31; Bus.all.add(Listener(s::on)); Bus.all.add(Other(s::on)); return x }",
+                )
+                .replace(
+                    "d: Double) = d",
+                    "d: Double): Double { val x = d / 3; Bus.all.remove(Listener(s::on)); return x }",
+                ),
+        )
+    }
+
     @Test
     fun `a removed function and changes in all modules at once`() {
         assertUpdateMatchesNative(
