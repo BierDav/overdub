@@ -4,6 +4,7 @@ import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.NoOpCliktCommand
 import com.github.ajalt.clikt.core.PrintMessage
+import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.arguments.argument
@@ -59,6 +60,14 @@ internal fun keep(
             prove(typed, server.keys(), "The copy on the server")
         }
         isDone = true
+    } catch (e: PrintMessage) {
+        val inConsole =
+            if (server == null) ""
+            else
+                " If the server takes no more copies, do it without --server and add the file in the console."
+        fail(
+            "${e.message}\nNothing was kept, so these codes open nothing. Throw them away.$inConsole"
+        )
     } finally {
         if (!isDone) file.deleteIfExists()
     }
@@ -149,12 +158,17 @@ private class Trusted(project: File) {
     private fun placeIn(keys: List<String>, key: String) =
         if (keys.indexOf(key) == 0) KeyFile.FIRST else KeyFile.BACKUP
 
+    /** Whether it is known that these apps do not take it. */
+    fun isWrong(key: SigningKey) =
+        releases.isNotEmpty() &&
+            releases.none { key.publicKey in it } &&
+            key.publicKey !in buildFile
+
     /** For a key that a file has. A wrong one is better found today. */
     fun say(key: SigningKey): String =
         when {
             releases.any { key.publicKey in it } -> "A release in overdub/ trusts it."
-            releases.isNotEmpty() && key.publicKey !in buildFile ->
-                "No release in overdub/ trusts it, so it is not the key of these apps."
+            isWrong(key) -> "No release in overdub/ trusts it, so it is not the key of these apps."
             key.publicKey in buildFile -> NOT_CHECKED
             else ->
                 "Nothing here says whether the installed apps trust it. Run this in the project."
@@ -273,7 +287,7 @@ private abstract class OpeningCommand(name: String, private val terminal: () -> 
     protected val where
         get() = server?.let { "the copy on $it" } ?: "$file"
 
-    protected fun open(): SigningKey {
+    protected fun open(): KeyFile.Opened {
         val text =
             server?.let { DeploymentServer(it).keys() }
                 ?: file.takeIf { it.exists() }?.readText()
@@ -307,7 +321,7 @@ private abstract class OpeningCommand(name: String, private val terminal: () -> 
                     "another copy, and find out who can write to this one.",
                 err = true,
             )
-        return best.key
+        return best
     }
 
     private fun code(): RecoveryCode {
@@ -331,11 +345,13 @@ private class CheckKey(terminal: () -> Terminal) : OpeningCommand("check", termi
         "Proves that a recovery code still opens its key. Do this before each store release."
 
     override fun run() {
-        val key = open()
+        val opened = open()
         echo("The code opens ${nameOf(place)} in $where, and the key signs.")
-        echo(trusted.say(key))
+        echo(trusted.say(opened.key))
         if (!backup)
             echo("The code of the backup key was not tried. Look whether you still have the paper.")
+        // so that a test of the backups that runs by itself notices it
+        if (!opened.isOtherIntact || trusted.isWrong(opened.key)) throw ProgramResult(1)
     }
 }
 
@@ -348,7 +364,7 @@ private class RestoreKey(terminal: () -> Terminal) : OpeningCommand("restore", t
     override fun run() {
         val to = to ?: Path.of(if (backup) "overdub.backup.key" else "overdub.key")
         mustBeNew(to, "--to")
-        val key = open()
+        val key = open().key
         writePrivately(to, key.pem)
         echo("$to is ${nameOf(place)}. Keep it secret, and do not commit it.")
         echo(trusted.say(key))
@@ -373,6 +389,7 @@ private class NextKey(private val terminal: () -> Terminal) : KeyCommand("next")
         echo("$file has both keys, encrypted. The codes open it, that was tried just now.")
         echo(whereKept(file, server))
         echo("$key stays where it is, and signs your updates.")
+        echo(trusted.say(keys.getValue(KeyFile.FIRST)))
         echo()
         echo("For overdub { } in the build file of the next store release:")
         echo(publicKeysLine(keys))

@@ -158,6 +158,30 @@ internal class KeyCopiesTest : TestServer() {
         assertEquals(0, db.use { count("SELECT count(*) FROM key_copies") })
     }
 
+    /** Anybody whom the server lets in can connect an app without a repository. */
+    @Test
+    fun `nobody hides the copies of others behind their own`() = test {
+        connect()
+        keep(copy())
+        send("DELETE", "/apps/shop")
+        time += 1.days.inWholeMilliseconds
+        signIn("jane")
+        val left = ask<List<RemovedKeys>>("GET", "/removed-keys").single()
+        db.use {
+            run(
+                """WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 6000)
+                INSERT INTO key_copies (id, app_id, app_name, app_since, owner, content, who, by_token,
+                created_at, removed_at, removed_by)
+                SELECT 'junk' || i, 'junk' || i, 'Junk', i, 'mallory' || i % 200, content, who, 0, i, ?, 'x'
+                FROM n, key_copies""",
+                time,
+            )
+        }
+        assertEquals(left, ask<List<RemovedKeys>>("GET", "/removed-keys").single())
+        assertContains(send("GET", "/removed-keys/${left.id}").bodyAsText(), "FIRST")
+        assertEquals(HttpStatusCode.NotFound, send("GET", "/removed-keys/junk1").status)
+    }
+
     /** It knows nothing of copies, and deletes only the app. */
     @Test
     fun `an earlier server that disconnects an app leaves the copies`() = test {

@@ -102,22 +102,36 @@ class KeyCopies internal constructor(private val db: Database, private val now: 
         val by: String,
     )
 
-    internal suspend fun removed(): List<Removed> = db.use {
+    /**
+     * The own ones first, and only [MAX_REMOVED] of each owner: whoever may sign in can connect and
+     * disconnect as many apps as they like, and must not hide those of others with them.
+     */
+    internal suspend fun removed(user: String): List<Removed> = db.use {
         query(
-            """SELECT min(id) AS id, app_id, max(app_name) AS app_name, max(repository) AS repository,
+            """SELECT * FROM (SELECT g.*, row_number() OVER (PARTITION BY owner ORDER BY removed_at DESC, id) AS place
+            FROM (SELECT min(id) AS id, max(app_name) AS app_name, max(repository) AS repository,
             max(owner) AS owner, max(removed_at) AS removed_at, max(removed_by) AS removed_by
-            FROM key_copies WHERE app IS NULL GROUP BY app_id, app_since ORDER BY 6 DESC LIMIT 1000"""
-        ) {
-            Removed(
-                it.getString("id"),
-                it.getString("app_name"),
-                it.getString("repository"),
-                it.getString("owner"),
-                it.getLong("removed_at"),
-                it.getString("removed_by").orEmpty(),
-            )
-        }
+            FROM key_copies WHERE app IS NULL GROUP BY app_id, app_since) g) r WHERE place <= $MAX_REMOVED
+            ORDER BY CASE WHEN owner = ? THEN 0 ELSE 1 END, removed_at DESC, id LIMIT 5000""",
+            user,
+            row = ::removed,
+        )
     }
+
+    /** One of them, also if it is not in the list. */
+    internal suspend fun removedWith(id: String): Removed? = db.use {
+        one("SELECT * FROM key_copies WHERE app IS NULL AND id = ?", id, row = ::removed)
+    }
+
+    private fun removed(row: ResultSet) =
+        Removed(
+            row.getString("id"),
+            row.getString("app_name"),
+            row.getString("repository"),
+            row.getString("owner"),
+            row.getLong("removed_at"),
+            row.getString("removed_by").orEmpty(),
+        )
 
     internal suspend fun file(removed: Removed): String =
         db.use {
@@ -180,6 +194,7 @@ class KeyCopies internal constructor(private val db: Database, private val now: 
 
     internal companion object {
         const val MAX_COPIES = 20
+        const val MAX_REMOVED = 50
         /** Two keys need about 1 KB. */
         const val MAX_SIZE = 16 * 1024
         private val KEPT = 30.days
@@ -219,7 +234,9 @@ class KeyCopies internal constructor(private val db: Database, private val now: 
         internal fun Transaction.leaveKeys(app: String, who: String, time: Long) {
             run(
                 """UPDATE key_copies SET app_name = (SELECT name FROM apps WHERE id = ?),
+                repository = (SELECT repository FROM apps WHERE id = ?),
                 removed_at = ?, removed_by = ? WHERE app = ?""",
+                app,
                 app,
                 time,
                 who.printable(),

@@ -54,7 +54,7 @@ The application at the provider needs the scope `identities` and refresh tokens,
 
 ## Use it in an app
 
-1. Connect the app in the console and paste its public key, the first of `publicKeys` in the build file. If the first key is ever lost or stolen, enter that of the backup key in the settings of the app, and follow [the list for that day](../README.md#the-two-keys).
+1. Connect the app in the console and paste its public key, the first of `publicKeys` in the build file. If the first key is ever lost or stolen, enter that of the backup key in the settings of the app, and follow [the list for that day](../README.md#when-a-key-is-stolen).
 2. Use the address that the console shows, `https://overdub.example.com/<app>`, as `server` in `overdub { }`.
 3. Publish. In GitHub Actions no token is needed, only `permissions: id-token: write`:
 
@@ -78,7 +78,7 @@ The app asks at every start, and once more as soon as a new update has worked. S
 - **A new app** is connected without a public key, because `keygen` needs the server. Enter the first of `publicKeys` in the settings afterwards.
 - **The console** has a red line as long as no copy says that it has the current key, and `overdub publish` says it as well. A copy only claims to have a key. Whether it opens, only `overdub key check --server …` can prove.
 - **Nothing is replaced or deleted.** A token can add up to 20 copies, and whoever is signed in 20 more, so a thief with a token does not take the last place. Tokens for tracks and jobs of GitHub Actions cannot get them.
-- **If somebody disconnects the app,** its copies stay for 30 days, with who did it and when. They are on the first page of the console for whoever can push to the repository, or has connected the app if it has none.
+- **If somebody disconnects the app,** its copies stay for 30 days, with who did it and when. They are on the first page of the console for whoever can push to the repository, or has connected the app if it has none. The 30 days also go on in a backup: if you restore one that is older than that, the new server deletes them at its first start. Then take them from the table `key_copies` before you start it.
 - **Try your backup once:** start a second server with it, sign in, download `overdub.keys` and run `overdub key check --file …`.
 
 Whoever takes over the running server can destroy the copies, so keep `overdub.keys` in a second place, too.

@@ -85,7 +85,11 @@ internal class Keygen(private val terminal: () -> Terminal) : CliktCommand(name 
     private fun mustHaveNoKey(shop: DeploymentServer) {
         val claims =
             shop.keyClaims()
-                ?: throw PrintMessage("The server is too old for this. Update it first.", 1, true)
+                ?: throw PrintMessage(
+                    "This server cannot keep keys. Is the address right? A server from before needs an update.",
+                    1,
+                    true,
+                )
         if (claims.current.isNotEmpty())
             throw PrintMessage(
                 "The app has the key ${claims.current} on the server already. Updates of released " +
@@ -167,7 +171,7 @@ internal class SigningKey(private val key: PrivateKey) {
                 val key =
                     KeyFactory.getInstance("EC")
                         .generatePrivate(PKCS8EncodedKeySpec(Base64.getMimeDecoder().decode(bytes)))
-                if (!P256.isCurveOf(key as ECPrivateKey))
+                if (!P256.isKey(key as ECPrivateKey))
                     throw PrintMessage("$name is not a P-256 key", 1, true)
                 return SigningKey(key)
             } catch (e: GeneralSecurityException) {
@@ -187,10 +191,12 @@ private object P256 {
             .getParameterSpec(ECParameterSpec::class.java)
     private val p = (parameters.curve.field as ECFieldFp).p
 
-    fun isCurveOf(key: ECPrivateKey) =
+    fun isKey(key: ECPrivateKey) =
         key.params.curve == parameters.curve &&
             key.params.generator == parameters.generator &&
-            key.params.order == parameters.order
+            key.params.order == parameters.order &&
+            key.s.signum() > 0 &&
+            key.s < parameters.order
 
     fun times(number: BigInteger): Pair<BigInteger, BigInteger> {
         var sum: Pair<BigInteger, BigInteger>? = null

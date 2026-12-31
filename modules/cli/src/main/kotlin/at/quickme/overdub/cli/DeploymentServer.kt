@@ -16,6 +16,7 @@ import java.net.http.HttpRequest.BodyPublishers
 import java.net.http.HttpResponse.BodyHandlers
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 import kotlinx.serialization.json.buildJsonObject
@@ -48,7 +49,7 @@ internal class DeploymentServer(
             listOf(key.signed(number, file.payload)) +
                 if (undo) listOf(key.signed(number + 1 or SignedUpdate.BACK, back)) else emptyList()
         }
-        return send("rollouts", title, signed)
+        return said(send("rollouts", title, signed))
     }
 
     /**
@@ -61,7 +62,7 @@ internal class DeploymentServer(
         val number = nextNumber()
         val signed = builds.map { key.signed(number, Overdub.nothing(it)) }
         val others = if (leaveOthers) "&others=stay" else ""
-        return send("withdrawals", "Back to the shipped app", signed, others)
+        return said(send("withdrawals", "Back to the shipped app", signed, others))
     }
 
     /**
@@ -107,16 +108,18 @@ internal class DeploymentServer(
         )
 
     fun publishApk(metadata: ByteArray, file: java.nio.file.Path): String =
-        send(
-            HttpRequest.newBuilder(URI("$address/apk"))
-                .header("Authorization", "Bearer ${token()}")
-                .POST(
-                    BodyPublishers.concat(
-                        BodyPublishers.ofByteArray(bytesOf(metadata.size)),
-                        BodyPublishers.ofByteArray(metadata),
-                        BodyPublishers.ofFile(file),
+        said(
+            send(
+                HttpRequest.newBuilder(URI("$address/apk"))
+                    .header("Authorization", "Bearer ${token()}")
+                    .POST(
+                        BodyPublishers.concat(
+                            BodyPublishers.ofByteArray(bytesOf(metadata.size)),
+                            BodyPublishers.ofByteArray(metadata),
+                            BodyPublishers.ofFile(file),
+                        )
                     )
-                )
+            )
         )
 
     /** @param file of `overdub key save`. The server adds it to those that it has */
@@ -143,27 +146,30 @@ internal class DeploymentServer(
      */
     class KeyClaims(val current: String, val copies: List<Set<String>>)
 
-    /** Null if the server is one from before. */
+    /** Null if the server is one from before, or something else. */
     fun keyClaims(): KeyClaims? {
         val request =
             HttpRequest.newBuilder(URI("$address/keys/claims"))
                 .header("Authorization", "Bearer ${token()}")
+                // `publish` asks this when everything else is done, and must not hang here
+                .timeout(SHORT)
         val lines = send(request, isOptional = true)?.lines() ?: return null
-        val current = lines.first()
-        // whatever else answers here is not one of ours
-        if (!current.startsWith("app")) return null
+        // it ends up in what this command says, so nothing but keys may be in it
+        if (!CLAIMS.matches(lines.first())) return null
         return KeyClaims(
-            current.removePrefix("app").trim(),
-            lines.drop(1).map { it.split(' ').drop(1).toSet() },
+            lines.first().removePrefix("app").trim(),
+            lines.drop(1).filter(CLAIMS::matches).map { it.split(' ').drop(1).toSet() },
         )
     }
 
     /** Keeps what live previews of this release need, see [ReleaseFiles]. */
     fun keepRelease(name: String, files: ByteArray): String =
-        send(
-            HttpRequest.newBuilder(URI("$address/releases/$name"))
-                .header("Authorization", "Bearer ${token()}")
-                .PUT(BodyPublishers.ofByteArray(files))
+        said(
+            send(
+                HttpRequest.newBuilder(URI("$address/releases/$name"))
+                    .header("Authorization", "Bearer ${token()}")
+                    .PUT(BodyPublishers.ofByteArray(files))
+            )
         )
 
     /** The newest one first. */
@@ -286,7 +292,20 @@ internal class DeploymentServer(
 
     /** Somebody may have taken the server over, and could write over what this command has said. */
     private fun printable(text: ByteArray) =
-        text.decodeToString().filterNot { it.isISOControl() && it != '\n' }
+        text.decodeToString().filterNot { it != '\n' && it.category in INVISIBLE }
+
+    /**
+     * For people. Somebody who has taken the server over could ask for the recovery codes, right
+     * after this command has. So each line says that it is from the server, and spaces do not push
+     * the rest of one into a line of its own.
+     */
+    private fun said(text: String) =
+        text
+            .take(MAX_SAID)
+            .lines()
+            .map { it.trim().replace(SPACES, " ") }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n") { "$address: $it" }
 
     private fun bytes(request: HttpRequest.Builder, isOptional: Boolean): ByteArray? =
         try {
@@ -296,7 +315,7 @@ internal class DeploymentServer(
                 isOptional && answer.statusCode() == NOT_FOUND -> null
                 else ->
                     throw PrintMessage(
-                        "$address: ${printable(answer.body()).ifBlank { "error ${answer.statusCode()}" }}",
+                        said(printable(answer.body()).ifBlank { "error ${answer.statusCode()}" }),
                         1,
                         true,
                     )
@@ -359,6 +378,19 @@ internal class DeploymentServer(
     private companion object {
         val SUCCESS = 200..299
         const val NOT_FOUND = 404
+        val SHORT: Duration = Duration.ofSeconds(20)
+        /** `app` with the key of the app, or `copy` with those of a copy. */
+        val CLAIMS = Regex("(app|copy)( [A-Za-z0-9+/]{87}=)* ?")
+        /** More than the longest list of builds that a withdrawal leaves out. */
+        const val MAX_SAID = 20_000
+        val SPACES = Regex("\\s+")
+        val INVISIBLE =
+            setOf(
+                CharCategory.CONTROL,
+                CharCategory.FORMAT,
+                CharCategory.LINE_SEPARATOR,
+                CharCategory.PARAGRAPH_SEPARATOR,
+            )
         /** A server takes one day, and the clock of this computer may be behind. */
         const val MAX_AHEAD = 2L * 24 * 60 * 60 * 1000
     }

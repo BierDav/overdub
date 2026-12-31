@@ -259,13 +259,17 @@ class Apps(
 
     /** Of apps that are gone, for those who could still manage them. */
     suspend fun removedKeys(user: User, cookie: String?): List<RemovedKeys> =
-        mayRestore(user, cookie).map { keys.shown(it) }
+        keys.removed(user.id).visible { mayRestore(user, cookie, it) }.map { keys.shown(it) }
 
     suspend fun removedKeys(user: User, cookie: String?, id: String): String =
-        mayRestore(user, cookie).find { it.id == id }?.let { keys.file(it) }.orEmpty()
+        keys
+            .removedWith(id)
+            ?.takeIf { mayRestore(user, cookie, it) }
+            ?.let { keys.file(it) }
+            .orEmpty()
 
-    private suspend fun mayRestore(user: User, cookie: String?): List<KeyCopies.Removed> =
-        keys.removed().visible { may(user, cookie, it.repository, it.owner) }
+    private suspend fun mayRestore(user: User, cookie: String?, app: KeyCopies.Removed) =
+        may(user, cookie, app.repository, app.owner)
 
     /** Reads from the repository which build is which release. */
     suspend fun sync(user: User, cookie: String?, id: String) {

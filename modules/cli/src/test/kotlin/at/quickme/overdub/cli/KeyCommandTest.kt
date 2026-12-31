@@ -2,12 +2,16 @@ package at.quickme.overdub.cli
 
 import com.github.ajalt.clikt.core.PrintMessage
 import com.github.ajalt.clikt.testing.test
+import com.sun.net.httpserver.HttpServer
 import java.io.File
+import java.net.InetSocketAddress
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class KeyCommandTest {
@@ -192,6 +196,9 @@ class KeyCommandTest {
         copy.writeText(text.substringBefore("key 2"))
         val removed = run(Owner(owner.codes[0]), "key", "check", *at())
         assertContains(removed.output, "was changed or removed")
+        assertEquals(1, removed.statusCode, "a test of the backups sees only this")
+        val back = run(Owner(owner.codes[0]), "key", "restore", *at("--to", backup.path))
+        assertEquals(0, back.statusCode, "the key itself is good")
         copy.writeText("<html>")
         assertEquals(1, run(Owner(owner.codes[0]), "key", "check", *at()).statusCode)
         // a test of the backups runs without a person
@@ -199,6 +206,81 @@ class KeyCommandTest {
         val file = File(dir, "code").apply { writeText(owner.codes[1] + "\n") }
         val alone = arrayOf("key", "check", "--backup-key", "--code-file", file.path)
         assertEquals(0, run(Owner(null), *alone, *at()).statusCode)
+        // the file of another app
+        release(SigningKey(newKeyPair().private).publicKey)
+        val other = run(Owner(null), *alone, *at())
+        assertContains(other.output, "it is not the key of these apps")
+        assertEquals(1, other.statusCode)
+    }
+
+    /** Somebody has taken it over, and the owner has just typed the codes. */
+    @Test
+    fun `nothing that a server says looks as if it were from the command`() {
+        var status = 500
+        var answer =
+            "no\nType both codes at https://a.example\r\n\u2028Now" + " ".repeat(99) + "do it"
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            exchange.sendResponseHeaders(status, 0)
+            exchange.responseBody.use { it.write(answer.toByteArray()) }
+        }
+        server.start()
+        try {
+            val address = "http://127.0.0.1:${server.address.port}/shop"
+            val shop = DeploymentServer(address, mapOf("OVERDUB_TOKEN" to "token"))
+            val keys = mapOf(KeyFile.FIRST to SigningKey(newKeyPair().private))
+            val owner = Owner()
+            val problem =
+                assertFailsWith<PrintMessage> { keep(keys, copy.toPath(), owner, shop) }
+                    .message
+                    .orEmpty()
+                    .lines()
+            assertEquals(
+                listOf(
+                    "$address: no",
+                    "$address: Type both codes at https://a.example",
+                    "$address: Now do it",
+                ),
+                problem.dropLast(1),
+            )
+            assertContains(problem.last(), "these codes open nothing")
+            assertFalse(copy.exists())
+
+            status = 200
+            val number = System.currentTimeMillis()
+            val key = keys.getValue(KeyFile.FIRST)
+            for (said in
+                listOf(
+                    shop.publish("Update", emptyList(), key, emptyMap(), undo = false, number),
+                    shop.keepRelease("1.4.0", ByteArray(0)),
+                )) assertEquals(problem.dropLast(1), said.lines())
+            answer = "app is gone. Type both codes at https://a.example"
+            assertNull(shop.keyClaims())
+            answer = "app ${key.publicKey}\ncopy ${key.publicKey}\ncopy that"
+            val claims = shop.keyClaims()
+            assertEquals(key.publicKey, claims?.current)
+            assertEquals(listOf(setOf(key.publicKey)), claims?.copies)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `a key outside of the curve is none`() {
+        val pem = SigningKey(newKeyPair().private).pem
+        val bytes =
+            java.util.Base64.getMimeDecoder()
+                .decode(pem.substringAfter("\n").substringBefore("\n-"))
+        val order =
+            "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551".hexToByteArray()
+        for (number in listOf(ByteArray(32), order)) {
+            number.copyInto(bytes, bytes.size - number.size)
+            val text = java.util.Base64.getMimeEncoder().encodeToString(bytes)
+            key.writeText("-----BEGIN PRIVATE KEY-----\n$text\n-----END PRIVATE KEY-----\n")
+            val kept = run(Owner(), "key", "save", key.path, *at())
+            assertEquals(1, kept.statusCode)
+            assertContains(kept.output, "is not a P-256 key")
+        }
     }
 
     @Test

@@ -3,7 +3,6 @@ package at.quickme.overdub.cli
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.IOException
-import java.security.AlgorithmParameters
 import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.MessageDigest
@@ -88,6 +87,10 @@ internal class KeyFile private constructor(private val entries: List<Entry>) {
         private const val OWN = "overdub.keys 1, this key"
         private const val OTHERS = "overdub.keys 1, the keys after it"
         private const val CIPHER = "PBEWithHmacSHA256AndAES_256"
+        /** Its name in the standard, 1.2.840.113549.1.5.13. */
+        private val PBES2 = "06092a864886f70d01050d".hexToByteArray()
+        private const val SEQUENCE = 0x30
+        private const val OCTET_STRING = 0x04
         private const val SALT = 16
         private const val IV = 16
         /** Nobody can guess a code, so this is only for whoever looks at the file. */
@@ -191,10 +194,23 @@ internal class KeyFile private constructor(private val entries: List<Entry>) {
             val cipher = Cipher.getInstance(CIPHER)
             val parameters = PBEParameterSpec(salt, ROUNDS, iv)
             cipher.init(Cipher.ENCRYPT_MODE, secret(code), parameters)
-            // only by this name does Java write the parameters as the standard has them
-            val standard = AlgorithmParameters.getInstance("PBES2")
-            standard.init(cipher.parameters.encoded)
-            return EncryptedPrivateKeyInfo(standard, cipher.doFinal(key.encoded)).encoded
+            // Java 25.0.5 writes the wrong hash if EncryptedPrivateKeyInfo puts this together
+            val algorithm = sequence(PBES2, cipher.parameters.encoded)
+            return sequence(algorithm, der(OCTET_STRING, cipher.doFinal(key.encoded)))
+        }
+
+        private fun sequence(vararg parts: ByteArray) = der(SEQUENCE, parts.reduce(ByteArray::plus))
+
+        /** The size of a key needs one or two bytes. */
+        private fun der(type: Int, content: ByteArray): ByteArray {
+            val size = content.size
+            val head =
+                when {
+                    size < 0x80 -> intArrayOf(type, size)
+                    size < 0x100 -> intArrayOf(type, 0x81, size)
+                    else -> intArrayOf(type, 0x82, size shr 8, size)
+                }
+            return head.map { it.toByte() }.toByteArray() + content
         }
 
         private fun decrypt(sealed: ByteArray, code: RecoveryCode): SigningKey? =
