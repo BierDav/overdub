@@ -4,7 +4,8 @@
 name: CI
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    # `closed` runs no job. It only cancels the run of a pull request that is merged or given up.
+    types: [opened, synchronize, reopened, ready_for_review, closed]
   push:
     branches: [main]
   # A release tests its own version in the small apps.
@@ -17,12 +18,13 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ci-${{ github.ref }}
+  # Not the ref: after a merge, that is the branch it was merged into.
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   lint:
     name: Lint
-    if: ${{ !inputs.version }}
+    if: ${{ !inputs.version && github.event.action != 'closed' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -59,7 +61,7 @@ jobs:
 
   compiler:
     name: ${{ matrix.name }}
-    if: ${{ !inputs.version }}
+    if: ${{ !inputs.version && github.event.action != 'closed' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -90,6 +92,7 @@ jobs:
 
   plugin:
     name: ${{ matrix.name }}
+    if: ${{ github.event.action != 'closed' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
@@ -139,7 +142,7 @@ jobs:
   # The tests of the plugin that need a Mac. A pull request gets them when it is no draft any more.
   plugin-mac:
     name: ${{ matrix.name }}
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ github.event.action != 'closed' && !github.event.pull_request.draft }}
     runs-on: ${{ matrix.os }}
     # Without a cache, a Mac takes this long.
     timeout-minutes: 35
@@ -168,7 +171,7 @@ jobs:
 
   apps:
     name: ${{ matrix.name }}
-    if: ${{ !inputs.version }}
+    if: ${{ !inputs.version && github.event.action != 'closed' }}
     runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
     timeout-minutes: 35
     strategy:
@@ -231,7 +234,7 @@ jobs:
 
   apps-mac:
     name: ${{ matrix.name }}
-    if: ${{ !inputs.version && !github.event.pull_request.draft }}
+    if: ${{ !inputs.version && github.event.action != 'closed' && !github.event.pull_request.draft }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     strategy:
@@ -250,7 +253,7 @@ jobs:
   verify:
     name: Verify
     # Also fails for a draft, on purpose. Without the Mac jobs it must not look ready to merge.
-    if: ${{ always() && !inputs.version }}
+    if: ${{ always() && !inputs.version && github.event.action != 'closed' }}
     needs: [lint, compiler, plugin, plugin-mac, apps, apps-mac]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
