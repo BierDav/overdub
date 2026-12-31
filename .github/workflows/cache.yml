@@ -35,6 +35,7 @@ jobs:
             tasks: >-
               -Poverdub.android=true -PsampleMode=SHIZUKU :overdub-dev-ui:compileAndroidMain :overdub-dev-shizuku:assembleRelease :apk-sample:assembleDebug
               :apk-sample:assembleDebugAndroidTest :apk-sample:assembleRelease releaseFiles :overdub-gradle-plugin:testClasses
+            agents: true
             sample: -Pcontrols=true -Poverdub.android=true --no-configuration-cache :androidApp:assembleDebug
           - cache: server
             os: ubuntu-24.04
@@ -49,6 +50,7 @@ jobs:
           - cache: windows
             os: windows-latest
             tasks: :overdub-cli:installDist :overdub-cli:testClasses
+            agents: true
     steps:
       - uses: actions/checkout@v7
       - id: gradle
@@ -63,6 +65,11 @@ jobs:
         if: matrix.sample
         working-directory: samples/counter
         run: ./gradlew ${{ matrix.sample }} --console=plain
+      - name: Compile the sample for agents
+        if: matrix.agents
+        working-directory: samples/counter
+        shell: bash
+        run: ./gradlew overdubSceneDesktop -PagentTools=true --console=plain
       - uses: actions/cache/save@v6
         with:
           path: ~/.gradle/caches/build-cache-1

@@ -4,8 +4,7 @@ name: Server
 on:
   pull_request:
   push:
-    branches: [main, t3/ci-under-5-minutes]
-    paths: ['.run-ci']
+    branches: [main]
 permissions:
   contents: read
 concurrency:
