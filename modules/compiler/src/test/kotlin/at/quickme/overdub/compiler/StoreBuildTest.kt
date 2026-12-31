@@ -1,10 +1,12 @@
 package at.quickme.overdub.compiler
 
 import at.quickme.overdub.compiler.host.asksForPermission
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** What other compiler plugins, the JVM and the stores expect of the build that users install. */
 class StoreBuildTest {
@@ -174,6 +176,169 @@ class StoreBuildTest {
             ${lines(500) { "init { calls++ }" }} }
             """
         )
+    }
+
+    @Test
+    fun `a constructor grows with its fields and not with their square`() {
+        fun app(fields: Int, value: String): String {
+            val all = (1..fields).joinToString { "val c$it: Int" }
+            val arguments = (1..fields).joinToString()
+            // each reads the one before it: a getter that only returns a field starts no update
+            val chain =
+                (1..fields).joinToString("; ") { "val v$it = ${if (it == 1) 0 else "v${it - 1}"}" }
+            return "class Row($all) { val more = $value; $chain }\n" +
+                "fun result() = \"\" + Row($arguments).run { c$fields + more }"
+        }
+        fun size(fields: Int): Long {
+            val app = Build(app(fields, "c1"))
+            app.compileHost()
+            app.compilePatch(app(fields, "c2"))
+            assertEquals("${fields + 2}", app.run(app.host, patched = true))
+            return File(app.host, "sample/Row.class").length()
+        }
+        val small = size(25)
+        val large = size(50)
+        assertTrue(large < 2.4 * small, "$small bytes for 25 fields, $large for 50")
+        size(200)
+    }
+
+    @Test
+    fun `an update that starts inside of a constructor counts from there`() {
+        // only a constructor with many parameters shares them
+        val more = (1..12).joinToString { "val c$it: Int = $it" }
+        fun app(version: String) =
+            """
+            var start: Runnable? = null
+            fun begin(): Int { start?.run(); return 0 }
+            class InBlock(val a: Int, val b: Int, $more) {
+                val before = "first"
+                init { start?.run() }
+                val after = "$version" + a
+                init { last = "$version" + b }
+            }
+            class InField(val a: Int, val b: Int, $more) {
+                val before = "first"
+                val begun = begin()
+                val after = "$version" + a
+                val more = "$version" + b
+            }
+            class InGetter(val a: Int, val b: Int, $more) {
+                val begun get() = begin()
+                val sum = c1 + c2
+                val rest = c3 + c4
+                val before = "first" + begun
+                val after = "$version" + a
+                val more = "$version" + b
+            }
+            var last = ""
+            fun inBlock() = InBlock(1, 2).run { before + " " + after + " " + last }
+            fun inField() = InField(1, 2).run { before + " " + after + " " + more }
+            fun inGetter() = InGetter(1, 2).run { before.dropLast(1) + " " + after + " " + more }
+            """
+        val app = Build(app("old"))
+        app.compileHost()
+        for (name in listOf("InBlock", "InField", "InGetter")) {
+            val code = File(app.host, "sample/$name.class").readText(Charsets.ISO_8859_1)
+            assertContains(code, "overdubCheckAny", message = name)
+        }
+        app.compilePatch(app("new"))
+        for (name in listOf("inBlock", "inField", "inGetter")) Compiler.classLoader(app.host).use {
+            loader ->
+            val code = loader.loadClass("sample.AppKt")
+            val install = Runnable {
+                Compiler.install(loader, app.patch.readBytes(), "sample.Host")
+            }
+            code.getMethod("setStart", Runnable::class.java).invoke(null, install)
+            assertEquals("first new1 new2", code.getMethod(name).invoke(null))
+        }
+    }
+
+    /** The library calls the app back, or the app looks like a library. */
+    @Test
+    fun `code that could start an update counts as such`() {
+        val more = (1..12).joinToString { "val c$it: Int = $it" }
+        val values =
+            listOf(
+                """"${'$'}p"""",
+                "p == Pass",
+                "own.size",
+                "other.toList()",
+                "listOf(2, 1).sortedWith { a, b -> begin() + a - b }",
+                "hashSetOf(p)",
+                "Kind.FIRST",
+                "top",
+                "org.jetbrains.compose.app.begun()",
+                "enumValueOf<Kind>(\"FIRST\")",
+                "enumValues<Kind>().size",
+                "Class.forName(\"sample.Kind\")",
+            )
+        for (value in values) {
+            fun app(version: String) =
+                """
+                var start: Runnable? = null
+                fun begin(): Int { start?.run(); return 0 }
+                object Pass
+                class Loud { override fun toString() = "" + begin(); override fun hashCode() = begin(); override fun equals(other: Any?) = begin() == 0 }
+                class Own : AbstractList<Int>() { override val size get() = begin(); override fun get(index: Int) = 0 }
+                enum class Kind { FIRST; val x = begin() }
+                class First(p: Any, own: List<Int>, other: Sequence<Int>, $more) {
+                    val sum = c1 + c2
+                    val before = $value
+                    val after = "$version" + c1
+                    val more = "$version" + c2
+                    val rest = c3 + c4
+                }
+                fun result() = First(Loud(), Own(), sequence { yield(begin()) }).run { after + " " + more }
+                // FILE: Top.kt
+                package sample
+                val top = begin()
+                // FILE: Lookalike.kt
+                package org.jetbrains.compose.app
+                fun begun() = sample.begin()
+                """
+            val app = Build(app("old"))
+            app.compileHost()
+            app.compilePatch(app("new"))
+            Compiler.classLoader(app.host).use { loader ->
+                val code = loader.loadClass("sample.AppKt")
+                val install = Runnable {
+                    Compiler.install(loader, app.patch.readBytes(), "sample.Host")
+                }
+                code.getMethod("setStart", Runnable::class.java).invoke(null, install)
+                assertEquals("new1 new2", code.getMethod("result").invoke(null), value)
+            }
+        }
+    }
+
+    @Test
+    fun `looking for an update again counts for the size`() {
+        for (type in listOf("Int", "String")) for (count in listOf(600, 680)) {
+            val value = if (type == "Int") "1" else "\"\""
+            store(
+                "fun g(): $type = $value\nclass Row(p: Int) { ${lines(count) { "val f$it = g()" }} }"
+            )
+        }
+    }
+
+    /**
+     * The super constructor can be large as well, and each check with the shared array is longer.
+     */
+    @Test
+    fun `a large call of the super constructor counts for the size`() {
+        val names = (1..127).joinToString { "p$it" }
+        val lists = (1..3).joinToString { "listOf<Any?>($names)" }
+        val old =
+            """
+            // MODULE: core
+            @JvmInline value class Tint(val value: ULong)
+            open class Base(a: Any, b: Any, c: Any)
+            class Row(${(1..127).joinToString { "p$it: Tint" }}) : Base($lists) {
+                ${(1..866).joinToString("\n") { "val f$it: Tint = p127" }}
+            }
+            // MODULE: app(core)
+            fun result() = "a"
+            """
+        assertUpdateMatchesNative(old, old.replace("\"a\"", "\"b\""))
     }
 
     private fun lines(count: Int, line: (Int) -> String) =

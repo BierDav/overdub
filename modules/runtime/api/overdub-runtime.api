@@ -8,6 +8,7 @@ public final class at/quickme/overdub/BuildInventory$Companion {
 public final class at/quickme/overdub/EntryKt {
 	public static final fun getOverdubTab ()[Lat/quickme/overdub/Fn;
 	public static final fun overdubCheck (I)Z
+	public static final fun overdubCheckAny (II)Z
 	public static final fun setOverdubTab ([Lat/quickme/overdub/Fn;)V
 }
 
@@ -55,6 +56,7 @@ public final class at/quickme/overdub/ObjsKt {
 	public static final fun overdubCallIn (Lat/quickme/overdub/OverdubHost;I[Ljava/lang/Object;)Ljava/lang/Object;
 	public static final fun overdubCallInS (Lat/quickme/overdub/OverdubHost;I[Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static final fun overdubCallS (I[Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun overdubCheckAnyIn (Lat/quickme/overdub/OverdubHost;II)Z
 	public static final fun overdubCheckIn (Lat/quickme/overdub/OverdubHost;I)Z
 	public static final fun overdubD ([JI)D
 	public static final fun overdubF ([JI)F

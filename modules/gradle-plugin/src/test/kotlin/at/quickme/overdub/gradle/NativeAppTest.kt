@@ -34,6 +34,7 @@ class NativeAppTest {
         checkUpdate("2.5.0")
         app.write("src/macosMain/kotlin/Button.kt", button(BUTTON))
 
+        app.write("src/commonMain/kotlin/Order.kt", order(new = false))
         app.write("src/commonMain/kotlin/App.kt", app(""))
         app.useGradleOfThisBuild()
         assertEquals(
@@ -83,6 +84,7 @@ class NativeAppTest {
         app.write("src/macosMain/kotlin/Main.kt", MAIN)
         app.write("src/macosMain/kotlin/Screen.kt", SCREEN)
         app.write("src/macosMain/kotlin/Button.kt", button(BUTTON))
+        app.write("src/commonMain/kotlin/Order.kt", order(new = false))
         app.write("src/commonMain/kotlin/App.kt", app(""))
         app.run("linkDebugExecutableMacosArm64", "overdubRelease")
         assertEquals("Ada has 2, sum 3, [1], old", start())
@@ -100,11 +102,12 @@ class NativeAppTest {
         assertContains(names, "\nrequestAuthorization:\n")
         assertContains(names, "\nrequestAccessForMediaType:completionHandler:\n")
 
+        app.write("src/commonMain/kotlin/Order.kt", order(new = true))
         app.write("src/commonMain/kotlin/App.kt", app(CHANGES))
         app.write("src/macosMain/kotlin/Button.kt", button(NEW_BUTTON))
         app.run("overdubUpdateMacosArm64", "-Poverdub.mode=patch")
         assertEquals(
-            "Ada owns 2 (Text), sum 6, [1, 2], late 7, <3>, new false",
+            "Ada owns 2 (Text), sum 6, [1, 2], late 7, <3>, 3[3]5, new false",
             start("build/overdub/patch/macosArm64/update.ovd"),
         )
     }
@@ -143,6 +146,26 @@ class NativeAppTest {
             dev.waitFor()
         }
     }
+
+    /**
+     * A constructor that gives all its start values the same arguments. In a file of its own
+     * because hot reload starts the screen again if a class changes.
+     */
+    private fun order(new: Boolean) =
+        """
+        value class Id(val number: Int)
+        class Order(
+            val id: Id, count: Long, vararg extras: Int,
+            val a: Int = 1, val b: Int = 2, val c: Int = 3, val d: Int = 4, val e: Int = 5,
+        ) {
+            val total = count ${if (new) "+ id.number" else ""}
+            val all: Any = listOf(total)
+            init { total.toString() }
+            val sum = a + b
+            val rest = c + d + e
+            val last = extras.size ${if (new) "+ count" else ""}
+        }
+        """
 
     private fun app(
         changes: String,
@@ -212,7 +235,8 @@ class NativeAppTest {
             class Boxed<T>(val value: T) { override fun toString() = "<" + value + ">" }
             fun extra(): String {
                 val late = try { emptyList<Int>().iterator().next() } catch (e: NoSuchElementException) { 7 }
-                return ", late " + late + ", " + Boxed(3)
+                val order = Order(Id(1), 2, 7, 7, 7)
+                return ", late " + late + ", " + Boxed(3) + ", " + order.total + order.all + order.last
             }
             """
 

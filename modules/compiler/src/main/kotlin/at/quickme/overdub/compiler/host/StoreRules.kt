@@ -48,20 +48,23 @@ private val PERMISSION =
 
 /**
  * A constructor contains the start values of all fields. The JVM takes no method over 64 KiB, and
- * the checks alone can fill it: each one also takes the parameters. Then they are left out: an
- * update that changes one of these start values is refused.
+ * the checks alone can fill it. Then they are left out: an update that changes one of these start
+ * values is refused.
  */
-internal fun itemsOfLargeConstructors(items: List<Item>): Set<Item> =
+internal fun itemsOfLargeConstructors(
+    items: List<Item>,
+    arguments: StartArguments.Finder,
+): Set<Item> =
     items
         .filter { it.kind == "init" || it.kind == "anon" }
         .groupBy { it.owner.parent to ((it.owner as? IrField)?.isStatic == true) }
         .values
-        .filter { group -> group.sumOf { CHECK + it.params.size * ARGUMENT + size(it.e!!) } > MOST }
+        .filter { group -> group.sumOf { CHECK + codeSize(it.e!!) } + arguments.size(group) > MOST }
         .flatten()
         .toSet()
 
 /** About as many bytes as [e] has as code. */
-private fun size(e: IrElement): Int {
+internal fun codeSize(e: IrElement): Int {
     val counter = CodeSize()
     e.acceptVoid(counter)
     return counter.bytes
@@ -97,7 +100,7 @@ private class CodeSize : IrVisitorVoid() {
 
 private const val CHECK = 45
 /** It goes into an array, as an object. */
-private const val ARGUMENT = 11
+internal const val ARGUMENT = 11
 private const val ELEMENT = 5
 /** An inline function of a library, whose code is not known here. */
 private const val INLINE = 100

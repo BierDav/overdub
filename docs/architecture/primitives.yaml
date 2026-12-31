@@ -51,6 +51,8 @@ primitives:
     summary: Puts a check at the start of every function, generates entry points and bridge classes, and writes the manifest.
     code:
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/host/HostBuild.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/host/EntryChecks.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/host/StartArguments.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/host/StoreRules.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/ModuleState.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/host/Thunks.kt

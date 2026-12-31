@@ -161,6 +161,8 @@ final fun at.quickme.overdub/overdubC(kotlin/LongArray, kotlin/Int): kotlin/Char
 final fun at.quickme.overdub/overdubCall(kotlin/Int, kotlin/Array<out kotlin/Any?>...): kotlin/Any? // at.quickme.overdub/overdubCall|overdubCall(kotlin.Int;kotlin.Array<out|kotlin.Any?>...){}[0]
 final fun at.quickme.overdub/overdubCallIn(at.quickme.overdub/OverdubHost, kotlin/Int, kotlin/Array<out kotlin/Any?>...): kotlin/Any? // at.quickme.overdub/overdubCallIn|overdubCallIn(at.quickme.overdub.OverdubHost;kotlin.Int;kotlin.Array<out|kotlin.Any?>...){}[0]
 final fun at.quickme.overdub/overdubCheck(kotlin/Int): kotlin/Boolean // at.quickme.overdub/overdubCheck|overdubCheck(kotlin.Int){}[0]
+final fun at.quickme.overdub/overdubCheckAny(kotlin/Int, kotlin/Int): kotlin/Boolean // at.quickme.overdub/overdubCheckAny|overdubCheckAny(kotlin.Int;kotlin.Int){}[0]
+final fun at.quickme.overdub/overdubCheckAnyIn(at.quickme.overdub/OverdubHost, kotlin/Int, kotlin/Int): kotlin/Boolean // at.quickme.overdub/overdubCheckAnyIn|overdubCheckAnyIn(at.quickme.overdub.OverdubHost;kotlin.Int;kotlin.Int){}[0]
 final fun at.quickme.overdub/overdubCheckIn(at.quickme.overdub/OverdubHost, kotlin/Int): kotlin/Boolean // at.quickme.overdub/overdubCheckIn|overdubCheckIn(at.quickme.overdub.OverdubHost;kotlin.Int){}[0]
 final fun at.quickme.overdub/overdubD(kotlin/LongArray, kotlin/Int): kotlin/Double // at.quickme.overdub/overdubD|overdubD(kotlin.LongArray;kotlin.Int){}[0]
 final fun at.quickme.overdub/overdubF(kotlin/LongArray, kotlin/Int): kotlin/Float // at.quickme.overdub/overdubF|overdubF(kotlin.LongArray;kotlin.Int){}[0]

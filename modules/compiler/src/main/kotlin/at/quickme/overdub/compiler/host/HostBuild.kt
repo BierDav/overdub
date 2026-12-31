@@ -16,7 +16,6 @@ import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.Native
 import at.quickme.overdub.compiler.codegen.created
 import at.quickme.overdub.compiler.codegen.creation
-import at.quickme.overdub.compiler.codegen.delegation
 import at.quickme.overdub.compiler.codegen.hasDefaultsInProperties
 import at.quickme.overdub.compiler.codegen.hasInit
 import at.quickme.overdub.compiler.codegen.instanceFields
@@ -24,7 +23,6 @@ import at.quickme.overdub.compiler.codegen.isAny
 import at.quickme.overdub.compiler.codegen.isExtendable
 import at.quickme.overdub.compiler.codegen.isForSubclasses
 import at.quickme.overdub.compiler.codegen.isInsideCode
-import at.quickme.overdub.compiler.codegen.isSusp
 import at.quickme.overdub.compiler.codegen.isZero
 import at.quickme.overdub.compiler.codegen.loc
 import at.quickme.overdub.compiler.codegen.mk
@@ -53,7 +51,6 @@ import at.quickme.overdub.compiler.sources
 import at.quickme.overdub.op.Op
 import java.io.File
 import org.jetbrains.kotlin.backend.common.extensions.*
-import org.jetbrains.kotlin.backend.common.lower.DeclarationIrBuilder
 import org.jetbrains.kotlin.cli.common.messages.*
 import org.jetbrains.kotlin.compiler.plugin.*
 import org.jetbrains.kotlin.config.*
@@ -544,7 +541,8 @@ internal fun OverdubExtension.hostBuild(
         )
     val state = ModuleState(this, m, host, classes, its, resOf, composeFiles, jvm)
     var n = 0
-    val tooLarge = if (jvm) itemsOfLargeConstructors(its) else emptySet()
+    val starts = StartArguments.Finder(::isOfApp)
+    val tooLarge = if (jvm) itemsOfLargeConstructors(its, starts) else emptySet()
     for (i in its) if (
         i.fn?.isInline != true &&
             !(!jvm &&
@@ -557,7 +555,10 @@ internal fun OverdubExtension.hostBuild(
     val slots = its.mapNotNull { i ->
         i.fn?.let { slots(it) { e -> txt!!.text(e) } }?.let { i.key to it }
     }
-    for (i in its) if (i.id >= 0) instrument(pluginContext, th, g, i, host.takeIf { isPart })
+    val arguments = HashMap<Item, StartArguments>()
+    for (a in starts.of(its)) a.parts.associateWithTo(arguments) { a }
+    val checks = EntryChecks(pluginContext, th, g, host.takeIf { isPart })
+    for (i in its) if (i.id >= 0) checks.add(i, arguments[i])
     if (takesFiles) resourceCalls.redirect()
     val bad = its.filter { it.why != null }
     val original = buildList {
@@ -741,124 +742,4 @@ private fun masks(f: IrFunction): List<Long> {
             for (i in opt) for (j in opt) r.add(all and (1L shl i or (1L shl j)).inv())
     }
     return r.toList()
-}
-
-/** `overdubOn && overdubCheck(id)`: without a patch this is one load and one branch. */
-private fun IrBuilderWithScope.guard(
-    ctx: IrPluginContext,
-    on: IrSimpleFunction,
-    c: IrExpression,
-): IrExpression = irIfThenElse(ctx.irBuiltIns.booleanType, irCall(on), c, irFalse())
-
-/** @param part the host object if this is not the module that starts the app */
-private fun OverdubExtension.instrument(
-    ctx: IrPluginContext,
-    th: Thunks,
-    g: Gen,
-    i: Item,
-    part: IrClass?,
-) {
-    val on =
-        ctx.referenceProperties(
-                CallableId(FqName("at.quickme.overdub"), Name.identifier("overdubOn"))
-            )
-            .single()
-            .owner
-            .getter!!
-    val suffix = if (part == null) "" else "In"
-    val chk = th.rt("overdubCheck$suffix")
-    val call = th.rt("overdubCall$suffix")
-    val callS = th.rt("overdubCall${suffix}S")
-    /** A call of one of these with the number of the function in front of [arguments]. */
-    fun IrBuilderWithScope.ask(f: IrSimpleFunctionSymbol, vararg arguments: IrExpression) =
-        irCall(f).also { c ->
-            val all = listOfNotNull(part?.let { irGetObject(it.symbol) }, irInt(i.id)) + arguments
-            all.forEachIndexed { n, a -> c.arguments[n] = a }
-        }
-    val f = i.fn
-    if (f != null) {
-        // Kotlin/JVM takes for granted that a delegated member only passes the call on, and leaves
-        // out the code for a suspension. With the check it does more than that.
-        if (f.isSusp && f.origin == IrDeclarationOrigin.DELEGATED_MEMBER)
-            f.origin = IrDeclarationOrigin.DEFINED
-        val bl = DeclarationIrBuilder(ctx, f.symbol, f.startOffset, f.startOffset)
-        val b = f.body!!
-        val stm =
-            with(bl) {
-                val c =
-                    ask(
-                        if (f.isSusp) callS else call,
-                        irVararg(ctx.irBuiltIns.anyNType, f.parameters.map { irGet(it) }),
-                    )
-                irIfThen(
-                    ctx.irBuiltIns.unitType,
-                    guard(ctx, on, ask(chk)),
-                    if (f.returnType.isUnit())
-                        irBlock {
-                            +c
-                            +irReturn(irUnit())
-                        }
-                    else if (f.returnType.isNothing()) irBlock { +c }
-                    else irReturn(castTo(c, f.returnType)),
-                )
-            }
-        if (b is IrBlockBody) b.statements.add(0, stm)
-        else if (b is IrExpressionBody)
-            f.body = bl.irBlockBody {
-                +stm
-                +irReturn(b.expression)
-            }
-        return
-    }
-    fun run(sym: IrSymbol, t: IrType) =
-        with(DeclarationIrBuilder(ctx, sym)) {
-            val self = i.owner.parentClassOrNull?.takeIf { g.loadsItself(it) }?.thisReceiver
-            val arguments = i.params.map { if (it === self) irNull() else irGet(it) }
-            ask(call, irVararg(ctx.irBuiltIns.anyNType, arguments)) to guard(ctx, on, ask(chk))
-        }
-    if (i.kind == "ctor") {
-        val ct = i.owner as IrConstructor
-        val st = (ct.body as IrBlockBody).statements
-        // the rest has to stay at the top level, inner classes are recognized by it
-        with(DeclarationIrBuilder(ctx, ct.symbol)) {
-            val (c, k) = run(ct.symbol, ctx.irBuiltIns.unitType)
-            st.add(
-                st.indexOf(ct.delegation()!!) + 1,
-                irIfThen(
-                    ctx.irBuiltIns.unitType,
-                    k,
-                    irBlock {
-                        +c
-                        +irReturn(irUnit())
-                    },
-                ),
-            )
-        }
-    } else if (i.kind == "init") {
-        val fl = i.owner as IrField
-        val old = fl.initializer!!.expression
-        with(DeclarationIrBuilder(ctx, fl.symbol)) {
-            val (c, k) = run(fl.symbol, old.type)
-            fl.initializer = irExprBody(irIfThenElse(fl.type, k, castTo(c, fl.type), old))
-        }
-    } else {
-        val an = i.owner as IrAnonymousInitializer
-        val body = an.body
-        with(DeclarationIrBuilder(ctx, an.symbol)) {
-            val (c, k) = run(an.symbol, ctx.irBuiltIns.unitType)
-            val olds = body.statements.toList()
-            body.statements.clear()
-            body.statements.add(
-                irIfThenElse(
-                    ctx.irBuiltIns.unitType,
-                    k,
-                    irBlock(resultType = ctx.irBuiltIns.unitType) {
-                        +c
-                        +irUnit()
-                    },
-                    irBlock(resultType = ctx.irBuiltIns.unitType) { olds.forEach { +it } },
-                )
-            )
-        }
-    }
 }

@@ -104,6 +104,19 @@ annotation class OverdubCompilerApi
 @Retention(AnnotationRetention.BINARY)
 annotation class OverdubInternalApi
 
+/** Whether an update has one of these functions, or may have to see that one of them runs. */
+@OverdubCompilerApi
+fun overdubCheckAny(first: Int, last: Int): Boolean {
+    val t = overdubTab
+    return overdubSeen != null || t != null && hasAny(t, first, last)
+}
+
+/** Each new object of a class can ask this, so it creates nothing. */
+internal fun hasAny(t: Array<out Any?>, first: Int, last: Int): Boolean {
+    for (i in first..last) if (t[i] != null) return true
+    return false
+}
+
 @OverdubCompilerApi
 fun overdubCheck(id: Int): Boolean {
     overdubSeen?.set(id, true)
