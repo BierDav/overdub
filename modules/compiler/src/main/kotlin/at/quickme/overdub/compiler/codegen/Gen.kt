@@ -858,12 +858,15 @@ internal constructor(
                 }
                 continue
             }
-            if (!hasBody(r)) continue
+            // The code of a Java class is not known here, only that there is some.
+            val isJava = r.parentAsClass.isJavaClass() && r.modality != Modality.ABSTRACT
+            if (!hasBody(r) && !isJava) continue
             if (!isInterp(r.parentAsClass)) {
                 // a function of a native base class can be the version for an interface of the
                 // patch
                 for (o in f.allOverridden() + r) if (
-                    isNewMember(o) || o !== r && isInterp(o.parentAsClass)
+                    (isNewMember(o) || o !== r && isInterp(o.parentAsClass)) &&
+                        (hasBody(r) || !o.isFakeOverride)
                 )
                     g.methods.getOrPut(Keys.member(o)) {
                         if (isNewMember(r)) adapt(function(r), o) else inherit(r, o)
@@ -883,9 +886,8 @@ internal constructor(
                     }
                     if (
                         jvm &&
-                            (isApp(o.parentAsClass) || isOther(o.parentAsClass)) &&
                             o.isFakeOverride &&
-                            o.real().isJavaCollectionMember()
+                            o.real().isFixedBelow(o.parentAsClass) { isApp(it) || isOther(it) }
                     )
                         m.bad =
                             "overrides a member that ${o.parentAsClass.name} inherits from a Java collection. Keep the inherited implementation or ship the override in the next store build"

@@ -986,7 +986,9 @@ internal fun FnGen.superCall(
     val c = cls
     if (c != null) {
         if (rc != null && c.ir != null && rc !== c.ir) no("super@${rc.name} inside a patch class")
-        if (fn.parentAsClass.isAny()) {
+        val root = c.nativeBridge?.let { g.bridgeInfo[it] }?.first
+        val isText = g.jvm && root?.isThrowable() == true && fn.name.asString() == "toString"
+        if (fn.parentAsClass.isAny() && !isText) {
             native(
                 rtn(
                     when (fn.name.asString()) {

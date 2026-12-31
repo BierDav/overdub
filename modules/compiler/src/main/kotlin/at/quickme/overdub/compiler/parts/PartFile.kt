@@ -36,6 +36,7 @@ internal object PartFile {
             "N",
             "n",
             "B",
+            "s",
             "@",
             "D",
             "A",

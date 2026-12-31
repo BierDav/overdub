@@ -190,12 +190,33 @@ fun IrSimpleFunction.isJavaCollectionMember() =
             }
         }
 
+fun IrClass.isJavaClass() = origin == IrDeclarationOrigin.IR_EXTERNAL_JAVA_DECLARATION_STUB
+
+/**
+ * Whether objects of an update below the class [root] keep this member of a Java collection. Kotlin
+ * 2.5 compiles `super.size` to an endless recursion when a Kotlin class sits between a class and
+ * the Java collection.
+ */
+fun IrSimpleFunction.isFixedBelow(root: IrClass, isOfApp: (IrDeclaration) -> Boolean) =
+    root.kind != ClassKind.INTERFACE &&
+        !root.isJavaClass() &&
+        modality != Modality.ABSTRACT &&
+        isJavaCollectionMember() &&
+        // with type arguments of the app, functions have a second version as well
+        (correspondingPropertySymbol != null || isOfApp(root))
+
 /** Both versions of `toArray` in a Java collection. Kotlin's collections do not have them. */
 fun IrSimpleFunction.isToArray() =
-    name.asString() == "toArray" &&
+    origin == IrDeclarationOrigin.IR_EXTERNAL_JAVA_DECLARATION_STUB &&
+        name.asString() == "toArray" &&
+        parameters.drop(1).all { it.type.classOrNull?.owner?.name?.asString() == "Array" } &&
         parentAsClass.getAllSuperclasses().any {
             it.kotlinFqName.asString().startsWith("kotlin.collections.")
         }
+
+/** On the JVM these have a `toString` of their own, which Kotlin's `Throwable` does not declare. */
+fun IrClass.isThrowable() =
+    (getAllSuperclasses() + this).any { it.kotlinFqName.asString() == "kotlin.Throwable" }
 
 /** Protected functions and fields that a class inherits from library classes. */
 fun IrClass.protectedLibraryMembers(isApp: (IrClass) -> Boolean): List<IrDeclaration> {

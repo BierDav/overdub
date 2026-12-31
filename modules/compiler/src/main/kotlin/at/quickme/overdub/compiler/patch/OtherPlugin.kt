@@ -181,6 +181,7 @@ internal class OtherPlugin(
                 "N",
                 "n",
                 "B",
+                "s",
                 "d",
                 "S",
                 "T",

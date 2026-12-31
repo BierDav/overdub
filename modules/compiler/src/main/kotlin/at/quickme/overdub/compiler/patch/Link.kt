@@ -394,12 +394,13 @@ internal class Link(
                 c.bridge.entries.flatMap { (kk, m) -> members(kk).map { it to real(m).id } }.toMap()
             // an override that native code cannot reach would silently not be called
             for ((m, kk) in c.bridge.entries.groupBy({ it.value }, { it.key })) if (
-                kk.none { k ->
-                    members(k).isNotEmpty() || ANY_MEMBERS.any { k.endsWith(".$it") }
-                } && m !in c.methods.filterKeys { it == "compareTo" }.values
+                kk.any { k -> parts.any { it.installed.isFixed(c.nativeBridge, k) } } ||
+                    kk.none { k ->
+                        members(k).isNotEmpty() || ANY_MEMBERS.any { k.endsWith(".$it") }
+                    } && m !in c.methods.filterKeys { it == "compareTo" }.values
             )
                 errors.add(
-                    "${c.name} overrides ${m.name}, but the installed app cannot call the new version. Keep the inherited implementation or ship the override in the next store build"
+                    "${c.ir?.let { loc(it) + ": " }.orEmpty()}${c.name} overrides ${m.name}, but the installed app cannot call the new version. Keep the inherited implementation or ship the override in the next store build"
                 )
             v(br.size)
             for ((a, b) in br) {

@@ -13,10 +13,11 @@ import at.quickme.overdub.compiler.codegen.created
 import at.quickme.overdub.compiler.codegen.fill
 import at.quickme.overdub.compiler.codegen.hasInit
 import at.quickme.overdub.compiler.codegen.isAny
+import at.quickme.overdub.compiler.codegen.isFixedBelow
 import at.quickme.overdub.compiler.codegen.isInterop
-import at.quickme.overdub.compiler.codegen.isJavaCollectionMember
-import at.quickme.overdub.compiler.codegen.isToArray
+import at.quickme.overdub.compiler.codegen.isJavaClass
 import at.quickme.overdub.compiler.codegen.isNativePointed
+import at.quickme.overdub.compiler.codegen.isToArray
 import at.quickme.overdub.compiler.codegen.kindOf
 import at.quickme.overdub.compiler.codegen.no
 import at.quickme.overdub.compiler.codegen.real
@@ -48,6 +49,10 @@ private const val DISPATCHER_SIZE = 3800
 
 /** Bytes of JVM code for the body of a library inline function, which the plugin does not see. */
 private const val INLINED = 250
+
+/** What Java calls the properties of Kotlin's collections. */
+private val JAVA_NAMES =
+    mapOf("size" to "size", "keys" to "keySet", "values" to "values", "entries" to "entrySet")
 private val C_VALUE = FqName("kotlinx.cinterop.CValue")
 private val C_STRUCT = FqName("kotlinx.cinterop.internal.CStruct")
 
@@ -108,6 +113,9 @@ class Thunks(
         ctx.referenceClass(ClassId(FqName("at.quickme.overdub"), Name.identifier("IObj")))!!
     val ids = LinkedHashMap<String, Int>()
     val bmIds = LinkedHashMap<String, Int>()
+
+    /** Members that an update cannot override below a bridge class, by the name of that class. */
+    val fixedMembers = LinkedHashMap<String, LinkedHashSet<String>>()
     private val arrT = b.arrayClass.typeWith(b.anyNType)
     private val lngT = b.longArray.owner.defaultType
     val failed = LinkedHashMap<String, String>()
@@ -665,11 +673,22 @@ class Thunks(
     private val supers = HashMap<Triple<IrClass, IrDeclaration, Any?>, IrSimpleFunction>()
 
     /**
-     * A public function of [c] that calls [fn] of this object: the version of [sup], or the
-     * overridden one if [sup] is null.
+     * A public function of [c] that calls [fn] of this object: the version of [above], or the
+     * overridden one if [above] is null.
      */
-    private fun superFn(c: IrClass, fn: IrSimpleFunction, sup: IrClassSymbol?) =
-        supers.getOrPut(Triple(c, fn, sup)) {
+    private fun superFn(c: IrClass, fn: IrSimpleFunction, above: IrClassSymbol?): IrSimpleFunction {
+        // The call can come from below a class that only the update has, with a library class above
+        // it. Only that one is above the bridge class, too.
+        val sup =
+            above?.takeIf { c.isSubclassOf(it.owner) }
+                ?: above?.let {
+                    c.superTypes
+                        .mapNotNull { t -> t.classOrNull }
+                        .firstOrNull { s ->
+                            fn.parentAsClass.isAny() || s.owner.isSubclassOf(fn.parentAsClass)
+                        } ?: no("${it.owner.name} is not above the class for ${fn.name}")
+                }
+        return supers.getOrPut(Triple(c, fn, sup)) {
             val f =
                 c.addFunction(
                     "overdub\$super${sn++}$tag",
@@ -708,6 +727,7 @@ class Thunks(
                 }
             f
         }
+    }
 
     /** A public function of [c] that reads or writes the protected library field [fl]. */
     private fun fieldFn(c: IrClass, fl: IrField, set: Boolean) =
@@ -860,7 +880,15 @@ class Thunks(
                         }
                     }
                     .filter { it.isFakeOverride }
+            val javaNames =
+                sigs.values.mapNotNullTo(HashSet()) {
+                    JAVA_NAMES[it[0].correspondingPropertySymbol?.owner?.name?.asString()]
+                }
             for ((_, fs) in sigs) {
+                fun fixed() =
+                    fixedMembers
+                        .getOrPut(n.key.substringBefore('#')) { LinkedHashSet() }
+                        .addAll(fs.map { "bm:" + Keys.fn(it) })
                 // Without a super class the most derived version decides, not the one of Any.
                 // With one, its code counts before an interface: `AbstractMutableList` has `add`
                 // from both `MutableList` and the class of Java.
@@ -872,22 +900,26 @@ class Thunks(
                                 !it.parentAsClass.isInterface && it.modality != Modality.ABSTRACT
                             } ?: fs[0]
                 if (fs.any { it.modality == Modality.FINAL }) continue
-                // Kotlin/JVM generates `toArray` for every collection, also next to one that is here.
-                // It asks the members that a class of the update can override.
-                if (jvm && fs.any { it.isToArray() }) continue
-                // Kotlin 2.5 compiles `super.size` to an endless recursion when a Kotlin class sits
-                // between this class and a Java collection, so these members stay as they are; a
-                // patch class that overrides one is refused
-                if (
+                // Kotlin/JVM generates `toArray` for the first Kotlin class that is a collection. It
+                // asks the members that a class of the update can override.
+                val generated = jvm && rep.isToArray() && (root == null || root.isJavaClass())
+                // `Hashtable` has both `size()` and the property. It is one method for Java.
+                val twice =
                     jvm &&
-                        root != null &&
-                        (g.isApp(root) || g.isOther(root)) &&
-                        rep.isJavaCollectionMember()
-                )
+                        rep.correspondingPropertySymbol == null &&
+                        rep.parameters.size == 1 &&
+                        rep.name.asString() in javaNames
+                if (generated || twice || jvm && root != null && rep.isFixedBelow(root, ::isOfApp)) {
+                    fixed()
                     continue
+                }
                 val over =
                     (fs + inherited.filter { x -> x.allOverridden().any { it in fs } }).distinct()
-                val vis = rep.visibility
+                // Java shares its protected members with the package.
+                val vis =
+                    if (rep.visibility.name == "protected_and_package")
+                        DescriptorVisibilities.PROTECTED
+                    else rep.visibility
                 if (
                     vis != DescriptorVisibilities.PUBLIC &&
                         vis != DescriptorVisibilities.PROTECTED &&
@@ -895,6 +927,7 @@ class Thunks(
                 ) {
                     if (rep.modality == Modality.ABSTRACT)
                         no("abstract internal member ${rep.name}")
+                    fixed()
                     continue
                 }
                 val key = "bm:" + Keys.fn(rep)
@@ -957,12 +990,11 @@ class Thunks(
                                 it.superTypes = tp.superTypes.map { s -> erase(s) }
                             }
                         }
-                // On the JVM an override only needs the same erased types. Kotlin/Native also
-                // compares
-                // the type arguments: they have to be those of the supertypes above.
+                // The type arguments have to be those of the supertypes above: Kotlin/Native
+                // compares them, and Kotlin/JVM generates a second `iterator` next to one for
+                // other elements.
                 val exact =
-                    if (jvm || like.parentAsClass !== root && like.parentAsClass !in info.second)
-                        null
+                    if (like.parentAsClass !== root && like.parentAsClass !in info.second) null
                     else
                         like.parentAsClass.typeParameters.associate { it.symbol to bound(it) } +
                             like.typeParameters.zip(f.typeParameters) { x, y ->
@@ -1054,6 +1086,8 @@ class Thunks(
                 it.arguments[0] = irGetObject(part.symbol)
                 it.arguments[1] = irInt(id)
             }
+
+    private fun isOfApp(d: IrDeclaration) = g.isApp(d) || g.isOther(d)
 
     private fun memKey(f: IrSimpleFunction) =
         f.name.asString() +
