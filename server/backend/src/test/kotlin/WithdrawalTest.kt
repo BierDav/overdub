@@ -202,10 +202,11 @@ internal class WithdrawalTest : TestServer() {
     fun `releases may trust different lists of keys`() = test {
         connect()
         val first = publish(BUILD, OTHER)
+        assertEquals(first, device(1))
         newKey()
         // the earlier release has had both keys, the later one trusts only the second of them
         val second = publish(OTHER)
-        assertEquals(first, device(1))
+        assertEquals(first, device(1, "running $first worked"))
         assertEquals(second, device(2, build = OTHER))
         assertEquals(second, device(3, "running $first worked", build = OTHER))
         val refused = publish(listOf(signed(OTHER, number + 5)), to = "withdrawals")
