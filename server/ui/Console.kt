@@ -274,7 +274,10 @@ private fun Home(client: Client) = Page {
     when {
         now == null -> Waiting()
         list == null -> Unit
-        list.isEmpty() -> Connect(client, isFirst = true)
+        list.isEmpty() -> {
+            RemovedKeyCopies(client)
+            Connect(client, isFirst = true)
+        }
         else -> {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { Title("Your apps") }
@@ -303,6 +306,7 @@ private fun Home(client: Client) = Page {
                         Track(rollout, rollout.progress(), Modifier.padding(top = 8.dp))
                 }
             }
+            RemovedKeyCopies(client)
         }
     }
 }
@@ -441,7 +445,7 @@ private fun NewApp(client: Client, repository: Repository?, doing: Doing, back: 
             singleLine = true,
             supportingText = {
                 Text(
-                    "The first of publicKeys in your build file. `overdub keygen` prints it. The private key never comes here."
+                    "The first of publicKeys in your build file. If you have no key yet, leave this empty and run `overdub keygen --server …` with the address that you see next. The private key never comes here in a form that this server could read."
                 )
             },
         )
@@ -450,7 +454,7 @@ private fun NewApp(client: Client, repository: Repository?, doing: Doing, back: 
             Action(
                 "Connect",
                 isMain = true,
-                enabled = name.isNotBlank() && key.isNotBlank() && !doing.isBusy,
+                enabled = name.isNotBlank() && !doing.isBusy,
             ) {
                 doing {
                     val app = client.connect(AppSettings(name, key, repository = repository?.id))

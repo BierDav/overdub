@@ -71,6 +71,24 @@ Taking a rollout back returns to the app as it was shipped, also without earlier
 
 The app asks at every start, and once more as soon as a new update has worked. So the server knows about it at once. With `checkNow = false` the app has to call `Updates.check()` itself.
 
+## The signing keys
+
+**The server never gets a key that it could use.** `overdub keygen --server …` and `overdub key save … --server …` encrypt the keys on your computer and send only the encrypted file. It is in the database, so it is in every backup of it. A [recovery code](../README.md#the-two-keys) opens it, and only the `overdub` command ever asks for one.
+
+- **A new app** is connected without a public key, because `keygen` needs the server. Enter the first of `publicKeys` in the settings afterwards.
+- **The console** has a red line as long as no copy says that it has the current key, and `overdub publish` says it as well. A copy only claims to have a key. Whether it opens, only `overdub key check --server …` can prove.
+- **Nothing is replaced or deleted.** A token can add up to 20 copies, and whoever is signed in 20 more, so a thief with a token does not take the last place. Tokens for tracks and jobs of GitHub Actions cannot get them.
+- **If somebody disconnects the app,** its copies stay for 30 days, with who did it and when. They are on the first page of the console for whoever can push to the repository, or has connected the app if it has none.
+- **Try your backup once:** start a second server with it, sign in, download `overdub.keys` and run `overdub key check --file …`.
+
+Whoever takes over the running server can destroy the copies, so keep `overdub.keys` in a second place, too.
+
+| | |
+| --- | --- |
+| `GET /<app>/keys` | all copies as one file, the newest one first. Only with a token of the app |
+| `POST /<app>/keys` | adds one. Only with a token of the app |
+| `GET /<app>/keys/claims` | which public keys they claim to have. Also from GitHub Actions |
+
 ## Android development APKs
 
 Use [publish-apk](../docs/android-apk.md) with `--server`. A package and channel share a rollout across installed versions. APKs use the same groups, steps, pause and reporting as patches. An Android package replacement cannot be undone. Each upload needs temporary disk space up to 512 MiB in the JVM temporary directory. Give a read-only container a writable temporary mount for APK uploads. The database holds the APK in chunks.
@@ -119,7 +137,7 @@ The pages and the list are public like the files: whoever knows the address of a
 
 A replaced APK is deleted after an hour, and that of an ended track after a day. A track ends by itself if nothing was published to it for 14 days. Of Main, the server keeps the last two APKs of each channel. The console still shows what happened.
 
-**Upgrading from beta.9 or beta.10** adds three columns and three indexes at the first start. Make a backup all the same. If you have to go back, the earlier server starts with the new database and goes on with it, with SQLite and with PostgreSQL. With PostgreSQL both may run at the same time while one replaces the other. The first upload to the earlier one after the new server has started can then fail once with error 500, because the table has new columns. Send it again. beta.9 took updates with any number, and beta.10 some that no app knows. The new server cuts names of updates that are very long, and deletes updates for builds with an ID that no app can have. If somebody has left gigabytes of them, its first start can take some minutes. It goes on where it was if you stop it. If the number is more than a day ahead of the time of the upload, nobody gets that update any more, and the console says so: if it is not yours, somebody has your key. An earlier server that you go back to is blocked by it again, so do not go back then. If you go back to an earlier server and publish there, publish once more after the next upgrade: the new server takes everything from an earlier one for older than its own. Until then the console cannot take that update back either.
+**Upgrading from beta.9 or beta.10** adds three columns, four indexes and a table at the first start. An earlier server leaves the encrypted keys alone. Make a backup all the same. If you have to go back, the earlier server starts with the new database and goes on with it, with SQLite and with PostgreSQL. With PostgreSQL both may run at the same time while one replaces the other. The first upload to the earlier one after the new server has started can then fail once with error 500, because the table has new columns. Send it again. beta.9 took updates with any number, and beta.10 some that no app knows. The new server cuts names of updates that are very long, and deletes updates for builds with an ID that no app can have. If somebody has left gigabytes of them, its first start can take some minutes. It goes on where it was if you stop it. If the number is more than a day ahead of the time of the upload, nobody gets that update any more, and the console says so: if it is not yours, somebody has your key. An earlier server that you go back to is blocked by it again, so do not go back then. If you go back to an earlier server and publish there, publish once more after the next upgrade: the new server takes everything from an earlier one for older than its own. Until then the console cannot take that update back either.
 
 **Upgrading from beta.5** changes the database at the first start. Make a backup before: the older server does not start with it any more.
 

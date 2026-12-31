@@ -100,8 +100,10 @@ Use `overdub-cli-$version.zip` for the CLI. The [deployment server](server/READM
 An app takes only updates that are signed with one of its keys. Make them once, with the [command line tool](#bring-it-to-the-app), and set where the updates will be:
 
 ```sh
-overdub keygen
+overdub keygen          # with a deployment server also: --server https://overdub.example.com/shop
 ```
+
+It shows two recovery codes and asks for them again, so run it yourself in a terminal.
 
 ```kotlin
 overdub {
@@ -263,17 +265,42 @@ fun startUpdates(directory: String) = OverdubApp.start(directory)
 The app in the store trusts exactly the keys that it was built with. Nobody can change that later, so do this before the first store release.
 
 - **`overdub.key` signs every update.** Keep it secret, for example as a secret of your CI.
-- **`overdub.backup.key` is for the day when the first one is lost or stolen.** Move it to a safe place without a network at once.
+- **The backup key is for the day when the first one is lost or stolen.** It is only in `overdub.keys`, never in plain text.
 
-If that day comes, do this for **every release that people still use**:
+**`overdub.keys` has both keys, encrypted.** Each has a recovery code of its own. Keep the first code in your password manager and the second one on paper. **If you lose the computer and both codes, nobody can ever update the installed apps again.**
+
+- **The file has to be in a second place.** With `--server`, the [deployment server](server/README.md#the-signing-keys) stores it and it is in every backup of its database. The server cannot open it. You then need a sign-in to the console that works without this computer. Without a server, put the file where your backups are, for example into a private repository. Not into a public one.
+- **Type a code only into the `overdub` command,** never into a web page, also not into the console.
+- **Before each store release,** run `overdub key check`, with `--server` for the copy there. It opens the first key with its code. Look whether you still have the paper with the second one.
+- **You have keys already,** maybe only one, in an app that is out? Nothing in the app has to change:
+
+  ```sh
+  overdub key save overdub.key overdub.backup.key --server https://overdub.example.com/shop
+  security find-generic-password -s "<name>" -w | overdub key save - --server …   # from the Keychain of a Mac
+  ```
+
+  Then delete the plain backup key. With only one key, nothing can end it if it is stolen. So give the next store release a second one, with `overdub key next overdub.key --file next.keys`.
+
+**The computer is broken or gone, and nobody else can have read its disk?** Then nothing is lost:
+
+1. Is the server gone, too, restore it from its backup. An old backup brings back tokens that you had revoked, so press "Revoke all tokens" in the console.
+2. Run `overdub key restore --server …` with the first code and a new token. Without a token, download `overdub.keys` in the console and run it without `--server`.
+3. Publish as always.
+
+`openssl pkcs8 -in overdub.keys -out overdub.key` with the code does the same for the first key, without Overdub. It does not notice if somebody has changed the file, so compare the public key.
+
+#### When a key is stolen
+
+Do this if somebody else may have the first key or your computer, or if the first code is lost with the key. For **every release that people still use**:
 
 1. **Close the door.** Take the first key and every token out of your CI. With a [deployment server](server/README.md), which has to be of the same version as your `overdub`:
    - If somebody else may have your computer, sign it out first. The console may be open on it, for up to seven days, and "Revoke all tokens" does not end that. End its access to GitHub or Gitea and to the provider that you sign in with. Then change `OAUTH_SESSION_SECRET` of the server, also `OVERDUB_ADMIN_TOKEN` if it was on that computer, and restart the server.
-   - Enter the public key of the backup key in the settings of the app. From then on the server takes nothing of the first key. A rollout that already runs goes on until step 2, so do that right away.
+   - Enter the public key of the backup key in the settings of the app. From then on the server takes nothing of the first key. A rollout that already runs goes on until step 3, so do that right away.
    - Press "Revoke all tokens" there: with a stolen one, the thief may have made more. Look at the page again: none may be left. Then make a new one for yourself as `OVERDUB_TOKEN`. Not for CI yet. If you use tracks, [set them up again](server/README.md#tracks-for-branches) with `--replace` later.
-   - If the app has a repository, press "Read … again" under "Builds in use", signed in with an account that can read it. Then step 2 can name the builds of your releases first.
-   - If step 2 gets no answer, look whether there are tokens that are not yours, and restart the server: an upload that began before may still hold it up. If its disk is full, nothing works, so give it more room first.
-2. **If the key was stolen, end it for everybody at once.** Name all builds of these releases, each is in the first line of `overdub/<release>/<target>.manifest`. A server stops and lists builds that would keep their updates. If only builds that are not yours are left in that list, add `--leave-others`. The apps run as they were shipped from the start after their next check. After a loss you can skip this.
+   - If the app has a repository, press "Read … again" under "Builds in use", signed in with an account that can read it. Then step 3 can name the builds of your releases first.
+   - If step 3 gets no answer, look whether there are tokens that are not yours, and restart the server: an upload that began before may still hold it up. If its disk is full, nothing works, so give it more room first.
+2. **Get the backup key** with its code: `overdub key restore --backup-key`, with `--server …` or with the `overdub.keys` that you have downloaded. With only one key there is nothing that ends it: revoke all tokens, replace the key in CI, and ship a store release with two new keys.
+3. **If the key was stolen, end it for everybody at once.** Name all builds of these releases, each is in the first line of `overdub/<release>/<target>.manifest`. A server stops and lists builds that would keep their updates. If only builds that are not yours are left in that list, add `--leave-others`. The apps run as they were shipped from the start after their next check. After a loss you can skip this.
 
    ```sh
    overdub withdraw <build> <build> --key overdub.backup.key --retire-earlier-keys --from public/
@@ -281,10 +308,10 @@ If that day comes, do this for **every release that people still use**:
    ```
 
    "Take back" in the console is not enough: the way back of a rollout was signed with the same key as the rollout. If somebody has already pressed it, do this step all the same. It goes first.
-3. **Publish your update again** with `overdub update` and `overdub publish --key overdub.backup.key --retire-earlier-keys`, and `--to` or `--server` as always. On a server it follows the plan of the app. If you did not change that, it takes at least three days until everybody has it, and longer while too few devices have run it. Go on by hand in the console to be faster.
-4. **Make the next backup key** with `overdub keygen --one next.backup.key`, and build the next store release with `publicKeys = listOf(<the backup key>, <the new one>)`. The new one goes into the safe.
-5. **Only for [APKs and tracks](docs/tracks.md) on Android:** their `publicKey` is one key. Set it to the backup key. Installed apps refuse an APK that is signed with it, so people install the next one by hand or from the store. Updates reach them as described above. 
-   Step 2 does not end an APK that the thief has uploaded, so look for one in the console. Android refuses it where the app is installed, but new people get it from the link to the newest APK. Publish your own at once and go on by hand until everybody gets it. It needs a higher `versionCode`, or with tracks the same one as always. If the server refuses it because the thief has used the highest number or has set up tracks, publish to another channel and change your links.
+4. **Publish your update again** with `overdub update` and `overdub publish --key overdub.backup.key --retire-earlier-keys`, and `--to` or `--server` as always. On a server it follows the plan of the app. If you did not change that, it takes at least three days until everybody has it, and longer while too few devices have run it. Go on by hand in the console to be faster.
+5. **Make the next backup key** with `overdub key next overdub.backup.key --file next.keys --server …`. It keeps both keys with two new codes and prints the `publicKeys` for the next store release.
+6. **Only for [APKs and tracks](docs/tracks.md) on Android:** their `publicKey` is one key. Set it to the backup key. Installed apps refuse an APK that is signed with it, so people install the next one by hand or from the store. Updates reach them as described above. 
+   Step 3 does not end an APK that the thief has uploaded, so look for one in the console. Android refuses it where the app is installed, but new people get it from the link to the newest APK. Publish your own at once and go on by hand until everybody gets it. It needs a higher `versionCode`, or with tracks the same one as always. If the server refuses it because the thief has used the highest number or has set up tracks, publish to another channel and change your links.
 
 Every app that takes an update of the backup key never takes one of the first key again, not even with a higher number, and does not go back to an earlier one. An app that has already downloaded an update of the first key may start once more with it.
 

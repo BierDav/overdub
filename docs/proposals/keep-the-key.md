@@ -1,6 +1,6 @@
 # Proposal: Overdub keeps the signing key safe
 
-Status: decided in [ADR 0026](../decisions/0026-keep-the-key.md), way A with two codes. Not built yet.
+Status: decided in [ADR 0026](../decisions/0026-keep-the-key.md), way A with two codes. Built. The [README](../../README.md#the-two-keys) says how to use it.
 
 If the private key of an app is lost, its installed releases never get an update again. Today `overdub keygen` writes two plain files next to each other and tells the owner to move one away. Everything after that is up to the owner. Owners expect that their key survives because their deployment server is backed up. It does not: the server never gets it ([ADR 0010](../decisions/0010-optional-deployment-server.md)).
 
@@ -99,7 +99,7 @@ The console says "stored on 3 January", never "safe", and `publish` says which k
 3. **The computer is broken or erased, and nobody else can have read its disk:** `overdub key restore` and the first code. Make a token in the console and publish as always. Nothing else changes.
 4. **The computer was lost or stolen, somebody else may have the key for another reason, or the first code is lost:**
    - If somebody else may have the computer, sign it out first, because the console may be open on it, and "Revoke all tokens" does not end that. End its access to GitHub or Gitea and to the sign-in provider. Then change `OAUTH_SESSION_SECRET`, also `OVERDUB_ADMIN_TOKEN` if it was there, and restart the server.
-   - `overdub key restore --backup-key` and the second code. Then follow the [list in the README](../../README.md#the-two-keys). It revokes all tokens and ends the first key for good.
+   - `overdub key restore --backup-key` and the second code. Then follow the [list in the README](../../README.md#when-a-key-is-stolen). It revokes all tokens and ends the first key for good.
    - **With only one key** there is nothing that ends it: restore it with its code, revoke all tokens and replace the key in CI. Only a store release with two new keys ends the stolen one. The same goes if somebody may have both keys.
 5. After that, the backup key signs every day. `overdub key next` makes the next backup key and saves both with two new codes. It asks for these again and tests the stored file, as `keygen` does. It never writes the new one in plain text, unlike `keygen --one` in that list today.
 
