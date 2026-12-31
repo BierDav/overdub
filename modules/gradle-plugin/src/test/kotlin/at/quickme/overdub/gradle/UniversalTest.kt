@@ -4,6 +4,8 @@ import com.sun.net.httpserver.HttpServer
 import java.io.File
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.jar.JarOutputStream
+import java.util.zip.ZipEntry
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -241,8 +243,8 @@ class UniversalTest {
     fun `a different version of the very same JVM artifact stays compatible`() {
         project(embed = false)
         val jar = File(app.dir, "plain.jar")
-        java.util.jar.JarOutputStream(jar.outputStream()).use {
-            it.putNextEntry(java.util.zip.ZipEntry("version.txt"))
+        JarOutputStream(jar.outputStream()).use {
+            it.putNextEntry(ZipEntry("version.txt"))
             it.write(1)
         }
         for (v in 1..3) {
@@ -284,6 +286,49 @@ class UniversalTest {
             app.runner("overdubUpdateDesktop", "-Prevision=3", "-Poverdub.mode=patch")
                 .buildAndFail()
         assertContains(problem.output, "test:plain")
+        app.delete()
+    }
+
+    /** As it happens with `mavenLocal`. */
+    @Test
+    fun `an update is refused if a library has other content but the same version`() {
+        project(embed = false)
+        fun publish(content: Int) {
+            app.write(
+                "repo/test/plain/1/plain-1.pom",
+                """
+                <project><modelVersion>4.0.0</modelVersion><groupId>test</groupId>
+                <artifactId>plain</artifactId><version>1</version></project>
+                """,
+            )
+            for (name in listOf("plain-1", "plain-1-more")) JarOutputStream(
+                    File(app.dir, "repo/test/plain/1/$name.jar").outputStream()
+                )
+                .use {
+                    it.putNextEntry(ZipEntry("$name.txt"))
+                    it.write(content)
+                }
+        }
+        publish(1)
+        app.append(
+            "settings.gradle.kts",
+            "dependencyResolutionManagement.repositories.maven { url = uri(\"repo\") }\n",
+        )
+        app.append(
+            "build.gradle.kts",
+            """
+            kotlin { sourceSets.named("desktopMain") {
+                dependencies { implementation("test:plain:1"); implementation("test:plain:1:more") }
+            } }
+            """,
+        )
+        source("a", "b")
+        app.run("overdubRelease")
+        source("A", "b")
+        app.run("overdubUpdateDesktop", "-Poverdub.mode=patch")
+        publish(2)
+        val problem = app.runner("overdubUpdateDesktop", "-Poverdub.mode=patch").buildAndFail()
+        assertContains(problem.output, "test:plain has other content")
         app.delete()
     }
 

@@ -84,14 +84,16 @@ private fun nameOf(wanted: ComponentSelector) =
 private fun artifactsOf(
     compilation: KotlinCompilation<*>,
     configuration: String,
-    androidType: String = ANDROID_CLASSES,
+    androidType: String? = ANDROID_CLASSES,
     filter: (ComponentIdentifier) -> Boolean = { true },
 ): Provider<Set<ResolvedArtifactResult>> =
     compilation.target.project.configurations.named(configuration).flatMap {
         it.incoming
             .artifactView {
                 componentFilter(filter)
-                if (compilation.platformType == KotlinPlatformType.androidJvm)
+                if (
+                    androidType != null && compilation.platformType == KotlinPlatformType.androidJvm
+                )
                     attributes.attribute(ARTIFACT_TYPE_ATTRIBUTE, androidType)
             }
             .artifacts
@@ -108,12 +110,16 @@ internal fun librariesOf(compilation: KotlinCompilation<*>): Provider<List<Libra
     // What another module uses with implementation need not be on our compile classpath.
     val runtime =
         compilation.runtimeDependencyConfigurationName
-            ?: return compiled.map(::toLibraries).zip(composeResourcesOf(compilation)) { a, b ->
-                a + b
+            ?: return compiled.zip(composeResourcesOf(compilation)) { all, files ->
+                val (others, own) =
+                    all.partition { it.id.componentIdentifier is ModuleComponentIdentifier }
+                others.map(::packed) + own.map(::library) + files
             }
+    // As they come from the repository. An AAR has more than classes.
+    val packaged =
+        artifactsOf(compilation, runtime, androidType = null) { it is ModuleComponentIdentifier }
     val libraries =
         if (compilation.platformType == KotlinPlatformType.jvm) {
-            val packaged = artifactsOf(compilation, runtime) { it is ModuleComponentIdentifier }
             compiled.zip(packaged) { seen, shipped ->
                 val jars = shipped.groupBy { it.id.componentIdentifier }
                 val counts = seen.groupingBy { it.id.componentIdentifier }.eachCount()
@@ -129,6 +135,13 @@ internal fun librariesOf(compilation: KotlinCompilation<*>): Provider<List<Libra
                 }
             }
         } else compiled.map(::toLibraries)
+    val contents =
+        libraries.zip(packaged) { all, shipped ->
+            val known = all.filter { it.input != null }.map { it.name }.toSet()
+            val packed = shipped.map(::packed).filter { it.name !in known }
+            val names = packed.map { it.name }.toSet()
+            all.filter { it.name !in names } + packed
+        }
     fun modules(type: String) =
         artifactsOf(compilation, runtime, type) {
             it !is ModuleComponentIdentifier && !isPart(it)
@@ -150,11 +163,11 @@ internal fun librariesOf(compilation: KotlinCompilation<*>): Provider<List<Libra
                 }
             }
         }
-    return libraries.zip(modules.zip(versions) { a, b -> a + b }) { all, hidden ->
+    return contents.zip(modules.zip(versions) { a, b -> a + b }) { all, hidden ->
         val names = all.map { it.name }.toSet()
         // Of modules both: two can have the same name, and one can offer several parts.
         (all + hidden.filter { it.file != null || it.name !in names }).distinctBy {
-            it.name to it.file
+            it.name to it.input
         }
     }
 }
@@ -199,6 +212,9 @@ private fun library(artifact: ResolvedArtifactResult): Library {
     val id = artifact.id.componentIdentifier
     return Library(nameOf(id), artifact.file.takeIf { id !is ModuleComponentIdentifier })
 }
+
+private fun packed(artifact: ResolvedArtifactResult) =
+    Library(artifact.id.componentIdentifier.displayName, null, null, artifact.file)
 
 /** Gradle calls a build that is included like its folder, which can have any name. */
 private fun nameOf(id: ComponentIdentifier): String {

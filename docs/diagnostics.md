@@ -53,5 +53,7 @@ caller should change, check them all or ship the change to `core` in a store bui
 | Message | What to do |
 | --- | --- |
 | `is no longer @Synchronized` | Restore the annotation. The installed method still holds the lock while it runs the update. |
+| `annotations that the app can read while it runs` | Reflection sees the annotations of the installed app. Restore them and keep them off new declarations. If nobody reads them, give the annotation class `@Retention(AnnotationRetention.BINARY)`. |
+| `has other content` | A library has the same version as in the store build, but its file is another one, often from `mavenLocal`. Use the one of the store build. |
 | `built with another toolchain` | Compare the Kotlin version and plugin fingerprint under `App` and `now`. Restore the release's Kotlin and Overdub versions, including any local plugin changes. |
 | `start value depends on when it is computed` | Use a function if the value should be read each time, or `by lazy` if it should be computed on first use. If it must run at startup, ship a store build. |

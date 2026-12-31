@@ -6,10 +6,12 @@
 
 package at.quickme.overdub.compiler.patch
 
+import at.quickme.overdub.compiler.Annotations
 import at.quickme.overdub.compiler.ComposeFiles
 import at.quickme.overdub.compiler.Item
 import at.quickme.overdub.compiler.ModuleState
 import at.quickme.overdub.compiler.OverdubExtension
+import at.quickme.overdub.compiler.annotationMessage
 import at.quickme.overdub.compiler.codegen.Extended
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.Gen
@@ -43,6 +45,8 @@ import at.quickme.overdub.compiler.parts.forJava
 import at.quickme.overdub.compiler.parts.isForOthers
 import at.quickme.overdub.compiler.parts.isJava
 import at.quickme.overdub.compiler.parts.superNames
+import at.quickme.overdub.compiler.problems
+import at.quickme.overdub.compiler.sources
 import java.io.File
 import org.jetbrains.kotlin.backend.common.extensions.*
 import org.jetbrains.kotlin.cli.common.messages.*
@@ -608,7 +612,12 @@ internal fun OverdubExtension.patch(
                     fresher.add(p)
                     more = true
                 }
-            }
+            } else
+                t.mayRead(p, e, fresher)?.let {
+                    notes.add(
+                        "${p.name} may have been computed with the old ${it.name}, and then keeps its value in a running app"
+                    )
+                }
         }
     }
     if (refreshed.isNotEmpty()) {
@@ -672,6 +681,15 @@ internal fun OverdubExtension.patch(
                 "${loc(it)}: the initializer $k is gone, but its class was not replaced. Restore the initializer or remove it in the next store build"
             )
         }
+    if (jvm && !clr && o["mode"] != "dev") {
+        errs +=
+            Annotations(m.sources().filterNot(::skipFile), host)
+                .problems(installed.annotations, interp::contains)
+        // An object that such code makes is of a class of its own, which has no annotations.
+        for (i in changed + fresh) (i.fn ?: i.e)?.let(Annotations::inside)?.let {
+            errs.add(annotationMessage(it))
+        }
+    }
     val replaced = interp.filter { c -> shapes.containsKey(Keys.cls(c).dropLast(1)) }
     // A property that got its own getter or setter: the installed app has only the default one,
     // which nobody can enter. All callers changed, too, and call the new one directly.

@@ -57,6 +57,7 @@ Parts refer to each other by name, so a name must never fit two things. Kotlin a
 - **The hash of a function contains the names of what it calls.** So its callers change if a function moves to another module, and also if another module gets into the place of one with the same function.
 - **Classes and their members have no module in their name.** An app can have only one class with a name, on every platform. If two modules have the same class and anything in it changes in one of them, also something private or the start value of an `object`, the update is refused. That includes the module that starts the app. If the class did not change, code that uses it can: every module keeps its own entry points for its own class, because only one of the two classes is in the running app.
 - **On the JVM a file is a class, too.** Two modules that both have a `Utils.kt` in one package have the class `UtilsKt` twice, and so do two of which one has an `object UtilsKt`. It is treated like every other class: if anything in it changes, the update is refused. The same goes for an update that needs an entry point in such a file, because the app may have loaded the file of the other module. `@file:JvmName` gives a file another name.
+- **A function that another module hands on to a library.** The build follows a function through the modules, but not what a library does with it there. If the library calls it at once, and it reads a start value that has changed its place, the order can be wrong and nobody says so. In the module that starts the app, the build assumes that the library calls it.
 - **On iOS and macOS the same goes for public functions.** There Kotlin takes only one of two that have the same name and signature, for all callers, and the order of the libraries decides which one. An update that knows better would not be the same as a new version.
 - **An internal member of a class has the module in its name.** Nobody in another module can see it, so a member with the same name in a subclass there does not override it.
 - Names that are only compared inside of one module, such as private functions with their file, stay as they are.
@@ -92,10 +93,9 @@ Every module with the plugin can have a class `Res` with files of its own ([ADR 
 
 ## Known limits
 
-What compiled code has copied from another module, or calls in it, is in the manifest: constants, default values, inline functions, and which function a call leads to. These rare cases are not, and an update gets them wrong without a word:
+What compiled code has copied from another module, or calls in it, is in the manifest: constants, default values, inline functions, and which function a call leads to. These cases are not, and an update gets them wrong without a word. All but one are about compiled Java code: to find them, the build would have to compile that code once more against the new version and compare the result. We accept them because they are rare, and that would make every update build longer.
 
-- Java code uses a class or an object that is `private` in a Kotlin file of the same package. Java allows that, although Kotlin and the IDE do not.
 - Java code in a module without the plugin calls an `internal` function of another module, and leaves out an argument or would get another function now. For a constant this is no problem, because then the compiled class changes.
-- A module without the plugin has a class with the same full name as one with the plugin.
+- A module without the plugin has a class with the same full name as one with the plugin. Android refuses to build such an app.
 - A Java class extends a Kotlin class and already has a member with the name of one that the update adds.
 - A Kotlin class extends a class of a library, and Java code calls an inherited function for which the update adds one that fits better.

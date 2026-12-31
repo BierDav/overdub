@@ -12,6 +12,14 @@ import at.quickme.overdub.compiler.parts.Part
 internal class FileProblems(parts: List<Part>) {
     private val modules = parts.mapNotNull { p -> p.resources?.let { p to it } }
 
+    private val lostAnywhere = modules.flatMapTo(LinkedHashSet()) { (_, it) -> it.uses.lost }
+
+    private fun FileUses.allGifts() =
+        gifts +
+            unknown.flatMap { (to, place) ->
+                lostAnywhere.map { (type, accessors) -> FileUses.Gift(type, accessors, to, place) }
+            }
+
     /** Why there can be no update. */
     fun find(): List<String> {
         val result = LinkedHashSet<String>()
@@ -39,7 +47,7 @@ internal class FileProblems(parts: List<Part>) {
             ) { _, file ->
                 a.leadsTo(file.path)
             }
-            for (g in uses.gifts) refuse(
+            for (g in uses.allGifts()) refuse(
                 g.place,
                 "gives it to ${g.to}, which updates do not reach and which reads only the files " +
                     "of the installed app",

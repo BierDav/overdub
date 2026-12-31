@@ -2,6 +2,7 @@ package at.quickme.overdub.compiler
 
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 
 /**
  * A start value like `12` is set in the order of the source, and code between can see that. If the
@@ -59,6 +60,72 @@ class StartOrderTest {
         }
     }
 
+    /** The function is somewhere else than its call, so the call does not say what it reads. */
+    @Test
+    fun `a start value that a kept function reads`() {
+        val more =
+            """
+            class Mine(val read: () -> Int) : Runnable { override fun run() { last = count } }
+            fun call(read: () -> Int) = read()
+            fun callOf(read: () -> Int) = listOf(0).map { call(read) }
+            fun theCount() = count
+            class Later(make: () -> Int) { val v = make() }
+            """
+        val keep =
+            """
+            var last = -1
+            var read: () -> Int = { -1 }
+            var map: (Int) -> Int = { -1 }
+            var any: Any = ""
+            var task: Runnable = Runnable {}
+            var quick: Runnable = Runnable {}
+            val all = ArrayList<() -> Int>()
+            val mine = arrayOfNulls<Mine>(1)
+            init {
+                read = { count }
+                map = { count + it }
+                any = read
+                all += read
+                mine[0] = Mine(read)
+                task = Mine(read)
+                quick = Runnable { last = count }
+            }
+            """
+        val looks =
+            listOf(
+                "read()",
+                "listOf(0).map(map)",
+                "(any as () -> Int)()",
+                "all[0]()",
+                "run { val f = all[0]; f() }",
+                "mine[0]!!.read()",
+                "task.run().let { last }",
+                "Thread(task).run().let { last }",
+                "call { count }",
+                "callOf { count }",
+                "IntArray(1) { theCount() }[0]",
+                "Later { count }.v",
+                "quick.run().let { last }",
+                "sequenceOf(1).map { count }.toList()",
+                "listOf(2, 1).sortedWith(Comparator { a, b -> last = count; a - b }).let { last }",
+            )
+        val wrong =
+            looks.parallelStream().map { look ->
+                val seen = "val seen = \"\" + $look"
+                val count = "var count = 12"
+                runCatching {
+                    assertPatchMatchesNative(
+                        app(keep, count, seen, more = more, show = "seen"),
+                        app(keep, seen, count, more = more, show = "seen"),
+                        Build.DEFAULTS,
+                    )
+                }
+                    .exceptionOrNull()
+                    ?.let { "$look: ${it.message?.take(300)}" }
+            }
+        assertEquals(emptyList(), wrong.toList().filterNotNull())
+    }
+
     @Test
     fun `a start value that is read through a class of another module`() {
         fun app(vararg lines: String) =
@@ -88,6 +155,120 @@ class StartOrderTest {
             fun result(): String { actions.first()(); return items.first() }
             """
         assertPatchMatchesNative(count + "fun result() = \"\"", count + new, Build.DEFAULTS)
+    }
+
+    /** Compose calls it when it shows something. */
+    @Test
+    fun `a new value that the content of a start value reads`() {
+        fun app(text: String, new: String) =
+            composeApp(
+                """
+                class Tab(val title: String, val content: @Composable () -> Unit)
+                val home = Tab("home") { Home() }
+                $new
+                @Composable fun Home() { Text($text) }
+                @Composable fun App() { Text(home.title); home.content() }
+                """
+            )
+        assertPatchMatchesNative(
+            app("\"old\"", ""),
+            app("accent.trim() + more", "val accent = \"new\".trim()\nval more = accent.length"),
+            Build.DEFAULTS,
+        )
+    }
+
+    /** Every country is another call of the same constructor, and not another function. */
+    @Test
+    fun `a new value from a long list in another module`() {
+        fun app(new: String, text: String) =
+            """
+            // MODULE: core
+            class Country(val code: String, val name: String)
+            object Countries {
+                ${(1..250).joinToString("\n") { "val c$it = Country(\"$it\", \"Country $it\")" }}
+            }
+            // MODULE: app(core)
+            $new
+            fun result() = "a" + $text + Countries.c2.name
+            """
+        assertUpdateMatchesNative(app("", "1"), app("val home = Countries.c1", "home.name"))
+    }
+
+    /** What such a function does is known, so it is no reason to refuse the update. */
+    @Test
+    fun `new start values that call a function at once`() {
+        val classes =
+            """
+            class MenuBuilder { val items = ArrayList<String>(); fun item(name: String) { items += name } }
+            class Menu(build: MenuBuilder.() -> Unit = { item("empty") }) { val items = MenuBuilder().apply(build).items }
+            val format = { x: Int -> "<" + x + ">" }
+            fun <T> passOn(value: T, then: (T) -> Unit): T { again(value, then as (Any?) -> Unit); return value }
+            fun <T> again(value: T, then: (T) -> Unit) { if (value == null) again(value, then as (T) -> Unit) else then(value) }
+            sealed interface Tab { val title: String }
+            data object Home : Tab { override val title = "home" }
+            class Page(override val title: String) : Tab
+            interface Shape { val size: Int }
+            val prices = listOf(1, 2, 3)
+            val tabs = listOf<Tab>(Home, Page("page"))
+            val shapes = listOf(object : Shape { override val size = 5 })
+            fun sum(all: List<Int>): Int { var s = 0; for (x in all) s += x; return s }
+            fun sumOf(all: Iterable<Int>): Int { var s = 0; for (x in all) s += x; return s }
+            val colors = mapOf("red" to 1, "blue" to 2)
+            fun sumOfColors(): Int { var s = 0; for ((k, v) in colors) s += v + k.length; return s }
+            fun numbered(): Int { var s = 0; for ((i, x) in prices.withIndex()) s += i * x; return s }
+            fun label(x: Int, short: Boolean = false) = "l" + x + short
+            fun countDown(n: Int, then: (Int) -> Unit) { if (n > 0) countDown(n - 1, then); then(n) }
+            """
+        val new =
+            """
+            val menu = Menu { item("Home") }
+            val empty = Menu()
+            val label = format(3)
+            val config = passOn(ArrayList<Int>()) { it.add(2) }
+            val total = sum(prices)
+            val shown = tabs.map { it to true }.map { "<${'$'}it>".substringBefore('@').length + it.first.title.length }
+            val sizes = buildList { for (s in shapes) add(s) }.map { it.size }
+            val labels = prices.map(::label)
+            val copied = ArrayList<Int>().also { prices.forEach(it::add) }
+            val counted = ArrayList<Int>().also { all -> countDown(2) { all += it } }
+            val sums = "" + sumOf(prices) + sumOfColors() + numbered()
+            val names = colors.map { it.key + it.value }
+            fun result() = "" + sums + names + menu.items + empty.items + label + config + total + shown.size + sizes + labels + copied + counted
+            """
+        assertPatchMatchesNative(
+            classes +
+                "fun result() = \"\" + Menu().items + format(1) + passOn(1) {} + sum(prices) + sumOf(prices) + sumOfColors() + numbered() + tabs + shapes + label(1) + countDown(1) {}",
+            classes + new,
+            Build.DEFAULTS,
+        )
+    }
+
+    /** Each module says what its functions do, and the caller looks at the functions it gives. */
+    @Test
+    fun `functions of another module that call a function at once`() {
+        fun app(text: String, start: String) =
+            """
+            // MODULE: core
+            class Menu(build: ArrayList<Int>.() -> Unit) { val items = ArrayList<Int>().apply(build) }
+            fun menu(build: ArrayList<Int>.() -> Unit) = Menu(build)
+            fun countDown(n: Int, then: (Int) -> Unit) { if (n > 0) countDown(n - 1, then); then(n) }
+            object Calls { var n = 0 }
+            fun counted(how: () -> Unit = { Calls.n++ }) = how()
+            // MODULE: app(core)
+            $start
+            fun result() = "$text" + menu {}.items + countDown(0) {} + counted {} + Calls.n
+            """
+        val new =
+            "val first = menu {}.items\nval all = ArrayList<Int>().also { all -> countDown(2) { all.add(it) } }"
+        assertUpdateMatchesNative(
+            app("a", ""),
+            app("b", new).replace("\" + menu {}", "\" + first + all + menu {}"),
+        )
+        for (start in listOf("counted()", "countDown(1) { Calls.n++ }")) assertContains(
+            refusal(app("a", "val first = $start"), app("b", "")),
+            "first was removed",
+            message = start,
+        )
     }
 
     @Test
@@ -121,7 +302,33 @@ class StartOrderTest {
         fun theBox() = box
         fun change(b: Box) = b.also { it.calls = 5 }
         object Own { var n = 0; set(v) { field = v } }
-        ${app(count, "init { $start }", show = show)} + calls + box.calls + Own.n
+        val boxes = listOf(box)
+        class Holder(val box: Box = theBox())
+        val names = ArrayList<Int>()
+        fun give(b: Box, how: (Box) -> Unit) = how(b)
+        fun touch(b: Box) { b.calls = 5 }
+        val touching = ::touch
+        enum class Level { LOW; var n = 0 }
+        fun ran() = run { box }
+        fun kept(): Box { val b = box; return b }
+        class Session { private val log = names; init { log.add(1) }; val size = log.size }
+        class Runner(val b: Box) { init { go() }; fun go() { b.calls = 3 } }
+        fun empty(all: MutableList<Int>, how: (MutableList<Int>) -> Unit) = how(all)
+        open class Base { open fun fill(b: Box) = 3 }
+        class Five : Base() { override fun fill(b: Box): Int { b.calls = 3; return 3 } }
+        fun five(): Base = Five()
+        fun again(n: Int, how: (() -> Unit)?): Int {
+            if (n > 0) again(n - 1, if (n > 5) how else ({}))
+            (how ?: { box.calls = 4 })()
+            return 3
+        }
+        fun fill(b: Box) { listOf(1).forEach { b.calls = 3 } }
+        fun timed(what: () -> Unit) { repeat(1) { what() } }
+        fun fillLater(b: Box) { timed { b.calls = 3 } }
+        class Shelf(val items: MutableList<Int>)
+        class Group { val items = ArrayList<Box>(); fun add(b: Box) { items.add(b) } }
+        fun fillAll(all: Iterable<Box>): Int { for (b in all) b.calls = 3; return 3 }
+        ${app(count, "init { $start }", show = show)} + calls + box.calls + Own.n + Level.LOW.n + names
         """
 
     private val setByBlock = counting("var count: Int", "count = 7")
@@ -138,14 +345,53 @@ class StartOrderTest {
                 "++theBox().calls",
                 "run { val b = theBox(); b.calls = 3; 3 }",
                 "change(box).calls",
+                "++boxes.first().calls",
+                "++Holder(box).box.calls",
+                "++Level.LOW.n",
+                "++ran().calls",
+                "++kept().calls",
+                "run { give(box) { it.calls = 3 }; 3 }",
+                "run { give(box, ::touch); 3 }",
+                "run { give(box, touching); 3 }",
+                "run { listOf(box, Box()).forEach { it.calls = 3 }; 3 }",
+                "run { for (b in arrayOf(box)) b.calls = 3; 3 }",
+                "run { var b = Box(); b = box; b.calls = 3; 3 }",
+                "run { (try { box } finally {}).calls = 3; 3 }",
+                "++Holder().box.calls",
+                "run { listOf(names).forEach { it.add(1) }; names.size }",
+                "run { listOf(names).first().add(1); names.size }",
+                "Session().size",
+                "Runner(box).let { 3 }",
+                "listOf(1, 2).map(names::add).size",
+                "run { empty(names, MutableList<Int>::clear); 3 }",
+                "five().fill(box)",
+                "again(1) { box.calls = 3 }",
+                "again(1, null)",
+                "run { val all = ArrayList<Box>(); all.add(box); all[0].calls = 3; 3 }",
+                "run { fill(Box()); fill(box); 3 }",
+                "run { fillLater(Box()); fillLater(box); 3 }",
+                "run { listOf(names).forEach { it.add(1) }; 3 }",
+                "run { listOf(Shelf(names)).forEach { it.items.add(1) }; 3 }",
+                "run { timed { }; timed { box.calls = 3 }; 3 }",
+                "run { Group().apply { add(box) }.items.forEach { it.calls = 3 }; 3 }",
+                "run { fillAll(listOf(Box())); fillAll(boxes) }",
+                "run { mapOf(1 to box).forEach { it.value.calls = 3 }; 3 }",
+                "run { for ((i, b) in boxes.withIndex()) b.calls = 3; 3 }",
             )
-        starts.parallelStream().forEach { start ->
-            for (new in listOf(setByBlock, gone)) assertPatchMatchesNative(
-                counting("var count = $start", "count += 1"),
-                new,
-                Build.DEFAULTS,
-            )
-        }
+        val wrong =
+            starts.parallelStream().map { start ->
+                val old = counting("var count = $start", "count += 1")
+                runCatching {
+                    for (new in listOf(setByBlock, gone)) assertPatchMatchesNative(
+                        old,
+                        new,
+                        Build.DEFAULTS,
+                    )
+                }
+                    .exceptionOrNull()
+                    ?.let { "$start: ${it.message?.take(300)}" }
+            }
+        assertEquals(emptyList(), wrong.toList().filterNotNull())
     }
 
     /** There, the init block of the installed object is already over. */
@@ -191,6 +437,8 @@ class StartOrderTest {
         val classes =
             """
             class Config { var debug = false }
+            class Model(val config: Config) { var n = 0 }
+            val shared = Config()
             open class Base { open var n = 1 }
             class Mine : Base() { override var n = 2 }
             fun make(): Base = Mine()
@@ -201,6 +449,8 @@ class StartOrderTest {
                 "Config().apply { debug = true }",
                 "make().apply { n = 3 }",
                 "Sizes.size",
+                "Model(shared).apply { n = 3 }",
+                "Pair(Config(), 1).first.apply { debug = true }",
                 "run { val c = Config(); c.debug = true; c }",
             )
         starts.parallelStream().forEach { start ->

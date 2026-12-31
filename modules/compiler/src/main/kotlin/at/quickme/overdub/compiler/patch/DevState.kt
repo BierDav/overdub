@@ -126,7 +126,11 @@ private constructor(
         if (changed.any { it.id < 0 || Keys.forAll("fn:" + it.key) in sensitive }) return null
         if (
             patch.resources?.uses?.let {
-                it.gifts.isNotEmpty() || it.addresses.isNotEmpty() || it.ownReader != null
+                it.gifts.isNotEmpty() ||
+                    it.lost.isNotEmpty() ||
+                    it.unknown.isNotEmpty() ||
+                    it.addresses.isNotEmpty() ||
+                    it.ownReader != null
             } == true || patch.resources?.addressing?.isNotEmpty() == true
         )
             return null

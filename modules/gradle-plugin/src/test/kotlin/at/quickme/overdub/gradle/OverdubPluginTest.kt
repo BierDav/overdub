@@ -3,6 +3,7 @@ package at.quickme.overdub.gradle
 import java.io.File
 import java.util.jar.JarOutputStream
 import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -507,6 +508,25 @@ class OverdubPluginTest {
                     "project ':same' sha256:a",
             ),
         )
+    }
+
+    @Test
+    fun `a library with the same version but other content counts as changed`() {
+        fun line(version: Int, content: String): List<String> {
+            // Its digest is kept for as long as the length and the time of the file are the same.
+            val file = File(dir, "$content.aar")
+            ZipOutputStream(file.outputStream()).use {
+                it.putNextEntry(ZipEntry("assets/words.txt"))
+                it.write(content.encodeToByteArray())
+            }
+            return linesOf(listOf(Library("a:x:$version", null, null, file)))
+        }
+        assertEquals(emptyList(), libraryChanges(line(1, "one"), line(1, "one")))
+        assertEquals(
+            listOf("a:x has other content"),
+            libraryChanges(line(1, "one"), line(1, "two")),
+        )
+        assertEquals(listOf("a:x: 1 -> 2"), libraryChanges(line(1, "one"), line(2, "one")))
     }
 
     @Test
