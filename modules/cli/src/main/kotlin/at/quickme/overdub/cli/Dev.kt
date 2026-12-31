@@ -89,6 +89,8 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
         apps = candidates
         val prepare = agents == null && !isShared && candidates.all { it.localJvm }
         val server = serverFor(root, key, agents, prepare)
+        // The port is ours, so no other session of this checkout is alive.
+        if (Leftover(root).end()) echo("ended the Gradle of an earlier overdub dev")
         echo("overdub://dev/${key.public}")
         link?.let {
             val dev = Computer.link(key.public, Checkout(root).name)
@@ -130,6 +132,7 @@ internal class Dev(private val isShared: Boolean = false) : CliktCommand(name = 
         while (true) {
             server.beginBuild()
             val gradle = continuousBuild(root, apps, prepare, resets.values)
+            Leftover(root).record(gradle.toHandle())
             var failed: String? = null
             val reader =
                 thread(isDaemon = true) {
