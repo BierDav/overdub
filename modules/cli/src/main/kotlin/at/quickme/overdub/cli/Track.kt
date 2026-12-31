@@ -65,6 +65,28 @@ internal class Checkout(private val folder: File) {
     /** Whether Git keeps this [file]. */
     fun has(file: File) = git("ls-files", "--", file.path).isNotEmpty()
 
+    /** The folder of the repository, empty without one. */
+    val top by lazy { git("rev-parse", "--show-toplevel") }
+
+    /** Whether earlier commits are missing, as in most CI jobs. */
+    val isShallow by lazy { git("rev-parse", "--is-shallow-repository") == "true" }
+
+    /**
+     * The commit that wrote [file], or moved it. With `--follow` a new file that looks like an old
+     * one would count as a copy.
+     */
+    fun lastChangeOf(file: File) = git("log", "-1", "--format=%H", "--", file.path)
+
+    /** Paths below [top] that are different now, also if that is not committed. */
+    fun changedSince(commit: String) =
+        paths("diff", "--name-only", "--no-renames", "--no-relative", "-z", commit) +
+            paths("ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", ":/")
+
+    /** All paths below [top]. */
+    fun files() = paths("ls-files", "--full-name", "-z", "--", ":/")
+
+    private fun paths(vararg words: String) = git(*words).split('\u0000').filter { it.isNotEmpty() }
+
     fun change(branch: String, title: String) =
         listOf(
             "branch" to branch,

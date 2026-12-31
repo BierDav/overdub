@@ -172,6 +172,7 @@ jobs:
     runs-on: macos-15 # or ubuntu-24.04, without the targets for iOS
     steps:
       - uses: actions/checkout@v7
+        with: { fetch-depth: 0 } # to see what else changed since the release
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 21 }
       - uses: BierDav/overdub/check@v0.1.0-beta.9
@@ -179,7 +180,7 @@ jobs:
 
 The answer is on the page of the run. The check fails if the code does not compile, but not because a change needs a store release. It needs no secret, so it also works for forks. If your Gradle project is in a folder, add `with: { project: app }`. Everywhere else, `overdub update --check` does the same.
 
-The check sees the modules with the plugin, with their Java sources and resources, and everything that they use. A change in the Xcode project or in the Android app around it needs a store release, too, but the check does not notice it.
+The check sees the modules with the plugin, with their Java sources and resources, and everything that they use. A change in the Xcode project or in the module of the Android app needs a store release, too. The check cannot tell what such a change means, so it only names the files that changed since you committed the release, such as `Info.plist`. It does not see what your build gets from elsewhere, such as a server address from a variable of the CI.
 
 ### Bring it to the app
 
@@ -490,7 +491,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 7
 - Overdub does not notice every change in what surrounds these modules: not a library with other content but the same version, for example from `mavenLocal`, and not a text in a module without the plugin that is nothing but the absolute path of one of your source files.
 - For iOS and macOS, build updates in the same folder as the release if a source folder lies outside of all modules, or if an included build includes another one. Kotlin writes that folder into the modules without the plugin, so the update is refused elsewhere.
 - The update build needs the same Kotlin version and plugin as the store build.
-- An update cannot contain libraries, Java or native code, nor resources that are not from Compose, such as `R.drawable` on Android. If such a file has changed, the update is refused, and the message names it. A change in the Xcode project, such as in its asset catalog, is not noticed, and neither is one in a module that uses the one that starts the app, such as `androidApp`.
+- An update cannot contain libraries, Java or native code, nor resources that are not from Compose, such as `R.drawable` on Android. If such a file has changed, the update is refused, and the message names it. A change in the Xcode project, such as in its asset catalog, or in the module of the Android app does not refuse the update, but `overdub update` names these files.
 - Resources of Compose have to be read through the accessors that Compose generates or with `Res.readBytes`. The installed app needs a version of Compose with the internal functions `getStringItem` and `getResourceItemByEnvironment` (1.13 has them), and a module with images, fonts or files has to use Compose UI (`org.jetbrains.compose.ui:ui`) and the Compose plugin of Kotlin. Otherwise the update is refused.
 - `Res.getUri` always leads to a file of the installed app. If you change a file whose address the app asks for, the update is refused. If it is the address of a web page, that goes for every file in `files/`, because the page can use them. The same goes for an image or a font that the app gives to a function of a library or returns from a member that a library asks, and for every file if the app has a `ResourceReader` of its own.
 - Code without the plugin does not see the images, fonts and files of an update. If a module without the plugin is between two that have it and can use a public `Res`, an update that changes an image, a font, a text or a file of that `Res` is refused: apply the plugin there, too, or make `Res` internal. The build does not know who uses the module that starts the app. If such code, for example in the Android app module, uses `Res.drawable.logo` of it, that code still shows the old image. If you add the first variant for the dark theme, a language or a density, it is even an error there. The report of the update has a note if this can happen. A library with a function such as `fun <T> show(model: T)` or `fun show(vararg models: Any?)` also shows the old image, and there is no note. The same goes for an image that gets there as `Any` through a `var`, a parameter, a property or the result of a function: the build only follows a local `val` with an initial value.

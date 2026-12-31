@@ -114,6 +114,70 @@ class UpdateTest {
         assertEquals(1, run().statusCode)
     }
 
+    /** Overdub does not compare them, so it must not say that nothing changed. */
+    @Test
+    fun `files that only a store build can contain are named`() {
+        fun git(vararg words: String) {
+            val name =
+                arrayOf("-c", "user.name=a", "-c", "user.email=a", "-c", "commit.gpgsign=false")
+            val process = ProcessBuilder("git", *name, *words).directory(dir).start()
+            assertEquals(0, process.waitFor(), process.errorStream.bufferedReader().readText())
+        }
+        fun commit() = git("add", ".").also { git("commit", "--quiet", "--message", "a") }
+        val ios =
+            listOf("iosApp/iosApp/Info.plist", "iosApp/iosApp/Wrap \"Ü\".swift", "iosApp/font.ttf")
+        val android = "androidApp/src/main/AndroidManifest.xml"
+        for (path in ios + "iosApp/app.xcodeproj/project.pbxproj" + "shared/App.kt") write(
+            path,
+            "a".toByteArray(),
+        )
+        write(android, "android.intent.action.MAIN".toByteArray())
+        write("build.gradle.kts", "withId(\"com.android.application\") {}".toByteArray())
+        write("androidApp/build.gradle.kts", "alias(libs.plugins.agp.app)".toByteArray())
+        fun release(name: String, target: String) =
+            release(name, target, "update.ovd", Overdub.nothing(name + target))
+        release("1", "iosArm64")
+        val note = "Not in any update"
+        assertContains(
+            run("--check").output,
+            "could not check what changed in the Xcode project, because Git",
+        )
+        git("init", "--quiet")
+        assertFalse(note in run("--check").output, "the release is not in Git yet")
+        commit()
+        assertFalse(note in run("--check").output, "nothing has changed")
+        write("shared/App.kt", "b".toByteArray())
+        assertFalse(note in run("--check").output, "Overdub compares this one")
+
+        for (path in ios) write(path, "b".toByteArray())
+        fun since(releases: String, files: List<String>) =
+            "Changed since $releases: ${files.sorted().joinToString()}\n"
+        assertContains(run("--check").output, since("1", ios))
+        assertContains(summary.readText(), "Info&#46;plist")
+        commit()
+        // Another computer builds this one, later than the first.
+        release("1", "android")
+        commit()
+        assertContains(run("--check").output, since("1", ios))
+        write(android, "android.intent.action.MAIN b".toByteArray())
+        assertContains(run("--check").output, since("1", ios + android))
+
+        git("mv", "iosApp/font.ttf", "font.ttf")
+        commit()
+        assertContains(run("--check").output, since("1", ios + android))
+        release("2", "android")
+        release("3", "android")
+        commit()
+        write("androidApp/src/test/Test.kt", "b".toByteArray())
+        run("--check").output.let { assertFalse("Changed since 2" in it, it) }
+        write("androidApp/New\n.kt", "b".toByteArray())
+        assertContains(run("--check").output, since("2, 3", listOf("androidApp/New?.kt")))
+
+        val head = ProcessBuilder("git", "rev-parse", "HEAD").directory(dir).start()
+        write(".git/shallow", head.inputStream.readBytes())
+        assertContains(run("--check").output, "set fetch-depth: 0")
+    }
+
     @Test
     fun `a build inside of the app uses the wrapper of the app`() {
         File(dir, ".git").mkdirs()
