@@ -353,20 +353,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             val signed =
                 if (release == null) files.map { checked(it, key) }
                 else listOf(checked(files.single(), release))
-            val (backs, updates) = signed.partition { it.isBack }
-            val number =
-                updates.map { it.number }.distinct().singleOrNull()
-                    ?: throw Refused("A rollout needs updates that were signed together.")
-            if (isWithdrawal && signed.any { it.isBack || it.label != "" })
-                throw Refused("Only the app as it was shipped can go to everybody at once.")
-            val builds = updates.map { it.build }
-            if (builds.size != builds.toSet().size)
-                throw Refused("Two updates are for the same build.")
-            if (backs.any { it.build !in builds || it.order <= number })
-                throw Refused("A file to go back does not belong to these updates.")
-            // none at all is --no-undo
-            if (backs.isNotEmpty() && backs.map { it.build }.sorted() != builds.sorted())
-                throw Refused("Every update needs one file to go back, or none of them has one.")
+            val number = numberOf(signed, isWithdrawal)
             val feed = release?.feed.orEmpty()
             val track = release?.channel ?: MAIN_TRACK
             if (track(app, track) != null)
@@ -418,6 +405,24 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             }
         }
         return checkNotNull(rollout(id))
+    }
+
+    /** The one number of all that belongs to a rollout. */
+    private fun numberOf(files: List<Checked>, isWithdrawal: Boolean): Long {
+        val (backs, updates) = files.partition { it.isBack }
+        val number =
+            updates.map { it.number }.distinct().singleOrNull()
+                ?: throw Refused("A rollout needs updates that were signed together.")
+        if (isWithdrawal && files.any { it.isBack || it.label != "" })
+            throw Refused("Only the app as it was shipped can go to everybody at once.")
+        val builds = updates.map { it.build }
+        if (builds.size != builds.toSet().size) throw Refused("Two updates are for the same build.")
+        if (backs.any { it.build !in builds || it.order <= number })
+            throw Refused("A file to go back does not belong to these updates.")
+        // none at all is --no-undo
+        if (backs.isNotEmpty() && backs.map { it.build }.sorted() != builds.sorted())
+            throw Refused("Every update needs one file to go back, or none of them has one.")
+        return number
     }
 
     /** What is needed to begin a rollout, see [Row] for what it becomes. */
