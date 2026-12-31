@@ -72,9 +72,10 @@ class Git(
 
     /**
      * @property names in lower case, because GitHub does not care
-     * @property problem if one of the accounts gave no list at all
+     * @property isAll if not, there may be more that the user can push to
+     * @property problem if something did not answer
      */
-    class Pushable(val names: Set<String>, val problem: String?)
+    class Pushable(val names: Set<String>, val isAll: Boolean, val problem: String?)
 
     /** The same as [repositories], but without a look into them. */
     suspend fun pushable(user: User, cookie: String?): Pushable = coroutineScope {
@@ -89,19 +90,17 @@ class Git(
                     async {
                         val host = URI(account.host).host
                         val token = auth.gitToken(cookie, account)
-                        val (items, problem) =
-                            if (token == null) emptyList<JsonObject>() to refusedBy(host)
-                            else listed(host, token)
-                        val names =
-                            items.filter(::canPush).map {
-                                "$host/${it.text("full_name")}".lowercase()
-                            }
-                        names to problem.takeIf { items.isEmpty() }
+                        host to (token?.let { listed(host, it) } ?: refusedBy(host))
                     }
                 }
                 .awaitAll()
-        Pushable(lists.flatMap { it.first }.toSet(), lists.firstNotNullOfOrNull { it.second })
-            .also { if (it.problem == null) pushable[user.id] = known(it) }
+        val names = lists.flatMap { (host, list) ->
+            list.items.filter(::canPush).map { "$host/${it.text("full_name")}".lowercase() }
+        }
+        val problem = lists.firstOrNull { it.second.isFailed }?.second?.problem
+        Pushable(names.toSet(), lists.all { it.second.problem == null }, problem).also {
+            if (problem == null) pushable[user.id] = known(it)
+        }
     }
 
     /** @return the repositories of one account, and what went wrong */
@@ -110,11 +109,11 @@ class Git(
             val host = URI(account.host).host
             val token =
                 auth.gitToken(cookie, account)
-                    ?: return@coroutineScope emptyList<Found>() to refusedBy(host)
-            val (items, problem) = listed(host, token)
+                    ?: return@coroutineScope emptyList<Found>() to refusedBy(host).problem
+            val list = listed(host, token)
             // for each account, or one with many repositories leaves nothing for the others
             val permits = Semaphore(PARALLEL)
-            items
+            list.items
                 .filter(::canPush)
                 .mapIndexed { i, item ->
                     async {
@@ -131,38 +130,52 @@ class Git(
                         )
                     }
                 }
-                .awaitAll() to problem
+                .awaitAll() to list.problem
         }
 
-    /** All pages, the newest changes first, and what is missing. */
-    private suspend fun listed(host: String, token: String): Pair<List<JsonObject>, String?> =
-        coroutineScope {
-            val nothing = emptyList<JsonObject>() to refusedBy(host)
-            val address =
-                if (host == GITHUB) "${api(host)}/user/repos?sort=pushed&per_page=100"
-                else {
-                    // Gitea has the same address, but cannot sort there
-                    val user = read("${api(host)}/user", token) as? JsonObject
-                    val id = user?.text("id") ?: return@coroutineScope nothing
-                    "${api(host)}/repos/search?uid=$id&sort=updated&order=desc&limit=50"
-                }
-            val first = page("$address&page=1", token) ?: return@coroutineScope nothing
-            val others =
-                (2..minOf(first.last, MAX_PAGES))
-                    .map { async { page("$address&page=$it", token) } }
-                    .awaitAll()
-            val items = first.items + others.flatMap { it?.items.orEmpty() }
-            // something may have been pushed in between, and then a page repeats one
-            items.distinctBy { it.text("full_name") } to
-                when {
-                    null in others -> "$host did not list all of your repositories. Try it again."
-                    first.last > MAX_PAGES ->
-                        "You have more than ${items.size} repositories on $host. Only those with the newest changes are here."
-                    else -> null
-                }
-        }
+    /**
+     * @property problem what is missing
+     * @property isFailed whether it may be there the next time
+     */
+    private class Listed(
+        val items: List<JsonObject>,
+        val problem: String? = null,
+        val isFailed: Boolean = false,
+    )
 
-    private fun refusedBy(host: String) = "$host did not list your repositories. Sign in again."
+    /** All pages, the newest changes first. */
+    private suspend fun listed(host: String, token: String): Listed = coroutineScope {
+        val nothing = refusedBy(host)
+        val address =
+            if (host == GITHUB) "${api(host)}/user/repos?sort=pushed&per_page=100"
+            else {
+                // Gitea has the same address, but cannot sort there
+                val user = read("${api(host)}/user", token) as? JsonObject
+                val id = user?.text("id") ?: return@coroutineScope nothing
+                "${api(host)}/repos/search?uid=$id&sort=updated&order=desc&limit=50"
+            }
+        val first = page("$address&page=1", token) ?: return@coroutineScope nothing
+        val others =
+            (2..minOf(first.last, MAX_PAGES))
+                .map { async { page("$address&page=$it", token) } }
+                .awaitAll()
+        val items = first.items + others.flatMap { it?.items.orEmpty() }
+        // something may have been pushed in between, and then a page repeats one
+        val all = items.distinctBy { it.text("full_name") }
+        when {
+            null in others ->
+                Listed(all, "$host did not list all of your repositories. Try it again.", true)
+            first.last > MAX_PAGES ->
+                Listed(
+                    all,
+                    "You have more than ${items.size} repositories on $host. Only those with the newest changes are here.",
+                )
+            else -> Listed(all)
+        }
+    }
+
+    private fun refusedBy(host: String) =
+        Listed(emptyList(), "$host did not list your repositories. Sign in again.", true)
 
     private class ListPage(val items: List<JsonObject>, val last: Int)
 

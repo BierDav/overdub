@@ -372,7 +372,9 @@ class KeyCommandTest {
     private companion object {
         val CODE = Regex("([0-9A-Z]{4}-){6}[0-9A-Z]{4}")
         /** What pushes the rest of a line away. */
-        val GAP = " ".repeat(99) + "\u00a0\u009b\u3000\u2800\u3164\u200b\u202e".repeat(99)
+        val GAP =
+            " ".repeat(99) +
+                "\u00a0\u009b\u3000\u2800\u3164\u200b\u202e\ud834\udd59\ud80d\udc41".repeat(99)
         val KEY = Regex("[A-Za-z0-9+/]{87}=")
     }
 }

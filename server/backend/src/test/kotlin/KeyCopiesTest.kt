@@ -168,23 +168,29 @@ internal class KeyCopiesTest : TestServer() {
         pusher = "bob"
         signIn("bob")
         val left = ask<List<RemovedKeys>>("GET", "/removed-keys").single()
-        suspend fun junk(name: String, amount: Int, repository: String, owner: String) = db.use {
+        suspend fun junk(
+            name: String,
+            amount: Int,
+            repository: String,
+            owner: String,
+            isLater: Boolean = false,
+        ) = db.use {
             run(
                 """WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $amount)
                 INSERT INTO key_copies (id, app_id, app_name, app_since, repository, owner, content, who,
                 by_token, created_at, removed_at, removed_by)
-                SELECT '$name' || i, '$name' || i, 'Junk', app_since + i, $repository, $owner, content, who,
+                SELECT '$name' || i, '$name' || i, 'Junk', app_since + ${if (isLater) 1 else -1} * i, $repository, $owner, content, who,
                 0, i, ?, 'x' FROM n, key_copies WHERE id = ?""",
                 time,
                 left.id,
             )
         }
-        junk("own", 6_000, "NULL", "'mallory' || (i % 1500)")
+        junk("own", 100_001, "NULL", "'mallory'")
         junk("other", 1_500, "'github.com/a/' || i", "'mallory'")
         val before = asked
         assertEquals(listOf(left), ask<List<RemovedKeys>>("GET", "/removed-keys"))
         assertTrue(asked - before < 10, "GitHub was asked ${asked - before} times")
-        junk("same", 1_100, "repository", "owner")
+        junk("same", 1_100, "repository", "owner", isLater = true)
         assertContains(ask<List<RemovedKeys>>("GET", "/removed-keys"), left)
         assertContains(send("GET", "/removed-keys/${left.id}").bodyAsText(), "FIRST")
         // for GitHub this is the same repository
@@ -195,6 +201,9 @@ internal class KeyCopiesTest : TestServer() {
             HttpStatusCode.NotFound,
             send("GET", "/removed-keys/$id").status,
         )
+        val admin = send("POST", "/auth/token", """{"name": "admin-token"}""")
+        session = admin.headers["Set-Cookie"].orEmpty().substringBefore(';')
+        assertContains(ask<List<RemovedKeys>>("GET", "/removed-keys"), left)
     }
 
     /** It knows nothing of copies, and deletes only the app. */

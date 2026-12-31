@@ -420,7 +420,9 @@ internal class DeploymentServer(
         const val MAX_SAID = 20_000
         /** Everything that leaves a gap, also what Unicode calls a letter or a symbol. */
         val SPACES =
-            Regex("(?:[^\\p{L}\\p{M}\\p{N}\\p{P}\\p{S}]|[\u115F\u1160\u2800\u3164\uFFA0])+")
+            Regex(
+                "(?:[^\\p{L}\\p{M}\\p{N}\\p{P}\\p{S}]|[\u115F\u1160\u2800\u3164\uFFA0\\x{1D159}\\x{13441}\\x{13442}])+"
+            )
         /** A server takes one day, and the clock of this computer may be behind. */
         const val MAX_AHEAD = 2L * 24 * 60 * 60 * 1000
     }

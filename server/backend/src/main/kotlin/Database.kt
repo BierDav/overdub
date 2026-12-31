@@ -283,6 +283,7 @@ class Database(url: String) : AutoCloseable {
                 repository TEXT, owner TEXT NOT NULL, content TEXT NOT NULL, who TEXT NOT NULL,
                 by_token INTEGER NOT NULL, created_at BIGINT NOT NULL, removed_at BIGINT, removed_by TEXT);
             CREATE INDEX IF NOT EXISTS key_copies_by_app ON key_copies (app);
+            CREATE INDEX IF NOT EXISTS key_copies_by_removed ON key_copies (app_id, app_since);
             CREATE TABLE IF NOT EXISTS hooks (
                 app TEXT PRIMARY KEY REFERENCES apps(id) ON DELETE CASCADE, address TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS messages (

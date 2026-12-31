@@ -190,8 +190,8 @@ internal abstract class TestServer {
                             """{"sub": "$who", "name": "${who.replaceFirstChar(Char::uppercase)}", "identities": {${linked.joinToString { """"$it": {"details": {"rawData": {"login": "$who"}}}""" }}}}"""
                         path.startsWith("/api/my-account/identities/") ->
                             """{"access_token": "git-$who"}"""
-                        path == "/user/repos" -> "[$shop]"
                         isDown -> return@MockEngine respond("", HttpStatusCode.BadGateway)
+                        path == "/user/repos" -> "[$shop]"
                         path == "/repos/jane/shop" -> shop
                         path.startsWith("/repos/jane/shop/git/trees/") ->
                             """{"tree": [{"path": "README.md"}, {"path": "app/overdub/1.4/android.manifest"}]}"""

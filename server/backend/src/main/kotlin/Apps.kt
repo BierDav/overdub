@@ -7,6 +7,7 @@ import at.quickme.overdub.console.RemovedKeys
 import at.quickme.overdub.console.Token
 import at.quickme.overdub.console.Track
 import at.quickme.overdub.server.KeyCopies.Companion.leaveKeys
+import java.sql.ResultSet
 import java.text.Normalizer
 import java.util.Base64
 import java.util.UUID
@@ -25,23 +26,73 @@ class Apps(
 
     private class Row(val app: App, val createdBy: String)
 
-    private suspend fun rows(id: String? = null): List<Row> = db.use {
+    private suspend fun row(id: String): Row? = db.use {
+        one("SELECT * FROM apps WHERE id = ?", id, row = ::row)
+    }
+
+    private fun row(result: ResultSet) =
+        Row(
+            App(
+                id = result.getString("id"),
+                name = result.getString("name"),
+                repository = result.getString("repository"),
+                publicKey = result.getString("public_key"),
+                plan = Json.decodeFromString(result.getString("plan")),
+            ),
+            result.getString("created_by"),
+        )
+
+    /** The first one of each repository comes before the second one of any. */
+    private suspend fun rows(share: Share): List<Row> = db.use {
         query(
-            "SELECT * FROM apps WHERE id = ? OR ? = '' ORDER BY name LIMIT 10000",
-            id.orEmpty(),
-            id.orEmpty(),
-        ) {
-            Row(
-                App(
-                    id = it.getString("id"),
-                    name = it.getString("name"),
-                    repository = it.getString("repository"),
-                    publicKey = it.getString("public_key"),
-                    plan = Json.decodeFromString(it.getString("plan")),
-                ),
-                it.getString("created_by"),
-            )
+            """SELECT * FROM (SELECT a.*, row_number() OVER (PARTITION BY ${share.by("created_by")} ORDER BY created_at, id) AS place
+            FROM apps a WHERE ${share.which("created_by")}) r WHERE place <= 1000 ORDER BY place, created_at, id LIMIT 10000""",
+            *share.values,
+            row = ::row,
+        )
+    }
+
+    /**
+     * What the user may see. The database looks only for that: whoever may sign in can connect as
+     * many apps as they like, and neither these nor a limit may hide those of others.
+     */
+    private suspend fun shares(user: User, cookie: String?): Pair<List<Share>, String?> {
+        if (user.isAdmin) return listOf(Share.Everything) to null
+        val (names, problem) = pushable(user, cookie)
+        return listOf(Share.Own(user.id)) + names.chunked(AT_ONCE).map(Share::Of) to problem
+    }
+
+    /**
+     * It asks what the user can push to, and not for each repository whether they can: others have
+     * chosen those, and can have connected thousands.
+     */
+    private suspend fun pushable(user: User, cookie: String?): Pair<List<String>, String?> {
+        // their own ones first, then the oldest
+        val connected = db.use {
+            query(
+                """SELECT lower(repository) AS name, max(CASE WHEN owner = ? THEN 1 ELSE 0 END) AS is_own
+                FROM (SELECT repository, created_by AS owner, created_at AS since FROM apps
+                UNION ALL SELECT repository, owner, app_since FROM key_copies WHERE app IS NULL) a
+                WHERE repository IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, min(since) LIMIT 1000""",
+                user.id,
+            ) {
+                it.getString(1) to (it.getInt(2) == 1)
+            }
         }
+        if (connected.isEmpty()) return emptyList<String>() to null
+        val listed = git.pushable(user, cookie)
+        val names = listed.names.toMutableSet()
+        var problem = listed.problem
+        // The list has the present name of each, and may not have all.
+        val others = connected.filter { (name, isOwn) ->
+            name !in names && (isOwn || !listed.isAll)
+        }
+        for ((name, _) in others.take(MAX_ASKED)) try {
+            if (git.canPush(user, cookie, name)) names += name
+        } catch (e: Refused) {
+            problem = e.message
+        }
+        return names.toList() to problem
     }
 
     private suspend fun may(user: User, cookie: String?, row: Row): Boolean =
@@ -54,7 +105,7 @@ class Apps(
 
     /** Those that the user has not heard of do not exist for them. */
     suspend fun check(user: User, cookie: String?, id: String): App =
-        rows(id).firstOrNull()?.takeIf { may(user, cookie, it) }?.app
+        row(id)?.takeIf { may(user, cookie, it) }?.app
             ?: throw Refused(
                 "There is no app $id, or you cannot push to its repository.",
                 NOT_FOUND,
@@ -70,18 +121,10 @@ class Apps(
 
     /** If GitHub does not answer, the apps on Gitea are still there. */
     private suspend fun visible(user: User, cookie: String?): List<Row> {
-        var problem: Refused? = null
-        val found =
-            rows().filter {
-                try {
-                    may(user, cookie, it)
-                } catch (e: Refused) {
-                    problem = e
-                    false
-                }
-            }
-        problem?.let { if (found.isEmpty()) throw it }
-        return found
+        val (shares, problem) = shares(user, cookie)
+        val found = shares.flatMap { rows(it) }
+        if (found.isEmpty()) problem?.let { throw Refused(it, status = 503) }
+        return found.sortedBy { it.app.name }
     }
 
     suspend fun one(user: User, cookie: String?, id: String): App {
@@ -257,37 +300,12 @@ class Apps(
         }
     }
 
-    /**
-     * Of apps that are gone, for those who could still manage them.
-     *
-     * It asks what the user can push to, and not for each repository whether they can: others have
-     * chosen those, and can have connected thousands.
-     */
+    /** Of apps that are gone, for those who could still manage them. */
     suspend fun removedKeys(user: User, cookie: String?): List<RemovedKeys> {
-        val all = keys.removed()
-        if (user.isAdmin) return all.map { keys.shown(it) }
-        val own = all.filter { it.owner == user.id }
-        val pushable = mutableSetOf<String>()
-        var problem: String? = null
-        if (all.any { it.repository != null }) {
-            val listed = git.pushable(user, cookie)
-            pushable += listed.names
-            problem = listed.problem
-            // these may be missing in a very long list
-            for (name in own.mapNotNull { it.repository }.distinct().take(MAX_ASKED)) {
-                if (name.lowercase() in pushable) continue
-                try {
-                    if (git.canPush(user, cookie, name)) pushable += name.lowercase()
-                } catch (e: Refused) {
-                    problem = e.message
-                }
-            }
-        }
-        val visible =
-            own.filter { it.repository == null } +
-                all.filter { it.repository?.lowercase() in pushable }.take(MAX_SHOWN)
-        if (visible.isEmpty()) problem?.let { throw Refused(it, status = 503) }
-        return visible.sortedByDescending { it.at }.map { keys.shown(it) }
+        val (shares, problem) = shares(user, cookie)
+        val found = shares.flatMap { keys.removed(it) }
+        if (found.isEmpty()) problem?.let { throw Refused(it, status = 503) }
+        return found.sortedByDescending { it.at }.map { keys.shown(it) }
     }
 
     suspend fun removedKeys(user: User, cookie: String?, id: String): String =
@@ -299,7 +317,7 @@ class Apps(
 
     /** Reads from the repository which build is which release. */
     suspend fun sync(user: User, cookie: String?, id: String) {
-        val repository = rows(id).firstOrNull()?.app?.repository ?: return
+        val repository = row(id)?.app?.repository ?: return
         val found = git.releases(user, cookie, repository)
         db.use {
             for ((manifest, build) in found) run(
@@ -383,7 +401,7 @@ class Apps(
         }
         val repository =
             actions.repository(token) ?: throw Refused("The token is not right.", UNAUTHORIZED)
-        if (!repository.equals(rows(id).firstOrNull()?.app?.repository, ignoreCase = true))
+        if (!repository.equals(row(id)?.app?.repository, ignoreCase = true))
             throw Refused("$repository is not the repository of $id.", FORBIDDEN)
         if (right != Right.PUBLISH && right != Right.NAME_TRACK)
             throw Refused("This needs a token of the app, not a job of GitHub Actions.", FORBIDDEN)
@@ -400,6 +418,8 @@ class Apps(
         const val MAX_SHOWN = 200
         /** Each costs a request to GitHub or Gitea. */
         const val MAX_ASKED = 50
+        /** How many names are in one query. */
+        const val AT_ONCE = 500
         const val MAX_ID = 40
         const val KEY_SIZE = 65
         const val UNCOMPRESSED = 4
@@ -430,4 +450,34 @@ internal fun Transaction.addToken(
         signingKey(token),
     )
     return token
+}
+
+/**
+ * Apps that somebody may see, as a condition for the database.
+ *
+ * @property values for the condition
+ */
+internal sealed class Share(vararg val values: String) {
+    /** @param owner the column with who has connected it */
+    abstract fun which(owner: String): String
+
+    /** Who or what can have very many. */
+    open fun by(owner: String) = "lower(repository)"
+
+    /** For the admin. */
+    object Everything : Share() {
+        override fun which(owner: String) = "1 = 1"
+
+        override fun by(owner: String) = owner
+    }
+
+    /** Without a repository, an app belongs to whoever has connected it. */
+    class Own(user: String) : Share(user) {
+        override fun which(owner: String) = "repository IS NULL AND $owner = ?"
+    }
+
+    /** @param repositories in lower case */
+    class Of(repositories: List<String>) : Share(*repositories.toTypedArray()) {
+        override fun which(owner: String) = "lower(repository) IN (${values.joinToString { "?" }})"
+    }
 }

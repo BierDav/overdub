@@ -121,6 +121,30 @@ internal class AccessTest : TestServer() {
         assertEquals("[]", send("GET", "/apps").bodyAsText())
     }
 
+    /** Whoever the server lets in can connect as many as they like. */
+    @Test
+    fun `nobody hides the apps of others behind their own`() = test {
+        connect()
+        for ((owner, repository) in listOf("mallory" to "NULL", "eve" to "'github.com/a/' || i")) db
+            .use {
+                run(
+                    """WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 6000)
+                INSERT INTO apps (id, name, public_key, plan, repository, created_by, created_at)
+                SELECT '$owner' || i, 'A', public_key, plan, $repository, '$owner', i FROM n, apps WHERE id = 'shop'"""
+                )
+            }
+        time += 1.hours.inWholeMilliseconds
+        signIn("jane")
+        val before = asked
+        assertEquals(listOf("shop"), ask<List<App>>("GET", "/apps").map { it.id })
+        assertTrue(asked - before < 10, "GitHub was asked ${asked - before} times")
+        time += 1.hours.inWholeMilliseconds
+        isDown = true
+        assertEquals(HttpStatusCode.ServiceUnavailable, send("GET", "/apps").status)
+        isDown = false
+        assertEquals(1, ask<List<App>>("GET", "/apps").size, "a failure is not remembered")
+    }
+
     @Test
     fun `a sign-in that somebody else began does not work`() = test {
         val answer = get("/api/auth/callback?code=jane&state=made-up")

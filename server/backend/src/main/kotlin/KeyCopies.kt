@@ -95,6 +95,8 @@ class KeyCopies internal constructor(private val db: Database, private val now: 
      */
     internal class Removed(
         val id: String,
+        val app: String,
+        val since: Long,
         val name: String,
         val repository: String?,
         val owner: String,
@@ -103,14 +105,17 @@ class KeyCopies internal constructor(private val db: Database, private val now: 
     )
 
     /**
-     * All of them, the oldest app first. Whoever may sign in can connect and disconnect as many as
-     * they like, but only later ones, and far fewer than this in the 30 days that they stay.
+     * The oldest first, and the first one of each repository before the second one of any: so
+     * nobody hides an app behind others that they connect afterwards or elsewhere.
      */
-    internal suspend fun removed(): List<Removed> = db.use {
+    internal suspend fun removed(share: Share): List<Removed> = db.use {
         query(
-            """SELECT min(id) AS id, max(app_name) AS app_name, max(repository) AS repository,
+            """SELECT * FROM (SELECT g.*, row_number() OVER (PARTITION BY ${share.by("owner")} ORDER BY app_since, id) AS place
+            FROM (SELECT min(id) AS id, app_id, app_since, max(app_name) AS app_name, max(repository) AS repository,
             max(owner) AS owner, max(removed_at) AS removed_at, max(removed_by) AS removed_by
-            FROM key_copies WHERE app IS NULL GROUP BY app_id, app_since ORDER BY app_since, 1 LIMIT 100000""",
+            FROM key_copies WHERE app IS NULL AND ${share.which("owner")} GROUP BY app_id, app_since) g) r
+            WHERE place <= 200 ORDER BY place, app_since, id LIMIT 1000""",
+            *share.values,
             row = ::removed,
         )
     }
@@ -123,6 +128,8 @@ class KeyCopies internal constructor(private val db: Database, private val now: 
     private fun removed(row: ResultSet) =
         Removed(
             row.getString("id"),
+            row.getString("app_id"),
+            row.getLong("app_since"),
             row.getString("app_name"),
             row.getString("repository"),
             row.getString("owner"),
@@ -130,15 +137,11 @@ class KeyCopies internal constructor(private val db: Database, private val now: 
             row.getString("removed_by").orEmpty(),
         )
 
-    internal suspend fun file(removed: Removed): String =
-        db.use {
-                rows(
-                    """app IS NULL AND (app_id, app_since) IN
-                    (SELECT app_id, app_since FROM key_copies WHERE id = ?)""",
-                    removed.id,
-                )
-            }
-            .let(::file)
+    internal suspend fun file(removed: Removed): String = copies(removed).let(::file)
+
+    private suspend fun copies(removed: Removed) = db.use {
+        rows("app_id = ? AND app_since = ? AND app IS NULL", removed.app, removed.since)
+    }
 
     internal suspend fun shown(removed: Removed) =
         RemovedKeys(
@@ -146,14 +149,7 @@ class KeyCopies internal constructor(private val db: Database, private val now: 
             removed.name,
             removed.at,
             removed.by,
-            db.use {
-                    rows(
-                        """app IS NULL AND (app_id, app_since) IN
-                        (SELECT app_id, app_since FROM key_copies WHERE id = ?)""",
-                        removed.id,
-                    )
-                }
-                .map(::shown),
+            copies(removed).map(::shown),
         )
 
     private class Copy(val app: String, val content: String, val who: String, val at: Long) {
@@ -168,10 +164,10 @@ class KeyCopies internal constructor(private val db: Database, private val now: 
     }
 
     /** @param which never from outside */
-    private fun Transaction.rows(which: String, value: String): List<Copy> =
+    private fun Transaction.rows(which: String, vararg values: Any): List<Copy> =
         query(
             "SELECT * FROM key_copies WHERE $which ORDER BY created_at DESC, id LIMIT ${2 * MAX_COPIES}",
-            value,
+            *values,
             row = ::Copy,
         )
 
