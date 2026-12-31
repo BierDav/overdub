@@ -280,10 +280,11 @@ The app in the store trusts exactly the keys that it was built with. Nobody can 
   ```
 
   Then delete the plain backup key. With only one key, nothing can end it if it is stolen. So give the next store release a second one, with `overdub key next overdub.key --file next.keys --server …`.
+- **New `publicKeys` in the build file count only for the next store release.** Apps that are out keep theirs, which are in `overdub/<release>/keys`, and an update for them does not change that. So keep the older `overdub.keys` and its codes as long as people use these releases. If a release was built with 0.1.0-beta.10 or before, put its own keys into the build file while you build an update for it.
 
 **The computer is broken or gone, and nobody else can have read its disk?** Then nothing is lost:
 
-1. Is the server gone, too, restore it from its backup. An old backup brings back tokens that you had revoked, so press "Revoke all tokens" in the console. It also brings back the public key that the app had then. After an emergency that is the stolen one, so compare it with your build file.
+1. Is the server gone, too, restore it from its backup. An old backup brings back tokens that you had revoked, so press "Revoke all tokens" in the console. It also brings back the public key that the app had then. After an emergency that is the stolen one. The right one is in `overdub/<release>/keys`: the second line, if you have ended the first key.
 2. Run `overdub key restore --server …` with the first code and a new token. Without a token, download `overdub.keys` in the console and run it without `--server`.
 3. Publish as always.
 
@@ -300,7 +301,7 @@ Do this if somebody else may have the first key, its code or your computer, or i
 
 1. **Close the door.** Take the first key and every token out of your CI. With a [deployment server](server/README.md), which has to be of the same version as your `overdub`:
    - If somebody else may have your computer, sign it out first. The console may be open on it, for up to seven days, and "Revoke all tokens" does not end that. End its access to GitHub or Gitea and to the provider that you sign in with. Then change `OAUTH_SESSION_SECRET` of the server, also `OVERDUB_ADMIN_TOKEN` if it was on that computer, and restart the server.
-   - Enter the public key of the backup key in the settings of the app. It is the second of `publicKeys` in your build file. Do not take it from a downloaded `overdub.keys`: a thief could have written that line. From then on the server takes nothing of the first key. A rollout that already runs goes on until step 3, so do that right away.
+   - Enter the public key of the backup key in the settings of the app. It is the second line of `overdub/<release>/keys`. Your build file may have a newer one, which these apps do not know. Do not take it from a downloaded `overdub.keys`: a thief could have written that line. From then on the server takes nothing of the first key. A rollout that already runs goes on until step 3, so do that right away.
    - Press "Revoke all tokens" there: with a stolen one, the thief may have made more. Look at the page again: none may be left. Then make a new one for yourself as `OVERDUB_TOKEN`. Not for CI yet. If you use tracks, [set them up again](server/README.md#tracks-for-branches) with `--replace` later.
    - If the app has a repository, press "Read … again" under "Builds in use", signed in with an account that can read it. Then step 3 can name the builds of your releases first.
    - If step 3 gets no answer, look whether there are tokens that are not yours, and restart the server: an upload that began before may still hold it up. If its disk is full, nothing works, so give it more room first.
