@@ -3,6 +3,7 @@ package at.quickme.overdub.gradle
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipInputStream
 import org.gradle.api.Action
 import org.gradle.api.GradleException
@@ -144,11 +145,17 @@ internal fun packagesOf(library: File): Set<String> {
  *
  * @property name like `group:name:version`, `project ':name'`, `plain.jar` or `file 'src/…'`
  * @property file what is in it, if [name] does not say so: another module of the build, or a file
+ * @property packed the file of a library from a repository. The same version can have another
+ *   content, for example in `mavenLocal`.
  */
-internal class Library(val name: String, val file: File?, val jar: File? = null) :
-    java.io.Serializable {
+internal class Library(
+    val name: String,
+    val file: File?,
+    val jar: File? = null,
+    val packed: File? = null,
+) : java.io.Serializable {
     val input: File?
-        get() = file ?: jar
+        get() = file ?: jar ?: packed
 }
 
 /** One line for every library, with a digest of those whose name stays the same if they change. */
@@ -162,6 +169,9 @@ internal fun linesOf(
         .map { (name, group) ->
             val jar = group.singleOrNull()?.jar
             if (jar != null) return@map "$name jar=" + digestOfFile(jar)
+            val packed = group.mapNotNull { it.packed }.map { Digests.of(it) }
+            if (packed.isNotEmpty())
+                return@map name + PACKED + sha256(packed.sorted().joinToString())
             val contents =
                 group
                     .mapNotNull { it.file }
@@ -169,6 +179,18 @@ internal fun linesOf(
                     .sorted()
             if (contents.isEmpty()) name else name + DIGEST + sha256(contents.joinToString())
         }
+
+/** Hot reload compiles again and again, but the libraries stay. */
+private object Digests {
+    private val known = ConcurrentHashMap<List<Any>, String>()
+
+    fun of(library: File): String =
+        if (library.isDirectory) digestOf(library)
+        else
+            known.getOrPut(listOf(library, library.length(), library.lastModified())) {
+                digestOf(library)
+            }
+}
 
 /** The app gets a resource as it is, so every byte counts, also of a ZIP file. */
 private fun digestOfFile(file: File): String =
@@ -240,6 +262,7 @@ private fun sha256(content: InputStream): String {
 
 private val JAR = Regex("[^: ]+:[^: ]+:[^: ]+ jar=[0-9a-f]{64}")
 private const val DIGEST = " sha256:"
+private const val PACKED = " packed="
 private const val FILE = "file '"
 
 /** Both lists have entries like `group:name:version` or `project ':name' sha256:…`. */
@@ -253,7 +276,11 @@ internal fun libraryChanges(old: List<String>, new: List<String>): List<String> 
             )
             .mapValues { (_, v) -> v.sorted().joinToString("") }
     fun shown(version: String) =
-        version.takeIf { DIGEST !in it }?.substringBefore(" jar=").orEmpty()
+        version
+            .takeIf { DIGEST !in it }
+            ?.substringBefore(" jar=")
+            ?.substringBefore(PACKED)
+            .orEmpty()
     val a = versions(old)
     val b = versions(new)
     // Only the very same JVM bytes under the same module coordinates may change version.

@@ -1,5 +1,6 @@
 package at.quickme.overdub.compiler.parts
 
+import at.quickme.overdub.compiler.Annotations
 import at.quickme.overdub.compiler.Member
 import at.quickme.overdub.compiler.ModuleState
 import at.quickme.overdub.compiler.codegen.sha
@@ -48,6 +49,9 @@ internal class Manifest(val lines: List<String>) {
     val delegations = HashMap<String, String>()
     val order = HashMap<String, List<String>>()
     val slots = HashMap<String, InstalledSlots>()
+
+    /** Hashes of what reflection sees, by declaration, see [Annotations]. */
+    val annotations = HashMap<String, String>()
 
     /** Hashes of the classes, source files and resources, see [ModuleState]. */
     val content = HashMap<String, String>()
@@ -108,6 +112,7 @@ internal class Manifest(val lines: List<String>) {
             "J" -> fields[p[2]] = p[1]
             "K" -> delegations[p[2]] = p[1]
             "O" -> order[p[1]] = p[2].split(';').filter { it.isNotEmpty() }
+            "b" -> annotations[p[2]] = p[1]
             "S" -> slots[p[4]] = installedSlots(p)
             "R" -> resources.accessors[p[2]] = p[1] to p[3]
             "U" -> resources.files[p[2]] = p[1]

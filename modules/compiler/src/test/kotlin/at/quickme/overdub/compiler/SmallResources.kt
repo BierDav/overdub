@@ -121,6 +121,10 @@ internal object SmallResources {
         @Composable fun vectorResource(resource: DrawableResource): ImageVector = error("not needed")
         fun preload(resource: DrawableResource) = resource.toString().length
         fun load(model: Any?) = model.toString().length
+        fun loadAll(vararg models: Any?) = models.size
+        fun <T> loadOf(model: T) = model.toString().length
+        fun loadList(models: List<Any?>) = models.size
+        interface Mapper { fun map(): Any? }
         interface Tab { val icon: DrawableResource }
         fun interface Source { fun icon(): DrawableResource }
         interface Entry { val icon: DrawableResource? }

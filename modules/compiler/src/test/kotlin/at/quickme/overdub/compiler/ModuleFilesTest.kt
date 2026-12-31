@@ -154,6 +154,18 @@ class ModuleFilesTest {
             "file drawable/own.png of the module that starts the app changed or is new, but Ui.kt:",
         )
         assertContains(gift, " in the module 'ui' gives it to")
+        // also if only the other module knows that it is an image
+        assertContains(
+            app.compileUpdate(
+                version(
+                    "two",
+                    show = "fun picture(model: Any?) = load(model)",
+                    own = "fun use() = picture(Res.drawable.logo)",
+                ),
+                expectSuccess = false,
+            ),
+            "gives it to org.jetbrains.compose.resources.load",
+        )
         // and a library can ask a class of this module for one that it has from there
         assertContains(
             app.compileUpdate(

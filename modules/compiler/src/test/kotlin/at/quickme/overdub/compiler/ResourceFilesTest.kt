@@ -183,24 +183,23 @@ class ResourceFilesTest {
     }
 
     @Test
-    fun `a library that Overdub cannot see still shows the old image`() {
-        fun version(icon: String) =
+    fun `code that Overdub cannot see would still show the old image`() {
+        fun version(
+            icon: String,
+            text: String = "(painterResource(Res.drawable.icon) as Picture).text",
+        ) =
             app(
-                composeApp(
-                    """
-                    @Composable fun App() {
-                        Text(textOf(Res.drawable.icon))
-                        Text((painterResource(Res.drawable.icon) as Picture).text)
-                        Text(textOf(Res.drawable.icon))
-                    }
-                    """
-                ),
+                composeApp("@Composable fun App() { Text($text) }"),
                 accessor("drawable", "icon", icon),
             )
         val app = Build(version("old"))
         app.compileHost()
         val report = app.compilePatch(version("new"))
-        assertContains(app.run(app.host, patched = true), "root[old[], new[], old[]]")
+        assertContains(app.run(app.host, patched = true), "root[new[]]")
+        assertContains(
+            app.compilePatch(version("new", "textOf(Res.drawable.icon)"), expectSuccess = false),
+            "gives it to org.jetbrains.compose.resources.textOf, which",
+        )
 
         val note = "note: Res is public, and code outside of this module still shows the old "
         assertContains(report, note + "drawable/icon.png")
@@ -375,6 +374,59 @@ class ResourceFilesTest {
             )) assertContains(
             app.compilePatch(version("two", shown(use)), expectSuccess = false),
             "gives it to org.jetbrains.compose.resources.load, which",
+        )
+    }
+
+    /** On its way to the library, the image is only an `Any`. */
+    @Test
+    fun `an image that somebody keeps as something else refuses the update`() {
+        fun version(icon: String, more: String) =
+            app(
+                "$USE_ALL\nfun <T> show(value: T) = load(value)\n$more",
+                accessor("drawable", "icon", icon),
+                accessor("drawable", "other", "other"),
+            )
+        val app = Build(version("one", ""), Build.DEFAULTS)
+        app.compileHost()
+        val ways =
+            listOf(
+                "var model: Any = 1\nfun use(): Int { model = IMAGE; return load(model) }",
+                "fun use() = show(IMAGE)",
+                "fun pick(): Any = IMAGE\nfun use() = load(pick())",
+                "class Model(val image: Any)\nfun use() = load(Model(IMAGE).image)",
+                "val all by lazy { listOf<Any>(IMAGE) }\nfun use() = load(all.first())",
+                "val all = ArrayList<Any>()\nfun use(): Int { all += IMAGE; return load(all.first()) }",
+                "fun use() = loadAll(1, IMAGE)",
+                "fun use() = loadOf(IMAGE)",
+                "class User(val image: Any = IMAGE)\nfun use() = load(User().image)",
+                "fun use() = loadAll(*arrayOf<Any>(1, IMAGE))",
+                "fun all(): List<Any> = listOf(IMAGE)\nfun use() = loadList(all())",
+                "class Own : Mapper { override fun map(): Any = IMAGE }",
+                "class Own(val any: Any) : Mapper { override fun map() = any }\nfun use() = Own(IMAGE)",
+                "val all: Map<String, Any> by lazy { mapOf(\"a\" to IMAGE, \"b\" to 1) }\nfun use() = load(all[\"a\"])",
+                "val all = ArrayList<Any>()\nfun use(): Int { all.addAll(listOf(IMAGE)); return load(all.first()) }",
+                "val all = ArrayList<Any>()\nfun use(): Int { all += IMAGE; return load(all[0]) }",
+                "fun use() = load((listOf<Any>(1) + listOf(IMAGE)).last())",
+            )
+        for (way in ways) {
+            val messages =
+                app.compilePatch(
+                    version("two", way.replace("IMAGE", "Res.drawable.icon")),
+                    expectSuccess = false,
+                )
+            assertContains(
+                messages,
+                "gives it to org.jetbrains.compose.resources.",
+                message = way,
+            )
+            app.compilePatch(version("two", way.replace("IMAGE", "Res.drawable.other")))
+        }
+        // It still has its type, so whoever gets it is known.
+        app.compilePatch(
+            version(
+                "two",
+                "val all by lazy { listOf(Res.drawable.icon) }\nfun use(any: Any) = load(any) + all.size",
+            )
         )
     }
 

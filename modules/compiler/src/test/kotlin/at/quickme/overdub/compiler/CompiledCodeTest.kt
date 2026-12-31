@@ -135,6 +135,26 @@ class CompiledCodeTest {
         assertContains(message, "and 'plain' uses this module without the plugin")
     }
 
+    /** For Java it is only a class of the same package. */
+    @Test
+    fun `Java code uses a private class of a file`() {
+        fun app(label: String, end: String) =
+            """
+            // MODULE: core
+            private object Names { const val LABEL = "$label" }
+            fun core() = 1
+            fun shown() = Call.get()
+            // FILE: sample/Call.java
+            package sample;
+            public class Call { public static String get() { return Names.LABEL; } }
+            // MODULE: app(core)
+            fun result() = shown() + "$end"
+            """
+        val message = refusal(app("red", ""), app("green", "!"))
+        assertContains(message, "sample.Names.<get-LABEL>():kotlin.String changed")
+        assertContains(message, "Java code in the module 'core' would keep")
+    }
+
     /** Kotlin hides these from other modules, but Java does not know that. */
     @Test
     fun `Java code reads something internal of another module`() {

@@ -24,6 +24,52 @@ class RefusedPatchTest {
         assertContains(e.targetException.message.orEmpty(), "the update is for app build")
     }
 
+    /** Retrofit, Gson and the bridge of a web view look for annotations while the app runs. */
+    @Test
+    fun `annotations that reflection reads`() {
+        fun app(
+            path: String,
+            more: String = "",
+            end: String = "",
+            column: String = "a",
+            hasMore: Boolean = true,
+        ) =
+            """
+            annotation class Get(val path: String)
+            @Retention(AnnotationRetention.BINARY) annotation class Quiet(val why: String)
+            @RequiresOptIn annotation class Risky
+            interface Shop { @Get("$path") fun songs(): String }
+            class Song(@Get("a") val name: String) { fun title() = name $end }
+            @Suppress("unused") @Retention(AnnotationRetention.RUNTIME) annotation class Column(val name: String = "x")
+            @Column("$column") class Row { ${if (hasMore) "@Column fun more() = 1" else ""} }
+            $more
+            fun result(): String =
+                Shop::class.java.getMethod("songs").getAnnotation(Get::class.java).path + Song("x").title()
+            """
+        val app = Build(app("/old"), Build.DEFAULTS)
+        app.compileHost()
+        val changes =
+            mapOf(
+                app("/new") to "songs is new or changed",
+                app("/old", "class Other(@Get(\"b\") val name: String)") to
+                    "name is new or changed",
+                app("/old", "fun any(): Any = object { @Get(\"c\") fun call() = 1 }") to
+                    "call is new",
+                app("/old").replace("(@Get(\"a\") val", "(val") to "lost its annotations",
+                app("/old", column = "b") to "Row is new or changed",
+                app("/old", hasMore = false) to "Row.more():kotlin.Int is gone",
+                app("/old").replace("\"x\"", "\"y\"") to "the default values of @Column",
+            )
+        for ((source, reason) in changes) {
+            val messages = app.compilePatch(source, expectSuccess = false)
+            assertContains(messages, reason)
+            assertContains(messages, "Reflection would still see")
+        }
+        val harmless = "@Quiet(\"b\") @Deprecated(\"c\") @Risky class New"
+        app.compilePatch(app("/old", harmless, "+ \"!\""))
+        assertEquals("/oldx!", app.run(app.host, patched = true))
+    }
+
     @Test
     fun `call that the installed app cannot reach refuses the patch build`() {
         val app = Build("fun result(): String = \"a\"")

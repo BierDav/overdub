@@ -43,7 +43,9 @@ internal fun IrDeclaration.isForOthers(): Boolean {
 
 private fun IrDeclaration.isForJava(): Boolean {
     val v = (this as? IrDeclarationWithVisibility)?.visibility
-    if (v == DescriptorVisibilities.PRIVATE || parent is IrFunction) return false
+    // A private class of a file is one of the package for Java.
+    val isOfPackage = this is IrClass && parent is IrFile
+    if (v == DescriptorVisibilities.PRIVATE && !isOfPackage || parent is IrFunction) return false
     return (parent as? IrDeclaration)?.isForJava() != false
 }
 

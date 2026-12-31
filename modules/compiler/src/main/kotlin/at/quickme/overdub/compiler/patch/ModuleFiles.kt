@@ -36,6 +36,18 @@ internal class FileUses {
     val addresses = ArrayList<Address>()
     val gifts = ArrayList<Gift>()
 
+    /**
+     * Images whose type gets lost, for example in a `var` of the type `Any` or as an argument for
+     * one, with their type and [Gift.accessors].
+     */
+    val lost = LinkedHashSet<Pair<String, Set<String>?>>()
+
+    /**
+     * Functions of libraries that get a value nobody knows, and where. It can be each of [lost], of
+     * every module.
+     */
+    val unknown = LinkedHashSet<Pair<String, String>>()
+
     /** Where the module uses a `ResourceReader` itself. */
     var ownReader: String? = null
 
@@ -99,6 +111,12 @@ internal class ModuleFiles(
             o.writeBoolean(it.accessors != null)
             texts(it.accessors.orEmpty())
         }
+        o.many(uses.lost) { (type, accessors) ->
+            o.text(type)
+            o.writeBoolean(accessors != null)
+            texts(accessors.orEmpty())
+        }
+        o.many(uses.unknown) { texts(it.toList()) }
         texts(listOfNotNull(uses.ownReader))
     }
 
@@ -123,6 +141,12 @@ internal class ModuleFiles(
                         val accessors = texts().toSet()
                         FileUses.Gift(type, accessors.takeIf { isKnown }, to, place)
                     }
+                    lost += i.many {
+                        val type = i.text()
+                        val isKnown = i.readBoolean()
+                        type to texts().toSet().takeIf { isKnown }
+                    }
+                    unknown += i.many { texts().let { (to, place) -> to to place } }
                     ownReader = texts().firstOrNull()
                 },
             )
