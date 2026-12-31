@@ -4,6 +4,7 @@ Until 1.0 every version can break the format of updates and manifests: build the
 
 ## Unreleased
 
+- An update can turn a lambda into a `fun interface` or a Java interface such as `Comparator` if the app does the same with a function reference, as in `Comparator(::compare)`. Before, it crashed with a `ClassCastException`. This needs a new store build.
 - **Updates have [format 6](docs/decisions/0020-format-6.md).** Apps built with an earlier version need a new store build before they can get updates from this one.
 - Interpreted functions let go of objects that they do not need any more, like native code. A function that waited in `delay` or `collect`, or ran a long loop, kept everything it had ever used in memory.
 - `@Volatile` works in classes that exist only in an update and on fields that an update adds. If an update adds or removes the annotation on a field of the app, that takes effect as well. Before, it was ignored without a word.

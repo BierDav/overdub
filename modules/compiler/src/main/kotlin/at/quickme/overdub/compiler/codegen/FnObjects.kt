@@ -166,17 +166,7 @@ internal fun FnGen.typeOp(e: IrTypeOperatorCall, w: Int): Int {
                 mark(end)
                 return b
             }
-            checkSam(c)
-            native(
-                Native(
-                    "sam:" + Keys.cls(c),
-                    if (g.isApp(c)) c.outerFile() else null,
-                    "sam",
-                    e.typeOperand,
-                    extra = a.type,
-                ),
-                b,
-            )
+            toSam(c, b)
             mark(end)
             return b
         }
@@ -199,6 +189,30 @@ private fun FnGen.checkSam(c: IrClass) {
                     kindOf(r.underlyingType as IrType) == 0
             }
     if (wrong) no("lambda as ${c.name}, a suspend function that returns a value class")
+}
+
+/**
+ * The function in the register [b] as an object of [c]. The installed app has one entry for all
+ * functions that become a [c], so nothing here may depend on the first one of them: not on whether
+ * it is a reference such as `::compare`, and not on its type arguments.
+ */
+private fun FnGen.toSam(c: IrClass, b: Int) {
+    checkSam(c)
+    // An interface from Java can name `equals` and the like once more.
+    val method = c.functions.first { it.modality == Modality.ABSTRACT && !it.isMethodOfAny() }
+    val n = method.parameters.count { it.kind != IrParameterKind.DispatchReceiver }
+    val suspends = method.isSuspend
+    val function = if (suspends) g.builtIns.suspendFunctionN(n) else g.builtIns.functionN(n)
+    native(
+        Native(
+            "sam:" + Keys.cls(c) + (if (suspends) "!s" else ""),
+            if (g.isApp(c)) c.outerFile() else null,
+            "sam",
+            c.symbol.starProjectedType,
+            extra = function.symbol.typeWith(List(n + 1) { g.builtIns.anyNType }),
+        ),
+        b,
+    )
 }
 
 /** Lambda as an object of a `fun interface` that exists only in the patch. */
@@ -625,24 +639,9 @@ internal fun FnGen.richFn(e: IrRichFunctionReference, w: Int): Int {
     )
     if (sam == null) return d
     if (g.isInterp(sam)) return samObj(sam, d)
-    checkSam(sam)
-    val n = fn.parameters.size - br.size
     val b = tmp()
     emit(Op.MOVO, b, d)
-    val bi = g.builtIns
-    native(
-        Native(
-            "sam:" + Keys.cls(sam) + (if (fn.isSuspend) "!s" else ""),
-            if (g.isApp(sam)) sam.outerFile() else null,
-            "sam",
-            e.type,
-            extra =
-                (if (fn.isSuspend) bi.suspendFunctionN(n) else bi.functionN(n))
-                    .symbol
-                    .typeWith(List(n + 1) { bi.anyNType }),
-        ),
-        b,
-    )
+    toSam(sam, b)
     return b
 }
 

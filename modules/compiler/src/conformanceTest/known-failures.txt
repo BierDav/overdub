@@ -37,8 +37,6 @@ callableReference/function/local/localFunctionName.kt
 contextParameters/callableReferences/contextual/boundContextArguments.kt
 coroutines/functionReference_eqeq_name.kt
 coroutines/illegalStateOnInvalidLabel.kt
-funInterface/suspendFunInterfaceConversionCodegen.kt
-funInterface/suspendFunctionAndFunInterfaceSharedClassSplit.kt
 objects/kt3238.kt
 reflection/classes/qualifiedName.kt
 
@@ -64,7 +62,6 @@ delegatedProperty/optimizedDelegatedProperties/kt48825.kt
 delegatedProperty/optimizedDelegatedProperties/mixedArgumentSizes.kt
 
 # Language features that are still experiments in Kotlin 2.5.
-callableReference/function/extensionFunctionAsASuperTypePassToSAMInterface.kt
 companionBlocksAndExtensions/initializersEnumImplementingInterface.kt
 companionBlocksAndExtensions/initializersEnumImplementingInterfaceWithDefaultMember.kt
 companionBlocksAndExtensions/initializersInheritanceMultipleSupertypes.kt
