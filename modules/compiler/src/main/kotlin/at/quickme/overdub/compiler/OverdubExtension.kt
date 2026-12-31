@@ -29,6 +29,7 @@ import at.quickme.overdub.compiler.patch.Hash
 import at.quickme.overdub.compiler.patch.Safety
 import at.quickme.overdub.compiler.patch.patch
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import org.jetbrains.kotlin.backend.common.extensions.*
 import org.jetbrains.kotlin.cli.common.messages.*
@@ -614,13 +615,7 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
      * Compose compiler has the same version) and the same Overdub plugin.
      */
     internal val toolchain by lazy {
-        val plugin = MessageDigest.getInstance("SHA-256")
-        // The JAR, or in the tests of this repository the directory with the classes.
-        val code = File(javaClass.protectionDomain.codeSource.location.toURI())
-        for (f in code.walk().filter { it.isFile }.sorted()) plugin.update(f.readBytes())
-        "kotlin ${KotlinCompilerVersion.VERSION}\tplugin " +
-            plugin.digest().take(8).joinToString("") { "%02x".format(it) } +
-            if (clr) " clr" else ""
+        "kotlin ${KotlinCompilerVersion.VERSION}\tplugin $plugin" + if (clr) " clr" else ""
     }
 
     override fun generate(moduleFragment: IrModuleFragment, pluginContext: IrPluginContext) =
@@ -646,6 +641,13 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
         val early = unfinished(m)
         if (early != null) {
             log.report(CompilerMessageSeverity.ERROR, "[overdub] $early")
+            return
+        }
+        try {
+            toolchain
+        } catch (e: IOException) {
+            val problem = "Overdub cannot read its own code, which every update is compared with"
+            log.report(CompilerMessageSeverity.ERROR, "[overdub] $problem: $e. Build again")
             return
         }
         others.locate(pluginContext)
@@ -685,4 +687,24 @@ class OverdubExtension(private val options: Options, internal val log: MessageCo
                 for (f in m.files) f.declarations.clear()
         } else hostBuild(m, classes, host, templates, rt, jvm, pluginContext, mode, options)
     }
+}
+
+/** Only once, because the code of a running compiler stays the same. */
+private val plugin by lazy {
+    hashOf(File(OverdubExtension::class.java.protectionDomain.codeSource.location.toURI()))
+}
+
+/**
+ * A store build keeps this hash, and every update has to have the same one. So an error is better
+ * than the hash of what could be read.
+ *
+ * @param code the JAR, or in the tests of this repository the directory with the classes
+ */
+internal fun hashOf(code: File): String {
+    val hash = MessageDigest.getInstance("SHA-256")
+    val files = code.walk().onFail { _, e -> throw e }.filter { it.isFile }.sorted().toList()
+    if (files.all { it.length() == 0L })
+        throw NoSuchFileException(code, reason = "nothing is there")
+    for (file in files) hash.update(file.readBytes())
+    return hash.digest().take(8).joinToString("") { "%02x".format(it) }
 }

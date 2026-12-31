@@ -60,6 +60,7 @@ abstract class KeepRelease : DefaultTask() {
                     "the store, its updates need this file: set a new `release`. If nobody has " +
                     "it, delete the file and run this task again."
             )
+        (modules.get().values + new).forEach(::checkPlugin)
         keepKeys(File(dir, "keys"))
         dir.mkdirs()
         // `overdub share --live` may have been here before, and Git would not see the files.
@@ -114,3 +115,19 @@ abstract class KeepRelease : DefaultTask() {
     /** The first line of a manifest names the build. */
     private fun buildOf(manifest: File) = manifest.useLines { it.first() }
 }
+
+/** Earlier versions could write the hash of nothing if they could not read their own code. */
+internal fun checkPlugin(manifest: File) {
+    val isUnknown = manifest.useLines { all ->
+        all.any { it.startsWith("V\t") && it.contains("\tplugin $NOTHING") }
+    }
+    if (isUnknown)
+        throw GradleException(
+            "Overdub: this build does not know with which version of Overdub it was made, so " +
+                "every update of it would be refused. Build it again with --rerun-tasks before " +
+                "you ship it."
+        )
+}
+
+/** How the SHA-256 of no bytes starts. */
+private const val NOTHING = "e3b0c44298fc1c14"
