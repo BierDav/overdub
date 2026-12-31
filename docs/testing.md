@@ -23,6 +23,10 @@ The commands above run the full suites for your platform. To repeat one job, cop
 
 Linux runs the portable plugin tests. Five Mac jobs, as many as GitHub runs at the same time, build the iOS sample, run both Compose resource executables, check several modules and the Apple publications, and link an app with both [Kotlin compilers](kotlin-versions.md). Tag each new Mac-only test with `apple-resources`, `apple-modules`, `apple-apps` or `apple-kotlin24` alongside `@EnabledOnOs(OS.MAC)`. The log of each job has the time of every test, so choose the one with the most room. Only Native modules builds the iOS files of Overdub for its tests. The others leave them out with `-Poverdub.apple=macos`.
 
+A draft pull request runs everything except the five Mac jobs, and its `Verify` fails on purpose, so that it never looks ready to merge. Marking it as ready starts the complete run, and only that one counts for a merge. Keep a pull request a draft until it is reviewed and next in line, because all of them share the five Macs.
+
+Several pull requests that build on each other are merged as a train. Mark only the last one as ready. Its complete run counts for all below it, as long as nothing else is merged in between. Then mark and merge them in order; a merge cancels the run that marking started. At the end, `git rev-parse main^{tree}` has to be the same as for the tested commit.
+
 CI should answer in five minutes ([ADR 0021](decisions/0021-one-cache-for-ci.md)). All jobs read the caches that [`cache.yml`](../.github/workflows/cache.yml) writes on `main`. In the log of a job, `FROM-CACHE` marks what was not compiled again. If a group of tests takes much longer than the others, move a class to another group in the build file of its module.
 
 The jobs use Google's Maven Central mirror because Central rate-limited the parallel builds. Gradle TestKit shares the runner's Gradle home, so the generated apps use the same mirror and cache. Plugin tests run in pairs, except on a Mac. Give each test an app folder of its own.
