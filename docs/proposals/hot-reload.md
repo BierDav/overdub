@@ -240,6 +240,7 @@ Two things about glass that have nothing to do with hot reload:
 
 - **A function starts anew** if you add, remove or reorder a `remember` in it, or go back from such a change.
 - **It also starts anew** if you change what Compose remembers: the calculation of a `remember`, or a lambda such as a click handler or a `SideEffect`. A local value, function or class that is used there counts, too.
+- **A composable function that returns a value**, such as `fun rememberTitle() = remember { "Shop" }`, can belong to the function that calls it. If you change such a value, only that value is made again. If you add or remove a `remember`, a key of one or a branch around one, or change state in it, the caller starts anew. Overdub has to see the function once as it is in the installed app, so start `overdub dev` before you edit it. Otherwise such an edit does not show or the version before comes back.
 - **A function behind a remembered value or a lambda** changes only that value, and the state around it stays. That works for numbers, texts, enums, value classes, lists of them, types with `@Immutable`, `derivedStateOf`, rows of a list and drawings. These keep what they have until they start again:
   - `remember { mutableStateOf(title()) }` and every other object that may hold state. Mark a class without state, such as a theme, with `@Immutable`.
   - An effect such as `LaunchedEffect(Unit)`. If it still runs, it calls the new function.
