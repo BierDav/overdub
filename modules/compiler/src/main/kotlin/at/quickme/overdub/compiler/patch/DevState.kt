@@ -184,6 +184,8 @@ private constructor(
         val link = Link(null, part, modules)
         link.throughApp = true
         link.debugNames = options.main["names"] != "false"
+        // like a full comparison: the code of unchanged files keeps its old lines
+        link.hasLines = false
         link.doubled = clashes.installed
         link.mixed = clashes.mixed
         if (part.installed.family != null)
