@@ -78,8 +78,34 @@ internal object Compiler {
             else emptyList()
         val messages = ByteArrayOutputStream()
         val all = common + arguments + serialization
-        val exit = K2JVMCompiler().exec(PrintStream(messages), *all.toTypedArray())
-        return Result(exit == ExitCode.OK, messages.toString())
+        val out = PrintStream(messages)
+        if ("-Xplugin=$PLUGIN" in all || arguments.isEmpty()) {
+            val exit = K2JVMCompiler().exec(out, *all.toTypedArray())
+            return Result(exit == ExitCode.OK, messages.toString())
+        }
+        val exit = execute.invoke(alone, out, all.toTypedArray())
+        return Result("$exit" == ExitCode.OK.name, messages.toString())
+    }
+
+    /**
+     * A compiler that does not see the classes of this plugin. In the test process they would come
+     * before those of [OTHER_PLUGIN], and both plugins would be the same one.
+     */
+    private val alone: Any by lazy {
+        val own = File(System.getProperty("overdub.classes")).canonicalPath + File.separator
+        val libraries =
+            System.getProperty("java.class.path").split(File.pathSeparator).map(::File).filter {
+                it.canonicalPath != File(PLUGIN).canonicalPath && !it.canonicalPath.startsWith(own)
+            }
+        val loader =
+            URLClassLoader(
+                libraries.map { it.toURI().toURL() }.toTypedArray(),
+                ClassLoader.getPlatformClassLoader(),
+            )
+        loader.loadClass(K2JVMCompiler::class.java.name).getConstructor().newInstance()
+    }
+    private val execute by lazy {
+        alone.javaClass.getMethod("exec", PrintStream::class.java, Array<String>::class.java)
     }
 
     /** The arguments that turn the plugin on, in the order that the Gradle plugin uses, too. */

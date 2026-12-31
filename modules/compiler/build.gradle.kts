@@ -84,6 +84,7 @@ tasks.test {
     val otherPlugin = providers.gradleProperty("overdub.otherPlugin").orElse("false")
     inputs.property("otherPlugin", otherPlugin)
     systemProperty("overdub.otherPlugin", otherPlugin.get())
+    systemProperty("overdub.classes", layout.buildDirectory.get().asFile.path)
     // Keep an unfiltered local run and put any new test classes in the last CI group. Every group
     // takes about as long as the others.
     providers.gradleProperty("overdub.compilerTests").orNull?.let { group ->

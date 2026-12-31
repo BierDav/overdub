@@ -97,14 +97,7 @@ class RefusedPatchTest {
             fun currency() = java.util.Currency.getInstance("EUR") ?: java.util.Currency.getInstance("USD")
             """
         val refused = File(app.patch.parentFile, "refused.txt")
-        app.compile(
-            File(app.patch.parentFile, "ignored"),
-            "mode" to "patch",
-            "manifest" to app.manifest.path,
-            "out" to app.patch.path,
-            "refused" to refused.path,
-            source = changed,
-        )
+        app.compilePatch(changed, options = arrayOf("refused" to refused.path))
         val reason = refused.readLines().single()
         assertContains(reason, "Money.kt:2")
         assertContains(reason, "result -> price -> sample/currency()")

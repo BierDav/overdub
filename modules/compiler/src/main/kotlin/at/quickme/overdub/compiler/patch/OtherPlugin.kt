@@ -76,6 +76,11 @@ internal class OtherPlugin(
 
     /** Why the two plugins cannot be compared. Then no update is possible. */
     val problems: List<String> = buildList {
+        // One that is gone from the source would otherwise be left out without a word.
+        val known = KINDS.keys + ABOUT_APP + WHOLE + now.map { it.substringBefore('\t') }
+        for (kind in release.map { it.substringBefore('\t') }.distinct() - known) add(
+            "this version does not know what '$kind' in the release is"
+        )
         for (lines in listOf(before, now)) lines
             .mapNotNull(::factOf)
             .groupBy { it.name }
@@ -153,6 +158,9 @@ internal class OtherPlugin(
                 "O" to (emptyList<Int>() to 1),
                 "L" to (emptyList<Int>() to 5),
             )
+
+        /** Without a hash and a name: the whole line has to be the same. */
+        val WHOLE = setOf("E", "M", "j")
 
         /**
          * Lines about the app and not about its source: they count as the release has them. Numbers

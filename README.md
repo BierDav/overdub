@@ -438,6 +438,8 @@ The Gradle plugin sets these. Plugin ID `at.quickme.overdub`, ordered after `and
 | `host` | Name of the host object, such as `com.example.Host` |
 | `manifest` | File the store build writes and the update build reads. Keep it for every release |
 | `out` | The update |
+| `version` | Version of Overdub. A store build keeps it, so that an update build can find the same plugin again |
+| `described` | Only if another version built the release: a folder with `release.manifest` and `this.manifest`, which the two plugins wrote about the new source ([ADR 0024](docs/decisions/0024-another-version-of-the-plugin.md)) |
 | `label` | Name of the release, for people |
 | `report` | Optional text file that lists what the update contains |
 | `refused` | Optional text file for the reasons why a change cannot be an update. Without it, they are errors of the compiler |

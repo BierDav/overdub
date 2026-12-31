@@ -56,13 +56,17 @@ internal class Update : CliktCommand(name = "update") {
                         echo("building the updates for $release")
                         // Gradle sees every app's installed modules, even when an archive
                         // already supplied all of that app's updates.
-                        val runs = runsFor(targets)
-                        for (run in runs) build(
-                            release,
-                            run,
-                            linked.keys,
-                            run[0].path.takeIf { runs.size > 1 },
-                        )
+                        // One run asks one version of the plugin what has changed.
+                        for (same in targets.groupBy { it.builtWith }.values) {
+                            val runs = runsFor(same)
+                            for (run in runs) build(
+                                release,
+                                run,
+                                targets,
+                                linked.keys,
+                                run[0].path.takeIf { runs.size > 1 },
+                            )
+                        }
                     }
                     targets.map { it.result(seen, archives, linked[it], publication) }
                 }
@@ -131,17 +135,24 @@ internal class Update : CliktCommand(name = "update") {
      * compile, or the build itself is broken. A change that needs a store release is a file with
      * the reasons.
      *
+     * @param all of the release, also those of other runs
      * @param app its path if Gradle has to know which app the modules are for
      */
-    private fun build(release: String, targets: List<KeptApp>, linked: Set<KeptApp>, app: String?) {
+    private fun build(
+        release: String,
+        targets: List<KeptApp>,
+        all: List<KeptApp>,
+        linked: Set<KeptApp>,
+        app: String?,
+    ) {
         val apps = targets.filterNot { it in linked }
         if (apps.isEmpty()) return
         val tasks = apps.map { it.task }.distinct()
-        // The aggregate task ignores removed targets. Exclude only already linked targets
-        // in a module that still has work to do.
+        // The aggregate task ignores removed targets. Exclude only targets that are already linked
+        // or need another version of the plugin, in a module that still has work to do.
         val exclude =
-            targets
-                .filter { it in linked && it.task in tasks }
+            all
+                .filter { it !in apps && it.task in tasks }
                 .flatMap {
                     listOf("-x", it.task + it.target.replaceFirstChar(Char::uppercase))
                 }

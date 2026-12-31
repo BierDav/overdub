@@ -15,7 +15,7 @@ Whatever takes the place of that rule must never take changed code for unchanged
 
 **The plugin of the release says what has changed. The current plugin writes the update.**
 
-The plugin of the release can describe the new source as well as the old one, with the same kind of hash. It is on Maven Central for good, and since format 6 the manifest names its version. So `overdub update` builds three times if the release comes from another version:
+The plugin of the release can describe the new source as well as the old one, with the same kind of hash. Since format 6 the manifest names its version, and every stable version stays on Maven Central. So `overdub update` builds three more times if the first try says that the release comes from another version:
 
 1. A store build of the new source with the plugin and the runtime of the release. Nobody installs it, only its manifest counts.
 2. The same with the current plugin.
@@ -37,9 +37,13 @@ The plugin of the release can describe the new source as well as the old one, wi
 
 ## Consequences
 
-- An update for such a release takes about three times as long. `overdub update` does it without being asked. A plain `./gradlew overdubUpdate` refuses and names the command.
+- **The current plugin has to work with the runtime of the release**, because it describes the source as if it had built that app. The code that it writes into a store build may only call functions that this runtime has. A new one needs a new `Op.FORMAT`, or the plugin has to do without it if it is not there. The same goes for the options that the Gradle plugin passes to the compiler plugin: Kotlin stops at one that the plugin of the release does not know.
+- The source that the Gradle plugin generates for the app, such as `startUpdates`, is compared like the code of the app. Whoever changes it puts it into every update of such a release.
+- `overdub-compiler` and `overdub-compiler-kotlin24` always have to stand for the same Kotlin versions. A new Kotlin version gets an artifact with a new name.
+- Beta versions are not on Maven Central. An app that was built with one needs its Maven repository, the ZIP of that release, for its updates.
+- An update for such a release takes about four times as long. `overdub update` does it without being asked. A plain `./gradlew overdubUpdate` refuses and names the command. If the targets of a release come from different versions, each version has runs of its own.
 - A mistake in how the plugin translates code can be fixed for these apps. A kind of change that the plugin of the release does not notice stays unnoticed, because that plugin decides what has changed.
 - The runtime in the app stays the one of the release. A mistake in the interpreter needs a new store build.
 - The code that the Gradle plugin generates (`OverdubApp`, the templates) is of the current version. It is compiled against the runtime of the release, so it must not need anything newer.
 - A release that was built before format 6 does not name its version and is refused.
-- The tests of the compiler plugin can run with a second plugin for all store builds, whose hashes are all different (`-Poverdub.otherPlugin=true`). They have to have the same results. After the first release with format 6, the tests should also use that one from Maven Central.
+- The tests of the compiler plugin can run with a second plugin for all store builds, whose hashes are all different (`-Poverdub.otherPlugin=true`). They have to behave in the same way. An update can contain more functions than it needs, but never fewer. After the first release with format 6, the tests should also use that one from Maven Central.

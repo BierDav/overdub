@@ -123,6 +123,11 @@ internal class Build(
         val ignored = File(dir, "ignored")
         describe(ignored, File(described, "release.manifest"), changed, true, options)
         describe(ignored, File(described, "this.manifest"), changed, false, options)
+        val versions =
+            listOf("release", "this").map { name ->
+                File(described, "$name.manifest").readLines().first { it.startsWith("V\t") }
+            }
+        check(versions.distinct().size == 2) { "both are the same plugin: $versions" }
     }
 
     fun compilePatch(

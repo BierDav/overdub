@@ -68,7 +68,10 @@ class Thunks(
 
     fun rt(n: String) =
         ctx.referenceFunctions(CallableId(FqName("at.quickme.overdub"), Name.identifier(n)))
-            .single()
+            .singleOrNull()
+            ?: error(
+                "Overdub: the runtime of this app has no '$n', so another version of Overdub built it, and this one cannot make an update for it. Use the version from the store build or ship a new store build"
+            )
 
     private val rd =
         listOf(
