@@ -387,11 +387,12 @@ internal fun OverdubExtension.patch(
                 }
                 .toSet()
         var again = false
-        // Only an init block sets it, and in a running app that has already run. Without a block it
-        // is a field of Compose that its getter fills.
-        for (p in np) if (p.backingField?.initializer == null && !p.isLateinit) {
+        // An init block sets it, and in a running app that has already run. Without a block it is a
+        // field of Compose that its getter fills, or a `lateinit` that somebody sets later.
+        for (p in np) if (p.backingField?.initializer == null) {
             val c = p.parentClassOrNull ?: continue
-            if (c.declarations.none { it is IrAnonymousInitializer }) continue
+            val blocks = c.declarations.filterIsInstance<IrAnonymousInitializer>()
+            if (blocks.none { !p.isLateinit || s0.uses(it, p) }) continue
             again = interp.add(c) || again
             notes.add("object ${c.name} is replaced: ${p.name} has no start value of its own")
         }
@@ -499,7 +500,14 @@ internal fun OverdubExtension.patch(
     // the generated files hold 100 texts each, so one text less moves others to another file
     val generated = resources.values.mapTo(HashSet()) { it.p }
     fun onlyResources(f: IrFile) =
-        f.declarations.filterIsInstance<IrProperty>().all { it.isConst || it in generated }
+        f.declarations.filterIsInstance<IrProperty>().let { all ->
+            all.any { it in generated } && all.all { it.isConst || it in generated }
+        }
+    val files = m.files.mapTo(HashSet()) { Keys.touch(it) }
+    for ((file, old) in order) if (file.startsWith("touch:") && file !in files)
+        for ((_, w) in s0.initDiff(old, emptyList()) { false }) errs.add(
+            "${file.substringAfterLast('/')} is gone: $w. Keep it, or ship a new store build"
+        )
     for (f in m.files) if (!skipFile(f) && !onlyResources(f))
         for ((d, w) in
             s0.initDiff(order[Keys.touch(f)].orEmpty(), s0.seq(f.declarations)) {

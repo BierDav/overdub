@@ -62,7 +62,6 @@ class NativeAppTest {
             overdub {
                 release = "1.0"
                 api.add("platform.Speech/SFSpeechRecognizer")
-                api.add("platform.AVFoundation")
                 api.add("platform.AVFoundation/requestAccessForMediaType")
             }
             kotlin {

@@ -118,7 +118,10 @@ class StartOrderTest {
         class Box { var calls = 0 }
         val box = Box()
         fun Box.next() = ++calls
-        ${app(count, "init { $start }", show = show)} + calls + box.calls
+        fun theBox() = box
+        fun change(b: Box) = b.also { it.calls = 5 }
+        object Own { var n = 0; set(v) { field = v } }
+        ${app(count, "init { $start }", show = show)} + calls + box.calls + Own.n
         """
 
     private val setByBlock = counting("var count: Int", "count = 7")
@@ -126,12 +129,23 @@ class StartOrderTest {
     @Test
     fun `a start value of an object that goes away`() {
         val gone = counting("", "box", show = "toString().length.coerceAtMost(0)")
-        for (old in listOf("next()", "box.next()", "next().let { 5 }")) for (new in
-            listOf(setByBlock, gone)) assertPatchMatchesNative(
-            counting("var count = $old", "count += 1"),
-            new,
-            Build.DEFAULTS,
-        )
+        val starts =
+            listOf(
+                "next()",
+                "box.next()",
+                "next().let { 5 }",
+                "++Own.n",
+                "++theBox().calls",
+                "run { val b = theBox(); b.calls = 3; 3 }",
+                "change(box).calls",
+            )
+        starts.parallelStream().forEach { start ->
+            for (new in listOf(setByBlock, gone)) assertPatchMatchesNative(
+                counting("var count = $start", "count += 1"),
+                new,
+                Build.DEFAULTS,
+            )
+        }
     }
 
     /** There, the init block of the installed object is already over. */
@@ -143,16 +157,76 @@ class StartOrderTest {
             build.compilePatch(setByBlock)
             assertContains(build.runBeforeAndAfter(), Regex("^7"), old)
         }
+        val build = Build(counting("var count = \"ab\".trim()", "count += \"c\""))
+        build.compileHost()
+        build.compilePatch(counting("lateinit var count: String", "count = \"seven\""))
+        assertContains(build.runBeforeAndAfter(), Regex("^seven"))
     }
 
     @Test
     fun `a start value of a file that goes away`() {
-        val calls = "var calls = 0\nfun next() = ++calls\n"
-        val app = Build(calls + "val first = next()\nfun result() = \"\" + calls")
-        app.compileHost()
-        val message =
-            app.compilePatch(calls + "fun result() = \"now \" + calls", expectSuccess = false)
-        assertContains(message, "first was removed, but computing it had an effect")
+        val calls = "object Calls { var n = 0; fun next() = ++n }\n"
+        val first = "val first = Calls.next()"
+        fun app(text: String, file: String) = "${calls}fun result() = \"$text\" + Calls.n\n$file"
+        val other = "// FILE: Other.kt\n"
+        val changes =
+            listOf(
+                app("a", "$other$first\nvar second = 1") to app("b", "${other}var second = 1"),
+                // now without any property
+                app("a", first) to app("b", ""),
+                app("a", "$other$first\nfun more() = 1") to app("b", "${other}fun more() = 1"),
+                app("a", other + first) to app("b", ""),
+            )
+        for ((old, new) in changes) {
+            val build = Build(old)
+            build.compileHost()
+            val message = build.compilePatch(new, expectSuccess = false)
+            assertContains(message, "first was removed, but computing it had an effect")
+        }
+    }
+
+    /** They only change what nobody else has. */
+    @Test
+    fun `start values without an effect can go away`() {
+        val classes =
+            """
+            class Config { var debug = false }
+            open class Base { open var n = 1 }
+            class Mine : Base() { override var n = 2 }
+            fun make(): Base = Mine()
+            object Sizes { var size: Int; init { size = 3; reset() }; private fun reset() { size = 4 } }
+            """
+        val starts =
+            listOf(
+                "Config().apply { debug = true }",
+                "make().apply { n = 3 }",
+                "Sizes.size",
+                "run { val c = Config(); c.debug = true; c }",
+            )
+        starts.parallelStream().forEach { start ->
+            // only this module has the function that uses the classes, so they stay
+            fun app(text: String, first: String) =
+                "$classes\n$first\nfun result() = \"$text\" + Config().debug + make().n + Sizes.size"
+            assertPatchMatchesNative(app("a", "val first = $start"), app("b", ""), Build.DEFAULTS)
+        }
+        fun app(text: String, first: String) =
+            """
+            // MODULE: core
+            class Config { var debug = false }
+            val shared = Config()
+            fun theConfig() = shared
+            // MODULE: app(core)
+            $first
+            fun result() = "$text" + Config().debug + theConfig().debug
+            """
+        assertUpdateMatchesNative(
+            app("a", "val first = Config().apply { debug = true }"),
+            app("b", ""),
+        )
+        for (config in listOf("shared", "theConfig()")) {
+            val old = app("a", "val first = $config.apply { debug = true }")
+            assertContains(refusal(old, app("b", "")), "first was removed")
+        }
     }
 
     /** On the JVM it is there for others as soon as the constructor above it has run. */
