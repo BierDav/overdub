@@ -321,15 +321,7 @@ class SeveralModulesTest {
     @Test
     @EnabledIfEnvironmentVariable(named = "ANDROID_HOME", matches = ".+")
     fun `one update changes several modules of an Android app`() {
-        project(
-            """
-            android {
-                namespace = "test" + project.path.replace(":", ".")
-                compileSdk { version = release(37) { minorApiLevel = 1 } }
-                minSdk = 26
-            }
-            """
-        )
+        project(ANDROID_TARGET)
         write(old = true)
         app.run("overdubRelease")
         write(old = false)
@@ -354,7 +346,9 @@ class SeveralModulesTest {
         project("macosArm64 { binaries.executable { entryPoint = \"main\" } }")
         for (module in listOf("core", "design", "feature/home")) {
             val file = File(app.dir, "$module/build.gradle.kts")
-            file.writeText(file.readText().replace(Regex(" \\{ binaries.*"), "()"))
+            // The JVM code of a module would fit, too, and nobody would notice.
+            val targets = "(); jvm(\"server\")"
+            file.writeText(file.readText().replace(Regex(" \\{ binaries.*"), targets))
         }
         app.write("app/src/macosMain/kotlin/Main.kt", NATIVE_MAIN)
         write(old = true)
@@ -381,6 +375,46 @@ class SeveralModulesTest {
             app.runner("overdubUpdateMacosArm64", "-Poverdub.mode=patch").buildAndFail().output,
             "':core' and ':feature:home' both have the function home/twice()",
         )
+        app.delete()
+    }
+
+    /** Nothing but the target says which of the files of a module belong to the app. */
+    @Test
+    @Tag("apple-modules")
+    @EnabledOnOs(OS.MAC)
+    fun `modules with more targets than the app`() = compilesOnly(others = "")
+
+    @Test
+    @Tag("apple-modules")
+    @EnabledOnOs(OS.MAC)
+    @EnabledIfEnvironmentVariable(named = "ANDROID_HOME", matches = ".+")
+    fun `an app for Android and iOS`() = compilesOnly(others = ANDROID_TARGET, "AndroidMain")
+
+    /** The update for each target needs the compilation for that one, and no other. */
+    private fun compilesOnly(others: String, vararg more: String) {
+        project("$others; iosArm64(); iosSimulatorArm64()")
+        for (module in listOf("core", "design", "feature/home")) {
+            val file = File(app.dir, "$module/build.gradle.kts")
+            val targets = "jvm(); wasmJs { browser() }; macosArm64(); iosArm64();"
+            file.writeText(file.readText().replace("iosArm64();", targets))
+        }
+        // A module without Overdub offers its Compose resources for each target, too.
+        val compose = "id(\"org.jetbrains.compose\")"
+        val root = File(app.dir, "build.gradle.kts")
+        val all = "plugins {\n$compose version \"1.13.0\" apply false"
+        root.writeText(root.readText().replace("plugins {", all))
+        val design = File(app.dir, "design/build.gradle.kts")
+        val both = "kotlin(\"plugin.compose\")\n$compose"
+        design.writeText(design.readText().replace("plugins {", "plugins {\n$both"))
+        write(old = true)
+        for (target in listOf("KotlinIosArm64", "KotlinIosSimulatorArm64") + more) {
+            val update = "overdubUpdate" + target.removePrefix("Kotlin").removeSuffix("Main")
+            val tasks = app.run(update, "-Poverdub.mode=patch", "--dry-run").output
+            for (module in listOf(":core", ":feature:home")) assertEquals(
+                listOf("$module:compile$target"),
+                Regex("$module:compile\\w+").findAll(tasks).map { it.value }.toList(),
+            )
+        }
         app.delete()
     }
 
@@ -552,6 +586,14 @@ class SeveralModulesTest {
         get() = if ("android" in target) ANDROID else ""
 
     private companion object {
+        const val ANDROID_TARGET =
+            """
+            android {
+                namespace = "test" + project.path.replace(":", ".")
+                compileSdk { version = release(37) { minorApiLevel = 1 } }
+                minSdk = 26
+            }
+            """
         const val ANDROID = "id(\"com.android.kotlin.multiplatform.library\")"
         const val OLD = "[tea 1 250 ct!]"
         const val NEW = "[tea new, cake sweet 4 2.5 EUR!] now"

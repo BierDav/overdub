@@ -2,6 +2,7 @@ package at.quickme.overdub.gradle
 
 import java.io.File
 import org.gradle.api.Project
+import org.gradle.api.artifacts.Configuration
 import org.gradle.api.artifacts.ProjectDependency
 import org.gradle.api.artifacts.component.ComponentIdentifier
 import org.gradle.api.artifacts.component.ComponentSelector
@@ -13,6 +14,8 @@ import org.gradle.api.artifacts.result.ResolvedArtifactResult
 import org.gradle.api.artifacts.result.ResolvedComponentResult
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
 import org.gradle.api.artifacts.type.ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE
+import org.gradle.api.attributes.Attribute
+import org.gradle.api.attributes.AttributeContainer
 import org.gradle.api.attributes.Usage
 import org.gradle.api.provider.Provider
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
@@ -167,14 +170,27 @@ private fun composeResourcesOf(compilation: KotlinCompilation<*>): Provider<List
             it.incoming
                 .artifactView {
                     withVariantReselection()
-                    componentFilter { it is ProjectComponentIdentifier && !isPart(it) }
-                    attributes.attribute(Usage.USAGE_ATTRIBUTE, usage)
+                    componentFilter { id -> id is ProjectComponentIdentifier && !isPart(id) }
+                    attributes.askFor(usage, like = it)
                 }
                 .artifacts
                 .resolvedArtifacts
         }
         .map(::toLibraries)
         .map { all -> all.map { Library("composeResources of ${it.name}", it.file) } }
+}
+
+/**
+ * For a view with other files of the same modules. Gradle forgets there what the configuration
+ * asked for, and a module with several targets would give the files of any of them.
+ */
+internal fun AttributeContainer.askFor(usage: Usage, like: Configuration) {
+    for (key in like.attributes.keySet()) copy(key, like.attributes)
+    attribute(Usage.USAGE_ATTRIBUTE, usage)
+}
+
+internal fun <T : Any> AttributeContainer.copy(key: Attribute<T>, from: AttributeContainer) {
+    from.getAttribute(key)?.let { attribute(key, it) }
 }
 
 private fun toLibraries(artifacts: Set<ResolvedArtifactResult>) = artifacts.map(::library)
