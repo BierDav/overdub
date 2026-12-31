@@ -72,6 +72,10 @@ internal class WithdrawalTest : TestServer() {
         val end = number
         assertEquals(end, device(1, "running $update worked"))
         // the other one was not there, and comes back after everything has been repaired
+        number += 10
+        val files = listOf(signed(BUILD, number), signed(BUILD, number + 1 or SignedUpdate.BACK))
+        val answer = publish(files).bodyAsText()
+        assertTrue("--before" !in answer, "there is nothing to go back to: $answer")
         repeat(22) { publish() }
         assertEquals(end, device(2, "running $update worked"))
         assertEquals(end, device(2, "running $update worked"), "it did not arrive")
@@ -154,6 +158,39 @@ internal class WithdrawalTest : TestServer() {
         assertEquals(1, details.builds.size)
     }
 
+    /** The server of before can run in between, and takes the same file once more. */
+    @Test
+    fun `it starts although the number of a rejected update is taken`() = test {
+        connect()
+        val highest = 1L shl 57
+        suspend fun take(number: Long) {
+            val update = publish()
+            db.use { run("UPDATE rollouts SET number = ? WHERE number = ?", number, update) }
+        }
+        take(-highest)
+        repeat(3) {
+            take(highest)
+            Database(url).use {}
+        }
+        val rejected = ask<App>("GET", "/apps/shop").rollouts
+        assertEquals(4, rejected.size)
+        assertTrue(rejected.all { it.state == State.REPLACED && "Rejected" in it.reason.orEmpty() })
+        assertEquals(
+            3,
+            rejected.count { "$highest" in it.reason.orEmpty().replace("-$highest", "") },
+        )
+        // one that waited has had another reason
+        db.use {
+            run(
+                "UPDATE rollouts SET state = 'RUNNING', reason = 'waits' WHERE number = ?",
+                -highest,
+            )
+        }
+        Database(url).use {}
+        assertTrue(ask<App>("GET", "/apps/shop").rollouts.none { it.reason == "waits" })
+        assertEquals(HttpStatusCode.OK, publish(listOf(signed(BUILD, 9))).status)
+    }
+
     @Test
     fun `the list of builds is complete and safe to copy`() = test {
         connect()
@@ -172,6 +209,14 @@ internal class WithdrawalTest : TestServer() {
                 """INSERT INTO files (name, rollout, build, label, is_back, content)
                 SELECT 'x', id, ?, 'x', 0, ? FROM rollouts WHERE number = ?""",
                 command,
+                ByteArray(1),
+                number - 10,
+            )
+            // they would come first, and leave no room
+            for (i in 1..1_001) run(
+                """INSERT INTO files (name, rollout, build, label, is_back, content)
+                SELECT 'x', id, ?, 'x', 0, ? FROM rollouts WHERE number = ?""",
+                i.toString().padStart(16, '!'),
                 ByteArray(1),
                 number - 10,
             )

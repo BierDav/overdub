@@ -67,19 +67,30 @@ class Database(url: String) : AutoCloseable {
         do {
             val rejected =
                 query(
-                    """SELECT id, number FROM rollouts WHERE number >= ? OR number < 0 AND reason IS NULL
-                    LIMIT 1000""",
+                    """SELECT id, number, app FROM rollouts WHERE number >= ?
+                    OR number < 0 AND (state <> ? OR reason IS NULL) LIMIT 1000""",
                     SignedUpdate.BACK,
+                    State.REPLACED.name,
                 ) {
-                    it.getString(1) to it.getLong(2)
+                    Triple(it.getString(1), it.getLong(2), it.getString(3))
                 }
-            for ((id, number) in rejected) {
+            for ((id, number, app) in rejected) {
+                // an earlier server may have taken the same one again, or the negative one
+                val free =
+                    generateSequence(-number) { it + 1 }
+                        .first {
+                            count(
+                                "SELECT count(*) FROM rollouts WHERE app = ? AND number = ?",
+                                app,
+                                it,
+                            ) == 0
+                        }
                 val reason =
                     "Rejected, nobody gets it: no app knows what its number $number means. " +
                         "If it is not yours, somebody has your key."
                 run(
                     "UPDATE rollouts SET number = ?, state = ?, reason = ? WHERE id = ?",
-                    if (number > 0) -number else number,
+                    if (number > 0) free else number,
                     State.REPLACED.name,
                     reason,
                     id,

@@ -107,12 +107,14 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             if (goesOn) before.since else time,
         )
         note(app, report, time)
-        val rollouts = offered(app, if (isApk) null else MAIN_TRACK, build)
+        // First, so that nobody has to read what is older: it can be very much.
+        val end = if (isApk) null else end(app, build)
+        val since = end?.rollout?.number ?: 1
+        val rollouts = offered(app, if (isApk) null else MAIN_TRACK, build, since)
         // It has to go back before it gets anything newer: a later update may crash, and then the
         // app returns to this one, and refuses the way back because its number is too small.
         // Asked after the others, so that nothing newer can be among them if this comes too late.
         // A withdrawal goes first: who signed the way back may be the reason for it.
-        val end = if (isApk) null else end(app, build)
         if (end != null && report.running != null && report.running < end.rollout.number)
             return@use offer(listOf(end), build, report, time)
         one(
@@ -130,13 +132,19 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     }
 
     /** The newest first. */
-    private fun Transaction.offered(app: String, track: String?, build: String): List<File> =
+    private fun Transaction.offered(
+        app: String,
+        track: String?,
+        build: String,
+        since: Long = 1,
+    ): List<File> =
         query(
             """SELECT r.*, f.name AS file, $IS_SHIPPED FROM rollouts r JOIN files f ON f.rollout = r.id
-            WHERE r.app = ? AND f.build = ? AND f.is_back = 0 AND r.number > 0 AND (r.track = ? OR ? = '')
+            WHERE r.app = ? AND f.build = ? AND f.is_back = 0 AND r.number >= ? AND (r.track = ? OR ? = '')
             ORDER BY r.number DESC LIMIT 20""",
             app,
             build,
+            since,
             track.orEmpty(),
             track.orEmpty(),
             row = ::File,

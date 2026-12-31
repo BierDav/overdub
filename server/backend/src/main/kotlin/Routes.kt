@@ -169,8 +169,9 @@ fun Application.overdub(
                     it.state != State.UNDONE && it.reason == null
                 }
             // easy to forget, and later it is too late
+            val isWithdrawal = Json.encodeToString(before?.plan) == AT_ONCE
             val note =
-                if (before == null || rollout.undo != "") ""
+                if (before == null || isWithdrawal || rollout.undo != "") ""
                 else
                     "\nTaking it back returns to the app as it was shipped, also without “${before.title}”. To return to that one, publish with --before."
             call.respondText(
