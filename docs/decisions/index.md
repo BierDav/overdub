@@ -29,3 +29,4 @@ Durable decisions that shape Overdub, each with its reasons. When you add or sup
 | [0023](0023-trusted-keys-in-order.md) | An app trusts several keys, and a later one ends those before it | accepted | 2026-12-31 |
 | [0024](0024-another-version-of-the-plugin.md) | A fixed plugin can update apps that are already in the store | accepted | 2026-12-31 |
 | [0025](0025-status-icons-follow-the-bar.md) | The status icons follow the bar, not the app | accepted | 2026-12-31 |
+| [0026](0026-keep-the-key.md) | The server keeps the signing keys, but cannot open them | accepted | 2026-12-31 |

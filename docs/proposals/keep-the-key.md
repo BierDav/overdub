@@ -1,6 +1,6 @@
 # Proposal: Overdub keeps the signing key safe
 
-Status: the owner has chosen A, with two codes. Nothing is built yet.
+Status: decided in [ADR 0026](../decisions/0026-keep-the-key.md), way A with two codes. Not built yet.
 
 If the private key of an app is lost, its installed releases never get an update again. Today `overdub keygen` writes two plain files next to each other and tells the owner to move one away. Everything after that is up to the owner. Owners expect that their key survives because their deployment server is backed up. It does not: the server never gets it ([ADR 0010](../decisions/0010-optional-deployment-server.md)).
 
@@ -62,7 +62,7 @@ The second code belongs on paper. Both in one password manager is less safe, but
 
 Public keys in plain text, and for each private key an encrypted PEM block in the standard format (PKCS #8, PBES2, AES-256). **`openssl pkcs8` opens it with the code, so restoring does not need Overdub.** We tried it: Java 17 and 21 write and read it, OpenSSL 3.5 reads it.
 
-This format does not notice changes, so each block has a checksum (HMAC) over the block, its public key and its place. Its key is derived from the code of the block, with a label of its own. The first one also covers the whole second block with its public key and checksum, so `key check` notices with the first code if somebody has damaged the backup key. `key restore` then still gives out the first key, with a warning. The checksum is verified before the block is read. A block without one, or with other parameters than ours, is skipped. So a server cannot change or swap keys unnoticed. `openssl` does not look at the checksum, so the docs say to compare the public key. The command line also compares with `publicKeys` in the kept release or, before the first one, in the build file. Without both, `restore` says that it cannot tell whether this is the current key.
+This format does not notice changes, so each block has a checksum (HMAC) over the block, its public key and its place. Its key is derived from the code of the block, with a label of its own. The first one also covers the whole second block with its public key and checksum, or that there is none, so `key check` notices with the first code if somebody has damaged the backup key. `key restore` then still gives out the first key, with a warning. The checksum is verified before the block is read. A block without one, or with other parameters than ours, is skipped. So a server cannot change or swap keys unnoticed. `openssl` does not look at the checksum, so the docs say to compare the public key. The command line also compares with `publicKeys` in the kept release or, before the first one, in the build file. Without both, `restore` says that it cannot tell whether this is the current key.
 
 ### Keys that exist
 
@@ -74,7 +74,7 @@ security find-generic-password -s "<name>" -w | overdub key save - --server …
 
 `security` prints a text of several lines as hexadecimal digits, so the command accepts these as well (tried on a Mac). A key that was made in the Secure Enclave cannot leave it. The command always makes new codes. The files stay where they are, and it tells the owner to delete the plain backup key.
 
-**An app that is already released with one key needs no new store build.** Nothing in the app changes. The file then holds one key with one code, and `key save` compares it with the kept release, or with `publicKeys` in the build file if the release was kept before Overdub recorded its keys. It says that the next store release should have a second key.
+**An app that is already released with one key needs no new store build.** Nothing in the app changes. The file then holds one key with one code, and `key save` compares it with the kept release, or with `publicKeys` in the build file if the release was kept before Overdub recorded its keys. A build file may have changed since then, so in that case it says "not checked against the installed app". The place of a key comes from there as well, not from the order on the command line: a backup key that is saved alone does not become the first. It says that the next store release should have a second key.
 
 ### What the owner sees
 
@@ -90,14 +90,17 @@ The console says "stored on 3 January", never "safe", and `publish` says which k
 
 1. **At the start.** `keygen` shows the codes and asks for them again. It then fetches the file from the server, opens it with what was typed, signs something and checks that with the public key. Only then it prints `publicKeys`. So no app is built with a key that cannot be restored.
 2. **Before each store release,** `key check` does the same with the first code. It says that the second code was not tried, because a lost sheet of paper would otherwise stay unnoticed until the emergency. So look at the paper each time. `key check --backup-key` tries that code: rarely, and on a computer that you trust. With `--server`, a check passes only if the copy on the server opens, and it names the place that it has checked.
-3. **In our tests.** One goes the whole way: `keygen`, an empty computer, a server from a backup of its database, `key restore`, `publish`, and the app takes the update. Another opens a file of the first version, for ever. A third opens it with OpenSSL.
+3. **In our tests.** One goes the whole way: `keygen`, an empty computer, a server from a backup of its database, `key restore`, `publish`, and the app takes the update. The same with an app that has only one key, and with a computer that is still signed in to the console after the emergency. Another opens a file of the first version, for ever. A third opens it with OpenSSL.
 
 **On the day itself,** with a new computer and nothing else:
 
-1. If the server is gone, too, restore it from its backup. Overdub cannot see whether there is one, so the docs say how to try that.
+1. If the server is gone, too, restore it from its backup. Then press "Revoke all tokens", because an old backup brings revoked ones back. Overdub cannot see whether there is one, so the docs say how to try that.
 2. Sign in to the console and download `overdub.keys`. That needs no token. It contains all copies, each with its date and who added it.
 3. **The computer is broken or erased, and nobody else can have read its disk:** `overdub key restore` and the first code. Make a token in the console and publish as always. Nothing else changes.
-4. **The computer was lost or stolen, somebody else may have the key for another reason, or the first code is lost:** `overdub key restore --backup-key` and the second code. Then follow the [list in the README](../../README.md#the-two-keys). It revokes all tokens and ends the first key for good. If somebody may have both keys, only a store release helps.
+4. **The computer was lost or stolen, somebody else may have the key for another reason, or the first code is lost:**
+   - If somebody else may have the computer, sign it out first, because the console may be open on it, and "Revoke all tokens" does not end that. End its access to GitHub or Gitea and to the sign-in provider. Then change `OAUTH_SESSION_SECRET`, also `OVERDUB_ADMIN_TOKEN` if it was there, and restart the server.
+   - `overdub key restore --backup-key` and the second code. Then follow the [list in the README](../../README.md#the-two-keys). It revokes all tokens and ends the first key for good.
+   - **With only one key** there is nothing that ends it: restore it with its code, revoke all tokens and replace the key in CI. Only a store release with two new keys ends the stolen one. The same goes if somebody may have both keys.
 5. After that, the backup key signs every day. `overdub key next` makes the next backup key and saves both with two new codes. It asks for these again and tests the stored file, as `keygen` does. It never writes the new one in plain text, unlike `keygen --one` in that list today.
 
 ## Rules that follow
@@ -107,8 +110,7 @@ The console says "stored on 3 January", never "safe", and `publish` says which k
 - **The server never replaces or deletes a copy, it adds one,** up to 20 with 16 KB each. A token for Main can add and fetch. One for tracks and a GitHub job can do neither. Somebody who has signed in can always add one, by uploading `overdub.keys` in the console. `check` and `restore` try all copies until one opens, so junk hides nothing.
 - **When an app is disconnected, its copies stay for 30 days.** Only somebody who can still push to its repository at that moment, or who made the app if it has none, can get them, never a new app of the same name. The console shows them, and who disconnected the app and when. Nobody can shorten the 30 days.
 - **An app can be connected before it has a key,** because `keygen` needs the server and the server wants a key. The owner pastes the public key later, as today. No token gets a new right for this. If the app has a key already, `keygen --server` stops before it makes any.
-
-- **What a loss means is said in one sentence,** by `keygen` and `key save` next to the codes, and by the console next to the copy: "If you lose this computer and both codes, nobody can ever update the installed apps again. Keep the first code in your password manager and the second one on paper."
+- **What a loss means is said in one sentence,** by `keygen` and `key save` next to the codes, and by the console next to the copy: "If you lose this computer and both codes, nobody can ever update the installed apps again. Keep the first code in your password manager and the second one on paper." With one key it says "this computer and the code". It also says that the owner needs a sign-in to the console that works without this computer, or a copy of `overdub.keys` in another place.
 
 ## What this does not solve
 
