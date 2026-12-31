@@ -72,15 +72,14 @@ internal class ReleaseFiles(private val root: File) {
 
     /** The public keys as well: without them, `overdub publish` could not check its own. */
     private fun isPart(name: String) =
-        name.endsWith(".manifest") ||
-            name.endsWith(".libraries") ||
-            name.substringAfterLast('/') == "keys"
+        PARTS.any(name::endsWith) || name.substringAfterLast('/') == "keys"
 
     private fun fail(message: String): Nothing = throw PrintMessage(message, 1, true)
 
     companion object {
         /** Git does not see the folder with it, and `overdub update` leaves it alone. */
         const val MARK = ".gitignore"
+        private val PARTS = listOf(".manifest", ".libraries", ".commit")
         private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9._+-]{0,99}")
     }
 }

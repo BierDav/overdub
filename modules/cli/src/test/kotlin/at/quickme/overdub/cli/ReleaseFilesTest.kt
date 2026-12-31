@@ -41,6 +41,7 @@ class ReleaseFilesTest {
     fun `another checkout gets a release at the same place, and Git does not see it`() {
         write("shared/overdub/1.4.0/android.manifest", "H\tone\n")
         write("shared/overdub/1.4.0/android.libraries", "a:b:1\n")
+        write("shared/overdub/1.4.0/android.commit", "0123\n")
         write("shared/overdub/1.4.0/core/android.manifest", "H\ttwo\n")
         write("shared/overdub/1.4.0/keys", "public\n")
         write("shared/overdub/1.4.0/overdub.key", "secret")
@@ -51,7 +52,7 @@ class ReleaseFilesTest {
         val release = File(to, "shared/overdub/1.4.0")
         val found = release.walk().filter { it.isFile }.map { it.relativeTo(release).path }
         assertEquals(
-            setOf(".gitignore", "android.libraries", "android.manifest", "keys") +
+            setOf(".gitignore", "android.commit", "android.libraries", "android.manifest", "keys") +
                 "core/android.manifest",
             found.toSet(),
         )

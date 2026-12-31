@@ -1,24 +1,27 @@
 package at.quickme.overdub.cli
 
 import java.io.File
+import java.nio.file.FileSystems
+import java.nio.file.Path
 
 /**
  * What only a store build can change and Overdub does not compare: the Xcode project and the module
  * of the Android app. Without this, "nothing changed" would be a promise that nobody has checked.
+ *
+ * @param own patterns for more files of this app, below the folder of the repository
  */
-internal class Unchecked(private val root: File) {
+internal class Unchecked(private val root: File, own: List<String> = emptyList()) {
     private val git = Checkout(root)
     private val top by lazy { File(git.top) }
     private val files by lazy { git.files() }
 
     /** Lines for the people who read the result of an update build. */
     fun notes(apps: List<KeptApp>): List<String> {
-        val kinds = apps.groupBy { kindOf(it.target) }.filterKeys { it != null }
-        if (kinds.isEmpty()) return emptyList()
-        val names = kinds.keys.filterNotNull().distinct().joinToString(" or ") { it.text }
+        val known = apps.flatMap { kindsOf(it.target) }.distinct()
+        if (known.isEmpty()) return emptyList()
+        val names = known.joinToString(" or ") { it.text }
         val problem = "Overdub could not check what changed in $names, because "
         if (git.top.isEmpty()) return listOf(problem + "Git gives no answer in this folder.")
-        val known = kinds.keys.filterNotNull()
         if (git.isShallow)
             return listOf(
                     problem +
@@ -31,11 +34,18 @@ internal class Unchecked(private val root: File) {
             val changed = targets.flatMap(::changed).distinct().sorted()
             if (changed.isNotEmpty()) releases.getOrPut(changed, ::LinkedHashSet).add(release)
         }
-        return releases.map { (changed, since) ->
-            val more = if (changed.size > SHOWN) " and ${changed.size - SHOWN} more" else ""
-            "Not in any update, because only a store release can contain them. Changed since " +
-                "${since.joinToString()}: ${changed.take(SHOWN).joinToString().printable()}$more"
-        }
+        // Its files are from the server, and Git does not know the commit that it is from.
+        val lost = apps.filter { kindsOf(it.target).isNotEmpty() && it.isDownloaded }
+        val unknown = lost.filter { commitOf(it).isEmpty() }.map { it.release }.distinct()
+        val notes =
+            if (unknown.isEmpty()) emptyList()
+            else listOf(problem + "it does not have the commit of ${unknown.joinToString()}.")
+        return notes +
+            releases.map { (changed, since) ->
+                val more = if (changed.size > SHOWN) " and ${changed.size - SHOWN} more" else ""
+                "Not in any update, because only a store release can contain them. Changed since " +
+                    "${since.joinToString()}: ${changed.take(SHOWN).joinToString().printable()}$more"
+            }
     }
 
     /** A line break in the name of a file could start a command for GitHub Actions. */
@@ -43,13 +53,26 @@ internal class Unchecked(private val root: File) {
 
     /** Each target has a manifest of its own, which can come from another computer and commit. */
     private fun changed(app: KeptApp): List<String> {
-        val kind = kindOf(app.target) ?: return emptyList()
-        // Without a commit the release is not in Git yet, so there is nothing to compare with.
-        val since =
-            git.lastChangeOf(app.manifest).ifEmpty {
+        val kinds =
+            kindsOf(app.target).ifEmpty {
                 return emptyList()
             }
-        return git.changedSince(since).filter { kind.has(it) }
+        val since =
+            commitOf(app).ifEmpty {
+                return emptyList()
+            }
+        return git.changedSince(since).filter { path -> kinds.any { it.has(path) } }
+    }
+
+    /**
+     * The files of the release often come to Git later than what is in the store, so the commit of
+     * the build is better than theirs.
+     *
+     * @return empty if a release is not in Git yet, so there is nothing to compare with
+     */
+    private fun commitOf(app: KeptApp): String {
+        val built = app.commit.takeIf { it.isFile }?.readText()?.trim()
+        return built?.takeIf(git::knows) ?: git.lastChangeOf(app.manifest)
     }
 
     private class Kind(val text: String, val has: (String) -> Boolean)
@@ -57,17 +80,36 @@ internal class Unchecked(private val root: File) {
     private val xcode = Kind("the Xcode project", ::isOfXcode)
     private val android = Kind("the module of the Android app", ::isOfAndroidApp)
 
-    private fun kindOf(target: String) =
-        when {
-            target.startsWith("ios") || target.startsWith("macos") -> xcode
-            target.startsWith("android") -> android
-            else -> null
-        }
+    private val more =
+        own.map { FileSystems.getDefault().getPathMatcher("glob:$it") }
+            .takeIf { it.isNotEmpty() }
+            ?.let { all ->
+                Kind("your own files") { path -> all.any { it.matches(Path.of(path)) } }
+            }
+
+    private fun kindsOf(target: String) =
+        listOfNotNull(
+            when {
+                target.startsWith("ios") || target.startsWith("macos") -> xcode
+                target.startsWith("android") -> android
+                else -> null
+            },
+            more,
+        )
+
+    /** What XcodeGen or Tuist makes the project from. Then the project itself is not in Git. */
+    private fun isXcodeSource(path: String): Boolean {
+        val name = path.substringAfterLast('/')
+        val file = File(top, path)
+        return name == "Project.swift" ||
+            (name == "project.yml" || name == "project.yaml") &&
+                (!file.isFile || file.useLines { all -> all.any { it.startsWith("targets:") } })
+    }
 
     /** The folders with an Xcode project, but not one that has Gradle modules in it, too. */
     private val xcodeFolders by lazy {
         files
-            .filter { XCODE_PROJECT in it }
+            .filter { XCODE_PROJECT in it || isXcodeSource(it) }
             .map { it.substringBefore(XCODE_PROJECT).substringBeforeLast('/', "") }
             .distinct()
             .filter { folder ->
@@ -83,6 +125,7 @@ internal class Unchecked(private val root: File) {
         path.substringAfterLast('.') in XCODE ||
             path.substringAfterLast('/').startsWith("Podfile") ||
             XCODE_PARTS.any { it in path } ||
+            isXcodeSource(path) ||
             xcodeFolders.any { path.startsWith("$it/") }
 
     private val androidApps = HashMap<File, Boolean>()

@@ -31,6 +31,7 @@ private class Track : NoOpCliktCommand(name = "track") {
 
 private const val SERVER = "address of the app on the deployment server"
 private const val MAX_NAME = 100
+private val HASH = Regex("[0-9a-f]{40,64}")
 private const val MB = 1024L * 1024
 private const val BRANCH = "by default the one that is checked out"
 
@@ -76,6 +77,10 @@ internal class Checkout(private val folder: File) {
      * one would count as a copy.
      */
     fun lastChangeOf(file: File) = git("log", "-1", "--format=%H", "--", file.path)
+
+    /** Whether this [commit] is here. Another branch or a squash can have lost it. */
+    fun knows(commit: String) =
+        HASH.matches(commit) && git("rev-parse", "--verify", "--quiet", "$commit^{commit}") != ""
 
     /** Paths below [top] that are different now, also if that is not committed. */
     fun changedSince(commit: String) =

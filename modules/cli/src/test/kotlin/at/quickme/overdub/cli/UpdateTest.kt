@@ -193,6 +193,57 @@ class UpdateTest {
     }
 
     @Test
+    fun `the source of a generated Xcode project and own files are named, too`() {
+        fun git(vararg words: String): String {
+            val name =
+                arrayOf("-c", "user.name=a", "-c", "user.email=a", "-c", "commit.gpgsign=false")
+            val process = ProcessBuilder("git", *name, *words).directory(dir).start()
+            val text = process.inputStream.bufferedReader().readText()
+            assertEquals(0, process.waitFor(), process.errorStream.bufferedReader().readText())
+            return text.trim()
+        }
+        fun commit() = git("add", ".").also { git("commit", "--quiet", "--message", "a") }
+        write("ios/project.yml", "name: App\ntargets:\n  App:\n".toByteArray())
+        write("docs/project.yml", "pages: 1\n".toByteArray())
+        write("ios/App/logo.png", "a".toByteArray())
+        write("gradle.properties", "a=1".toByteArray())
+        git("init", "--quiet")
+        commit()
+        release("1", "iosArm64", "update.ovd", Overdub.nothing("1"))
+        write("shared/overdub/1/iosArm64.commit", (git("rev-parse", "HEAD") + "\n").toByteArray())
+        write("ios/project.yml", "name: App\ntargets:\n  Other:\n".toByteArray())
+        write("docs/project.yml", "pages: 2\n".toByteArray())
+        commit() // with the files of the release, after the store build
+
+        val note = "Changed since 1: "
+        assertContains(run("--check").output, note + "ios/project.yml\n")
+        assertEquals(0, run("--check").statusCode)
+        assertEquals(1, run("--check", "--fail-on-store-files").statusCode)
+        write("ios/App/logo.png", "b".toByteArray())
+        write("gradle.properties", "a=2".toByteArray())
+        assertContains(run("--check").output, note + "ios/App/logo.png, ios/project.yml\n")
+        assertContains(
+            run("--check", "--store-file", "*.properties").output,
+            note + "gradle.properties, ios/App/logo.png, ios/project.yml\n",
+        )
+        // A squash has lost the commit: then the one with the files of the release has to do.
+        write("shared/overdub/1/iosArm64.commit", ("0".repeat(40) + "\n").toByteArray())
+        commit()
+        assertContains(run("--check").output, note + "ios/App/logo.png\n")
+        write("shared/overdub/1/iosArm64.commit", (git("rev-parse", "HEAD") + "\n").toByteArray())
+        fun checked() = run("--check", "--fail-on-store-files")
+        assertFalse(note in checked().output)
+        assertEquals(0, checked().statusCode)
+
+        // Refused code is an answer of the check and no error, but a store file still is one.
+        release("1", "iosArm64", "refused.txt", "App.kt:3: no entry\n".toByteArray())
+        assertContains(checked().output, "no entry")
+        assertEquals(0, checked().statusCode)
+        write("ios/App/logo.png", "c".toByteArray())
+        assertEquals(1, checked().statusCode)
+    }
+
+    @Test
     fun `a build inside of the app uses the wrapper of the app`() {
         File(dir, ".git").mkdirs()
         val part = File(dir, "part").apply { mkdirs() }

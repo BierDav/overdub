@@ -19,6 +19,42 @@ class SeveralModulesTest {
     private val app = TestApp()
 
     @Test
+    fun `a release keeps the commit that it was built from`() {
+        fun git(vararg words: String) =
+            app.output(
+                "git",
+                *arrayOf("-c", "user.name=a", "-c", "user.email=a", "-c", "commit.gpgsign=false"),
+                *words,
+            )
+        project("jvm(\"desktop\")")
+        app.write("app/src/desktopMain/kotlin/Main.kt", MAIN)
+        app.write(".gitignore", "build\n.gradle\n.kotlin\n")
+        app.write("ios/project.yml", "a")
+        write(old = true)
+        git("init", "--quiet")
+        git("add", ".")
+        git("commit", "--quiet", "--message", "a")
+        val built = git("rev-parse", "HEAD")
+        app.run("overdubRelease")
+        val kept = File(app.dir, "app/overdub/1.0/desktop.commit")
+        assertEquals(built, kept.readText().trim())
+
+        // Gradle makes the same build from a later commit, but the store still has the first one.
+        git("add", ".")
+        git("commit", "--quiet", "--message", "b")
+        app.run("overdubRelease")
+        assertEquals(built, kept.readText().trim())
+
+        // Nobody could say later what was in a build of files without a commit.
+        kept.parentFile.deleteRecursively()
+        app.write("ios/project.yml", "b")
+        app.run("overdubRelease")
+        assertTrue(File(kept.parentFile, "desktop.manifest").exists())
+        assertFalse(kept.exists())
+        app.delete()
+    }
+
+    @Test
     fun `one update changes several modules`() {
         project("jvm(\"desktop\")")
         app.write("app/src/desktopMain/kotlin/Main.kt", MAIN)

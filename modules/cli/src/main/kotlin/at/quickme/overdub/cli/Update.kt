@@ -28,6 +28,20 @@ internal class Update : CliktCommand(name = "update") {
         option("--release", help = "such as 1.4.0; without it, all that you keep").multiple()
     private val check by
         option(help = "for pull requests: it is no error if a change needs a store release").flag()
+    private val storeFiles by
+        option(
+                "--store-file",
+                help =
+                    "a file of your app that only a store release can contain, such as 'config/**', from the top of the repository; can be there several times",
+            )
+            .multiple()
+    private val failOnStoreFiles by
+        option(
+                "--fail-on-store-files",
+                help =
+                    "end with an error if a file has changed that only a store release can contain, or if Git cannot say; also with --check, where refused code is still no error",
+            )
+            .flag()
     private val verbose by option(help = "show everything that Gradle prints").flag()
 
     override fun run() {
@@ -74,7 +88,7 @@ internal class Update : CliktCommand(name = "update") {
         echo(verdict(results))
         val back = takeBack(results)
         if (back != null) echo(back)
-        val unchecked = Unchecked(root).notes(apps)
+        val unchecked = Unchecked(root, storeFiles).notes(apps)
         unchecked.forEach { echo(it) }
         val text =
             listOfNotNull(verdict(results), back?.let(::escaped)) +
@@ -83,6 +97,7 @@ internal class Update : CliktCommand(name = "update") {
         summary(text.joinToString("\n\n"))
         if (results.all { it.kind == Kind.NOT_BUILT })
             throw PrintMessage("none of the targets was built", 1, true)
+        if (failOnStoreFiles && unchecked.isNotEmpty()) throw ProgramResult(1)
         if (!check) {
             if (results.any { it.kind == Kind.REFUSED }) throw ProgramResult(1)
             publication.finish()
@@ -249,6 +264,9 @@ internal class KeptApp(root: File, val module: File, val release: String, val ta
             File(built, "refused.txt").let { file ->
                 file.exists() && file.useLines { all -> all.any { "Run `overdub update`" in it } }
             }
+
+    /** What was checked out for the build in the store, if Git knew it. */
+    val commit = File(module, "overdub/$release/$target.commit")
 
     /**
      * Whether it is from [ReleaseFiles]. Git can bring the same release later, and the mark stays.
