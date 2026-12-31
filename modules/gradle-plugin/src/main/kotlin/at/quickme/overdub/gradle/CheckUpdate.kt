@@ -35,13 +35,21 @@ abstract class CheckUpdate : DefaultTask() {
                     refused.readLines().joinToString("\n") { "  $it" }
             )
         if (!File(output.get().asFile, UPDATE).exists())
-            logger.warn("Overdub: ${target.get()} cannot be built on this computer")
+            return logger.warn("Overdub: ${target.get()} cannot be built on this computer")
+        val report = File(output.get().asFile, REPORT)
+        if (report.exists())
+            for (line in report.readLines().map { it.trim() }.distinct()) if (
+                line.startsWith("warning: ")
+            )
+                logger.warn("w: Overdub, ${target.get()}: ${line.removePrefix("warning: ")}")
     }
 
     internal companion object {
         const val UPDATE = "update.ovd"
         /** One reason in each line. */
         const val REFUSED = "refused.txt"
+        /** What is in the update. A line with `warning:` is for the developer. */
+        const val REPORT = "report.txt"
     }
 }
 

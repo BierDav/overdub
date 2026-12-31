@@ -66,6 +66,20 @@ class UpdateTest {
             )
 
     @Test
+    fun `a warning is below its update`() {
+        release("1", "desktop", "update.ovd", UPDATE)
+        val warning = "warning: App.kt:4: the reference to onEvent is not equal"
+        val report =
+            "changed 1\n  note: only in the report\n  $warning\nmodule a: changed 1\n  $warning\n"
+        write("gradle/1/desktop/report.txt", report.toByteArray())
+        val result = run()
+        assertEquals(0, result.statusCode, result.output)
+        assertContains(result.stdout, "files\n    $warning\n\n")
+        assertFalse("only in the report" in result.stdout, result.stdout)
+        assertContains(summary.readText(), "App&#46;kt&#58;4")
+    }
+
+    @Test
     fun `publish uses only unchanged outputs of a completed update`() {
         val key = File(dir, "test.key")
         val site = File(dir, "site")

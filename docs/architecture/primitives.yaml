@@ -80,6 +80,7 @@ primitives:
     code:
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/PatchBuild.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/OtherPlugin.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/References.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/Toolchain.kt
       - modules/gradle-plugin/src/main/kotlin/at/quickme/overdub/gradle/KeepDescription.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/Safety.kt
