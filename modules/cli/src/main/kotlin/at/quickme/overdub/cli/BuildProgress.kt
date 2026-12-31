@@ -34,11 +34,6 @@ internal class BuildProgress(
     /** Every target of the app repeats the errors of the code they share. */
     private val errors = LinkedHashSet<String>()
     private val rootUri = root?.canonicalFile?.run { "${toPath().toUri()}".trimEnd('/') + "/" }
-    private val errorLog =
-        GradleLog(verbose = false) { line ->
-            if (rootUri != null)
-                errors += line.removePrefix("e: ").replace(rootUri, "").replace(FOLDERS, "")
-        }
 
     fun begin() {
         errors.clear()
@@ -54,7 +49,9 @@ internal class BuildProgress(
 
     fun line(line: String) {
         val run = current.value
-        errorLog.line(line)
+        // Not what follows it: that can be from another tool.
+        if (rootUri != null && line.startsWith("e: "))
+            errors += line.removePrefix("e: ").replace(rootUri, "").replace(FOLDERS, "")
         when {
             "Change detected, executing build" in line -> begin()
             line.startsWith("BUILD FAILED") ->

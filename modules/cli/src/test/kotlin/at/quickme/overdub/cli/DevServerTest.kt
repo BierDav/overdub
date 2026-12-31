@@ -99,6 +99,7 @@ class DevServerTest {
             server.buildLine("> Task :$task FAILED")
             server.buildLine(error)
             server.buildLine("e: file:///home/me/other/Lib.kt:1:1 Expecting an element")
+            server.buildLine("another tool: writing /home/me/result.json")
             server.buildLine("")
             server.buildLine("Execution failed for task ':$task'.")
         }
