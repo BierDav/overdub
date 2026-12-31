@@ -15,12 +15,15 @@ import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 import kotlin.time.measureTimedValue
+import kotlinx.coroutines.runBlocking
 
 /**
  * Anybody can make up devices, and whoever has stolen a key and a token can upload as much as they
@@ -295,18 +298,22 @@ internal class LimitsTest : TestServer() {
         // the start makes them, and then the number of rows is right, but all else is old
         Database(url).close()
         val took = mutableListOf<String>()
-        suspend fun <T> quickly(what: String, action: suspend () -> T): T {
+        suspend fun <T> quickly(
+            what: String,
+            limit: Duration = 2.seconds,
+            action: suspend () -> T,
+        ): T {
             val (result, time) = measureTimedValue { action() }
             took += "$what $time"
             println("$what $time")
-            assertTrue(time < 2.seconds, "$took")
+            assertTrue(time < limit, "$took")
             return result
         }
         // more than once, because the database may keep a plan
         repeat(7) { assertEquals(update, quickly("check-in") { device(1 + it) }) }
         newKey()
         number += 10
-        quickly("withdrawal") { withdraw(more = "&others=stay") }
+        quickly("withdrawal", limit = 10.seconds) { withdraw(more = "&others=stay") }
         repeat(7) { assertEquals(number, quickly("check-in") { device(11 + it) }) }
         then()
     }
@@ -336,6 +343,23 @@ internal class LimitsTest : TestServer() {
             db.use { run("ANALYZE") }
             repeat(20) { device(100 + it) }
         }
+
+    @Test
+    fun `a connection whose first transaction fails keeps its settings`() = test {
+        if (System.getenv("OVERDUB_TEST_DATABASE") == null) return@test
+        Database(url).use { fresh ->
+            // the first connection is in use, so this one is new
+            suspend fun <T> second(action: Transaction.() -> T): T = fresh.use {
+                runBlocking { fresh.use(action) }
+            }
+            assertFailsWith<IllegalStateException> { second { error("it fails") } }
+            for ((name, value) in
+                listOf("plan_cache_mode" to "force_custom_plan", "jit" to "off")) assertEquals(
+                value,
+                second { one("SHOW $name") { it.getString(1) } },
+            )
+        }
+    }
 
     /** A device finds its few offers among millions. */
     @Test

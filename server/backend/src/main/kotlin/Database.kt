@@ -31,6 +31,9 @@ class Database(url: String) : AutoCloseable {
                 // see [working]. A device asks again at its next start.
                 connectionTimeout = 5.seconds.inWholeMilliseconds
                 isAutoCommit = false
+                // commits what the pool asks by itself. Without it, a connection whose first
+                // transaction fails loses connectionInitSql.
+                isIsolateInternalQueries = true
                 if (isSqlite) {
                     // not as SQL: SQLite ignores it inside of a transaction
                     addDataSourceProperty("foreign_keys", "true")
