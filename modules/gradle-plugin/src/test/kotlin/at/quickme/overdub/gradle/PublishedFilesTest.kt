@@ -38,6 +38,13 @@ class PublishedFilesTest {
             )) assertContains(names, name)
     }
 
+    /** The controls support it, but an app without it must not get it. */
+    @Test
+    fun `nothing depends on Nucleus`() {
+        val metadata = repository.walk().filter { it.extension in setOf("pom", "module") }
+        assertEquals(emptyList(), metadata.filter { "nucleus" in it.readText() }.toList())
+    }
+
     @Test
     fun `Maven Central takes every module`() {
         assertEquals(emptyList(), poms.flatMap(::problems))

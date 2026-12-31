@@ -11,8 +11,43 @@ if (providers.gradleProperty("overdub.android").orNull == "true") {
     apply(from = "android.gradle")
 }
 
+val desktopNatives = run {
+    val name = System.getProperty("os.name")
+    val os =
+        when {
+            name.startsWith("Mac") -> "macos"
+            name.startsWith("Windows") -> "windows"
+            else -> "linux"
+        }
+    val arch = if (System.getProperty("os.arch") in listOf("arm64", "aarch64")) "arm64" else "x64"
+    "org.jetbrains.compose.desktop:desktop-jvm-$os-$arch:${libs.versions.compose.get()}"
+}
+
 kotlin {
-    jvm()
+    jvm {
+        // Only these tests have Nucleus on their classpath, as only some apps do.
+        val main = compilations.getByName("main")
+        val nucleusTest =
+            compilations.create("nucleusTest") {
+                associateWith(main)
+                defaultSourceSet.dependencies {
+                    implementation(kotlin("test-junit5"))
+                    implementation(libs.nucleus)
+                    implementation(libs.jna)
+                    runtimeOnly(desktopNatives)
+                }
+            }
+        testRuns.create("nucleus") {
+            setExecutionSourceFrom(nucleusTest)
+            executionTask.configure {
+                setForkEvery(1) // Tao runs only once in a process.
+                // On Windows only one app at a time has the keyboard.
+                val isWindows = System.getProperty("os.name").startsWith("Windows")
+                maxParallelForks = if (isWindows) 1 else 3
+                systemProperty("nucleus.tao.fatalErrorDialog", "false")
+            }
+        }
+    }
     iosArm64()
     iosSimulatorArm64()
     macosArm64()
@@ -29,23 +64,20 @@ kotlin {
             )
             implementation(libs.coroutines.core)
         }
+        jvmMain.dependencies {
+            // The app brings it, see NucleusHost.kt.
+            compileOnly(libs.nucleus)
+        }
         jvmTest.dependencies {
             implementation(kotlin("test"))
             implementation(project(":overdub-apk"))
-            val os =
-                when {
-                    System.getProperty("os.name").startsWith("Mac") -> "macos"
-                    System.getProperty("os.name").startsWith("Windows") -> "windows"
-                    else -> "linux"
-                }
-            val arch =
-                if (System.getProperty("os.arch") in listOf("arm64", "aarch64")) "arm64" else "x64"
-            runtimeOnly(
-                "org.jetbrains.compose.desktop:desktop-jvm-$os-$arch:${libs.versions.compose.get()}"
-            )
+            runtimeOnly(desktopNatives)
         }
     }
 }
+
+// Like the Kotlin code next to it.
+tasks.withType<JavaCompile>().configureEach { options.release = 17 }
 
 configurations
     .matching { it.isCanBeResolved && it.name.startsWith("jvm") && it.name.endsWith("Classpath") }

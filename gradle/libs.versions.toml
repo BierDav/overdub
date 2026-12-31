@@ -6,8 +6,10 @@ kotlin24 = "2.4.21"
 compose = "1.13.0"
 coroutines = "1.11.0"
 serialization = "1.13.0"
+nucleus = "3.0.9"
 
 clikt = "5.2.1"
+jna = "5.18.1"
 # The hashes in modules/dev/build.gradle.kts belong to it.
 iroh = "2.0.0"
 r8 = "9.6.3"
@@ -24,6 +26,7 @@ spotless-gradle-plugin = { module = "com.diffplug.spotless:spotless-plugin-gradl
 clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
 iroh = { module = "computer.iroh:iroh", version.ref = "iroh" }
 iroh-android = { module = "computer.iroh:iroh-android", version.ref = "iroh" }
+jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 kotlin-compiler = { module = "org.jetbrains.kotlin:kotlin-compiler-embeddable", version.ref = "kotlin" }
 
 # What the small apps in the tests are compiled against
@@ -35,6 +38,7 @@ compose-runtime-desktop = { module = "org.jetbrains.compose.runtime:runtime-desk
 compose-ui-text-desktop = { module = "org.jetbrains.compose.ui:ui-text-desktop", version.ref = "compose" }
 coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 coroutines-core-jvm = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm", version.ref = "coroutines" }
+nucleus = { module = "dev.nucleusframework:nucleus.nucleus-application", version.ref = "nucleus" }
 kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect", version.ref = "kotlin" }
 r8 = { module = "com.android.tools:r8", version.ref = "r8" }
 

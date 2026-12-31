@@ -37,6 +37,24 @@ jobs:
           python3 scripts/generate-closures.py
           ./gradlew :overdub-runtime:spotlessApply --console=plain
           git diff --exit-code -- modules/runtime/src
+      # Here only because this job has time left.
+      - name: Start a display with a window manager
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy xvfb x11-utils openbox libgtk-3-0t64 libegl1 libgl1-mesa-dri
+          Xvfb :9 -screen 0 1600x1000x24 &
+          export DISPLAY=:9
+          timeout 20 sh -c 'until xdpyinfo > /dev/null 2>&1; do sleep 0.2; done'
+          openbox &
+          echo DISPLAY=:9 >> "$GITHUB_ENV"
+      - name: Test the controls in Nucleus windows
+        run: ./gradlew :overdub-dev-ui:jvmNucleusTest --console=plain
+      - name: Keep the reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reports of Lint
+          path: '**/build/reports/'
 
   compiler:
     name: ${{ matrix.name }}
@@ -150,7 +168,7 @@ jobs:
           - name: Windows agent tools
             os: windows-latest
             cache: windows
-            tasks: :overdub-cli:installDist :overdub-cli:test --tests '*GradleProcessTest*'
+            tasks: :overdub-cli:installDist :overdub-dev-ui:jvmNucleusTest :overdub-cli:test --tests '*GradleProcessTest*'
           # An older Xcode than the newest on purpose: it finds classes of a newer iOS that Overdub
           # must not link, see isObjCClass().
           - name: Sample for iOS
@@ -166,11 +184,11 @@ jobs:
         working-directory: ${{ matrix.directory || '.' }}
         shell: bash
         run: ./gradlew ${{ matrix.tasks }} --continue --console=plain
-      - name: Test the runtime on this Mac
+      - name: Test the runtime and the controls in Nucleus windows on this Mac
         if: matrix.name == 'Sample for iOS'
         run: >-
           ./gradlew :overdub-runtime:macosArm64Test :overdub-dev-ui:compileKotlinIosArm64
-          :overdub-dev-ui:compileKotlinIosSimulatorArm64 --continue --console=plain
+          :overdub-dev-ui:compileKotlinIosSimulatorArm64 :overdub-dev-ui:jvmNucleusTest --continue --console=plain
       - name: Check paired diagnostics and parallel agent scenes
         if: matrix.name == 'Sample' || matrix.name == 'Windows agent tools'
         shell: bash

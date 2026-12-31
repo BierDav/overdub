@@ -100,6 +100,20 @@ The upper-right gap stays open when the logo moves between Live and an open pose
 
 On Compose Desktop (JVM), a small icon floats to the left of the app window and follows it. Its colour and shape show the state. Point at it and it widens to show the status. Click it and the controls open in the same bubble, next to the app instead of on top of it. Click the status or press Escape to close them. The bubble grows away from the app and the icon stays under the pointer. Without room on the left it moves to the right of the app, and for a maximized window inside its upper left corner. The separate window leaves the app’s layout alone, and takes the keyboard only while the controls are open.
 
+#### Nucleus
+
+The same bubble floats next to a `DecoratedWindow` of [Nucleus](https://github.com/NucleusFramework/Nucleus), which opens its windows without AWT. An app adds nothing for that. Put the frame around the content of the main window, and open further windows from inside of it. They share its session and its bubble.
+
+```kotlin
+nucleusApplication {
+    DecoratedWindow(onCloseRequest = ::exitApplication) {
+        OverdubDevFrame(OverdubApp) { App() }
+    }
+}
+```
+
+It was built with Nucleus 3.0.9. On native Wayland an app cannot place its windows, so the bar stays inside the app there. `NUCLEUS_TAO_LINUX_RENDERER=x11` gives it the bubble. If the app hides its window but keeps it, the bubble stays on the screen: Nucleus does not report that. [ADR 0022](../decisions/0022-windows-of-other-toolkits.md) has the reasons.
+
 On Android TV the default `DevTvMode.Overlay` shows a compact status in the upper left. Menu opens the panel only if the app leaves both the press and release unhandled. Up and Down move between actions, Left and Right reach adjacent actions, and the centre button selects. Back goes up one level. Menu closes the panel. Confirmation pages initially focus the close button. The status itself stays out of normal D-pad navigation.
 
 ### TV players

@@ -3,7 +3,7 @@ package at.quickme.overdub.ui
 import androidx.compose.runtime.*
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.awt.ComposeDialog
-import androidx.compose.ui.input.key.*
+import androidx.compose.ui.awt.LocalAwtWindow
 import androidx.compose.ui.unit.*
 import java.awt.*
 import java.awt.GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT
@@ -12,20 +12,27 @@ import java.awt.event.*
 import java.awt.geom.RoundRectangle2D
 import kotlin.math.roundToInt
 
+/** The windows of Compose itself. */
+@OptIn(ExperimentalComposeUiApi::class)
+internal object AwtHost : WindowHost {
+    @Composable override fun isHere() = LocalAwtWindow.current != null
+
+    @Composable
+    override fun Beside(bubble: BubbleState) {
+        val owner = LocalAwtWindow.current ?: return
+        val window = remember(owner, bubble) { BubbleWindow(owner, bubble) }
+        DisposableEffect(window) {
+            window.start()
+            onDispose(window::close)
+        }
+        LaunchedEffect(window, bubble.takesKeys) { window.takeKeys(bubble.takesKeys) }
+    }
+}
+
 /** Follows the window of the app. The keyboard stays with the app until the controls open. */
 @OptIn(ExperimentalComposeUiApi::class)
-internal class BubbleWindow(
-    private val owner: Window,
-    onEscape: () -> Unit,
-    content: @Composable (BubbleWindow) -> Unit,
-) : ComponentAdapter(), WindowStateListener {
-    var iconRight by mutableStateOf(true)
-        private set
-
-    var maxHeight by mutableStateOf(MAX_HEIGHT.dp)
-        private set
-
-    private var room = Dimension(bubbleIcon.value.toInt(), bubbleIcon.value.toInt())
+private class BubbleWindow(private val owner: Window, private val bubble: BubbleState) :
+    ComponentAdapter(), WindowStateListener {
     private val device = owner.graphicsConfiguration.device
     private val isClear = device.isWindowTranslucencySupported(PERPIXEL_TRANSLUCENT)
     // Without a compositor Linux draws what is clear in black. A shape hides it, and lets clicks
@@ -43,33 +50,22 @@ internal class BubbleWindow(
             focusableWindowState = false
             isAutoRequestFocus = false
             if (isClear) isTransparent = true
-            setContent(
-                onKeyEvent = {
-                    val escape = it.key == Key.Escape && it.type == KeyEventType.KeyDown
-                    if (escape) onEscape()
-                    escape
-                }
-            ) {
-                content(this@BubbleWindow)
-            }
+            setContent(onKeyEvent = bubble::onKeyEvent) { bubble.Content() }
         }
 
     fun start() {
         owner.addComponentListener(this)
         owner.addWindowStateListener(this)
+        bubble.onRoom = ::follow
+        bubble.onShape = ::shape
         follow()
     }
 
-    fun resize(size: DpSize) {
-        room = Dimension(size.width.value.roundToInt(), size.height.value.roundToInt())
-        follow()
-    }
-
-    fun shape(size: DpSize) {
+    private fun shape(size: DpSize) {
         if (!hasShape) return
         val width = size.width.value.toDouble()
         val corner = 2.0 * bubbleCorner.value
-        val x = if (iconRight) dialog.width - width else 0.0
+        val x = if (bubble.iconRight) dialog.width - width else 0.0
         dialog.shape =
             RoundRectangle2D.Double(x, 0.0, width, size.height.value.toDouble(), corner, corner)
     }
@@ -98,10 +94,9 @@ internal class BubbleWindow(
                 width -= insets.left + insets.right
                 height -= insets.top + insets.bottom
             }
-        val place = placeBubble(owner.bounds, available, room, owner.insets.top)
-        iconRight = place.iconRight
-        maxHeight = minOf(MAX_HEIGHT, available.height).dp
-        if (dialog.bounds != place.bounds) dialog.bounds = place.bounds
+        val place = bubble.place(owner.bounds.toDp(), available.toDp(), owner.insets.top.dp)
+        val bounds = place.toAwt()
+        if (dialog.bounds != bounds) dialog.bounds = bounds
         if (!dialog.isVisible) dialog.isVisible = true
     }
 
@@ -116,54 +111,25 @@ internal class BubbleWindow(
     override fun windowStateChanged(e: WindowEvent) = follow()
 
     fun close() {
+        bubble.onRoom = {}
+        bubble.onShape = {}
         owner.removeWindowStateListener(this)
         owner.removeComponentListener(this)
         dialog.dispose()
     }
-
-    private companion object {
-        const val MAX_HEIGHT = 640
-    }
 }
+
+/** AWT counts in the unit that Compose calls dp. */
+private fun Rectangle.toDp() = DpRect(x.dp, y.dp, (x + width).dp, (y + height).dp)
+
+private fun DpRect.toAwt() =
+    Rectangle(
+        left.value.roundToInt(),
+        top.value.roundToInt(),
+        width.value.roundToInt(),
+        height.value.roundToInt(),
+    )
 
 private fun Component.takesKeys(): Component? =
     if (keyListeners.isNotEmpty()) this
     else (this as? Container)?.components?.firstNotNullOfOrNull { it.takesKeys() }
-
-internal data class BubblePlace(val bounds: Rectangle, val iconRight: Boolean)
-
-/**
- * Left of the app, otherwise right of it. An app that fills the screen has it inside its corner.
- * The side to which it grows leaves room for the controls, so the icon stays under the pointer.
- */
-internal fun placeBubble(
-    app: Rectangle,
-    screen: Rectangle,
-    size: Dimension,
-    titleHeight: Int,
-): BubblePlace {
-    val gap = 8
-    val icon = bubbleIcon.value.toInt()
-    val menu = bubbleMenu.value.toInt()
-    val left = app.x - gap - icon
-    val right = app.x + app.width + gap
-    val end = screen.x + screen.width
-    val (x, y) =
-        when {
-            left >= screen.x -> left to app.y
-            right + icon <= end -> right to app.y
-            else -> app.x + gap to app.y + titleHeight + gap
-        }
-    val fitsLeft = x + icon - menu >= screen.x
-    val fitsRight = x + menu <= end
-    val iconRight = fitsLeft && (x == left || !fitsRight)
-    val start = if (iconRight) x + icon - size.width else x
-    val bounds =
-        Rectangle(
-            start.coerceIn(screen.x, maxOf(screen.x, end - size.width)),
-            y.coerceIn(screen.y, maxOf(screen.y, screen.y + screen.height - size.height)),
-            size.width,
-            size.height,
-        )
-    return BubblePlace(bounds, iconRight)
-}

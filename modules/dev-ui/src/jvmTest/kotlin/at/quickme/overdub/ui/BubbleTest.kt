@@ -8,7 +8,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.*
-import java.awt.Dimension
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.image.BufferedImage
@@ -17,47 +16,58 @@ import javax.imageio.ImageIO
 import kotlin.test.*
 
 class BubbleTest {
-    private val screen = Rectangle(0, 0, 1600, 1000)
-    private val icon = Dimension(44, 44)
-    private val menu = Dimension(344, 400)
+    private val screen = rect(0, 0, 1600, 1000)
+    private val icon = DpSize(44.dp, 44.dp)
+    private val menu = DpSize(344.dp, 400.dp)
+
+    private fun rect(x: Int, y: Int, width: Int, height: Int) =
+        DpRect(DpOffset(x.dp, y.dp), DpSize(width.dp, height.dp))
 
     @Test
     fun `the bubble is left of the app and grows away from it`() {
-        val app = Rectangle(500, 100, 800, 600)
+        val app = rect(500, 100, 800, 600)
         assertEquals(
-            BubblePlace(Rectangle(448, 100, 44, 44), true),
-            placeBubble(app, screen, icon, 28),
+            BubblePlace(rect(448, 100, 44, 44), true),
+            placeBubble(app, screen, icon, 28.dp),
         )
         assertEquals(
-            BubblePlace(Rectangle(148, 100, 344, 400), true),
-            placeBubble(app, screen, menu, 28),
+            BubblePlace(rect(148, 100, 344, 400), true),
+            placeBubble(app, screen, menu, 28.dp),
         )
     }
 
     @Test
     fun `the icon stays in place when only it fits next to the app`() {
-        val app = Rectangle(60, 100, 800, 600)
+        val app = rect(60, 100, 800, 600)
         assertEquals(
-            BubblePlace(Rectangle(8, 100, 44, 44), false),
-            placeBubble(app, screen, icon, 28),
+            BubblePlace(rect(8, 100, 44, 44), false),
+            placeBubble(app, screen, icon, 28.dp),
         )
         assertEquals(
-            BubblePlace(Rectangle(8, 100, 344, 400), false),
-            placeBubble(app, screen, menu, 28),
+            BubblePlace(rect(8, 100, 344, 400), false),
+            placeBubble(app, screen, menu, 28.dp),
         )
     }
 
     @Test
     fun `without room on the left it is on the right or inside of the app`() {
-        val atTheEdge = Rectangle(0, 100, 800, 600)
-        assertEquals(Rectangle(808, 100, 44, 44), placeBubble(atTheEdge, screen, icon, 28).bounds)
-        assertEquals(Rectangle(8, 36, 44, 44), placeBubble(screen, screen, icon, 28).bounds)
+        val atTheEdge = rect(0, 100, 800, 600)
+        assertEquals(rect(808, 100, 44, 44), placeBubble(atTheEdge, screen, icon, 28.dp).bounds)
+        assertEquals(rect(8, 36, 44, 44), placeBubble(screen, screen, icon, 28.dp).bounds)
     }
 
     @Test
     fun `near the lower edge of the screen the controls move up`() {
-        val app = Rectangle(500, 800, 800, 200)
-        assertEquals(600, placeBubble(app, screen, menu, 28).bounds.y)
+        val app = rect(500, 800, 800, 200)
+        assertEquals(600.dp, placeBubble(app, screen, menu, 28.dp).bounds.top)
+    }
+
+    @Test
+    fun `the display of a window is the one with most of it`() {
+        val second = rect(1600, -200, 1920, 1080)
+        val across = rect(1500, 100, 800, 600)
+        assertEquals(second, listOf(screen, second).maxBy { overlap(it, across) })
+        assertEquals(0f, overlap(second, rect(100, 100, 800, 600)))
     }
 
     @Test
