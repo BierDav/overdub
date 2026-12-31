@@ -230,6 +230,7 @@ internal fun digestOf(library: File, folders: SourceFolders = SourceFolders()): 
                             path + file.inputStream().buffered().use { digest(path, it) }
                         }
                         .toList()
+                // Kotlin only warns about a file that is not there, so no error here.
                 !library.exists() -> emptyList()
                 library.extension in setOf("jar", "aar", "klib", "zip") ->
                     library.inputStream().buffered().use { names(ZipInputStream(it)) }

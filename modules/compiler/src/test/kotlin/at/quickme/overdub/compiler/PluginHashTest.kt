@@ -28,6 +28,8 @@ class PluginHashTest {
         val inner = File(dir, "inner").apply { mkdir() }
         File(inner, "b.class").writeText("b")
         val whole = hashOf(dir)
+        // Apps in a store have this value. If it changes, they lose their updates.
+        assertEquals("fb8e20fc2e4c3f24", whole)
         assumeTrue(inner.setReadable(false) && inner.listFiles() == null)
         try {
             assertFailsWith<IOException> { hashOf(dir) }
