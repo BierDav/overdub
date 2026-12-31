@@ -184,9 +184,10 @@ class Analysis(val gen: Gen) {
         private fun defaults(f: IrFunction, e: IrFunctionAccessExpression) {
             if (gen.isApp(f))
                 for (i in f.parameters.indices) if (e.arguments.getOrNull(i) == null)
-                    gen.defaultOf(f, i)?.let { d ->
-                        if (f.isInsideCode()) dep(f)
-                        else if (gen.rootsForDefaults.add(f)) gen.analyzeLater(f)
+                    gen.defaultOwner(f, i)?.let { owner ->
+                        if (owner.isInsideCode()) dep(owner)
+                        else if (gen.isApp(owner) && gen.rootsForDefaults.add(owner))
+                            gen.analyzeLater(owner)
                     }
         }
 

@@ -657,6 +657,7 @@ internal fun FnGen.args(fn: IrFunction, b: Int, arg: (Int, Int, Int) -> Boolean)
             if (owner != null && g.isOther(owner)) defaultOfOther(owner, i, ps, b, mask)
             else if (owner != null)
                 fromElsewhere {
+                    if (owner !== fn) bindInherited(owner, ps, b, saved)
                     val value = owner.parameters[i].defaultValue!!.expression
                     evTo(value, b + i, kindOf(ps[i].type))
                 }
@@ -756,6 +757,23 @@ private fun FnGen.suspendingCall(
     }
     op(Op.CALIS, 'I', g.suspending(fn), b)
     for (i in fn.parameters.indices) leaves(peek(i))
+}
+
+/** A default value that an override inherits uses the parameters of [owner]. */
+private fun FnGen.bindInherited(
+    owner: IrFunction,
+    ps: List<IrValueParameter>,
+    b: Int,
+    saved: MutableMap<Any, Any?>,
+) {
+    for ((j, p) in owner.parameters.withIndex()) {
+        val k = kindOf(p.type)
+        val given = kindOf(ps[j].type)
+        // `T` of the base can be an `Int` here
+        val at = if (k == given) b + j else tmp().also { conv(b + j, given, it, k) }
+        if (p.symbol !in saved) saved[p.symbol] = vars[p.symbol]
+        vars[p.symbol] = Loc(at, k, false)
+    }
 }
 
 /** Lets the module of [owner] compute the argument [i] that is left out. */

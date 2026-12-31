@@ -563,7 +563,13 @@ internal fun OverdubExtension.patch(
     // Native code casts to the old class what it takes out of a list. A parameter with the class
     // itself has another key instead.
     if (interp.isNotEmpty() || others.parts.any { it.classes.isNotEmpty() })
-        for (i in its) if (i.fn?.isInline != true && usesReplaced(i, g)) add(i)
+        for (i in its) if (i.fn?.isInline != true && usesReplaced(i, g)) {
+            if (o["full"] != "1" && kept(i.owner))
+                errs.add(
+                    "${i.loc}: ${i.key} always stays native because of `keep`, but it uses a class that the update replaces. Ship this in the next store build"
+                )
+            else add(i)
+        }
     // the code of an inline function belongs to its callers
     val looks =
         its.filter { it.fn?.isInline != true }.mapNotNull { i -> look(i, fns[i.key]?.first ?: -1) }
@@ -998,14 +1004,22 @@ private fun OverdubExtension.changedFiles(installed: Manifest): List<String> {
 
 private fun IrClass.isDeclared() = kind != ClassKind.ANNOTATION_CLASS
 
-/** Whether [i] has values of a class that the update replaces. */
+/**
+ * Whether [i] has values of a class that the update replaces. The code of an inline function and
+ * the default values that a call leaves out run in the caller or from there, so they count, too.
+ */
 private fun usesReplaced(i: Item, g: Gen): Boolean {
     var found = false
-    fun look(t: IrType) {
-        val c = t.classOrNull?.owner ?: return
-        if (g.isInterp(c) && !c.isInsideCode()) found = true
-        if (t.isArray()) (t as IrSimpleType).arguments.single().typeOrNull?.let(::look)
+    val inside = HashSet<IrElement>()
+    fun isReplaced(t: IrType): Boolean {
+        val c = t.classOrNull?.owner ?: return false
+        return (g.isInterp(c) && !c.isInsideCode()) ||
+            (t.isArray() &&
+                (t as IrSimpleType).arguments.single().typeOrNull?.let(::isReplaced) == true)
     }
+    fun mentions(t: IrType): Boolean =
+        isReplaced(t) ||
+            (t as? IrSimpleType)?.arguments.orEmpty().any { it.typeOrNull?.let(::mentions) == true }
     (i.fn ?: i.e)!!.acceptVoid(
         object : IrVisitorVoid() {
             override fun visitElement(element: IrElement) {
@@ -1013,13 +1027,28 @@ private fun usesReplaced(i: Item, g: Gen): Boolean {
             }
 
             override fun visitExpression(expression: IrExpression) {
-                look(expression.type)
+                if (isReplaced(expression.type)) found = true
                 super.visitExpression(expression)
             }
 
             override fun visitValueParameter(declaration: IrValueParameter) {
-                look(declaration.type)
+                if (isReplaced(declaration.type)) found = true
                 super.visitValueParameter(declaration)
+            }
+
+            private fun lookInto(code: IrElement) {
+                if (inside.add(code)) code.acceptVoid(this)
+            }
+
+            override fun visitFunctionAccess(expression: IrFunctionAccessExpression) {
+                val f = expression.symbol.owner
+                val left = f.parameters.indices.filter { expression.arguments[it] == null }
+                left.mapNotNull { g.defaultOf(f, it) }.forEach(::lookInto)
+                if (f.isInline) f.body?.let(::lookInto)
+                // Nobody sees this code in another module.
+                val isHidden = g.isOther(f) && (f.isInline || left.isNotEmpty())
+                if (isHidden && f.parameters.any { mentions(it.type) }) found = true
+                super.visitFunctionAccess(expression)
             }
         }
     )
