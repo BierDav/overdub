@@ -5,8 +5,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, t3/ci-under-5-minutes]
-    paths: ['.run-ci']
+    branches: [main]
   # A release tests its own version in the small apps.
   workflow_call:
     inputs:
@@ -73,7 +72,8 @@ jobs:
   plugin:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
-    timeout-minutes: 20
+    # Without a cache, a Mac takes this long.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -129,7 +129,7 @@ jobs:
     name: ${{ matrix.name }}
     if: ${{ !inputs.version }}
     runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
-    timeout-minutes: 15
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:

@@ -2,8 +2,7 @@
 name: Cache
 on:
   push:
-    branches: [main, t3/ci-under-5-minutes]
-    paths: ['.run-cache']
+    branches: [main]
 permissions:
   contents: read
 concurrency:
