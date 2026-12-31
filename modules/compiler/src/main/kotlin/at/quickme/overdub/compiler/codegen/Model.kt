@@ -190,6 +190,13 @@ fun IrSimpleFunction.isJavaCollectionMember() =
             }
         }
 
+/** Both versions of `toArray` in a Java collection. Kotlin's collections do not have them. */
+fun IrSimpleFunction.isToArray() =
+    name.asString() == "toArray" &&
+        parentAsClass.getAllSuperclasses().any {
+            it.kotlinFqName.asString().startsWith("kotlin.collections.")
+        }
+
 /** Protected functions and fields that a class inherits from library classes. */
 fun IrClass.protectedLibraryMembers(isApp: (IrClass) -> Boolean): List<IrDeclaration> {
     val r = LinkedHashSet<IrDeclaration>()

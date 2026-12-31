@@ -15,6 +15,7 @@ import at.quickme.overdub.compiler.codegen.hasInit
 import at.quickme.overdub.compiler.codegen.isAny
 import at.quickme.overdub.compiler.codegen.isInterop
 import at.quickme.overdub.compiler.codegen.isJavaCollectionMember
+import at.quickme.overdub.compiler.codegen.isToArray
 import at.quickme.overdub.compiler.codegen.isNativePointed
 import at.quickme.overdub.compiler.codegen.kindOf
 import at.quickme.overdub.compiler.codegen.no
@@ -861,8 +862,19 @@ class Thunks(
                     .filter { it.isFakeOverride }
             for ((_, fs) in sigs) {
                 // Without a super class the most derived version decides, not the one of Any.
-                val rep = if (root == null) fs.first { it !in led } else fs[0]
+                // With one, its code counts before an interface: `AbstractMutableList` has `add`
+                // from both `MutableList` and the class of Java.
+                val rep =
+                    if (root == null) fs.first { it !in led }
+                    else
+                        fs.takeIf { fs[0].parentAsClass.isInterface }
+                            ?.firstOrNull {
+                                !it.parentAsClass.isInterface && it.modality != Modality.ABSTRACT
+                            } ?: fs[0]
                 if (fs.any { it.modality == Modality.FINAL }) continue
+                // Kotlin/JVM generates `toArray` for every collection, also next to one that is here.
+                // It asks the members that a class of the update can override.
+                if (jvm && fs.any { it.isToArray() }) continue
                 // Kotlin 2.5 compiles `super.size` to an endless recursion when a Kotlin class sits
                 // between this class and a Java collection, so these members stay as they are; a
                 // patch class that overrides one is refused
