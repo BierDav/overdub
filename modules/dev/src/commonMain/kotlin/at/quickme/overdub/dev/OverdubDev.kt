@@ -4,11 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.OverdubHost
 
@@ -103,21 +99,20 @@ private fun DevContent(
     )
     val status by rememberUpdatedState(onStatus)
     val observer by rememberUpdatedState(tools)
-    var start by remember { mutableIntStateOf(0) }
-    val reloader = rememberHotReloader(host) { start++ }
+    val reloader = rememberHotReloader(host)
     val rendered = Overdub.active
     // An update belongs to the composition that started it, including across source switches.
     DisposableEffect(reloader) { onDispose { if (reloader.restore()) observer?.restored() } }
     LaunchedEffect(reloader, server, tools) {
         if (server == null) {
             // The previous wrapper can have been disposed after this one composed.
-            if (reloader.restore() || rendered !== Overdub.active) start++
+            if (reloader.restore() || rendered !== Overdub.active) reloader.startAgain()
             activity?.invoke(DevActivity(DevPhase.OFF))
             status(DevStatus.STOPPED)
             return@LaunchedEffect
         }
         // A selected checkout must never inherit another checkout's live preview.
-        if (activity != null && reloader.restore()) start++
+        if (activity != null && reloader.restore()) reloader.startAgain()
         val publicKey = server.removePrefix("overdub://dev/")
         val problem =
             when {
@@ -142,5 +137,5 @@ private fun DevContent(
             )
             .run { hold }
     }
-    key(start) { content() }
+    reloader.Content(content)
 }

@@ -133,7 +133,6 @@ private class Runner(
 ) {
     private lateinit var reloader: HotReloader
     private lateinit var ui: CoroutineScope
-    private var restart by mutableIntStateOf(0)
     private val scene =
         ImageComposeScene(
             fixture.width,
@@ -142,8 +141,8 @@ private class Runner(
             scope.coroutineContext,
         ) {
             ui = rememberCoroutineScope()
-            reloader = rememberHotReloader(host) { restart++ }
-            key(restart) { fixture.content() }
+            reloader = rememberHotReloader(host)
+            reloader.Content(fixture.content)
         }
     private var frame = 0L
     private var generation = UUID.randomUUID().toString()
@@ -216,24 +215,21 @@ private class Runner(
                 return problem("incompatible_revision")
             }
         draw()
-        val before = restart
         val job =
             ui.async(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     reloader.show(module)
-                    true
                 } catch (_: CrashedChange) {
-                    false
+                    null
                 }
             }
         while (!job.isCompleted) {
             draw()
             yield()
         }
-        val isShown = job.await()
+        val restarted = job.await()
         generation = UUID.randomUUID().toString()
-        if (!isShown) return problem("crashed")
-        return rendered(before != restart)
+        return rendered(restarted ?: return problem("crashed"))
     }
 
     fun rendered(restarted: Boolean): JsonObject {
