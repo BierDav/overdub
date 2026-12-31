@@ -19,6 +19,10 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 /**
  * Anybody can make up devices, and whoever has stolen a key and a token can upload as much as they
@@ -218,9 +222,80 @@ internal class LimitsTest : TestServer() {
         if (System.getenv("OVERDUB_TEST_DATABASE") != null) return@test // it takes no zero byte
         connect()
         publish()
-        db.use { run("UPDATE files SET label = ?", "\u0000" + "x".repeat(10_000)) }
+        for (length in listOf(3, 10_000)) {
+            db.use { run("UPDATE files SET label = ?", "\u0000" + "x".repeat(length)) }
+            Database(url).close()
+            assertEquals("without a name", rollout().builds.single().name)
+        }
+        number += 10
+        val code = UPDATE.replace("05312e342e30", "0500322e342e").hexToByteArray()
+        publish(listOf(signed(BUILD, number, code)))
+        assertEquals("2.4.", rollout().builds.single().name)
+    }
+
+    /** With PostgreSQL an earlier server may still run, and take the next one meanwhile. */
+    @Test
+    fun `a thief who goes on uploading does not hold up the start`() = test {
+        if (System.getenv("OVERDUB_TEST_DATABASE") != null) return@test // the trigger is for SQLite
+        connect()
+        publish()
+        db.use {
+            run(
+                """CREATE TRIGGER thief AFTER UPDATE OF label ON files WHEN (SELECT count(*) FROM files) < 500 BEGIN
+                INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan, created_by, created_at)
+                SELECT '0' || hex(randomblob(9)), app, title, (SELECT min(number) FROM rollouts) - 1, 'REPLACED', 0, 1, plan, 'x', 1
+                FROM rollouts WHERE id = NEW.rollout;
+                INSERT INTO files (name, rollout, build, label, is_back, content)
+                SELECT id, id, NEW.build, OLD.label, 0, NEW.content FROM rollouts ORDER BY number LIMIT 1; END"""
+            )
+            run("UPDATE files SET label = ? WHERE is_back = 0", "x".repeat(10_000))
+        }
         Database(url).close()
-        assertEquals("without a name", rollout().builds.single().name)
+        val files = db.use { count("SELECT count(*) FROM files") }
+        assertTrue(files < 20, "$files")
+    }
+
+    /** Somebody else is counting, and that takes long. */
+    @Test
+    fun `nobody waits for whoever counts the tables`() = test {
+        if (System.getenv("OVERDUB_TEST_DATABASE") == null) return@test
+        connect()
+        publish(listOf(signed(BUILD, number, update(BUILD))))
+        val update = number
+        db.use {
+            run("ANALYZE")
+            run(
+                """INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan, created_by, created_at)
+                SELECT 'x' || i, app, title, number - 5 * i, 'DONE', 0, 1, ?, 'x', created_at
+                FROM rollouts, generate_series(1, 40000) AS s(i)""",
+                AT_ONCE,
+            )
+            run(
+                """INSERT INTO files (name, rollout, build, label, is_back, content)
+                SELECT id, id, '$BUILD', 'x', 0, '' FROM rollouts WHERE id LIKE 'x%'"""
+            )
+        }
+        coroutineScope {
+            val isCounting = CompletableDeferred<Unit>()
+            val isDone = CompletableDeferred<Unit>()
+            launch {
+                db.use {
+                    run("LOCK TABLE rollouts, files IN SHARE UPDATE EXCLUSIVE MODE")
+                    isCounting.complete(Unit)
+                    runBlocking { isDone.await() }
+                }
+            }
+            isCounting.await()
+            val time = measureTime {
+                assertEquals(update, device(1))
+                newKey()
+                number += 10
+                withdraw()
+                assertEquals(number, device(2))
+            }
+            isDone.complete(Unit)
+            assertTrue(time < 20.seconds, "$time")
+        }
     }
 
     /** Two files for each rollout: there are fewer of these, and that is no reason to count. */

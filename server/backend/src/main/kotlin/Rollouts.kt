@@ -351,8 +351,6 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     ): Rollout {
         val id = UUID.randomUUID().toString()
         val time = now()
-        // on its own, before this holds anything
-        if (withdrawal != null) db.use { countAgain() }
         db.use {
             // so that a second one waits here until this one is done, also with PostgreSQL
             run("UPDATE apps SET id = id WHERE id = ?", app)
@@ -512,7 +510,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             // whoever signs it can call it anything, also nothing
             val label =
                 if (update.payload.contentEquals(Overdub.nothing(build))) ""
-                else name.ifBlank { "without a name" }.take(MAX_LABEL)
+                else name.replace("\u0000", "").ifBlank { "without a name" }.take(MAX_LABEL)
             Checked(file, update.number, update.order, update.isBack, build, label)
         } catch (e: PatchError) {
             throw Refused(e.message.orEmpty(), cause = e)

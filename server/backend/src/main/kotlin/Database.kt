@@ -62,16 +62,19 @@ class Database(url: String) : AutoCloseable {
      * server may have run in between. No app has such a build.
      *
      * One rollout at a time: it can be gigabytes, and a start that was stopped goes on there.
-     * Before the tables get a new index, which would only copy the builds.
+     * Before the tables get a new index, which would only copy the builds. Once through all of them
+     * and not again: with PostgreSQL, somebody can still upload more to an earlier server.
      */
     private fun Connection.shorten() {
         if (!has("files", "build")) return
-        val isTooLong = "octet_length(build) > $MAX_BUILD OR octet_length(label) > ${4 * MAX_LABEL}"
         val transaction = Transaction(this)
+        var last = ""
         do {
             val rollouts =
                 transaction.query(
-                    "SELECT DISTINCT rollout FROM files WHERE $isTooLong LIMIT 1000"
+                    """SELECT DISTINCT rollout FROM files WHERE rollout > ? AND
+                    (octet_length(build) > $MAX_BUILD OR $IS_BAD_LABEL) ORDER BY rollout LIMIT $AT_ONCE""",
+                    last,
                 ) {
                     it.getString(1)
                 }
@@ -83,12 +86,13 @@ class Database(url: String) : AutoCloseable {
                 // never empty: that is the name of the shipped app
                 transaction.run(
                     """UPDATE files SET label = coalesce(nullif(substr(label, 1, $MAX_LABEL), ''), 'without a name')
-                    WHERE rollout = ? AND octet_length(label) > ${4 * MAX_LABEL}""",
+                    WHERE rollout = ? AND ($IS_BAD_LABEL)""",
                     id,
                 )
                 commit()
+                last = id
             }
-        } while (rollouts.isNotEmpty())
+        } while (rollouts.size == AT_ONCE)
         commit()
     }
 
@@ -182,6 +186,10 @@ class Database(url: String) : AutoCloseable {
         const val ONE_AT_A_TIME = "one_rollout_at_a_time"
         /** The feed of an APK is the longest. */
         const val MAX_BUILD = 1_000
+        const val AT_ONCE = 1_000
+        /** For SQLite a text ends at a zero byte, so one that begins with it looks empty. */
+        const val IS_BAD_LABEL =
+            "octet_length(label) > ${4 * MAX_LABEL} OR octet_length(label) > 0 AND substr(label, 1, 1) = ''"
 
         /**
          * Apps compare the keys of two updates first and their numbers only after that, and so does
@@ -307,24 +315,18 @@ class Transaction(private val connection: Connection) {
      * many rows since then, it still expects one, and compares all rollouts with all files. That
      * takes minutes. Counting again takes less than a second. SQLite does not plan like that.
      *
-     * Nobody may wait for it who holds a row that others want.
-     *
-     * @param ifBelow only if it has counted fewer rows in one of the tables, and nobody else is
-     *   counting right now
+     * It waits for nobody. If somebody else is counting right now, it only does without such plans
+     * until the end of this transaction.
      */
-    fun countAgain(ifBelow: Int? = null) {
+    fun countAgain() {
         if (connection.metaData.databaseProductName != "PostgreSQL") return
-        if (ifBelow == null) {
-            run("ANALYZE rollouts, files")
-            return
-        }
-        val old =
+        fun isOld() =
             count(
                 """SELECT count(*) FROM pg_class
-                WHERE oid IN ('rollouts'::regclass, 'files'::regclass) AND reltuples < ?""",
-                ifBelow,
-            )
-        if (old > 0) run("ANALYZE (SKIP_LOCKED) rollouts, files")
+                WHERE oid IN ('rollouts'::regclass, 'files'::regclass) AND reltuples < $FEW_ROWS"""
+            ) > 0
+        if (isOld()) run("ANALYZE (SKIP_LOCKED) rollouts, files")
+        if (isOld()) run("SET LOCAL enable_nestloop = off")
     }
 
     private fun prepared(sql: String, values: Array<out Any?>) =
@@ -332,5 +334,8 @@ class Transaction(private val connection: Connection) {
             for ((i, value) in values.withIndex()) statement.setObject(i + 1, value)
         }
 }
+
+/** Fewer than there are if a build has very many files, see [updatesOf]. */
+private const val FEW_ROWS = 250
 
 fun ResultSet.longOrNull(column: String): Long? = getLong(column).takeUnless { wasNull() }
