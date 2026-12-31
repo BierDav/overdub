@@ -1,8 +1,10 @@
 # Changelog
 
-Until 1.0 every version can break the format of updates and manifests: build the app and its updates with the same version of Overdub.
+Until 1.0 every version can break the format of updates and manifests. From beta.10 on, a later version can update an app in the store as long as the format and the Kotlin version stay the same ([ADR 0024](docs/decisions/0024-another-version-of-the-plugin.md)).
 
 ## Unreleased
+
+## 0.1.0-beta.10 (2026-12-31)
 
 **The API for the first store release.** An app in the store keeps what it was built with, so this changes nearly every name once. Ship a new store build and record its release: the runtime, plugin and CLI have to be of the same version as always.
 
@@ -60,7 +62,7 @@ Keys that you pass to `start` take the place of those in the build file. So pass
 
 If telemetry starts after the updates, as in the iOS app, collect the events until then: `val events = Channel<UpdateEvent>(Channel.UNLIMITED)`, `onEvent = { events.trySend(it) }`, and read them in the coroutine that reports. In the UI, `OverdubApp.UpdateEffect()` takes the place of `confirmStartup()`.
 
-*If your app chooses between origins and shows a status* (like Element X), pass the directory, all keys and the server of the origin to the start. "Failed" and "up to date" can no longer be mixed up:
+*If your app chooses between origins and shows a status*, pass the directory, all keys and the server of the origin to the start. "Failed" and "up to date" can no longer be mixed up:
 
 ```kotlin
 // before
@@ -142,6 +144,7 @@ when (Updates.check().kind) {
 - `overdub dev` says what really became of a save. Before, it said "on the screen" also if the app had refused the change or crashed with it. Now it gives the reason or names the functions that crashed, and [`overdub agent events`](docs/agent-tools.md#inspect-a-process) has the same for apps without pairing. Update both `overdub` and the app.
 - `overdub dev` and the controls in the app name [what a change does not do in a running app](docs/proposals/hot-reload.md#what-a-running-app-does-not-show): code that only runs at the start, start values that stay, existing view models and remembered objects, and new routes of a `NavHost`. Before, it said only "on the screen". Update `overdub`, the Gradle plugin and the app.
 - `OverdubDevFrame(OverdubApp, connectAtStart = true)` connects to the build computer when the app starts, so nobody has to tap **Use the build computer** every time. It is off by default. See [In-app controls](docs/proposals/hot-reload.md#in-app-controls).
+- GitHub Releases and GHCR carry the CLI and Maven repository. Only stable versions will go to Maven Central. [Get beta.10](README.md#use-it-in-an-app) from GitHub Releases or `ghcr.io/bierdav/overdub:0.1.0-beta.10`. The server image is tagged `ghcr.io/bierdav/overdub-server:0.1.0-beta.10`.
 
 ## 0.1.0-beta.9 (2026-12-30)
 
@@ -154,7 +157,6 @@ when (Updates.check().kind) {
 - The [interpreter](docs/android-interpreter.md) handles the end of common inclusive range loops in one step. The update format stays the same.
 - [Refused updates](docs/diagnostics.md) now point to the helper that failed when its source is available, show the calls that led there and suggest how to change the code or the next store build.
 - [`overdub init`](docs/setup.md) adds the plugin and release to the app's Gradle Kotlin script and checks the result. `overdub doctor` shows Kotlin modules, targets and versions, and says whether a release has been recorded.
-- GitHub Releases and GHCR carry the CLI and Maven repository. Only stable versions will go to Maven Central. [Get beta.9](README.md#use-it-in-an-app) from GitHub Releases or `ghcr.io/bierdav/overdub:0.1.0-beta.9`. The server image is tagged `ghcr.io/bierdav/overdub-server:0.1.0-beta.9`.
 
 ## 0.1.0-beta.8 (2026-12-29)
 
