@@ -34,6 +34,12 @@ internal fun FnGen.call(e: IrCall, w: Int): Int {
     val r = call0(e, w)
     val rk = r.second
     val ek = kindOf(e.type)
+    if (e.type.isNothing()) {
+        // If it returns after all, because of a wrong cast, native code throws here as well.
+        val nothing = tmp()
+        emit(Op.NUL, nothing)
+        emit(Op.THR, nothing)
+    }
     // a function of type Unit leaves nothing in the register
     if (e.type.isUnit() && read) return d(w).also { emit(Op.UNT, it) }
     if (rk == ek || e.type.isNothing() || e.type.isUnit()) return r.first

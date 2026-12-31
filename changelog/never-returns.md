@@ -1,0 +1,1 @@
+- An update can contain a function that suspends and later has a branch with `error("…")` or another call that never returns, such as `val x = text ?: error("no text")`. Before, some of them were refused with "uses an argument after the call". This needs no new store build.
