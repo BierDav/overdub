@@ -15,6 +15,7 @@ internal fun MobileFrame(
     waitTrack: DevWaitTrack,
     modifier: Modifier,
     safe: WindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
+    icons: StatusIcons? = statusIcons(),
     content: @Composable () -> Unit,
 ) {
     // The reloader must invalidate the root composition, including the calling app.
@@ -40,6 +41,8 @@ internal fun MobileFrame(
                 waitTrack,
                 LocalDevDark.current ?: isSystemInDarkTheme(),
                 if (side) Placement.Rail else Placement.Top,
+                // Most of the icons are over the app next to a rail.
+                icons = icons.takeUnless { side },
             )
             Box(Modifier.consumeWindowInsets(used)) { content() }
         },

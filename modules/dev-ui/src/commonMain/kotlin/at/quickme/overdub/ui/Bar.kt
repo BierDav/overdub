@@ -15,6 +15,8 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
@@ -79,7 +81,12 @@ internal val DevPhase.title
             CRASHED -> "Preview crashed"
         }
 
-/** Place at the top edge of an edge-to-edge window. Paint first, then inset the content. */
+/**
+ * Place at the top edge of an edge-to-edge window. Paint first, then inset the content.
+ *
+ * While the bar is at the top, the status icons of Android and iOS follow [darkTheme] instead of
+ * the color that the app sets. They return to the app when the bar leaves.
+ */
 @Composable
 fun OverdubDevBar(
     activity: DevActivity,
@@ -90,7 +97,17 @@ fun OverdubDevBar(
     waitTrack: DevWaitTrack = DevWaitTrack.Ticks,
     darkTheme: Boolean = LocalDevDark.current ?: isSystemInDarkTheme(),
 ) {
-    StatusBar(activity, detail, onOpen, modifier, insets, waitTrack, darkTheme, Placement.Top)
+    StatusBar(
+        activity,
+        detail,
+        onOpen,
+        modifier,
+        insets,
+        waitTrack,
+        darkTheme,
+        Placement.Top,
+        icons = statusIcons(),
+    )
 }
 
 internal enum class Placement {
@@ -117,7 +134,14 @@ internal fun StatusBar(
     dark: Boolean,
     placement: Placement,
     open: Boolean = false,
+    icons: StatusIcons? = null,
 ) {
+    var atTop by remember { mutableStateOf(false) }
+    if (icons != null && atTop)
+        DisposableEffect(icons, dark) {
+            val held = icons.hold(overDark = dark)
+            onDispose { held.close() }
+        }
     val bubble = placement == Placement.BubbleLeft || placement == Placement.BubbleRight
     val rail = placement == Placement.Rail
     val compact = placement == Placement.Compact || bubble
@@ -141,6 +165,7 @@ internal fun StatusBar(
     }
     val surface =
         modifier
+            .onGloballyPositioned { atTop = it.positionInWindow().y <= 0f }
             .drawBehind {
                 drawRect(paper)
                 // Only the paint changes direction. Keep text, hit testing and insets upright.
