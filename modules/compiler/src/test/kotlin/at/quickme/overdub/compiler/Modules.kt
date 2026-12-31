@@ -148,7 +148,9 @@ internal class Modules(private val source: String, private val isShared: Boolean
                 "manifest" to manifest(m),
                 "out" to if (m.isApp) update.path else part(mode, m),
                 "report" to if (m.isApp) report.path else part(mode, m) + ".txt",
-            )
+            ) +
+                if (mode != "dev") emptyList()
+                else listOf("refreshed" to File(dir, "${m.name}.refreshed").path)
         }
         return messages
     }

@@ -56,6 +56,7 @@ class Product : First
 import shop.*
 fun show() = total() + twice(price()) + TAX
 fun title() = "title"
+fun label() = "label"
 fun read() = initial()
 fun other() = label(more().first())
 fun optionLabel() = option(1)
@@ -71,6 +72,37 @@ val top = read()
     val count = remember { 1 }
     return title() + (show() + count + top)
 }
+""",
+    # What hot reload makes again when a function behind it changes, without the function itself.
+    # Here and not in the app: a module with resources is always compared as a whole.
+    UI + "Hint.kt": 'package card\nfun hint() = "hint"\nfun movedHint() = "moved"\nfun far() = "far"\n',
+    UI + "Kept.kt": """package card
+import androidx.compose.runtime.*
+@Composable fun keptHere(): String = remember { hint() }
+@Composable fun rememberFar(): String = remember { far() }
+@Composable fun Frame(content: @Composable () -> Unit) { content() }
+@Composable fun Moved() { Frame { val text = remember { movedHint() }; SideEffect { println(text) } } }
+class Rows { fun item(row: @Composable () -> Unit) { println(row) } }
+@Composable fun Rows(content: Rows.() -> Unit) { Rows().content() }
+""",
+    # A function with a result has no group of its own, so what it keeps belongs to its caller.
+    # Rows do have one and run again on their own.
+    UI + "Near.kt": """package card
+import androidx.compose.runtime.*
+@Composable fun Near() { println(keptHere()) }
+@Composable fun Listing() { Rows { item { Row() } } }
+""",
+    UI + "Row.kt": """package card
+import androidx.compose.runtime.*
+@Composable fun Row() { println("row") }
+""",
+    APP + "Far.kt": """package client
+import androidx.compose.runtime.*
+import card.*
+fun toRow() = "row"
+@Composable fun keptFromAfar(): String = remember { label() }
+@Composable fun Far() { println(rememberFar()) }
+@Composable fun FarListing() { Rows { item { println(toRow()); Row() } } }
 """,
     APP + "Badge.kt": 'package client\nfun badge() = "new"\n',
     RESOURCE: '<resources><string name="hello">Hello</string></resources>',
@@ -220,6 +252,46 @@ def exercise(directory):
         check(label)
         put(path, BASE[path])
         check("revert " + label)
+
+    # A remembered value keeps its place in the update, so that undoing the edit shows, too.
+    hint = UI + "Hint.kt"
+    for label, path, before in [
+        ("same module", hint, '"hint"'),
+        ("another module", card, '"label"'),
+        ("another module, kept for a caller", hint, '"far"'),
+    ]:
+        for n, new in enumerate(('"b"', '"c"')):
+            edit(path, before, new)
+            log = check(f"remembered value, function in {label}, edit {n + 1}")
+            # The first edit has to look at functions in files that did not change.
+            if KOTLIN == "2.5.0":
+                assert ("[overdub] full module comparison" in log) == (n == 0), (label, n)
+        edit(screen, "count + top", "count + top + 1")
+        check("edit next to it")
+        put(screen, BASE[screen])
+        put(path, BASE[path])
+        check("undo")
+    kept = UI + "Kept.kt"
+    edit(kept, "remember { hint() }", "hint()")
+    check("a caller is not needed any more")
+    put(kept, BASE[kept])
+    check("and needed again")
+    for n, new in enumerate(('"b"', '"c"')):
+        edit(UI + "Row.kt", '"row"', new)
+        log = check(f"row of a list, edit {n + 1}")
+        if KOTLIN == "2.5.0":
+            assert "[overdub] full module comparison" not in log
+    put(UI + "Row.kt", BASE[UI + "Row.kt"])
+    edit(hint, '"hint"', '"lost"')
+    shutil.rmtree(fast / "ui/build/overdub/incremental")
+    assert WHOLE in check("remembered value after a lost cache")
+    edit(hint, '"moved"', '"b"')
+    check("remembered value in moved content")
+    edit(card, '"title"', '"t"')
+    check("edit next to moved content")
+    for path in (hint, card):
+        put(path, BASE[path])
+    check("undo in moved content")
 
     added = UI + "Added.kt"
     put(added, "package card\nfun added() = 42")

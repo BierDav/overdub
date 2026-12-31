@@ -36,7 +36,7 @@ class NativeAppTest {
         app.write("src/commonMain/kotlin/App.kt", app(""))
         app.useGradleOfThisBuild()
         assertEquals(
-            "taps 0, taps 1, clicks 1, clicks 2",
+            "taps aa 0, taps aa 1, clicks bb 1, clicks bb 2",
             reload { app.write("src/commonMain/kotlin/App.kt", app(CHANGES)) },
         )
 
@@ -149,9 +149,17 @@ class NativeAppTest {
 
             fun changing(): String { $body }
 
+            fun word() = "${if (new) "b" else "a"}"
+
+            // Like a drawing: only another lambda makes it again. Native code has one for all calls.
+            @Composable fun drawn(draw: () -> String) = remember(draw) { draw() }
+
+            // An edit of word() has to show here, although nothing in this function changes.
+            @Composable fun words() = remember { word() } + drawn { word() }
+
             @Composable fun App(show: @Composable (String, () -> Unit) -> Unit) {
                 var taps by remember { mutableStateOf(0) }
-                show("${if (new) "clicks" else "taps"} " + taps) { taps++ }
+                show("${if (new) "clicks" else "taps"} " + words() + " " + taps) { taps++ }
             }
             $changes
             """

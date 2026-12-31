@@ -123,6 +123,19 @@ internal class Part(
     var stateless: Set<String> = emptySet()
     var reload: List<ReloadItem> = emptyList()
 
+    /**
+     * Leaves out the functions that are here only to make a remembered value again. They must not
+     * be the reason that an update is refused.
+     */
+    fun leaveStale() {
+        val ids = reload.mapTo(HashSet()) { it.refreshed } - -1
+        if (ids.isEmpty()) return
+        entries.removeAll { it.id in ids }
+        reload = reload.map {
+            if (it.refreshed >= 0) ReloadItem(it.names, it.uses, null, it.group) else it
+        }
+    }
+
     /** Edits used here from compile-only modules that downstream compilers may not see. */
     var affectedUses: Set<String> = emptySet()
 

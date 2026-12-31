@@ -35,7 +35,13 @@ import org.jetbrains.kotlin.ir.visitors.*
  *
  * @property keys the keys of the groups, first that of the function itself
  */
-internal class Slots(val keys: List<IrConst>, val shape: String, val calls: List<ComposableCall>) {
+internal class Slots(
+    val keys: List<IrConst>,
+    val shape: String,
+    val calls: List<ComposableCall>,
+    /** Flags of an argument that became a constant only after Compose had looked at it. */
+    val folded: List<IrConst>,
+) {
     val arguments
         get() = calls.flatMap { it.arguments.entries }.associate { it.key to it.value }
 }
@@ -49,8 +55,15 @@ internal class Slots(val keys: List<IrConst>, val shape: String, val calls: List
  * @property name the called function, which of its calls this is, and which of its flags
  * @property arguments a hash of the source code of every such argument, by [name] plus its first
  *   bit in the flags, and by [name] alone which arguments these are
+ * @property constants the code of these arguments, by [name] plus the bit
  */
-internal class ComposableCall(val flags: IrConst?, val name: Int, val arguments: Map<Int, Int>)
+internal class ComposableCall(
+    val call: IrCall,
+    val flags: IrConst?,
+    val name: Int,
+    val arguments: Map<Int, Int>,
+    val constants: Map<Int, List<IrExpression>>,
+)
 
 /** The [Slots] that the installed app has, from its manifest. */
 internal class InstalledSlots(val keys: List<Int>, val shape: String, val calls: Map<Int, Int>)
@@ -59,12 +72,19 @@ internal class InstalledSlots(val keys: List<Int>, val shape: String, val calls:
 internal fun slots(
     f: IrFunction,
     installed: Map<Int, Int> = emptyMap(),
-    replacements: MutableMap<IrConst, Int>? = null,
+    text: (IrElement) -> String,
+): Slots? = slotsWithin(f, installed, text)?.takeIf { it.keys.isNotEmpty() }
+
+/** The same also without a group, then with no [Slots.keys]. Null if [f] is not composable. */
+internal fun slotsWithin(
+    f: IrFunction,
+    installed: Map<Int, Int>,
     text: (IrElement) -> String,
 ): Slots? {
     if (!f.isComposable()) return null
     val keys = ArrayList<IrConst>()
     val calls = ArrayList<ComposableCall>()
+    val foldedFlags = ArrayList<IrConst>()
     val count = HashMap<String, Int>()
     val self = Keys.forAll(Keys.fn(f))
     val shape = StringBuilder()
@@ -78,6 +98,7 @@ internal fun slots(
         val n = count.merge(callee, 1, Int::plus)
         val flags = ArrayList<IrConst?>()
         val sources = ArrayList<String>()
+        val values = ArrayList<IrExpression?>()
         for ((p, a) in t.parameters.zip(e.arguments)) {
             val name = p.name.asString()
             if (name.startsWith("\$changed")) {
@@ -89,7 +110,10 @@ internal fun slots(
             } else if (name.startsWith("\$default")) {
                 if (a is IrConst && a.value != 0)
                     shape.append("default $callee $n $name ").append(a.value)
-            } else if (name != "\$composer") sources.add(a?.let(::source).orEmpty())
+            } else if (name != "\$composer") {
+                sources.add(a?.let(::source).orEmpty())
+                values.add(a)
+            }
             // UIKitView, AndroidView and the like call this once and keep the view
             if (name == "factory" && a != null) shape.append('f').append(source(a))
         }
@@ -101,7 +125,7 @@ internal fun slots(
             val folded =
                 if (call + 1 in installed) e.foldedStringFlags(single, i, sources.size) else null
             val flag = folded ?: original
-            if (folded != null) replacements?.put(folded, 6)
+            folded?.let(foldedFlags::add)
             val static = if (folded != null) listOf(1) else flag?.let(::staticBits).orEmpty()
             // A call with only constants needs no comparison slots. Adding or removing one
             // should leave the other remembered values alone.
@@ -111,7 +135,12 @@ internal fun slots(
                 val source = if (single) sources.getOrNull(i * 10 + bit / 3) else null
                 call + bit to (source ?: "$sources").hashCode()
             }
-            calls.add(ComposableCall(flag, call, arguments + (call to static.hashCode())))
+            val constants = static.associate { bit ->
+                val value = if (single) listOf(values.getOrNull(i * 10 + bit / 3)) else values
+                call + bit to value.filterNotNull()
+            }
+            val all = arguments + (call to static.hashCode())
+            calls.add(ComposableCall(e, flag, call, all, constants))
         }
     }
     f.acceptChildrenVoid(
@@ -126,8 +155,7 @@ internal fun slots(
                 val constant = expression.arguments.getOrNull(key) as? IrConst
                 when {
                     // a remembered value with another calculation starts again, like in React
-                    t.kotlinFqName.asString() == "androidx.compose.runtime.cache" &&
-                        t.parameters.size == 3 -> {
+                    t.isCache() -> {
                         shape.append('r').append(text(expression))
                         expression.usedByCalculation().forEach { shape.append(text(it)) }
                     }
@@ -147,8 +175,12 @@ internal fun slots(
             }
         }
     )
-    return if (keys.isEmpty()) null else Slots(keys, sha(shape.toString()), calls)
+    return Slots(keys, sha(shape.toString()), calls, foldedFlags)
 }
+
+/** What Compose makes of `remember` and of a lambda that captures something. */
+internal fun IrFunction.isCache() =
+    kotlinFqName.asString() == "androidx.compose.runtime.cache" && parameters.size == 3
 
 /** Kotlin can fold a concatenation after Compose has marked its only argument as computed. */
 private fun IrCall.foldedStringFlags(single: Boolean, indexOfMask: Int, size: Int): IrConst? {
@@ -172,7 +204,7 @@ private fun IrExpression.staticFlags(): IrConst? =
         else -> null
     }
 
-private fun IrFunction.isComposable() = parameters.any { it.name.asString() == "\$composer" }
+internal fun IrFunction.isComposable() = parameters.any { it.name.asString() == "\$composer" }
 
 /**
  * What a remembered value is made from: the local values, functions and classes that its
@@ -180,7 +212,7 @@ private fun IrFunction.isComposable() = parameters.any { it.name.asString() == "
  * Compose calculates it again if a value in its condition changes. It leaves out what it takes for
  * constant, such as `val step = 1`, but an update can change that.
  */
-private fun IrCall.usedByCalculation(): List<IrElement> {
+internal fun IrCall.usedByCalculation(): List<IrElement> {
     val (condition, calculation) = arguments.takeLast(2)
     val watched = HashSet<IrElement>()
     condition?.acceptVoid(LocalUses { watched.add(it) })
@@ -253,6 +285,9 @@ internal class DirtyGroup(
     val installedCalls: Map<Int, Int>,
 )
 
+/** A [Site] in the graph of [ReloadItem]s. An unprepared one keeps what it has. */
+internal class SiteUse(val name: Int, val isPrepared: Boolean, val uses: Set<String>)
+
 /**
  * A function or a start value, as far as hot reload has to know it.
  *
@@ -262,17 +297,38 @@ internal class DirtyGroup(
  * @param reason its hash if it is another one than in the installed app
  * @param group set for a composable function that Compose can run again on its own; its
  *   [DirtyGroup.code] is still empty
+ * @param sites what the [group], or that of its callers, keeps from it, without [SiteUse.uses] if
+ *   it can never be made again
+ * @param refreshed its number in the installed app if it is in the update only because of sites, or
+ *   -1
+ * @param isStuck whether the update cannot contain it because of sites
+ * @param isChanged false if the [reason] is only that it can be another one on another phone
  */
 internal class ReloadItem(
     val names: Set<String>,
     val uses: Set<String>,
     val reason: String?,
     val group: DirtyGroup?,
+    val sites: List<SiteUse> = emptyList(),
+    val refreshed: Int = -1,
+    val isStuck: Boolean = false,
+    val isChanged: Boolean = false,
 ) {
+    val keepsForCallers
+        get() = group == null && sites.any { it.isPrepared }
+
     fun write(o: DataOutputStream) {
         o.many(names) { o.text(it) }
         o.many(uses) { o.text(it) }
         o.text(reason.orEmpty())
+        o.many(sites) { s ->
+            o.writeInt(s.name)
+            o.writeBoolean(s.isPrepared)
+            o.many(s.uses) { o.text(it) }
+        }
+        o.writeInt(refreshed)
+        o.writeBoolean(isStuck)
+        o.writeBoolean(isChanged)
         o.writeBoolean(group != null)
         if (group == null) return
         o.writeInt(group.key)
@@ -290,14 +346,21 @@ internal class ReloadItem(
             val names = i.many { i.text() }.toSet()
             val uses = i.many { i.text() }.toSet()
             val reason = i.text().ifEmpty { null }
-            if (!i.readBoolean()) return ReloadItem(names, uses, reason, null)
+            val sites = i.many {
+                SiteUse(i.readInt(), i.readBoolean(), i.many { i.text() }.toSet())
+            }
+            val refreshed = i.readInt()
+            val isStuck = i.readBoolean()
+            val isChanged = i.readBoolean()
+            if (!i.readBoolean())
+                return ReloadItem(names, uses, reason, null, sites, refreshed, isStuck, isChanged)
             val key = i.readInt()
             val entry = i.readInt()
             val shape = i.text()
             val installedShape = i.text().ifEmpty { null }
             val (calls, installedCalls) = List(2) { i.many { i.readInt() to i.readInt() }.toMap() }
             val group = DirtyGroup(key, entry, "", shape, installedShape, calls, installedCalls)
-            return ReloadItem(names, uses, reason, group)
+            return ReloadItem(names, uses, reason, group, sites, refreshed, isStuck, isChanged)
         }
 
         /** An unchanged helper in a dependency can still call an edited function. */
@@ -319,42 +382,109 @@ internal class ReloadItem(
         }
 
         /**
+         * The names of what changed and of all that uses it, up to the composable functions that
+         * run again on their own.
+         */
+        fun reached(items: List<ReloadItem>): Set<String> {
+            val own = items.filter { it.group == null }
+            val open = own.filter { it.isChanged }.flatMapTo(ArrayDeque()) { it.names }
+            val reached = HashSet<String>()
+            if (open.isEmpty()) return reached
+            val callers = HashMap<String, MutableList<ReloadItem>>()
+            for (i in own) for (n in i.uses) callers.getOrPut(n) { ArrayList() }.add(i)
+            while (open.isNotEmpty()) {
+                val name = open.removeFirst()
+                if (reached.add(name)) for (i in callers[name].orEmpty()) open.addAll(i.names)
+            }
+            return reached
+        }
+
+        /** Those with a group that keeps a prepared value of a function without one. */
+        fun callers(items: List<ReloadItem>): Set<ReloadItem> {
+            val open = items.filter { it.keepsForCallers }.flatMapTo(ArrayDeque()) { it.names }
+            val found = LinkedHashSet<ReloadItem>()
+            if (open.isEmpty()) return found
+            val users = HashMap<String, MutableList<ReloadItem>>()
+            for (i in items) for (n in i.uses) users.getOrPut(n) { ArrayList() }.add(i)
+            val seen = HashSet<String>()
+            while (open.isNotEmpty()) {
+                val name = open.removeFirst()
+                if (seen.add(name))
+                    for (i in users[name].orEmpty()) if (i.group == null) open.addAll(i.names)
+                    else found.add(i)
+            }
+            return found
+        }
+
+        fun byName(items: List<ReloadItem>): Map<String, List<ReloadItem>> {
+            val all = HashMap<String, ArrayList<ReloadItem>>()
+            for (i in items) for (n in i.names) all.getOrPut(n) { ArrayList() }.add(i)
+            return all
+        }
+
+        /** Everything behind [uses], up to the composable functions that run again themselves. */
+        fun behind(
+            uses: Collection<String>,
+            byName: Map<String, List<ReloadItem>>,
+        ): Set<ReloadItem> {
+            val found = LinkedHashSet<ReloadItem>()
+            val open = uses.flatMapTo(ArrayDeque()) { byName[it].orEmpty() }
+            while (open.isNotEmpty()) {
+                val i = open.removeFirst()
+                if (i.group == null && found.add(i)) for (n in i.uses) byName[n]?.let(open::addAll)
+            }
+            return found
+        }
+
+        /**
          * The composable functions for which something that changed matters, with a hash of all of
          * that. Two updates with the same hash for a function look the same there.
          */
         fun dirty(parts: List<Part>): List<DirtyGroup> {
-            val byName = HashMap<String, ArrayList<ReloadItem>>()
-            for (p in parts) for (i in p.reload) for (n in i.names) byName
-                .getOrPut(n) { ArrayList() }
-                .add(i)
-            return parts.flatMap { p -> p.reload.mapNotNull { dirty(it, byName, p) } }
+            val byName = byName(parts.flatMap { it.reload })
+            return parts.flatMap { p ->
+                val ids = p.entries.mapTo(HashSet()) { it.id }
+                p.reload.mapNotNull { i ->
+                    val entry = i.group?.entry ?: return@mapNotNull null
+                    dirty(i, byName, p, isInUpdate = entry < 0 || entry in ids)
+                }
+            }
         }
 
         private fun dirty(
             item: ReloadItem,
             byName: Map<String, List<ReloadItem>>,
             part: Part,
+            isInUpdate: Boolean,
         ): DirtyGroup? {
             val own = item.group ?: return null
-            val behind = LinkedHashSet<ReloadItem>()
-            val open = ArrayDeque(listOf(item))
-            while (open.isNotEmpty()) {
-                val i = open.removeFirst()
-                // another composable function with a group runs again on its own
-                if (i !== item && i.group != null || !behind.add(i)) continue
-                for (n in i.uses) byName[n]?.let(open::addAll)
-            }
-            val reasons = behind.mapNotNull { it.reason }.sorted()
+            // another composable function with a group runs again on its own
+            val behind = behind(item.uses, byName) + item
+            // The runtime asks the function with the group, so the others need it in the update.
+            val more = if (isInUpdate) behind.filter { it.keepsForCallers } else emptyList()
+            val sites =
+                (item.sites + more.flatMap { it.sites }).associate { site ->
+                    val code = if (site.isPrepared) behind(site.uses, byName) else emptySet()
+                    site.name to code.mapNotNull { it.reason }.sorted()
+                }
+            val reasons = (behind.mapNotNull { it.reason } + sites.values.flatten()).distinct()
+            // An argument already has a hash of its own source.
+            val calls =
+                own.calls +
+                    sites.mapValues { (name, code) ->
+                        (own.calls[name] ?: 0) + if (code.isEmpty()) 0 else code.hashCode()
+                    }
             return if (reasons.isEmpty()) null
             else
                 DirtyGroup(
                     own.key,
                     if (own.entry < 0) -1 else part.at(own.entry),
-                    sha(reasons.joinToString("\n")),
+                    sha(reasons.sorted().joinToString("\n")),
                     own.shape,
                     own.installedShape,
-                    own.calls,
-                    own.installedCalls,
+                    calls,
+                    // the installed app knows nothing of a new argument
+                    (sites.keys - own.calls.keys).associateWith { 0 } + own.installedCalls,
                 )
         }
     }
@@ -367,7 +497,7 @@ internal class ReloadItem(
 internal class HotReload(
     private val items: List<Item>,
     private val installed: Map<String, InstalledSlots>,
-    text: (IrElement) -> String,
+    private val refresh: Refresh,
 ) {
     /** What to write instead of the constant keys of groups, see [Gen.groupKeys]. */
     val keptKeys = IdentityHashMap<IrConst, Int>()
@@ -378,13 +508,13 @@ internal class HotReload(
     private val slots = IdentityHashMap<Item, Slots>()
 
     init {
-        for (i in items) i.fn?.let { f ->
-            slots(f, installed[i.key]?.calls.orEmpty(), keptKeys, text)?.let { slots[i] = it }
-        }
+        for (i in items) if (i.fn != null) refresh.slotsOf(i).first?.let { slots[i] = it }
+        callFlags += refresh.flags
         // Compose derives the keys of groups from their place in the source file, so an edit would
         // give new keys to all groups behind it, and their state would be lost. Groups that have
         // the same shape as before get the same keys as before.
         for ((item, own) in slots) {
+            for (flags in own.folded) keptKeys[flags] = 6
             for (call in own.calls) call.flags?.let { callFlags[it] = call.name }
             val old = installed[item.key]?.takeIf { it.shape == own.shape }
             for ((n, key) in own.keys.withIndex()) keptKeys[key] =
@@ -397,20 +527,33 @@ internal class HotReload(
      * @param different the changed and the new ones
      * @param at the number of a function in the installed app, -1 for a new one
      * @param more code that other modules use, by name
+     * @param changed those of [different] that are not there only for another phone
      */
     fun items(
         different: Set<Item>,
         at: (Item) -> Int,
         more: Map<String, GFn>,
+        changed: Set<Item> = different,
     ): List<ReloadItem> {
         fun Set<String>.forAll() = mapTo(LinkedHashSet(), Keys::forAll)
         return items.map { i ->
+            // the code of an inline function belongs to its callers
+            val group = slots[i]?.takeIf { i.fn?.isInline != true }?.let { group(i, it, at(i)) }
             ReloadItem(
                 names(i).forAll(),
                 uses(i.g).forAll(),
                 if (i in different) i.key + "=" + i.hash else null,
-                // the code of an inline function belongs to its callers
-                slots[i]?.takeIf { i.fn?.isInline != true }?.let { group(i, it, at(i)) },
+                group,
+                if (i.fn == null) emptyList()
+                else
+                    refresh.slotsOf(i).second.map { s ->
+                        if (refresh.canPrepare(i, s))
+                            SiteUse(s.name, refresh.isPrepared(s), s.uses.forAll())
+                        else SiteUse(s.name, false, emptySet())
+                    },
+                if (refresh.isOnlyRefreshed(i)) i.id else -1,
+                isStuck = i.fn != null && !refresh.canPrepare(i),
+                isChanged = i in changed,
             )
         } + more.map { (name, f) -> ReloadItem(setOf(name).forAll(), uses(f).forAll(), null, null) }
     }
@@ -435,7 +578,16 @@ internal class HotReload(
                 "fn:" + Keys.fn(it)
             }
         val p = (i.owner as? IrField)?.correspondingPropertySymbol?.owner
-        return listOfNotNull(p?.getter, p?.setter).mapTo(linkedSetOf(i.key)) { "fn:" + Keys.fn(it) }
+        // it runs when somebody creates an object
+        val constructors =
+            when {
+                i.owner is IrConstructor -> listOf(i.owner)
+                i.params.isEmpty() -> emptyList()
+                else -> i.owner.parentClassOrNull?.constructors?.toList().orEmpty()
+            }
+        return (listOfNotNull(p?.getter, p?.setter) + constructors).mapTo(linkedSetOf(i.key)) {
+            "fn:" + Keys.fn(it)
+        }
     }
 
     private fun uses(code: GFn?): Set<String> {

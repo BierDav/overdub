@@ -356,6 +356,9 @@ internal class Link(
     }
 
     fun write(label: String): ByteArray {
+        // interpreted code could not tell the two classes apart
+        if (doubled.isNotEmpty() || mixed.isNotEmpty())
+            for (p in parts) if (p !== own || universal == null) p.leaveStale()
         val hostId = universal?.family ?: own.installed.hostId
         val entries = parts.flatMap { p -> p.entries.map { p to it } } + looks()
         for ((p, e) in entries) places[e.code] = p to e.where

@@ -337,6 +337,9 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 .withPropertyName("overdub.arguments")
             doLast(DevArguments(arguments))
         } else if (mode != OverdubMode.HOST) outputs.dir(output).withPropertyName("overdub.output")
+        // An update from the cache could not undo what later ones have refreshed in the app.
+        if (mode == OverdubMode.DEV)
+            outputs.doNotCacheIf("depends on the updates before it") { true }
         // DevCompare owns the whole-module comparison only on the JVM in dev mode.
         if (this is KotlinCompile) incremental = incrementalDev
     }
@@ -429,7 +432,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         return project.tasks.register("overdubMode$suffix", SwitchMode::class.java) {
             this.mode.set(mode.name)
             last.set(build.file("overdub/mode/${target.name}.txt"))
-            written.from(output)
+            written.from(output, refreshed(project, target.name))
             if (arguments != null) written.from(arguments.map { it.asFile.parentFile })
             if (isUpdate) written.from(updateClasses)
             else
@@ -529,12 +532,18 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         if (mode == OverdubMode.PATCH || mode == OverdubMode.DEV) {
             if (isApp) option("label", releaseOf(project, overdub).get())
             option("report", output.file("report.txt").asFile.path)
+            if (mode == OverdubMode.DEV)
+                option("refreshed", refreshed(project, target).get().asFile.path)
             // Hot reload shows them as errors of the compiler.
             if (isApp && mode == OverdubMode.PATCH)
                 option("refused", output.file(CheckUpdate.REFUSED).asFile.path)
             if (isApp && full) option("full", "1")
         }
     }
+
+    /** Not an output of a task: Gradle would delete it together with the last update. */
+    private fun refreshed(project: Project, target: String): Provider<RegularFile> =
+        project.layout.buildDirectory.file("overdub/refreshed/$target.txt")
 
     private fun updateName(isApp: Boolean) = if (isApp) CheckUpdate.UPDATE else "part.ovd"
 

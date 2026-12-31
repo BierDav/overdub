@@ -242,6 +242,33 @@ internal fun OverdubExtension.patch(
     // Hot reload: the running app has kept the old ones, so the update needs fields of its own. The
     // functions that use them come into the update, too, and can tell others about the new ones.
     val movedLambdas = HashSet<IrProperty>()
+    /**
+     * Whether [some] can get a new value without a refusal: other modules do not see them, and
+     * nothing in the order of start values stands against it.
+     */
+    fun fits(some: Set<IrProperty>) =
+        some.none {
+            others.name.isNotEmpty() &&
+                it.parentClassOrNull?.holdsMovedLambdas() != true &&
+                it.isForOthers()
+        } &&
+            some
+                .mapTo(HashSet()) { it.parent }
+                .all { owner ->
+                    val (old, now) =
+                        when (owner) {
+                            is IrFile -> order[Keys.touch(owner)] to owner.declarations
+                            is IrClass ->
+                                if (owner in interp || owner.holdsMovedLambdas()) return@all true
+                                else order[Keys.cls(owner)] to owner.declarations
+                            else -> return@all false
+                        }
+                    val seq = s0.seq(now)
+                    fun problems(late: Set<IrProperty>) =
+                        s0.initDiff(old.orEmpty(), seq) { it.prop in late }.size
+                    problems(np) == problems(np + some)
+                }
+    val refresh = Refresh(o["refreshed"]?.let(::File), installed, pluginContext) { s0.text(it) }
     fun ofResource(i: Item): Boolean {
         var d: IrDeclaration = i.owner
         while (true) {
@@ -400,7 +427,7 @@ internal fun OverdubExtension.patch(
                     }
                 }
         if (o["mode"] == "dev") {
-            reload = HotReload(its, installed.slots) { s0.text(it) }
+            reload = HotReload(its, installed.slots, refresh)
             g.groupKeys = reload.keptKeys
             g.callFlags = reload.callFlags
         }
@@ -446,9 +473,21 @@ internal fun OverdubExtension.patch(
             g.drain()
             if (t.bad(f) != null) again = stubborn.add(x.c) || again
         }
+        // only now it is clear what changed
+        reload
+            ?.takeIf { !again }
+            ?.let { r ->
+                val different = (changed + fresh).toSet()
+                again =
+                    refresh.prepare(its, different, ::fits) {
+                        others.parts.flatMap { it.reload } + r.items(different, { -1 }, emptyMap())
+                    }
+                movedLambdas += refresh.moved
+            }
         if (!again) break
         Keys.isInterp = g::isInterp
     }
+    val refreshed = if (reload == null) emptyList() else refresh.finish(its, changed)
     // the generated files hold 100 texts each, so one text less moves others to another file
     val generated = resources.values.mapTo(HashSet()) { it.p }
     fun onlyResources(f: IrFile) =
@@ -523,6 +562,17 @@ internal fun OverdubExtension.patch(
             }
         }
     }
+    if (refreshed.isNotEmpty()) {
+        val problems = linkProblems(g, its, { it in offered }, roots = refreshed)
+        val stuck = refreshed.filter { problems[it.g!!] != null }
+        refresh
+            .leaveStale(stuck) {
+                others.parts.flatMap { it.reload } +
+                    reload!!.items((changed + fresh).toSet(), { -1 }, emptyMap())
+            }
+            .forEach(::add)
+    }
+    val reallyChanged = (changed - refreshed.toSet() + fresh).toSet()
     val universal = installed.family != null || o["universal"] != null
     val bodies = HashMap<Int, String>()
     if (universal) {
@@ -550,6 +600,7 @@ internal fun OverdubExtension.patch(
             bodies.remove(i.id)
         }
     } // benchmark: unchanged functions that shall run interpreted
+    refresh.forget(its)
     changed.sortBy { its.indexOf(it) }
     // nothing may be left out: every difference has to be in the patch, or the patch is refused
     for (i in changed) if (i.key in sync && i.g?.sync == false)
@@ -645,9 +696,10 @@ internal fun OverdubExtension.patch(
         val code = exporter.names.filterKeys { it.startsWith("default:") || it.startsWith("new:") }
         part.reload =
             r.items(
-                (changed + fresh).toSet(),
+                (changed - refreshed.toSet() + fresh).toSet(),
                 { fns[it.key]?.first ?: -1 },
                 code.mapNotNull { (k, f) -> (f as? GFn)?.let { k to it } }.toMap(),
+                reallyChanged,
             )
         if (others.name.isNotEmpty() && others.parts.any { it.isCompileOnly })
             part.affectedUses = part.reload.flatMapTo(linkedSetOf()) { it.uses }.intersect(affected)
@@ -791,6 +843,7 @@ internal fun neighborsOf(
     hasJava: Boolean = false,
 ): List<Part> {
     val places = own.installed.uses.keys.withIndex().associate { (i, name) -> name to i + 1 }
+    for (p in modules) if (p.exports.name !in places) p.leaveStale()
     val withJava =
         modules.filter { it.installed.contents.any(::isJava) } +
             listOfNotNull(own.takeIf { hasJava })
