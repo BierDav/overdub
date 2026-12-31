@@ -3,8 +3,7 @@ package at.quickme.overdub
 /** One HTTP check. The store commits [Download.latest] only after accepting the update. */
 internal class UpdateSource(
     private val host: OverdubHost,
-    private val reports: Reports,
-    private val running: () -> Current?,
+    private val report: (groups: Set<String>) -> Reports.Sent?,
     private val arrived: (Reports.Sent) -> Unit,
     private val offline: (String, Answer?) -> Unit,
 ) {
@@ -56,7 +55,7 @@ internal class UpdateSource(
     }
 
     private fun checkIn(address: String, groups: Set<String>): String? {
-        val sent = reports.checkIn(running(), groups) ?: return null
+        val sent = report(groups) ?: return null
         val answer = ask(address, sent.text.encodeToByteArray())
         val name = answer?.text
         if (name == null) offline("the server did not take the check-in", answer)

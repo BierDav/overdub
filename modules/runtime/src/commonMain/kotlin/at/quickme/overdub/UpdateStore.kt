@@ -37,11 +37,7 @@ internal class UpdateStore(
     /** An exception is about to end the app, which may take a moment. */
     @Volatile private var isEnding = false
 
-    /**
-     * What a crash has to add to the bad runs in the memory: 1 if this run is not one of them yet,
-     * and after [worked] those that it has taken away.
-     */
-    private var missing = 1
+    private val run = Run()
 
     private val isDownloading = AtomicBoolean(false)
 
@@ -87,7 +83,9 @@ internal class UpdateStore(
         memory = remembered()
         isReady = true
         isAlone = processes.enter()
-        giveUpOnBadUpdate(undecided = if (processes.tries()) 0 else 1)
+        val tried = memory.current?.number
+        val undecided = if (processes.tries()) 0 else 1
+        giveUpOnBadUpdate(undecided)
         takeNext()
         val module = firstGood() ?: return null
         val update = checkNotNull(memory.current)
@@ -96,9 +94,9 @@ internal class UpdateStore(
             return null
         }
         isOpened = withUi
-        if (withUi) missing = 0
+        run.begin(update, if (update.number == tried) undecided else 0)
         // An update may only run if the next start is sure to know about it.
-        if (!note(if (withUi) update.strikes + 1 else update.strikes)) {
+        if (!note(if (withUi) run.count(update) else update)) {
             report("cannot write to the folder for updates, so the app runs as shipped")
             return null
         }
@@ -120,8 +118,8 @@ internal class UpdateStore(
         if (running == null || isOpened) return
         isOpened = true
         change {
-            processes.tries()
-            it.copy(strikes = it.strikes + missing).also { missing = 0 }
+            run.begin(it, undecided = if (processes.tries()) 0 else 1)
+            run.count(it)
         }
     }
 
@@ -130,10 +128,7 @@ internal class UpdateStore(
         if (update == null || isEnding) return
         if (!update.worked || update.strikes != 0) {
             isOpened = true
-            change {
-                missing += it.strikes
-                it.copy(worked = true, strikes = 0)
-            }
+            change(run::worked)
         }
         processes.decided()
     }
@@ -183,8 +178,7 @@ internal class UpdateStore(
             when {
                 // also if the next start takes one away, because another process is still trying it
                 !it.worked -> it.copy(strikes = LIMIT_NEW + 1)
-                // at least 1: another process may have called `worked` since this run was counted
-                UNCAUGHT_ENDS_APP -> it.copy(strikes = maxOf(1, it.strikes + missing))
+                UNCAUGHT_ENDS_APP -> run.count(it)
                 else -> it
             }
         }
@@ -232,8 +226,7 @@ internal class UpdateStore(
     }
 
     private fun fetch(server: String, groups: Set<String>) {
-        val source =
-            UpdateSource(host, reports, ::running, { inFolder { reports.arrived(it) } }, ::offline)
+        val source = UpdateSource(host, ::checkIn, { inFolder { reports.arrived(it) } }, ::offline)
         val update = source.fetch(server, groups, folder.read(LATEST)?.decodeToString()) ?: return
         if (check(update.body, update.piece) == Answers.REFUSED) isPassing = true
         else
@@ -241,6 +234,11 @@ internal class UpdateStore(
                 if (update.latest == null) folder.delete(LATEST)
                 else folder.write(LATEST, update.latest.encodeToByteArray())
             }
+    }
+
+    /** Null if the files are those of a newer version of the app by now. */
+    private fun checkIn(groups: Set<String>): Reports.Sent? = processes.oneAtATime {
+        if (refresh()) reports.checkIn(running, groups) else null
     }
 
     fun accept(update: ByteArray): Boolean =
@@ -370,8 +368,8 @@ internal class UpdateStore(
                 folder.read(name)?.let(file::isSame) == true || folder.write(name, file.read())
             }
 
-    private fun note(strikes: Int): Boolean {
-        memory = memory.copy(current = memory.current?.copy(strikes = strikes))
+    private fun note(update: Current): Boolean {
+        memory = memory.copy(current = update)
         return save()
     }
 
@@ -443,6 +441,42 @@ internal class UpdateStore(
     }
 }
 
+/**
+ * This run of the app, and what of it is in [Current.strikes]. Other processes may have added their
+ * runs in the meantime, or have worked, which takes all of them away.
+ */
+private class Run {
+    /** Bad runs in a row before this one. */
+    private var before = 0
+
+    /** What a crash still has to add, as long as the memory is in the same [round]. */
+    private var missing = 1
+    private var round = 0
+
+    /** @param undecided runs in the memory that may still work */
+    fun begin(update: Current, undecided: Int) {
+        if (round != update.round) missing = 1
+        before = maxOf(0, update.strikes - undecided)
+        round = update.round
+    }
+
+    /** As one of the bad runs. More than once changes nothing. */
+    fun count(update: Current): Current {
+        if (round != update.round) missing = 1
+        val counted = update.copy(strikes = update.strikes + missing)
+        missing = 0
+        round = update.round
+        return counted
+    }
+
+    /** It is no bad run. If it still crashes later, it is one together with those before it. */
+    fun worked(update: Current): Current {
+        missing = 1 + if (round == update.round) before else 0
+        round = update.round + 1
+        return update.copy(worked = true, strikes = 0, round = round)
+    }
+}
+
 internal fun Folder.keepOnly(files: Set<String>) = names().filter { it !in files }.forEach(::delete)
 
 private fun fileOf(number: Long) = "$number.ovd"
@@ -464,7 +498,7 @@ internal data class Memory(
     val previous: Long? = null,
 ) {
     override fun toString(): String {
-        val c = current?.run { "$number ${if (worked) "worked" else "new"} $strikes" }
+        val c = current?.run { "$number ${if (worked) "worked" else "new"} $strikes:$round" }
         return "$VERSION $build $newest ${c ?: "- - -"} ${previous ?: "-"} $END"
     }
 
@@ -480,18 +514,31 @@ internal data class Memory(
             val p = text.split(' ')
             if (p.size != PARTS || p.first() != VERSION || p.last() != END) return null
             val number = p[3].toLongOrNull()
+            val counts = p[5].split(':').map { it.toIntOrNull() ?: 0 }
             return Memory(
                 build = p[1],
                 newest = p[2].toLongOrNull() ?: return null,
-                current = number?.let { Current(it, p[4] == "worked", p[5].toIntOrNull() ?: 0) },
+                current =
+                    number?.let {
+                        Current(it, p[4] == "worked", counts[0], counts.getOrElse(1) { 0 })
+                    },
                 previous = p[6].toLongOrNull(),
             )
         }
     }
 }
 
-/** @property strikes bad runs in a row, together with this one until it has worked */
-internal data class Current(val number: Long, val worked: Boolean, val strikes: Int) {
+/**
+ * @property strikes bad runs in a row, together with this one until it has worked
+ * @property round how often the update has worked, so that a process sees that another one has
+ *   begun to count again
+ */
+internal data class Current(
+    val number: Long,
+    val worked: Boolean,
+    val strikes: Int,
+    val round: Int = 0,
+) {
     val file
         get() = fileOf(number)
 }

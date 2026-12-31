@@ -69,7 +69,7 @@ class ProcessesTest {
         App(host, isPhone).also { it.ask("start $withUi") }
 
     private fun assertStrikes(number: Int) =
-        assertContains(folder.read("memory")!!.decodeToString(), " worked $number ")
+        assertContains(folder.read("memory")!!.decodeToString(), Regex(" worked $number\\b"))
 
     /** The app has worked with these updates. */
     private fun history(vararg numbers: Int) {
@@ -142,6 +142,66 @@ class ProcessesTest {
         start(isPhone = true).ask("worked")
         push.ask("crashed")
         assertStrikes(1)
+    }
+
+    @Test
+    fun `several exceptions in one process are one bad run`() {
+        history(1)
+        val app = start(isPhone = true)
+        app.ask("worked")
+        repeat(3) { app.ask("crashed") }
+        assertStrikes(1)
+        val push = start(withUi = false, isPhone = true)
+        repeat(2) { push.ask("crashed") }
+        assertStrikes(2)
+    }
+
+    @Test
+    fun `a crash after another process has worked does not bring back the runs before`() {
+        history(1)
+        badStarts(2)
+        val first = start(isPhone = true).apply { ask("worked") }
+        repeat(3) { start(isPhone = true).apply { ask("worked") }.kill() }
+        first.ask("crashed")
+        assertStrikes(1)
+    }
+
+    @Test
+    fun `every process counts only itself`() {
+        history(1)
+        val (first, second) = List(2) { start(isPhone = true) }
+        first.ask("worked")
+        second.ask("crashed")
+        first.ask("crashed")
+        assertStrikes(2)
+        start(isPhone = true).ask("worked")
+        val both = List(2) { start(isPhone = true) }
+        both.forEach { it.ask("worked") }
+        both.first().ask("crashed")
+        assertStrikes(1)
+    }
+
+    @Test
+    fun `a new update that works after a crash elsewhere can crash once more`() {
+        history(1)
+        start().apply { ask("accept 2") }.kill()
+        val app = start(isPhone = true)
+        start(withUi = false, isPhone = true).ask("crashed")
+        app.ask("worked")
+        app.ask("crashed")
+        assertStrikes(1)
+    }
+
+    @Test
+    fun `three bad runs are enough, also if two processes worked before`() {
+        history(1)
+        val (first, second) = List(2) { start(isPhone = true) }
+        second.ask("worked")
+        first.ask("worked")
+        badStarts(1)
+        first.ask("crashed")
+        badStarts(1)
+        assertEquals("shipped", start(isPhone = true).ask("running"))
     }
 
     @Test

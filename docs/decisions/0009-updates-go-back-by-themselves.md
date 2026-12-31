@@ -39,6 +39,8 @@ One exception is enough for a new update, because its users should not see a sec
 - *Trial:* a start holds it until `worked()`. As long as it is taken, the last start in the memory is not a failed one, because it may still work. This holds for one start only: if a third one begins within the same few seconds, the first two can count as failed.
 - *Alive:* every process shares it until its end. The files of older updates are only deleted by a start that is alone, because Android reads a font when it is drawn.
 
+Each process counts only its own run. The memory also says how often the update has worked. So a process sees that another one has started to count again, and a late crash does not bring back the bad runs from before that.
+
 What a process says about its update counts only while that is still the current one. A new process does not wait for the old ones: it takes the next update at once, so two versions can run next to each other for a while. A service that runs for weeks would otherwise keep a repair away. If the files belong to a newer version of the app by now, an old process leaves them alone.
 
 On Android, a process with a colon in its name is not the one with the UI, so its starts do not count, even without `withUi = false`. iOS has one process for each app and gets none of this: the system ends an app that is suspended while it holds a lock in a shared folder.
