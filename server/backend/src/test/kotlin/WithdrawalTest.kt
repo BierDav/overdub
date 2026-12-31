@@ -4,7 +4,6 @@ import at.quickme.overdub.SignedUpdate
 import at.quickme.overdub.apk.ApkRelease
 import at.quickme.overdub.console.App
 import at.quickme.overdub.console.Plan
-import at.quickme.overdub.console.Rollout
 import at.quickme.overdub.console.State
 import at.quickme.overdub.console.Step
 import at.quickme.overdub.console.Stop
@@ -18,9 +17,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * The app as it was shipped, for everybody at once, also against somebody who has stolen the key.
@@ -128,128 +124,90 @@ internal class WithdrawalTest : TestServer() {
         publish()
     }
 
-    /** No app takes it, and no number would be higher. */
-    @Test
-    fun `an update with an unknown flag blocks nobody`() = test {
-        connect()
-        val highest = (1L shl 57) or time
-        assertEquals(
-            HttpStatusCode.BadRequest,
-            publish(listOf(signed(BUILD, highest, update(BUILD)))).status,
+    /** What an earlier server has taken: it knew nothing of the clock, of flags and of the key. */
+    private suspend fun Server.earlier(update: Long, number: Long = update) = db.use {
+        run(
+            "UPDATE rollouts SET number = ?, key_since = NULL WHERE number = ?",
+            number,
+            update,
         )
-        // an earlier server has taken it
-        val update = publish()
-        db.use { run("UPDATE rollouts SET number = ? WHERE number = ?", highest, update) }
-        number += 10
-        assertEquals(
-            HttpStatusCode.BadRequest,
-            publish(listOf(signed(BUILD, number)), to = "withdrawals", more = "&others=stay")
-                .status,
-        )
-        // a second start finds everything done
-        repeat(2) { Database(url).use {} }
-        assertNull(device(1))
-        withdraw()
-        assertEquals(number, device(1))
-        // the owner still sees what has happened
-        val rejected = ask<App>("GET", "/apps/shop").rollouts.last()
-        assertEquals(State.REPLACED, rejected.state)
-        assertContains(rejected.reason.orEmpty(), "Rejected, nobody gets it")
-        assertContains(rejected.reason.orEmpty(), "$highest")
-        val details = ask<Rollout>("GET", "/rollouts/${rejected.id}")
-        assertEquals(1, details.events.count { it.text == "rejected" })
-        assertEquals(1, details.builds.size)
     }
 
-    /** beta.9 did not look at the clock, and nothing could follow. */
+    /** It can still run next to this one for a while, so they also come after the start. */
     @Test
-    fun `an update with a number far ahead blocks nobody`() = test {
+    fun `no number that an earlier server has taken blocks anybody`() = test {
         connect()
-        val highest = SignedUpdate.BACK - 1
-        val update = publish()
-        db.use { run("UPDATE rollouts SET number = ? WHERE number = ?", highest, update) }
-        assertEquals(update, device(1))
-        // a second start finds everything done
-        repeat(2) { Database(url).use {} }
-        assertNull(device(2))
+        for (highest in listOf(SignedUpdate.BACK - 1, (1L shl 57) or time)) {
+            assertEquals(
+                HttpStatusCode.BadRequest,
+                publish(listOf(signed(BUILD, highest, update(BUILD)))).status,
+            )
+            val update = publish(BUILD, OTHER)
+            assertEquals(update, device(1))
+            earlier(update, highest)
+            assertNull(device(2))
+            // whoever has it is not forgotten
+            assertContains(
+                publish(listOf(signed(OTHER, number + 5)), to = "withdrawals").bodyAsText(),
+                BUILD,
+            )
+            number += 10
+            val both = listOf(BUILD, OTHER).map { signed(it, number) }
+            assertEquals(HttpStatusCode.OK, publish(both, to = "withdrawals").status)
+            assertEquals(number, device(1, "running $highest worked"))
+            assertEquals(number, device(2))
+            // the owner still sees what has happened
+            val all = ask<App>("GET", "/apps/shop").rollouts
+            assertContains(all.last().reason.orEmpty(), "far ahead")
+            // and can go on, also back
+            val repair = publish()
+            assertEquals(repair, device(1, "running $number worked"))
+            assertEquals(State.UNDONE, act("undo").state)
+            db.use { run("DELETE FROM rollouts") }
+        }
+    }
+
+    /** As with the apps, the key counts first. */
+    @Test
+    fun `nothing of an earlier key is newer than something of the current one`() = test {
+        connect()
+        val stolen = publish()
+        assertEquals(stolen, device(1))
+        // a day ahead, the most that is taken
+        val ahead = time + 1.days.inWholeMilliseconds
+        db.use { run("UPDATE rollouts SET number = ? WHERE number = ?", ahead, stolen) }
+        newKey()
+        assertEquals(stolen, device(2))
         number += 10
         withdraw()
-        assertEquals(number, device(1, "running $highest worked"))
+        assertEquals(number, device(1, "running $ahead worked"))
         assertEquals(number, device(2))
-        val rejected = ask<App>("GET", "/apps/shop").rollouts.last()
-        assertEquals(State.REPLACED, rejected.state)
-        assertContains(rejected.reason.orEmpty(), "its number $highest is far ahead")
-        assertEquals(
-            1,
-            ask<Rollout>("GET", "/rollouts/${rejected.id}").events.count { it.text == "rejected" },
-        )
+        assertEquals(number, device(3))
+        val end = number
+        val repair = publish()
+        // the end comes first, whatever is there after it
+        assertEquals(end, device(1, "running $ahead worked"))
+        assertEquals(repair, device(1, "running $end worked"))
+        assertEquals(repair, device(3))
+        assertEquals(1, ask<App>("GET", "/apps/shop").rollouts.count { it.state == State.RUNNING })
     }
 
-    /** With SQLite there is only one server for a file. */
+    /** Then it does not know since when. */
     @Test
-    fun `two servers may start at once with PostgreSQL`() = test {
-        if (url.startsWith("jdbc:sqlite:")) return@test
+    fun `the key may have been changed on the earlier server`() = test {
         connect()
+        earlier(publish(), SignedUpdate.BACK - 1)
+        newKey()
+        db.use { run("UPDATE apps SET key_since = 0") }
+        number += 10
+        withdraw()
+        assertEquals(number, device(1, "running ${SignedUpdate.BACK - 1} worked"))
+        // a server that goes back for a while and publishes
         val update = publish()
-        db.use {
-            run(
-                """INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan,
-                created_by, created_at) SELECT 'x' || n, app, title, ? + n, 'DONE', 0, 1, plan,
-                'x', 1 FROM rollouts, generate_series(1, 3000) n WHERE number = ?""",
-                1L shl 57,
-                update,
-            )
-        }
-        withContext(Dispatchers.IO) { repeat(3) { launch { Database(url).use {} } } }
-        assertEquals(3000, db.use { count("SELECT count(*) FROM rollouts WHERE number < 0") })
+        earlier(update)
         assertEquals(update, device(1))
-    }
-
-    /** Then every number is far ahead, but not of the time when the server took it. */
-    @Test
-    fun `a server whose clock is behind keeps its updates`() = test {
-        connect()
-        val update = publish()
-        val later = System.currentTimeMillis() + 1000.days.inWholeMilliseconds
-        db.use { run("UPDATE rollouts SET number = ?, created_at = ?", later, later - 5) }
-        Database(url).use {}
-        assertEquals(update, device(1))
-        db.use { run("UPDATE rollouts SET created_at = ?", update) }
-        Database(url).use {}
-        assertNull(device(1))
-    }
-
-    /** The server of before can run in between, and takes the same file once more. */
-    @Test
-    fun `it starts although the number of a rejected update is taken`() = test {
-        connect()
-        val highest = 1L shl 57
-        suspend fun take(number: Long) {
-            val update = publish()
-            db.use { run("UPDATE rollouts SET number = ? WHERE number = ?", number, update) }
-        }
-        take(-highest)
-        repeat(3) {
-            take(highest)
-            Database(url).use {}
-        }
-        val rejected = ask<App>("GET", "/apps/shop").rollouts
-        assertEquals(4, rejected.size)
-        assertTrue(rejected.all { it.state == State.REPLACED && "Rejected" in it.reason.orEmpty() })
-        assertEquals(
-            3,
-            rejected.count { "$highest" in it.reason.orEmpty().replace("-$highest", "") },
-        )
-        // one that waited has had another reason
-        db.use {
-            run(
-                "UPDATE rollouts SET state = 'RUNNING', reason = 'waits' WHERE number = ?",
-                -highest,
-            )
-        }
-        Database(url).use {}
-        assertTrue(ask<App>("GET", "/apps/shop").rollouts.none { it.reason == "waits" })
-        assertEquals(HttpStatusCode.OK, publish(listOf(signed(BUILD, 9))).status)
+        val next = publish()
+        assertEquals(next, device(1))
     }
 
     @Test

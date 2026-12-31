@@ -1,7 +1,5 @@
 package at.quickme.overdub.server
 
-import at.quickme.overdub.SignedUpdate
-import at.quickme.overdub.console.State
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import java.sql.Connection
@@ -50,69 +48,11 @@ class Database(url: String) : AutoCloseable {
             connection.migrate()
             for (table in SCHEMA.split(";").map(String::trim).filter(String::isNotEmpty)) {
                 connection.createStatement().use {
-                    it.execute(if (isSqlite) table else table.replace("BLOB", "BYTEA"))
+                    it.execute(dialect(table))
                 }
             }
             connection.commit()
-            // each time some of them, or a server that is stopped while it starts would never end
-            while (Transaction(connection).rejectSome() > 0) connection.commit()
         }
-    }
-
-    /**
-     * Updates that this version would not take: those with a flag that no app knows, and those with
-     * a number that is far ahead. An earlier server took them, and then no number was higher:
-     * whoever had stolen a key could stop its owner that way. They stay, so that the owner sees
-     * what has happened. With a negative number nobody gets them, and they block nothing.
-     */
-    private fun Transaction.rejectSome(): Int {
-        // while one server replaces another, two may start at once and choose the same numbers
-        if (!isSqlite) run("LOCK TABLE rollouts IN SHARE ROW EXCLUSIVE MODE")
-        val time = System.currentTimeMillis()
-        // The clock of the server may be behind now, but was right when it took the update.
-        val rejected =
-            query(
-                """SELECT id, number, app FROM rollouts WHERE number >= ?
-                OR number > ? AND number > created_at + ?
-                OR number < 0 AND (state <> ? OR reason IS NULL) LIMIT 1000""",
-                SignedUpdate.BACK,
-                time + MAX_AHEAD,
-                MAX_AHEAD,
-                State.REPLACED.name,
-            ) {
-                Triple(it.getString(1), it.getLong(2), it.getString(3))
-            }
-        for ((id, number, app) in rejected) {
-            // Its own may be taken: an earlier server that ran in between took the same update once
-            // more. None ever took one from here to 0, so there is always room.
-            val free =
-                one(
-                    """SELECT number + 1 AS free FROM rollouts WHERE app = ? AND number BETWEEN ? AND -1
-                    ORDER BY number DESC LIMIT 1""",
-                    app,
-                    -SignedUpdate.BACK,
-                ) {
-                    it.getLong("free")
-                } ?: -SignedUpdate.BACK
-            val why =
-                if (number in 0 until SignedUpdate.BACK)
-                    "its number $number is far ahead, and nothing could follow it"
-                else "no app knows what its number $number means"
-            run(
-                "UPDATE rollouts SET number = ?, state = ?, reason = ? WHERE id = ?",
-                if (number > 0) free else number,
-                State.REPLACED.name,
-                "Rejected, nobody gets it: $why. If it is not yours, somebody has your key.",
-                id,
-            )
-            run(
-                "INSERT INTO events (rollout, happened_at, who, what) VALUES (?, ?, NULL, ?)",
-                id,
-                time,
-                "rejected",
-            )
-        }
-        return rejected.size
     }
 
     /**
@@ -147,6 +87,10 @@ class Database(url: String) : AutoCloseable {
         }
         if (!has("apps", "key_since"))
             execute("ALTER TABLE apps ADD COLUMN key_since BIGINT NOT NULL DEFAULT 0")
+        if (!has("rollouts", "key_since")) {
+            execute("ALTER TABLE rollouts ADD COLUMN key_since BIGINT")
+            execute(dialect("ALTER TABLE rollouts ADD COLUMN $PLACE"))
+        }
         if (!has("tokens", "tracks_only"))
             execute("ALTER TABLE tokens ADD COLUMN tracks_only INTEGER NOT NULL DEFAULT 0")
         if (!has("tokens", "signing_key")) execute("ALTER TABLE tokens ADD COLUMN signing_key TEXT")
@@ -186,8 +130,28 @@ class Database(url: String) : AutoCloseable {
 
     override fun close() = pool.close()
 
+    /**
+     * SQLite can add only a column that it computes each time, PostgreSQL only one that it keeps.
+     */
+    private fun dialect(sql: String) =
+        if (isSqlite) sql else sql.replace("BLOB", "BYTEA").replace(" VIRTUAL", " STORED")
+
     private companion object {
         const val ONE_AT_A_TIME = "one_rollout_at_a_time"
+
+        /**
+         * Apps compare the keys of two updates first and their numbers only after that, and so does
+         * everything here: by `place` and then by `number`. The place is the time since when the
+         * app has had the key of the rollout, see `apps.key_since`.
+         *
+         * An earlier server leaves `key_since` empty, also while this one already runs. Then the
+         * place is 0, before every key that was changed since. Or it is -1, if the number is more
+         * than a day ahead of the time when the server took it: nobody gets that one, and nothing
+         * has to be higher.
+         */
+        const val PLACE =
+            "place BIGINT GENERATED ALWAYS AS (coalesce(key_since, " +
+                "CASE WHEN number <= created_at + $MAX_AHEAD THEN 0 ELSE -1 END)) VIRTUAL"
         const val SCHEMA =
             """
             CREATE TABLE IF NOT EXISTS apps (
@@ -200,10 +164,10 @@ class Database(url: String) : AutoCloseable {
                 step_since BIGINT NOT NULL, plan TEXT NOT NULL, reason TEXT,
                 created_by TEXT NOT NULL, created_at BIGINT NOT NULL,
                 track TEXT NOT NULL DEFAULT 'main', feed TEXT NOT NULL DEFAULT '',
-                UNIQUE (app, number));
+                key_since BIGINT, $PLACE, UNIQUE (app, number));
             CREATE UNIQUE INDEX IF NOT EXISTS one_rollout_per_track ON rollouts (app, track, feed)
                 WHERE state IN ('RUNNING', 'WAITING', 'PAUSED');
-            CREATE INDEX IF NOT EXISTS rollouts_by_feed ON rollouts (app, track, feed, number);
+            CREATE INDEX IF NOT EXISTS rollouts_by_feed ON rollouts (app, track, feed, place, number);
             CREATE TABLE IF NOT EXISTS tracks (
                 app TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE, name TEXT NOT NULL,
                 branch TEXT NOT NULL, title TEXT NOT NULL, pull INTEGER, commit_id TEXT NOT NULL,

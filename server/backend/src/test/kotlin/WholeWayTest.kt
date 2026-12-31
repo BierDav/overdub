@@ -86,6 +86,8 @@ class WholeWayTest {
         val process =
             ProcessBuilder(
                     File(System.getProperty("java.home"), "bin/java").path,
+                    // or Java 24 and later warn about JNA in the middle of what we read
+                    "--enable-native-access=ALL-UNNAMED",
                     "-cp",
                     System.getProperty("java.class.path"),
                     main,

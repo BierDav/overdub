@@ -9,6 +9,7 @@ import at.quickme.overdub.console.Rollout
 import at.quickme.overdub.console.Signal
 import at.quickme.overdub.console.State
 import at.quickme.overdub.console.Step
+import java.security.MessageDigest
 import java.sql.ResultSet
 import kotlin.time.Duration.Companion.days
 import kotlinx.serialization.json.Json
@@ -24,8 +25,17 @@ internal const val MAX_NAMES = 1_000
 internal const val MAX_LABEL = 200
 private val RECENT = 30.days.inWholeMilliseconds
 
+private const val FAR_AHEAD =
+    "Nobody gets it: an earlier version of the server has taken it although its number is far " +
+        "ahead. If it is not yours, somebody has your key."
+
 /** Counted like a signal, but no signal can have this name. */
 internal const val CHECK_INS = ""
+
+/** @property place see `Database.PLACE` */
+internal data class Order(val place: Long, val number: Long) : Comparable<Order> {
+    override fun compareTo(other: Order) = compareValuesBy(this, other, Order::place, Order::number)
+}
 
 /** A rollout as it is in the database. */
 internal class Row(r: ResultSet) {
@@ -33,6 +43,9 @@ internal class Row(r: ResultSet) {
     val app: String = r.getString("app")
     val title: String = r.getString("title")
     val number = r.getLong("number")
+
+    /** The key counts before the number, as in the app. */
+    val order = Order(r.getLong("place"), number)
     val state = State.valueOf(r.getString("state"))
     val step = r.getInt("step")
     val stepSince = r.getLong("step_since")
@@ -55,7 +68,30 @@ internal class Row(r: ResultSet) {
 /** Only the one of the same track: others go on next to it. */
 internal fun Transaction.newest(app: String, track: String, feed: String): Row? =
     one(
-        "SELECT * FROM rollouts WHERE app = ? AND track = ? AND feed = ? ORDER BY number DESC LIMIT 1",
+        """SELECT * FROM rollouts WHERE app = ? AND track = ? AND feed = ?
+        ORDER BY place DESC, number DESC LIMIT 1""",
+        app,
+        track,
+        feed,
+        row = ::Row,
+    )
+
+/** A device keeps its place in a rollout, and has another one in the next. */
+internal fun includes(rollout: Row, report: Report): Boolean {
+    val digest =
+        MessageDigest.getInstance("SHA-256").digest("${rollout.id} ${report.device}".toByteArray())
+    val place =
+        ((digest[0].toInt() and 255 shl 8) or (digest[1].toInt() and 255)) * 100.0 / (1 shl 16)
+    return rollout.plan.steps.take(rollout.step + 1).any { step ->
+        step.groups.any { it in report.groups } || step.percent?.let { place < it } == true
+    }
+}
+
+/** There is at most one, see `one_rollout_per_track`. */
+internal fun Transaction.active(app: String, track: String, feed: String): Row? =
+    one(
+        """SELECT * FROM rollouts WHERE app = ? AND track = ? AND feed = ?
+        AND state IN ('RUNNING', 'WAITING', 'PAUSED') LIMIT 1""",
         app,
         track,
         feed,
@@ -168,7 +204,7 @@ internal fun Transaction.summary(row: Row, time: Long) =
         stepSince = row.stepSince,
         createdAt = row.createdAt,
         createdBy = row.createdBy,
-        reason = row.reason,
+        reason = if (row.order.place < 0) FAR_AHEAD else row.reason,
         track = row.track,
         eligible = eligible(row, time),
         devices = devices(row),

@@ -101,7 +101,7 @@ internal class Apks(private val db: Database) {
 internal fun Transaction.newestApk(app: String, feed: String): Pair<Long, String>? =
     one(
         """SELECT a.version_code, a.certificate FROM apks a JOIN rollouts r ON r.id=a.rollout
-        WHERE r.app=? AND r.feed=? ORDER BY r.number DESC LIMIT 1""",
+        WHERE r.app=? AND r.feed=? AND r.place>=0 ORDER BY r.place DESC, r.number DESC LIMIT 1""",
         app,
         feed,
     ) {
@@ -116,7 +116,7 @@ internal fun Transaction.checkFeeds(app: String) {
     val feeds =
         count(
             """SELECT count(DISTINCT r.feed) FROM rollouts r JOIN apps a ON a.id = r.app
-            WHERE r.app = ? AND r.feed <> '' AND r.created_at >= a.key_since
+            WHERE r.app = ? AND r.feed <> '' AND r.place = a.key_since
             AND r.track NOT IN (SELECT name FROM tracks WHERE app = ?)""",
             app,
             app,

@@ -191,15 +191,19 @@ class Apps(
         check(user, cookie, id)
         check(settings)
         val hook = hook(settings, db.use { hook(id) })
+        // later than every key before it, also if the clock was set back
+        val time = now()
         db.use {
             run(
                 """UPDATE apps SET name = ?, public_key = ?, plan = ?,
-                key_since = CASE WHEN public_key = ? THEN key_since ELSE ? END WHERE id = ?""",
+                key_since = CASE WHEN public_key = ? THEN key_since
+                WHEN key_since < ? THEN ? ELSE key_since + 1 END WHERE id = ?""",
                 settings.name.trim(),
                 settings.publicKey.trim(),
                 Json.encodeToString(settings.plan),
                 settings.publicKey.trim(),
-                now(),
+                time,
+                time,
                 id,
             )
             hook?.let { setHook(id, it) }

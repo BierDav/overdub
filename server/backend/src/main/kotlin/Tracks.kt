@@ -51,7 +51,7 @@ internal constructor(
             val id = db.use {
                 query(
                     """SELECT a.rollout FROM apks a JOIN rollouts r ON r.id = a.rollout WHERE r.app = ?
-                        ORDER BY CASE WHEN r.track = ? THEN 0 ELSE 1 END, r.number DESC LIMIT 1""",
+                        ORDER BY CASE WHEN r.track = ? THEN 0 ELSE 1 END, r.place DESC, r.number DESC LIMIT 1""",
                     app,
                     nameOf(branch),
                 ) {
@@ -306,7 +306,7 @@ internal constructor(
                     query(
                             """SELECT r.* FROM rollouts r JOIN files f ON f.rollout = r.id
                                 WHERE r.app = ? AND r.track = ? AND r.feed = '' AND r.state IN ($OPEN)
-                                AND f.build = ? AND f.is_back = 0 ORDER BY r.number DESC LIMIT 2""",
+                                AND f.build = ? AND f.is_back = 0 AND r.place >= 0 ORDER BY r.place DESC, r.number DESC LIMIT 2""",
                             app,
                             track.name,
                             build,
@@ -347,8 +347,8 @@ internal constructor(
         query(
                 """SELECT r.*, a.size AS size, f.label AS label FROM rollouts r
                 JOIN apks a ON a.rollout = r.id JOIN files f ON f.rollout = r.id
-                WHERE r.app = ? AND r.feed = ? AND r.state IN ($OPEN)
-                ORDER BY r.number DESC LIMIT 2""",
+                WHERE r.app = ? AND r.feed = ? AND r.state IN ($OPEN) AND r.place >= 0
+                ORDER BY r.place DESC, r.number DESC LIMIT 2""",
                 app,
                 feed,
             ) {
@@ -406,10 +406,10 @@ internal constructor(
             """SELECT r.id FROM apks a JOIN rollouts r ON r.id = a.rollout
             WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.app = r.app AND t.name = r.track)
             AND EXISTS (SELECT 1 FROM rollouts n JOIN apks b ON b.rollout = n.id
-                WHERE n.app = r.app AND n.track = r.track AND n.feed = r.feed AND n.number > r.number
-                ORDER BY n.number LIMIT 1 OFFSET 1)
+                WHERE n.app = r.app AND n.track = r.track AND n.feed = r.feed AND (n.place, n.number) > (r.place, r.number)
+                ORDER BY n.place, n.number LIMIT 1 OFFSET 1)
             AND (r.state <> ? OR EXISTS (SELECT 1 FROM rollouts n JOIN apks b ON b.rollout = n.id
-                WHERE n.app = r.app AND n.track = r.track AND n.feed = r.feed AND n.number > r.number
+                WHERE n.app = r.app AND n.track = r.track AND n.feed = r.feed AND (n.place, n.number) > (r.place, r.number)
                 AND n.state = ?)) LIMIT $BATCH""",
             State.DONE.name,
             State.DONE.name,

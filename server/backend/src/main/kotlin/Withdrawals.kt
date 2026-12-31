@@ -54,19 +54,25 @@ internal fun Transaction.withUpdates(app: String): List<String> =
     query(
         """SELECT f.build FROM apps a JOIN rollouts r ON r.app = a.id JOIN files f ON f.rollout = r.id
             WHERE a.id = ? AND r.track = ? AND r.feed = '' AND f.is_back = 0
-            AND r.number > 0 AND length(f.build) = 16
-            AND ltrim(f.build, '0123456789abcdef') = '' GROUP BY f.build HAVING max(r.number) > max(CASE WHEN r.state = ? AND r.plan = ?
-            AND f.label = '' AND r.created_at >= a.key_since THEN r.number ELSE 0 END)
+            AND length(f.build) = 16 AND ltrim(f.build, '0123456789abcdef') = ''
+            GROUP BY f.build HAVING max(CASE WHEN $IS_CURRENT_END THEN r.number ELSE 0 END) = 0
+            OR max(CASE WHEN r.place = a.key_since THEN r.number ELSE 0 END)
+            > max(CASE WHEN $IS_CURRENT_END THEN r.number ELSE 0 END)
             ORDER BY CASE WHEN f.build IN (SELECT build FROM releases WHERE app = ?) THEN 0 ELSE 1 END, f.build
             LIMIT ${MAX_BUILDS + 1}""",
         app,
         MAIN_TRACK,
         State.DONE.name,
         AT_ONCE,
+        State.DONE.name,
+        AT_ONCE,
         app,
     ) {
         it.getString(1)
     }
+
+private const val IS_CURRENT_END =
+    "r.state = ? AND r.plan = ? AND f.label = '' AND r.place = a.key_since"
 
 /** For people, who copy it into their command line. */
 internal fun shown(builds: List<String>) =
@@ -85,7 +91,7 @@ internal fun Transaction.end(app: String, build: String): Rollouts.File? =
     one(
         """SELECT r.*, f.name AS file, $IS_SHIPPED FROM rollouts r JOIN files f ON f.rollout = r.id
             WHERE r.app = ? AND r.track = ? AND r.state = ? AND r.plan = ? AND f.build = ?
-            AND f.is_back = 0 AND f.label = '' ORDER BY r.number DESC LIMIT 1""",
+            AND f.is_back = 0 AND f.label = '' ORDER BY r.place DESC, r.number DESC LIMIT 1""",
         app,
         MAIN_TRACK,
         State.DONE.name,
@@ -93,3 +99,17 @@ internal fun Transaction.end(app: String, build: String): Rollouts.File? =
         build,
         row = Rollouts::File,
     )
+
+/** What the device runs may have a higher number, and be of an earlier key. */
+internal fun Transaction.runsOlder(app: String, report: Report, end: Row): Boolean {
+    val running = report.running ?: return false
+    val order =
+        one(
+            "SELECT place FROM rollouts WHERE app = ? AND number = ?",
+            app,
+            running,
+        ) {
+            Order(it.getLong(1), running)
+        } ?: Order(end.order.place, running)
+    return order < end.order
+}
