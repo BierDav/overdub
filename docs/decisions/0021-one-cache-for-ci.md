@@ -26,4 +26,4 @@ CI has five minutes, from the push to `Verify`. A change that makes it slower ha
 - The first runs after a new version of a library are slower, until `cache.yml` has finished on `main`.
 - A task that is not cacheable costs its time in every job. Declare its inputs and make it cacheable.
 - A new job needs a place among the 20. Look for one that it fits into first.
-- No test was dropped. A pull request passes every one of them before it is merged, but the Mac ones only run once it is no draft any more, so a mistake that only a Mac finds shows up later.
+- No test was dropped. What gets into `main` has passed every one of them, in the run of its pull request or of the last one in its [train](../testing.md#running-a-ci-job-locally). The Mac ones only run once a pull request is no draft any more, so a mistake that only a Mac finds shows up later.
