@@ -14,6 +14,8 @@ internal object Compiler {
     private val CLASSPATH: String = System.getProperty("overdub.classpath")
     private val COMPOSE_PLUGIN: String =
         CLASSPATH.split(File.pathSeparator).single { "kotlin-compose-compiler-plugin" in it }
+    private val SERIALIZATION_PLUGIN: String =
+        CLASSPATH.split(File.pathSeparator).single { "kotlin-serialization-compiler-plugin" in it }
     /** What the small apps are made with. */
     val LIBRARIES: List<File> = CLASSPATH.split(File.pathSeparator).map(::File)
 
@@ -38,8 +40,14 @@ internal object Compiler {
             listOf(sources.path, "-d", out.path, "-cp", classpath, "-no-stdlib", "-no-reflect") +
                 listOf("-nowarn", "-jvm-target", "17", "-Xplugin=$COMPOSE_PLUGIN") +
                 "-opt-in=androidx.compose.runtime.InternalComposeApi,androidx.compose.runtime.ComposeCompilerApi"
+        // Last, like in an app that applies it after Overdub.
+        val serialization =
+            if (sources.walk().any { it.isFile && "@Serializable" in it.readText() })
+                listOf("-Xplugin=$SERIALIZATION_PLUGIN")
+            else emptyList()
         val messages = ByteArrayOutputStream()
-        val exit = K2JVMCompiler().exec(PrintStream(messages), *(common + arguments).toTypedArray())
+        val all = common + arguments + serialization
+        val exit = K2JVMCompiler().exec(PrintStream(messages), *all.toTypedArray())
         return Result(exit == ExitCode.OK, messages.toString())
     }
 
@@ -53,6 +61,7 @@ internal object Compiler {
             "-Xcompiler-plugin-order=at.quickme.overdub.surface>androidx.compose.compiler.plugins.kotlin",
             "-Xcompiler-plugin-order=androidx.compose.compiler.plugins.kotlin>at.quickme.overdub",
             "-Xcompiler-plugin-order=at.quickme.overdub.surface>at.quickme.overdub",
+            "-Xcompiler-plugin-order=org.jetbrains.kotlinx.serialization>at.quickme.overdub",
         ) +
             pluginOptions("at.quickme.overdub", options) +
             pluginOptions("at.quickme.overdub.surface", surfaceOptions)

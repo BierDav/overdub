@@ -456,6 +456,8 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
             "-Xcompiler-plugin-order=$COMPOSE_ID>$GROUP",
             // also in a module without the compiler plugin of Compose
             "-Xcompiler-plugin-order=$SURFACE_ID>$GROUP",
+            // It copies the start of a class into another constructor, and must copy the original.
+            "-Xcompiler-plugin-order=$SERIALIZATION_ID>$GROUP",
         )
         fun option(id: String, name: String, value: String) =
             listOf("-P", "plugin:$id:$name=$value")
@@ -625,6 +627,7 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         const val GROUP = "at.quickme.overdub"
         const val SURFACE_ID = "at.quickme.overdub.surface"
         const val COMPOSE_ID = "androidx.compose.compiler.plugins.kotlin"
+        const val SERIALIZATION_ID = "org.jetbrains.kotlinx.serialization"
         private val COMPILERS by lazy {
             GenerateOverdubSources.resource("overdub-compilers.txt").trim().lines().associate {
                 it.substringBefore('=') to it.substringAfter('=')
