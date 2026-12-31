@@ -165,7 +165,7 @@ internal fun slotsWithin(
                         val made = (listOf(expression) + expression.usedByCalculation()).map(text)
                         shape.append('r')
                         made.forEach(shape::append)
-                        layout.append('r')
+                        layout.append('r').append(expression.comparisons())
                         if (!expression.keepsOnlyValue()) made.forEach(layout::append)
                     }
                     owner == "Composer" && name.startsWith("start") && constant != null -> {
@@ -185,6 +185,35 @@ internal fun slotsWithin(
         }
     )
     return Slots(keys, sha(shape.toString()), calls, foldedFlags, layout.toString())
+}
+
+/**
+ * How the condition of a remembered value compares its keys, but not with what: every comparison
+ * can take a place of its own, and the flags around one decide whether it does.
+ */
+private fun IrCall.comparisons(): String {
+    val found = StringBuilder()
+    arguments[1]?.acceptVoid(
+        object : IrVisitorVoid() {
+            override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
+
+            override fun visitConst(expression: IrConst) {
+                found.append("${expression.value} ")
+            }
+
+            override fun visitGetValue(expression: IrGetValue) {
+                found.append("${expression.symbol.owner.name} ")
+            }
+
+            override fun visitCall(expression: IrCall) {
+                val t = expression.symbol.owner
+                found.append("${t.name} ")
+                if (t.parentClassOrNull?.name?.asString() != "Composer")
+                    expression.acceptChildrenVoid(this)
+            }
+        }
+    )
+    return found.toString()
 }
 
 /** What Compose makes of `remember` and of a lambda that captures something. */
@@ -483,7 +512,7 @@ internal class ReloadItem(
                     .associate { (i, site) ->
                         val code = if (site.isPrepared) behind(site.uses, byName) else emptySet()
                         // An edit in a function without a group cannot start that function anew.
-                        val own = if (site.isPrepared && i.layout == "") setOf(i) else emptySet()
+                        val own = if (site.isPrepared && i.layout != null) setOf(i) else emptySet()
                         site.name to (code + own).mapNotNull { it.reason }.sorted()
                     }
             // Compose keeps it all in one row, so another number of values moves those of the
@@ -563,8 +592,10 @@ internal class HotReload(
     ): List<ReloadItem> {
         fun Set<String>.forAll() = mapTo(LinkedHashSet(), Keys::forAll)
         return items.map { i ->
+            val layout = if (i.fn == null) null else refresh.layoutOf(i)
             // the code of an inline function belongs to its callers
-            val group = slots[i]?.takeIf { i.fn?.isInline != true }?.let { group(i, it, at(i)) }
+            val own = slots[i]?.takeIf { i.fn?.isInline != true && layout == null }
+            val group = own?.let { group(i, it, at(i)) }
             ReloadItem(
                 names(i).forAll(),
                 uses(i.g).forAll(),
@@ -580,7 +611,7 @@ internal class HotReload(
                 if (refresh.isOnlyRefreshed(i)) i.id else -1,
                 isStuck = i.fn != null && !refresh.canPrepare(i),
                 isChanged = i in changed,
-                layout = if (group == null) refresh.layoutOf(i) else null,
+                layout = layout,
             )
         } + more.map { (name, f) -> ReloadItem(setOf(name).forAll(), uses(f).forAll(), null, null) }
     }

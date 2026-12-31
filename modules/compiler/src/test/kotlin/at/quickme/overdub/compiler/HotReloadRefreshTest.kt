@@ -3,6 +3,7 @@ package at.quickme.overdub.compiler
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import org.junit.jupiter.api.assertAll
 
 /**
  * A change in a function behind something that Compose keeps: the screen shows it, and no state is
@@ -313,9 +314,15 @@ class HotReloadRefreshTest {
 
     private fun title(title: String, app: String) =
         """
+        fun key(n: Int) = n
         @Composable fun drawn(draw: () -> String) = remember(draw) { draw() }
         @Composable fun rememberTitle() = $title
-        @Composable fun Title() { var own by remember { mutableStateOf("") }; Text(rememberTitle() + own) }
+        @Composable fun Title() {
+            val before by remember { mutableStateOf("") }
+            val title = rememberTitle()
+            val after by remember { mutableStateOf("") }
+            Text(before + title + after)
+        }
         @Composable fun App() {
             $app
             var taps by remember { mutableStateOf(0) }
@@ -346,11 +353,34 @@ class HotReloadRefreshTest {
     @Test
     fun `an edit of what a function without a group keeps only starts its caller anew`() {
         val one = "remember { \"a\" }"
-        for (two in
-            listOf("$one + remember { \"b\" }", "remember { mutableStateOf(\"ab\") }.value")) {
-            assertEquals(steps("a", "a", "ab", "a"), direct("Title()", one, two, one))
-            assertEquals(steps("ab", "ab", "a", "ab"), direct("Title()", two, one, two))
-        }
+        val cases =
+            listOf<(String) -> String>(
+                { "$one + remember { \"$it\" }" },
+                { "remember(key(1)) { \"a$it\" }" },
+                { "if (key(1) == 2) \"\" else remember { \"a$it\" }" },
+                { "remember { mutableStateOf(\"a$it\") }.value" },
+            )
+        // every case fails for its own reason, so show them all
+        assertAll(
+            cases.flatMap { two ->
+                val (b, c) = listOf(two("b"), two("c"))
+                listOf(
+                    { ->
+                        val seen = direct("Title()", one, b, c, one)
+                        assertEquals(steps("a", "a", "ab", "ac", "a"), seen, b)
+                    },
+                    { ->
+                        assertEquals(steps("ab", "ab", "a", "ab"), direct("Title()", b, one, b), b)
+                    },
+                )
+            }
+        )
+    }
+
+    @Test
+    fun `another key of the same kind in a function without a group keeps its caller`() {
+        val (one, two) = listOf(1, 2).map { "remember(key($it)) { \"$it\" }" }
+        assertEquals(steps("1", "1", "2", "1"), direct("Text(rememberTitle())", one, two, one))
     }
 
     @Test

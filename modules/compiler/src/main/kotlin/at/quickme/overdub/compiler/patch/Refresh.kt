@@ -307,17 +307,18 @@ internal class Refresh(
         slots.getOrPut(i.fn!!) {
             val all = slotsWithin(i.fn, installed.slots[i.key]?.calls.orEmpty(), text)
             val sites = if (all == null || i.fn.isInline) emptyList() else sites(i.fn, all.calls)
-            if (all != null && all.keys.isEmpty() && !i.fn.isInline)
-                ownLayouts[i.key] = sha(all.layout)
+            // An `if` can bring groups into a function, but still none around it.
+            val isInCaller = all != null && (all.keys.isEmpty() || i.key !in installed.slots)
+            if (isInCaller && !i.fn.isInline) ownLayouts[i.key] = sha(all.layout)
             all?.takeIf { it.keys.isNotEmpty() } to sites
         }
 
     fun isPrepared(s: Site) = s.name in prepared
 
-    /** See [ReloadItem.layout]. */
+    /** See [ReloadItem.layout]. One that had groups in the installed app has another one now. */
     fun layoutOf(i: Item): String? {
         val now = ownLayouts[i.key] ?: return null
-        val old = layouts[i.key] ?: return null
+        val old = layouts[i.key] ?: if (i.key in installed.slots) "" else return null
         return if (now == old) "" else now
     }
 
@@ -353,7 +354,7 @@ internal class Refresh(
         val reached = ReloadItem.reached(all)
         for ((i, s) in sites) if (
             (s.name in before ||
-                i in changed && layoutOf(i) == "" ||
+                i in changed && layoutOf(i) != null ||
                 s.uses.any { Keys.forAll(it) in reached }) && canPrepare(i)
         ) {
             if (s.moved.isNotEmpty() && !fits(s.moved)) {

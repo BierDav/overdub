@@ -281,6 +281,16 @@ def exercise(directory):
         check(f"remembered value itself, edit {n + 1}")
     put(kept, BASE[kept])
     check("undo of the value itself")
+    for label, new in [
+        ("one more value", "remember { hint() } + remember { \"b\" }"),
+        ("one more value, next edit", "remember { hint() } + remember { \"c\" }"),
+        ("a branch around it", "if (hint() == \"\") \"\" else remember { hint() }"),
+    ]:
+        put(kept, BASE[kept])
+        edit(kept, "remember { hint() }", new)
+        check("function without a group, " + label)
+    put(kept, BASE[kept])
+    check("undo in the function without a group")
     for n, new in enumerate(('"b"', '"c"')):
         edit(UI + "Row.kt", '"row"', new)
         log = check(f"row of a list, edit {n + 1}")
