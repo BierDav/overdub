@@ -124,13 +124,24 @@ class UpdateTest {
             assertEquals(0, process.waitFor(), process.errorStream.bufferedReader().readText())
         }
         fun commit() = git("add", ".").also { git("commit", "--quiet", "--message", "a") }
-        val files = listOf("iosApp/iosApp/Info.plist", "iosApp/Wrap Über.swift")
+        val ios =
+            listOf("iosApp/iosApp/Info.plist", "iosApp/iosApp/Wrap \"Ü\".swift", "iosApp/font.ttf")
         val android = "androidApp/src/main/AndroidManifest.xml"
-        for (path in files + android + "shared/App.kt") write(path, "a".toByteArray())
-        write("build.gradle.kts", "id(\"com.android.application\") apply false".toByteArray())
-        write("androidApp/build.gradle.kts", "alias(libs.plugins.androidApplication)".toByteArray())
-        release("1", "iosArm64", "update.ovd", Overdub.nothing("a"))
-        val note = "Only a store release can contain these files"
+        for (path in ios + "iosApp/app.xcodeproj/project.pbxproj" + "shared/App.kt") write(
+            path,
+            "a".toByteArray(),
+        )
+        write(android, "android.intent.action.MAIN".toByteArray())
+        write("build.gradle.kts", "withId(\"com.android.application\") {}".toByteArray())
+        write("androidApp/build.gradle.kts", "alias(libs.plugins.agp.app)".toByteArray())
+        fun release(name: String, target: String) =
+            release(name, target, "update.ovd", Overdub.nothing(name + target))
+        release("1", "iosArm64")
+        val note = "Not in any update"
+        assertContains(
+            run("--check").output,
+            "could not check what changed in the Xcode project, because Git",
+        )
         git("init", "--quiet")
         assertFalse(note in run("--check").output, "the release is not in Git yet")
         commit()
@@ -138,20 +149,32 @@ class UpdateTest {
         write("shared/App.kt", "b".toByteArray())
         assertFalse(note in run("--check").output, "Overdub compares this one")
 
-        for (path in files + android) write(path, "b".toByteArray())
-        val named = "$note, and they changed since 1: "
-        assertContains(run("--check").output, named + files.sorted().joinToString() + "\n")
+        for (path in ios) write(path, "b".toByteArray())
+        fun since(releases: String, files: List<String>) =
+            "Changed since $releases: ${files.sorted().joinToString()}\n"
+        assertContains(run("--check").output, since("1", ios))
         assertContains(summary.readText(), "Info&#46;plist")
         commit()
-        release("2", "android", "update.ovd", Overdub.nothing("b"))
+        // Another computer builds this one, later than the first.
+        release("1", "android")
         commit()
-        assertFalse(note in run("--check", "--release", "2").output)
-        write(android, "c".toByteArray())
-        assertContains(run("--check", "--release", "2").output, "changed since 2: $android\n")
+        assertContains(run("--check").output, since("1", ios))
+        write(android, "android.intent.action.MAIN b".toByteArray())
+        assertContains(run("--check").output, since("1", ios + android))
 
-        write(".git/shallow", "".toByteArray())
-        val commit = ProcessBuilder("git", "rev-parse", "HEAD").directory(dir).start()
-        write(".git/shallow", commit.inputStream.readBytes())
+        git("mv", "iosApp/font.ttf", "font.ttf")
+        commit()
+        assertContains(run("--check").output, since("1", ios + android))
+        release("2", "android")
+        release("3", "android")
+        commit()
+        write("androidApp/src/test/Test.kt", "b".toByteArray())
+        run("--check").output.let { assertFalse("Changed since 2" in it, it) }
+        write("androidApp/New.kt", "b".toByteArray())
+        assertContains(run("--check").output, since("2, 3", listOf("androidApp/New.kt")))
+
+        val head = ProcessBuilder("git", "rev-parse", "HEAD").directory(dir).start()
+        write(".git/shallow", head.inputStream.readBytes())
         assertContains(run("--check").output, "set fetch-depth: 0")
     }
 

@@ -341,7 +341,7 @@ internal fun verdict(results: List<Result>): String {
             "This can go out as an update for some apps. The others need a store release."
         Kind.REFUSED in kinds -> "This needs a store release."
         Kind.UPDATE in kinds -> "This can go out as an update."
-        Kind.NOTHING in kinds -> "Nothing changed in the code that updates can contain."
+        Kind.NOTHING in kinds -> "Nothing changed that an update can contain."
         else -> "Nothing was built."
     } + rest
 }
