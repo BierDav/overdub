@@ -36,7 +36,7 @@ The calls were the same in beta.7, beta.8 and beta.9, so this is for all of them
 | `Overdub.active?.label` | `Updates.running`, the number that `overdub publish` shows. The label was only the release, the same for all of its updates. |
 | `Overdub.describeFailure(exception)` | `Updates.describeCrash(exception)`, for [crash reports](README.md#start-the-updates) |
 
-*If your app reports problems to Sentry and fetches by itself* (like Tunevo), the prefix of a text decided what to report. Now the kind does. The thread, the second download after `worked()` and the check for an empty key or `hostId` are no longer needed:
+*If your app reports problems to Sentry and fetches by itself*, the prefix of a text decided what to report. Now the kind does. The thread, the second download after `worked()` and the check for an empty key or `hostId` are no longer needed:
 
 ```kotlin
 // before
