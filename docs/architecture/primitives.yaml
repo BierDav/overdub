@@ -79,6 +79,7 @@ primitives:
     summary: Compares the source with a manifest, checks that the change is safe, and translates new and changed functions to bytecode.
     code:
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/PatchBuild.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/NotInUpdate.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/OtherPlugin.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/References.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/Toolchain.kt

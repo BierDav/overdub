@@ -823,6 +823,8 @@ internal fun OverdubExtension.patch(
     for (x in brought.patchFiles) rep.append(
         if (x.isRemoved) "  - file ${x.label}\n" else "  file ${x.label}, ${x.content.size} bytes\n"
     )
+    if (jvm && !clr && reload == null)
+        notes += NotInUpdate(interp, extended).notes(own, m.sources().filterNot(::skipFile))
     val (warnings, minor) =
         if (reload != null) emptyList<String>() to emptyList()
         else {
