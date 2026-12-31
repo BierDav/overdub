@@ -36,7 +36,7 @@ An idea that is not decided yet belongs into [docs/proposals](docs/proposals).
 1. In `CHANGELOG.md`, rename *Unreleased* to the version with the date, and put a new, empty *Unreleased* above it. Change the version in "Use it in an app" in `README.md`. Merge that.
 2. Wait until CI has passed on `main`. Then push a tag on that commit: `git tag v0.1.0 && git push origin v0.1.0`. A version for trying out looks like `v0.2.0-beta.1`.
 
-[`release.yml`](.github/workflows/release.yml) tests the tagged version in small apps and builds the CLI and Maven repository on a Mac. It publishes the same two ZIPs to GitHub Releases and GHCR. A tag like `v0.2.0-beta.1` skips Maven Central entirely. Only a stable tag like `v0.2.0` runs the Central job.
+[`release.yml`](.github/workflows/release.yml) runs the plugin jobs of CI with the tagged version and at the same time builds the CLI and Maven repository on a Mac. It publishes only if both succeed. It publishes the same two ZIPs to GitHub Releases and GHCR. A tag like `v0.2.0-beta.1` skips Maven Central entirely. Only a stable tag like `v0.2.0` runs the Central job.
 
 GHCR uses the version without the leading `v`. The two ZIPs are named layers in `ghcr.io/<owner>/overdub:<version>`. The job also tags the tested, multi-architecture `overdub-server:sha-<commit>` as `overdub-server:<version>` if it exists. If the server workflow is still running, rerun the GHCR job after it finishes. Publishing uses the workflow's package write permission. On first publication, check package visibility and the repository's Actions access in GitHub package settings.
 

@@ -5,7 +5,8 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, t3/ci-under-5-minutes]
+    paths: ['.run-ci']
   # A release tests its own version in the small apps.
   workflow_call:
     inputs:

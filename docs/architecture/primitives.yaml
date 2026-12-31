@@ -278,6 +278,8 @@ primitives:
     name: Tests
     summary: Kotlin's own compiler tests, small apps that get updates, and whole projects on the JVM and as machine code.
     code:
+      - .github/actions/gradle/
+      - .github/workflows/cache.yml
       - .github/workflows/ci.yml
       - modules/compiler/build.gradle.kts
       - modules/compiler/src/conformanceTest/
@@ -290,6 +292,7 @@ primitives:
       - docs/testing.md
     adrs:
       - docs/decisions/0004-kotlins-own-tests.md
+      - docs/decisions/0021-one-cache-for-ci.md
 
   - id: benchmarks
     group: quality

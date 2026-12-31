@@ -66,10 +66,12 @@ tasks.test {
     // Every test has an app and a Gradle daemon of its own, which leave a computer with four cores
     // idle most of the time. A Mac of GitHub has no memory left for a second linker.
     val isMac = System.getProperty("os.name").startsWith("Mac")
-    systemProperty("junit.jupiter.execution.parallel.enabled", "true")
+    systemProperty("junit.jupiter.execution.parallel.enabled", !isMac)
     systemProperty("junit.jupiter.execution.parallel.mode.default", "concurrent")
     systemProperty("junit.jupiter.execution.parallel.config.strategy", "fixed")
-    systemProperty("junit.jupiter.execution.parallel.config.fixed.parallelism", if (isMac) 1 else 2)
+    systemProperty("junit.jupiter.execution.parallel.config.fixed.parallelism", 2)
+    // Without a limit JUnit starts another test whenever one waits for Gradle, so all at once.
+    systemProperty("junit.jupiter.execution.parallel.config.fixed.max-pool-size", 2)
 
     // It uses the other modules through a repository, which Gradle does not know as an input.
     outputs.upToDateWhen { false }

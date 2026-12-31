@@ -3,6 +3,7 @@ name: Cache
 on:
   push:
     branches: [main, t3/ci-under-5-minutes]
+    paths: ['.run-cache']
 permissions:
   contents: read
 concurrency:
@@ -12,7 +13,7 @@ jobs:
   fill:
     name: Cache for ${{ matrix.cache }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -26,8 +27,8 @@ jobs:
               :overdub-compiler:fetchKotlinTests :overdub-gradle-plugin:testClasses :overdub-cli:testClasses
               :overdub-apk:testClasses :overdub-apk-tools:testClasses :overdub-runtime:jvmTestClasses
               :overdub-dev:jvmTestClasses :overdub-dev-ui:jvmTestClasses spotlessCheck detekt
-            more: >-
-              :overdub-gradle-plugin:test :overdub-dev-ui:jvmTest :overdub-compiler:test --tests '*HotReloadTest*'
+            # One after the other. Together they need more memory than there is.
+            more: updates modules resources other
           - cache: android
             os: ubuntu-24.04
             tasks: >-
@@ -43,7 +44,7 @@ jobs:
             tasks: >-
               releaseFiles :overdub-cli:installDist :overdub-gradle-plugin:testClasses :overdub-runtime:macosArm64Test
             sample: iosSimulatorApp -PagentTools=true
-            more: :overdub-gradle-plugin:test
+            more: apple-resources apple-modules apple-apps
           - cache: windows
             os: windows-latest
             tasks: :overdub-cli:installDist :overdub-cli:testClasses
@@ -63,7 +64,10 @@ jobs:
         run: ./gradlew ${{ matrix.sample }} --console=plain
       - name: Load what the small apps in the tests need
         if: matrix.more && steps.gradle.outputs.dependencies != 'true'
-        run: ./gradlew ${{ matrix.more }} --continue --console=plain
+        run: |
+          for tests in ${{ matrix.more }}; do
+            ./gradlew :overdub-gradle-plugin:test -Poverdub.pluginTests=$tests --console=plain
+          done
       - uses: actions/cache/save@v6
         if: steps.gradle.outputs.dependencies != 'true'
         with:
