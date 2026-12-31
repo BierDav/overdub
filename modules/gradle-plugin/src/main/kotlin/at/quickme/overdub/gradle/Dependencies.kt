@@ -181,16 +181,16 @@ private fun composeResourcesOf(compilation: KotlinCompilation<*>): Provider<List
 }
 
 /**
- * For a view with other files of the same modules. Gradle forgets there what the configuration asked
- * for, and a module with several targets would give the files of any of them.
+ * For a view with other files of the same modules. Gradle forgets there what the configuration
+ * asked for, and a module with several targets would give the files of any of them.
  */
 internal fun AttributeContainer.askFor(usage: Usage, like: Configuration) {
-    val all = like.attributes
-    fun <T : Any> copy(key: Attribute<T>) {
-        all.getAttribute(key)?.let { attribute(key, it) }
-    }
-    for (key in all.keySet()) copy(key)
+    for (key in like.attributes.keySet()) copy(key, like.attributes)
     attribute(Usage.USAGE_ATTRIBUTE, usage)
+}
+
+internal fun <T : Any> AttributeContainer.copy(key: Attribute<T>, from: AttributeContainer) {
+    from.getAttribute(key)?.let { attribute(key, it) }
 }
 
 private fun toLibraries(artifacts: Set<ResolvedArtifactResult>) = artifacts.map(::library)
