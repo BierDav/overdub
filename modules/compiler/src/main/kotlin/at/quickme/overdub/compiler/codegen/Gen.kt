@@ -756,6 +756,7 @@ internal constructor(
             val g = GCls(Keys.cls(c) + ".<lambda>", null)
             g.ifaces.add(i)
             g.nf = 1
+            g.flags = SAM
             val pk = m.parameters.map { kindOf(it.type) }
             val f =
                 GFn(
@@ -791,6 +792,9 @@ internal constructor(
 
         /** In [GCls.flags]: its objects are entries of an enum. */
         private const val ENUM = 2
+
+        /** In [GCls.flags]: its objects are equal if they have the same function. */
+        private const val SAM = 4
 
         fun mostDerived(interfaces: List<IrClass>) =
             interfaces.distinct().let { all ->
