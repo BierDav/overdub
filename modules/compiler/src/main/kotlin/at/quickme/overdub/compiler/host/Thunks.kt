@@ -1038,6 +1038,9 @@ class Thunks(
                     }
             }
             c.addFakeOverrides(IrTypeSystemContextImpl(b))
+            // This also adds the fields of a Java class. The class would get new ones with the same
+            // names, which stay empty.
+            c.declarations.removeAll { it is IrProperty && it.isFakeOverride && it.getter == null }
             c
         }
 
