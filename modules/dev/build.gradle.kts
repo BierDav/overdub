@@ -84,10 +84,14 @@ kotlin {
             api(project(":overdub-runtime"))
             api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
             implementation(libs.compose.runtime)
+            implementation(libs.compose.runtime.saveable)
             implementation(libs.coroutines.core)
         }
         jvmMain.dependencies { implementation(libs.iroh) }
-        jvmTest.dependencies { implementation(kotlin("test")) }
+        jvmTest.dependencies {
+            implementation(kotlin("test"))
+            implementation(libs.savedstate)
+        }
     }
 }
 

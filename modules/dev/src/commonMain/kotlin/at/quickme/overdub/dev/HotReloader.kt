@@ -34,16 +34,12 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/**
- * Shows an update in the running UI and keeps as much of its state as it can.
- *
- * @param restart starts the whole UI again, for updates that replace classes
- */
+/** Shows an update in the running UI, in [Content], and keeps as much of its state as it can. */
 @OptIn(ComposeToolingApi::class, ExperimentalCoroutinesApi::class)
 class HotReloader
 internal constructor(
     private val host: OverdubHost,
-    private val restart: () -> Unit,
+    private val restart: Restart,
 ) {
     /** A composable function that looks different now. Null is the version in the installed app. */
     private class Change(old: Group?, new: Group?) {
@@ -66,6 +62,12 @@ internal constructor(
 
     private val turn = Mutex()
 
+    /** The UI of the app. It starts again if an update replaces classes. */
+    @Composable fun Content(content: @Composable () -> Unit) = restart.Content(content)
+
+    /** Without anything that it has remembered or saved. */
+    internal fun startAgain() = restart.startAgain(null)
+
     // What ran before the first update, the update that this has installed, and what it replaced.
     private var base: Module? = null
     private var showing: Module? = null
@@ -76,30 +78,38 @@ internal constructor(
     /**
      * On the UI thread, with a frame clock. The [update] has to come from the mode `dev`. If the UI
      * crashes with it or a top-level value cannot start, the version before it comes back and this
-     * throws [CrashedChange].
+     * throws [CrashedChange]. True if the whole UI had to start again.
      */
-    suspend fun show(update: Module) = show(update) {}
+    suspend fun show(update: Module): Boolean {
+        val before = restart.start
+        show(update) {}
+        return restart.start !== before
+    }
 
     internal suspend fun show(update: Module, installed: (Boolean) -> Unit) = turn.withLock {
-        val first = attempt(update, installed) ?: return@withLock
+        val first = attempt(update, keepSaved = true, installed) ?: return@withLock
         // A second attempt would only repeat what the start values did before one of them failed.
         if (first.isStartValue) throw first
         // State that an older version saved can be the reason. It is gone after one attempt.
-        val second = attempt(update, installed) ?: return@withLock
+        val second = attempt(update, keepSaved = false, installed) ?: return@withLock
         // An initializer that failed in the first attempt, or can run only once, now says only
         // that.
         val isRepeat = second.isStartValue || first.crash is Error && second.crash is Error
         throw CrashedChange(if (isRepeat) first.crash else second.crash, second.isBack)
     }
 
-    private suspend fun attempt(update: Module, installed: (Boolean) -> Unit): CrashedChange? {
+    private suspend fun attempt(
+        update: Module,
+        keepSaved: Boolean,
+        installed: (Boolean) -> Unit,
+    ): CrashedChange? {
         val before = Overdub.active
         if (showing == null) base = before
         val crashed = crash() != null
         // Also makes Compose keep the next crash instead of ending the app.
         if (crashed) clearCompositionErrors() else rerunCrashed()
         try {
-            switch(update, installed)
+            switch(update, keepSaved && !crashed, installed)
         } catch (e: StartValueFailed) {
             val isBack = undo(before)
             val isKept = isBack && Overdub.active === before
@@ -160,7 +170,7 @@ internal constructor(
         for (version in versions) {
             clearCompositionErrors()
             try {
-                switch(version) {}
+                switch(version, keepSaved = false) {}
             } catch (_: StartValueFailed) {
                 // Compose still has what the version that crashed remembers.
                 break
@@ -178,7 +188,7 @@ internal constructor(
             } catch (_: StartValueFailed) {
                 continue
             }
-            restart()
+            restart.startAgain(null)
             if (drawn() == null) return true
         }
         return false
@@ -223,15 +233,16 @@ internal constructor(
     }
 
     /** Null is the installed app. */
-    private suspend fun switch(to: Module?, installed: (Boolean) -> Unit) {
+    private suspend fun switch(to: Module?, keepSaved: Boolean, installed: (Boolean) -> Unit) {
         val before = Overdub.active?.groups.orEmpty().associateBy { it.key }
         try {
             install(to, force = false)
         } catch (_: NeedsRestart) {
             // objects of the old classes may be alive, but none in the new UI
+            val saved = if (keepSaved) restart.plainValues() else null
             install(to, force = true)
             installed(true)
-            restart()
+            restart.startAgain(saved)
             return
         }
         installed(false)
@@ -331,17 +342,14 @@ internal constructor(
     ) : this(crash, isBack, isStartValue = false, isKept = false)
 }
 
-/**
- * For everything that is composed after this call at the same place.
- *
- * @param restart has to start all of that again
- */
+/** For everything in its [HotReloader.Content], which has to stand in the same composition. */
 @OptIn(InternalComposeApi::class)
 @Composable
-fun rememberHotReloader(host: OverdubHost, restart: () -> Unit): HotReloader {
+fun rememberHotReloader(host: OverdubHost): HotReloader {
     // Compose does not note how to run a function again that reads no state. With this it does, as
     // for its layout inspector.
     currentComposer.collectParameterInformation()
     val composition = currentComposer.composition
-    return remember(host, composition) { HotReloader(host, restart) }
+    val restart = rememberRestart()
+    return remember(host, composition, restart) { HotReloader(host, restart) }
 }
