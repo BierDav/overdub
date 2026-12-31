@@ -80,6 +80,10 @@ fun Test.useHarness(classpath: FileCollection) {
 
 tasks.test {
     useHarness(fixtureClasspath)
+    // Another plugin makes all store builds, see `Compiler.OTHER_PLUGIN`.
+    val otherPlugin = providers.gradleProperty("overdub.otherPlugin").orElse("false")
+    inputs.property("otherPlugin", otherPlugin)
+    systemProperty("overdub.otherPlugin", otherPlugin.get())
     // Keep an unfiltered local run and put any new test classes in the last CI group. Every group
     // takes about as long as the others.
     providers.gradleProperty("overdub.compilerTests").orNull?.let { group ->

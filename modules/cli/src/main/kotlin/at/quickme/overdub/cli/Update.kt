@@ -145,16 +145,37 @@ internal class Update : CliktCommand(name = "update") {
                 .flatMap {
                     listOf("-x", it.task + it.target.replaceFirstChar(Char::uppercase))
                 }
-        // What is there afterwards is from this run, also for a target that is no longer built.
-        apps.forEach { it.built.deleteRecursively() }
+        val common =
+            listOf("-Poverdub.release=$release") +
+                listOfNotNull(
+                    app?.let { "-Poverdub.app=:$it" },
+                    apps.firstNotNullOfOrNull { it.builtWith }?.let { "-Poverdub.built=$it" },
+                )
+        fun update(vararg more: String) {
+            // What is there afterwards is from this run, also for a target that is no longer built.
+            apps.forEach { it.built.deleteRecursively() }
+            val options = listOf("-Poverdub.mode=patch") + common + "-Poverdub.refused=ok"
+            gradle(release, apps, tasks + exclude + options + more)
+        }
+        update()
+        if (apps.none { it.needsDescription }) return
+        echo(
+            "the release was built with another version of Overdub, so that one compares the source"
+        )
+        val describe = apps.map { taskOf(it.path, "overdubDescribe") }.distinct()
+        for (plugin in listOf("release", "this")) gradle(
+            release,
+            apps,
+            describe + common + "-Poverdub.describe=$plugin",
+        )
+        update("-Poverdub.described=true")
+    }
+
+    private fun gradle(release: String, apps: List<KeptApp>, arguments: List<String>) {
         val gradle =
             startGradle(
                 project.toFile().canonicalFile,
-                tasks +
-                    exclude +
-                    listOf("-Poverdub.mode=patch", "-Poverdub.release=$release") +
-                    listOfNotNull(app?.let { "-Poverdub.app=:$it" }) +
-                    listOf("-Poverdub.refused=ok", "--continue", "--console=plain"),
+                arguments + listOf("--continue", "--console=plain"),
             )
         gradle.outputStream.close()
         val lines = ArrayList<String>()
@@ -202,6 +223,24 @@ internal class KeptApp(root: File, val module: File, val release: String, val ta
     val updates = File(module, "build/overdub/updates")
 
     val manifest = File(module, "overdub/$release/$target.manifest")
+
+    /** The version of Overdub in the store build, null if that is so old that it does not say. */
+    val builtWith: String?
+        get() = manifest.useLines { lines ->
+            lines
+                .take(HEAD)
+                .firstOrNull { it.startsWith("V\t") }
+                ?.split('\t')
+                ?.firstOrNull { it.startsWith("overdub ") }
+                ?.removePrefix("overdub ")
+        }
+
+    /** The compiler plugin cannot tell alone what has changed since the release. */
+    val needsDescription: Boolean
+        get() =
+            File(built, "refused.txt").let { file ->
+                file.exists() && file.useLines { all -> all.any { "Run `overdub update`" in it } }
+            }
 
     /**
      * Whether it is from [ReleaseFiles]. Git can bring the same release later, and the mark stays.
@@ -284,6 +323,8 @@ internal class KeptApp(root: File, val module: File, val release: String, val ta
 
     private companion object {
         const val KB = 1024
+        /** The versions are in the first lines, behind the ID and the target. */
+        const val HEAD = 3
     }
 }
 

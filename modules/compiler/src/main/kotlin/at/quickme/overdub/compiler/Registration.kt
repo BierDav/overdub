@@ -101,6 +101,8 @@ class OverdubCommandLineProcessor : CommandLineProcessor {
     override val pluginOptions =
         listOf(
                 option("mode", "host, patch, dev or force"),
+                option("version", "of Overdub, so that an update build can find this plugin again"),
+                option("described", "folder with what two plugins wrote about the new source"),
                 option("initial", "JVM class build comparison directory"),
                 option("comparison", "JVM dev comparison state directory"),
                 option("subset", "compare a subset of the sources"),

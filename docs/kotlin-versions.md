@@ -16,10 +16,11 @@ version. Setting the Kotlin language level alone does not change the compiler.
 
 ## Updating an app in the store
 
-Build each update with the Kotlin and Overdub versions that produced the store
-build. The [kept manifest](decisions/0006-releases-are-kept-on-purpose.md)
-records the compiler version and a hash of the Overdub compiler plugin. The
-update build checks both. To move from 2.4.21 to 2.5.0, give the app a new
+Build each update with the Kotlin version that produced the store build. The
+[kept manifest](decisions/0006-releases-are-kept-on-purpose.md) records the
+compiler version, the version of Overdub and a hash of its compiler plugin. The
+update build checks them. A newer version of Overdub can update the app if it
+[has the same format](decisions/0024-another-version-of-the-plugin.md). To move from 2.4.21 to 2.5.0, give the app a new
 release, run `overdubRelease` and ship a new store build. Keep the old build
 settings with the old manifest for any further updates to that release.
 

@@ -113,6 +113,15 @@ internal class Modules(private val source: String, private val isShared: Boolean
     fun compileHost(): File =
         compile("host") { m -> listOf("mode" to "host", "manifest" to manifest(m)) }
 
+    /** What `overdub update` does if another version of the plugin has made the store build. */
+    private fun describe(modules: List<Source>, failed: (String) -> Unit) {
+        for (mode in listOf(BY_RELEASE, BY_THIS)) compile(mode, modules, failed) { m ->
+            listOf("mode" to "host", "manifest" to File(described(m), "$mode.manifest").path)
+        }
+    }
+
+    private fun described(m: Source) = File(dir, "described/${m.name}").also { it.mkdirs() }
+
     /** What the store build says if `core` uses [others] as well. They are there only by name. */
     fun compileHostWith(others: List<String>): String {
         var messages = ""
@@ -142,9 +151,13 @@ internal class Modules(private val source: String, private val isShared: Boolean
     /** @return why the update to [changed] is refused, empty if it is not */
     fun tryUpdate(changed: String, mode: String = "patch"): String {
         var messages = ""
-        compile(mode, parse(changed), { messages = it }) { m ->
+        val modules = parse(changed)
+        if (Compiler.hasOtherPlugin) describe(modules) { messages = it }
+        if (messages != "") return messages
+        compile(mode, modules, { messages = it }) { m ->
             listOf(
                 "mode" to mode,
+                "described" to described(m).path,
                 "manifest" to manifest(m),
                 "out" to if (m.isApp) update.path else part(mode, m),
                 "report" to if (m.isApp) report.path else part(mode, m) + ".txt",
@@ -199,7 +212,9 @@ internal class Modules(private val source: String, private val isShared: Boolean
             fun make() {
                 val sources = writeSources(m, root)
                 if (m.hasPlugin) generate(m, sources)
-                val arguments = own?.let { arguments(m, it, list, root) }.orEmpty()
+                val isOther = Compiler.hasOtherPlugin && mode in listOf("host", BY_RELEASE)
+                val plugin = if (isOther) Compiler.OTHER_PLUGIN else Compiler.PLUGIN
+                val arguments = own?.let { arguments(m, it, list, root, plugin) }.orEmpty()
                 val visible = visible(m, modules).map { File(root, it.name) }
                 // on the JVM the name is a part of the names of internal members
                 val all = arguments + listOf("-module-name", m.name)
@@ -215,7 +230,7 @@ internal class Modules(private val source: String, private val isShared: Boolean
                     val key =
                         listOf(m.name, m.code, seen, own).toString() +
                             (if (own == null) "" else list.readText()) +
-                            (if (own == null || mode == "host") ""
+                            (if (own == null || mode in HOSTS) mode
                             else File(manifest(m)).readText())
                     keys[m.name] = sha(key.replace(dir.path, ""))
                     share(keys.getValue(m.name), files(m, mode, root), ::make)
@@ -236,6 +251,7 @@ internal class Modules(private val source: String, private val isShared: Boolean
             when {
                 !m.hasPlugin || mode == "native" -> emptyMap()
                 mode == "host" -> mapOf("manifest" to File(manifest(m)))
+                mode in HOSTS -> mapOf("manifest" to File(described(m), "$mode.manifest"))
                 else -> listOf("", ".txt").associate { "part$it" to File(part(mode, m) + it) }
             }
 
@@ -309,7 +325,12 @@ internal class Modules(private val source: String, private val isShared: Boolean
         root: File,
     ) {
         val behind = behind(m, all)
-        fun file(x: Source) = if (mode == "host") manifest(x) else part(mode, x)
+        fun file(x: Source) =
+            when (mode) {
+                "host" -> manifest(x)
+                in HOSTS -> File(described(x), "$mode.manifest").path
+                else -> part(mode, x)
+            }
         list.parentFile.mkdirs()
         list.writeText(
             behind
@@ -333,6 +354,7 @@ internal class Modules(private val source: String, private val isShared: Boolean
         options: List<Pair<String, String>>,
         list: File,
         root: File,
+        plugin: String,
     ): List<String> {
         val host = listOf("host" to m.hostName, "modules" to list.path)
         val resources = "resources" to File(root, "${m.name}.resources").path
@@ -349,6 +371,7 @@ internal class Modules(private val source: String, private val isShared: Boolean
                 host +
                 if (m.isApp) emptyList() else listOf("part" to m.name),
             host + ("defaults" to "off") + if (m.isApp) API.map { "api" to it } else emptyList(),
+            plugin,
         )
     }
 
@@ -386,6 +409,12 @@ internal class Modules(private val source: String, private val isShared: Boolean
     }
 
     companion object {
+        private const val BY_RELEASE = "release"
+        private const val BY_THIS = "this"
+
+        /** Store builds: the one that users have, and two that only describe the new source. */
+        private val HOSTS = setOf("host", BY_RELEASE, BY_THIS)
+
         /** Only the app offers it. The updates of the other modules use it as well. */
         private val API =
             Build.API +

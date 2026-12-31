@@ -142,6 +142,49 @@ class UpdateCommandTest {
         app.delete()
     }
 
+    /** As if a mistake in the compiler plugin had been fixed since the app went to the store. */
+    @Test
+    fun `an app that another version of Overdub has built gets updates`() {
+        val other = app.addOtherVersion()
+        app.append("settings.gradle.kts", "include(\":core\")\n")
+        app.write("core/build.gradle.kts", CORE)
+        fun core(price: String) {
+            app.write("core/src/desktopMain/kotlin/Core.kt", "fun currency(): String = $price")
+            app.write(
+                "core/src/commonMain/composeResources/values/strings.xml",
+                "<resources><string name=\"title\"> Shop</string></resources>",
+            )
+        }
+        app.write("core/src/desktopMain/kotlin/Title.kt", TITLE)
+        build(coroutines = "1.10.2", "implementation(project(\":core\"))")
+        source(text = "first", price = "currency() + title()")
+        core("\"EUR\"")
+        app.run("overdubRelease", "classpath", "-Poverdub.built=$other")
+        install("1.0")
+        val manifest = File(dir, "overdub/1.0/desktop.manifest").readLines()
+        assertContains(manifest.first { it.startsWith("V\t") }, "\toverdub $other")
+        val classes = File(dir, "build/classes/kotlin/desktop/main/AppKt.class")
+        val built = classes.readBytes().toList()
+
+        val same = update()
+        assertContains(same.output, "1.0      desktop  nothing changed")
+        core("\"USD\"")
+        val changed = update()
+        assertEquals(0, changed.exit, changed.output)
+        assertContains(changed.output, "built with another version of Overdub")
+        // only the one function, although every hash of the two plugins is different
+        assertContains(changed.output, Regex("1\\.0      desktop  update, \\d+ KB, 1 function\\n"))
+        assertEquals("first EUR Shop", start("1.0"))
+        assertEquals("first USD Shop", start("1.0", File(updates, "1.0/desktop.ovd")))
+        assertEquals(built, classes.readBytes().toList(), "the app of the last build stays")
+
+        core(CURRENCY)
+        assertContains(update().output, "1.0      desktop  needs a store release")
+        val gradle = app.runner("overdubUpdate", "-Poverdub.mode=patch").buildAndFail().output
+        assertContains(gradle, "Run `overdub update`")
+        app.delete()
+    }
+
     @Test
     fun `versions that differ only in a module or a library do not share an update`() {
         app.append("settings.gradle.kts", "include(\":core\")\n")

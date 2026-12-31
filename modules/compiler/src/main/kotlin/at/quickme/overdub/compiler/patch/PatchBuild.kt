@@ -11,6 +11,7 @@ import at.quickme.overdub.compiler.ComposeFiles
 import at.quickme.overdub.compiler.Item
 import at.quickme.overdub.compiler.ModuleState
 import at.quickme.overdub.compiler.OverdubExtension
+import at.quickme.overdub.compiler.Toolchain
 import at.quickme.overdub.compiler.annotationMessage
 import at.quickme.overdub.compiler.codegen.Extended
 import at.quickme.overdub.compiler.codegen.GFn
@@ -80,7 +81,10 @@ internal fun OverdubExtension.patch(
         // the module that starts the app says what is wrong
         return refuse(Manifest(emptyList()), emptyList())
     }
-    val installed = Manifest(manifest.readLines())
+    val released = Manifest(manifest.readLines())
+    val isOther =
+        released.toolchain.isNotEmpty() && !Toolchain(released).isSame(Toolchain(toolchain))
+    val installed = if (isOther) asIfBuiltHere(released) ?: return else released
     if (others.parts.any { it.isBroken }) {
         // without them, everything that uses them would look wrong, too
         val errs = others.parts.flatMapTo(LinkedHashSet()) { it.errors }
@@ -92,7 +96,6 @@ internal fun OverdubExtension.patch(
         if (others.name == "") neighborsOf(Part(installed, Exports("", "")), others.parts, errs)
         return refuse(installed, errs)
     }
-    val built = installed.toolchain
     val ids = installed.natives
     val fns = installed.functions
     val shapes = installed.shapes
@@ -103,15 +106,6 @@ internal fun OverdubExtension.patch(
     val olds = installed.overridable
     val offered = others.parts.flatMapTo(HashSet(ids.keys)) { it.offered }
     fun refuse(reasons: Collection<String>) = refuse(installed, reasons)
-    if (built != "" && built != toolchain) {
-        val app = built.replace('\t', ' ')
-        val now = toolchain.replace('\t', ' ')
-        return refuse(
-            listOf(
-                "the installed app was built with another toolchain. App: $app, now: $now. Use the Kotlin and Overdub versions from the store build or ship a new store build"
-            )
-        )
-    }
     val tm = HashMap<String, IrSimpleFunction>()
     fun gen(a: Set<IrClass>, b: Set<IrProperty>) =
         Gen(jvm, m, a, b, tm, rt, pluginContext.irBuiltIns, others, clr).also {
@@ -631,7 +625,8 @@ internal fun OverdubExtension.patch(
             .forEach(::add)
     }
     val reallyChanged = (changed - refreshed.toSet() + fresh).toSet()
-    val universal = installed.family != null || o["universal"] != null
+    // A device compares the bodies of a universal update with what the plugin of its app wrote.
+    val universal = !isOther && (installed.family != null || o["universal"] != null)
     val bodies = HashMap<Int, String>()
     if (universal) {
         if (installed.family == null)
@@ -903,7 +898,7 @@ private fun OverdubExtension.startsTwice(
  * error of the compiler: the build finds the reasons in this file, one in each line. A module that
  * does not start the app passes them on, so that all of them are in one place.
  */
-private fun OverdubExtension.refuse(installed: Manifest, reasons: Collection<String>) {
+internal fun OverdubExtension.refuse(installed: Manifest, reasons: Collection<String>) {
     val out = File(o["out"]!!)
     if (others.name != "") {
         val part = Part(installed, Exports(others.name, o["host"]!!))

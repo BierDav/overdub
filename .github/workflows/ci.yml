@@ -74,6 +74,9 @@ jobs:
           - { name: Compiler files, tasks: 'test -Poverdub.compilerTests=files' }
           - { name: Compiler classes, tasks: 'test -Poverdub.compilerTests=classes' }
           - { name: Compiler, tasks: 'test -Poverdub.compilerTests=other' }
+          # Another plugin makes the store builds, as for an app that is in the store already (ADR 0024).
+          - name: Compiler with another plugin
+            tasks: "test -Poverdub.otherPlugin=true --tests '*PatchTest*' --tests '*ModulesTest*'"
           # Each job owns whole batches, including their known failures (ADR 0004).
           - { name: Conformance 1, tasks: 'conformanceTest -Poverdub.conformance.shard=0' }
           - { name: Conformance 2, tasks: 'conformanceTest -Poverdub.conformance.shard=1' }

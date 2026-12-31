@@ -4,12 +4,42 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
 import java.net.URLClassLoader
+import java.util.jar.JarFile
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import org.jetbrains.kotlin.cli.common.ExitCode
 import org.jetbrains.kotlin.cli.jvm.K2JVMCompiler
 
 /** Runs the Kotlin compiler with the plugin inside the test process. */
 internal object Compiler {
-    private val PLUGIN: String = System.getProperty("overdub.plugin")
+    val PLUGIN: String = System.getProperty("overdub.plugin")
+
+    /**
+     * Another version of the plugin. None of its hashes is like one of ours, because it computes
+     * them in another way.
+     */
+    val OTHER_PLUGIN: String by lazy {
+        val other = File.createTempFile("overdub-other", ".jar").also { it.deleteOnExit() }
+        var changed = 0
+        JarFile(PLUGIN).use { jar ->
+            ZipOutputStream(other.outputStream().buffered()).use { out ->
+                for (entry in jar.entries()) {
+                    out.putNextEntry(ZipEntry(entry.name))
+                    val content =
+                        jar.getInputStream(entry).readBytes().toString(Charsets.ISO_8859_1)
+                    val isHash = entry.name.endsWith("/codegen/ModelKt.class")
+                    if (isHash) changed += content.split("SHA-256").size - 1
+                    val new = if (isHash) content.replace("SHA-256", "SHA-224") else content
+                    out.write(new.toByteArray(Charsets.ISO_8859_1))
+                }
+            }
+        }
+        check(changed == 1) { "the hash function is somewhere else now" }
+        other.path
+    }
+
+    /** Lets another plugin make all store builds. Every update has to be the same as without. */
+    val hasOtherPlugin: Boolean = System.getProperty("overdub.otherPlugin") == "true"
     val TEMPLATES: String = System.getProperty("overdub.templates")
     private val CLASSPATH: String = System.getProperty("overdub.classpath")
     private val COMPOSE_PLUGIN: String =
@@ -56,9 +86,10 @@ internal object Compiler {
     fun overdubArguments(
         options: List<Pair<String, String>>,
         surfaceOptions: List<Pair<String, String>>,
+        plugin: String = PLUGIN,
     ): List<String> =
         listOf(
-            "-Xplugin=$PLUGIN",
+            "-Xplugin=$plugin",
             "-Xcompiler-plugin-order=at.quickme.overdub.surface>androidx.compose.compiler.plugins.kotlin",
             "-Xcompiler-plugin-order=androidx.compose.compiler.plugins.kotlin>at.quickme.overdub",
             "-Xcompiler-plugin-order=at.quickme.overdub.surface>at.quickme.overdub",
