@@ -77,6 +77,9 @@ primitives:
     summary: Compares the source with a manifest, checks that the change is safe, and translates new and changed functions to bytecode.
     code:
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/PatchBuild.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/OtherPlugin.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/Toolchain.kt
+      - modules/gradle-plugin/src/main/kotlin/at/quickme/overdub/gradle/KeepDescription.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/Safety.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/Reach.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/Annotations.kt
@@ -87,6 +90,7 @@ primitives:
     adrs:
       - docs/decisions/0001-interpret-updates-on-the-apps-heap.md
       - docs/decisions/0020-format-6.md
+      - docs/decisions/0024-another-version-of-the-plugin.md
 
   - id: modules
     group: build

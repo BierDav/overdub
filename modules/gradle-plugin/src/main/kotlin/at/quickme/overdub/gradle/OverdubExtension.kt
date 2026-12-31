@@ -1,6 +1,7 @@
 package at.quickme.overdub.gradle
 
 import org.gradle.api.Project
+import org.gradle.api.file.RegularFile
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
@@ -78,6 +79,57 @@ internal val Project.isForRelease
 
 internal val Project.keptReleases
     get() = layout.projectDirectory.dir("overdub")
+
+/**
+ * The version of Overdub that has built the release, if that is another one than ours. The runtime
+ * in the app is of that version. In a normal build it also selects the compiler plugin.
+ */
+internal val Project.releaseBuiltWith: String?
+    get() = providers.gradleProperty("overdub.built").orNull
+
+/** What `overdub update` needs from a normal build that nobody installs, see ADR 0024. */
+internal val Project.describe: Describe?
+    get() =
+        if (overdubMode.get() != OverdubMode.HOST) null
+        else
+            providers.gradleProperty("overdub.describe").orNull?.let {
+                Describe.valueOf(it.uppercase())
+            }
+
+/** Which compiler plugin says what is in the new source. */
+internal enum class Describe {
+    /** The one that has built the release. */
+    RELEASE,
+    /** The one of this version. */
+    THIS;
+
+    val folder
+        get() = "describe-" + name.lowercase()
+}
+
+/**
+ * What an update is compared with. For a release that is the kept one, for everything else the last
+ * normal build on this machine. Hot reload can do either.
+ *
+ * @param modules for a module that does not start the app: that one has the files of all
+ */
+internal class InstalledFiles(
+    private val project: Project,
+    private val release: Provider<String>,
+    private val target: String,
+    private val modules: AppModules?,
+) {
+    fun file(kind: String): Provider<RegularFile> {
+        val build = project.layout.buildDirectory
+        val description = project.describe
+        return when {
+            description != null -> build.file("overdub/${description.folder}/$target.$kind")
+            !project.isForRelease -> build.file("overdub/installed/$target.$kind")
+            modules != null -> modules.installed(target)
+            else -> project.keptReleases.file(release.map { "$it/$target.$kind" })
+        }
+    }
+}
 
 internal enum class OverdubMode {
     /** A normal build without Overdub. */

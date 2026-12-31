@@ -46,6 +46,7 @@ A change in how a start counts needs a look at a real phone or an emulator, beca
 ## Which one do I need?
 
 - **Code generator, bridges, interpreter or opcodes:** `:overdub-compiler:test` **and** `conformanceTest`.
+- **`OtherPlugin.kt`, or anything that writes lines into the manifest:** also `:overdub-compiler:test -Poverdub.otherPlugin=true --tests '*PatchTest*' --tests '*ModulesTest*'`. There, a plugin with other hashes makes all store builds. The apps have to behave in the same way.
 - **The package `parts`, `ModuleState.kt`, `Neighbors.kt` or `Link.kt`:** `:overdub-compiler:test --tests '*ModulesTest*' --tests '*NamesTest*' --tests '*ModuleFilesTest*' --tests '*ChangesTest*'`, and the programs of two modules: `conformanceTest -Poverdub.conformance=boxInline,sameFileInSource`.
 - **Anything in `modules/runtime`:** its own tests, and on a Mac the ones of the Gradle plugin. After a change to the interpreter also the [benchmarks](benchmarks.md), before and after.
 - **`Reports.kt`, `CrashTrace.kt` or anything else that the app sends:** also the tests of the server.

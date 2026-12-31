@@ -248,6 +248,48 @@ class UpdateTest {
         assertContains(unknown.output, "there is no release 2.0.0, only 1.3.0, 1.4.0")
     }
 
+    /** An older command line tool or CI job can have built one target of a release. */
+    @Test
+    fun `each run asks the version that built the release`() {
+        for ((target, version) in
+            listOf("android" to "0.9", "desktop" to "1.0", "iosArm64" to "0.9")) {
+            release("1.4.0", target, "update.ovd", Overdub.nothing(target))
+            write(
+                "shared/overdub/1.4.0/$target.manifest",
+                "H\tx\nV\tkotlin 2.5.0\toverdub $version\n".toByteArray(),
+            )
+        }
+        assertEquals(0, run().statusCode)
+        val rest = "-Poverdub.mode=patch -Poverdub.release=1.4.0"
+        assertEquals(
+            listOf(
+                ":shared:overdubUpdate -x :shared:overdubUpdateDesktop $rest -Poverdub.built=0.9",
+                ":shared:overdubUpdate -x :shared:overdubUpdateAndroid -x :shared:overdubUpdateIosArm64 $rest -Poverdub.built=1.0",
+            ),
+            File(dir, "calls.txt").readLines().map { it.substringBefore(" -Poverdub.refused") },
+        )
+    }
+
+    /** Gradle still has to know which app the module is for. */
+    @Test
+    fun `apps of two versions share a module`() {
+        val versions = listOf("one" to "0.9", "two" to "1.0")
+        for ((app, version) in versions) {
+            val head = "H\tx\nV\tkotlin 2.5.0\toverdub $version\n"
+            write("$app/overdub/1.4.0/desktop.manifest", head.toByteArray())
+            write("$app/overdub/1.4.0/core/desktop.manifest", PART)
+        }
+        File(dir, "gradle/1.4.0").mkdirs()
+        run("--check")
+        val rest = "-Poverdub.mode=patch -Poverdub.release=1.4.0"
+        assertEquals(
+            versions.map { (app, version) ->
+                ":$app:overdubUpdate $rest -Poverdub.app=:$app -Poverdub.built=$version"
+            },
+            File(dir, "calls.txt").readLines().map { it.substringBefore(" -Poverdub.refused") },
+        )
+    }
+
     /** Gradle builds a module against the release of one app at a time. */
     @Test
     fun `only apps that share a module need a run each`() {

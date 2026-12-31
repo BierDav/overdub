@@ -77,6 +77,7 @@ internal class Build(
     private val api: List<String>? = API,
     absent: List<String> = emptyList(),
     private val arguments: (List<String>) -> List<String> = { it },
+    private val otherPlugin: Boolean = Compiler.hasOtherPlugin,
 ) {
     private val dir =
         kotlin.io.path.createTempDirectory("overdub").toFile().also {
@@ -92,14 +93,42 @@ internal class Build(
 
     fun manifestLines(): List<String> = manifest.readLines()
 
+    /** Of what the two plugins say about the new source. */
+    val described = File(dir, "described")
+
     fun compileHost(vararg options: Pair<String, String>) =
+        describe(host, manifest, source, otherPlugin, options)
+
+    /** A store build of [source], for its [manifest]. */
+    private fun describe(
+        out: File,
+        manifest: File,
+        source: String,
+        otherPlugin: Boolean,
+        options: Array<out Pair<String, String>>,
+    ) =
         compile(
-            host,
+            out,
             "mode" to "host",
             "manifest" to manifest.path,
             "absent" to absent.path,
             *options,
+            source = source,
+            plugin = if (otherPlugin) Compiler.OTHER_PLUGIN else null,
         )
+
+    /** What `overdub update` does if another version of the plugin has made the store build. */
+    private fun describe(changed: String, options: Array<Pair<String, String>>) {
+        described.mkdirs()
+        val ignored = File(dir, "ignored")
+        describe(ignored, File(described, "release.manifest"), changed, true, options)
+        describe(ignored, File(described, "this.manifest"), changed, false, options)
+        val versions =
+            listOf("release", "this").map { name ->
+                File(described, "$name.manifest").readLines().first { it.startsWith("V\t") }
+            }
+        check(versions.distinct().size == 2) { "both are the same plugin: $versions" }
+    }
 
     fun compilePatch(
         changed: String,
@@ -107,10 +136,18 @@ internal class Build(
         mode: String = "patch",
         full: Boolean = false,
         options: Array<Pair<String, String>> = emptyArray(),
-    ): String =
-        compile(
+    ): String {
+        if (otherPlugin)
+            try {
+                describe(changed, options)
+            } catch (e: AssertionError) {
+                // code that does not compile
+                if (expectSuccess) throw e else return e.message.orEmpty()
+            }
+        return compile(
             File(dir, "ignored"),
             *options,
+            "described" to described.path,
             "mode" to mode,
             "full" to if (full) "1" else "0",
             "manifest" to manifest.path,
@@ -121,6 +158,7 @@ internal class Build(
             source = changed,
             expectSuccess = expectSuccess,
         ) + if (expectSuccess) report.readText() else ""
+    }
 
     /** Without [options] this is a plain Kotlin and Compose build. */
     fun compile(
@@ -128,6 +166,7 @@ internal class Build(
         vararg options: Pair<String, String>,
         source: String = this.source,
         expectSuccess: Boolean = true,
+        plugin: String? = null,
     ): String {
         val sources = File(out.path + ".src").apply { mkdirs() }
         val prepared = File(out.path + ".resources").apply { deleteRecursively() }
@@ -168,6 +207,7 @@ internal class Build(
                     options.toList() + ("host" to "sample.Host") + ("resources" to prepared.path),
                     listOf("host" to "sample.Host") +
                         (api?.map { "api" to it }?.plus("defaults" to "off").orEmpty()),
+                    plugin ?: Compiler.PLUGIN,
                 )
         val (success, messages) = Compiler.compile(sources, out, arguments(overdub))
         assertEquals(expectSuccess, success, messages)

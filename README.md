@@ -438,6 +438,8 @@ The Gradle plugin sets these. Plugin ID `at.quickme.overdub`, ordered after `and
 | `host` | Name of the host object, such as `com.example.Host` |
 | `manifest` | File the store build writes and the update build reads. Keep it for every release |
 | `out` | The update |
+| `version` | Version of Overdub. A store build keeps it, so that an update build can find the same plugin again |
+| `described` | Only if another version built the release: a folder with `release.manifest` and `this.manifest`, which the two plugins wrote about the new source ([ADR 0024](docs/decisions/0024-another-version-of-the-plugin.md)) |
 | `label` | Name of the release, for people |
 | `report` | Optional text file that lists what the update contains |
 | `refused` | Optional text file for the reasons why a change cannot be an update. Without it, they are errors of the compiler |
@@ -490,7 +492,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 7
 - The modules have to belong to the same Gradle build. Those of an included build are libraries, and an update of the app cannot change them. If one of them has a `release`, because it is also an app, set it there only if `gradle.parent` is null. An update of an included app can change only the module with the `release`.
 - Overdub does not notice every change in what surrounds these modules: not a text in a module without the plugin that is nothing but the absolute path of one of your source files.
 - For iOS and macOS, build updates in the same folder as the release if a source folder lies outside of all modules, or if an included build includes another one. Kotlin writes that folder into the modules without the plugin, so the update is refused elsewhere.
-- The update build needs the same Kotlin version and plugin as the store build.
+- The update build needs the same Kotlin version as the store build. With another version of Overdub, only `overdub update` can build it, and only if [both have the same format](docs/decisions/0024-another-version-of-the-plugin.md).
 - An update cannot contain libraries, Java or native code, nor resources that are not from Compose, such as `R.drawable` on Android. If such a file has changed, the update is refused, and the message names it. A change in the Xcode project, such as in its asset catalog, or in the module of the Android app does not refuse the update, but `overdub update` names these files.
 - Resources of Compose have to be read through the accessors that Compose generates or with `Res.readBytes`. The installed app needs a version of Compose with the internal functions `getStringItem` and `getResourceItemByEnvironment` (1.13 has them), and a module with images, fonts or files has to use Compose UI (`org.jetbrains.compose.ui:ui`) and the Compose plugin of Kotlin. Otherwise the update is refused.
 - `Res.getUri` always leads to a file of the installed app. If you change a file whose address the app asks for, the update is refused. If it is the address of a web page, that goes for every file in `files/`, because the page can use them. The same goes for an image or a font that the app gives to a function of a library or returns from a member that a library asks, and for every file if the app has a `ResourceReader` of its own.

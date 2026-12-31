@@ -199,7 +199,9 @@ class ExtendedClassTest {
             fun result(): String { val b = box(); b.level++; return kept(b) + b.size }
             """
         val report = assertExtends(a, b, "Box +size")
-        assertFalse("~ sample/kept(" in report, "only a start value changed:\n$report")
+        // The plugin of the release cannot say how the function would look with the old class.
+        if (!Compiler.hasOtherPlugin)
+            assertFalse("~ sample/kept(" in report, "only a start value changed:\n$report")
     }
 
     @Test
