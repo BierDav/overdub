@@ -1,0 +1,24 @@
+overdub keys 1
+# The private keys of an app, encrypted. Each has a recovery code of its own.
+# `overdub key restore` opens them, or for the first one also:
+# openssl pkcs8 -in overdub.keys -out overdub.key
+
+key 1
+public BDlpIyWvKP3PeJYGslKoXeBAMPSx9ffpLK7X8CUa4cyYAkgkDTVuAWxLUionHYJLYt7PU/lqHPUN9r/hphOaHpM=
+checksum miKvlDH3Vf9tJPxLxg8Ny1ihoV+949n6t4U6I00qsHMs8BrcXRz+n1rTuSES0HGB19iTQFhWVV+muUmoX5euFA==
+-----BEGIN ENCRYPTED PRIVATE KEY-----
+MIG3MGMGCSqGSIb3DQEFDTBWMDUGCSqGSIb3DQEFDDAoBBCviAKmWRtp/KzOq2nv
+7sS9AgMJJ8ACASAwDAYIKoZIhvcNAgkFADAdBglghkgBZQMEASoEEIeEpRuhArcv
+2WGpEjEKzJkEUJALtbbFVZsRQ3xBXFibmxFBOygr81QVcbr0A3GtTZzMHrtF2uq1
+V1Y3f4QDB2T5gQKeRhEHariEpeegjHxpqYWggDOmDFOHDTRkBVF9+btQ
+-----END ENCRYPTED PRIVATE KEY-----
+
+key 2
+public BLqoDkZEVcGwQNa4FpfEBsSlk/KSN79kICQnc46RhK6/SQ4OhZGdR3th/J1XbBrfUvGzR0S5/Wz98wyAgzg0ir0=
+checksum Nn5THOL1EKwrKXFbz9TOs6GcXwnXXmXhOqsVmW3wwPlwNjortq9NLhvY2LZamFjscBpYxnWanYCmCmDjQkiV1g==
+-----BEGIN ENCRYPTED PRIVATE KEY-----
+MIG3MGMGCSqGSIb3DQEFDTBWMDUGCSqGSIb3DQEFDDAoBBBL57EEueWCGOwiZLu+
++XbaAgMJJ8ACASAwDAYIKoZIhvcNAgkFADAdBglghkgBZQMEASoEEMfMLBS7lbH8
+9u+FlkRQVXEEUCsxxyOtrfeK6Rdzwn0gEUJ1QQJYh+ytqtY50gXw6SwJUhnPs+M4
+CaGohMlPpq9Ng9XN8mSBy8Ztnt2P8xCsm7OOSfKWuE+17mc0IZ6ojHAt
+-----END ENCRYPTED PRIVATE KEY-----

@@ -109,7 +109,7 @@ internal class SigningKey(private val key: PrivateKey) {
     companion object {
         private const val START = "-----BEGIN PRIVATE KEY-----"
         private const val END = "-----END PRIVATE KEY-----"
-        private const val POINT = 65
+        const val POINT = 65
         private const val P256 = 256
 
         fun read(file: Path): SigningKey {
