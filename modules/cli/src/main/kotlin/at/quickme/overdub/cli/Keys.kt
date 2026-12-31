@@ -40,6 +40,11 @@ internal class Keygen(private val terminal: () -> Terminal) : CliktCommand(name 
         argument(help = "where the private key goes").path().default(Path.of("overdub.key"))
     private val copy by
         option("--file", help = "where the encrypted keys go. By default next to the key").path()
+    private val server by
+        option(
+            help =
+                "also keep them on a deployment server, such as https://overdub.example.com/shop. Connect the app there first, without a key"
+        )
     private val one by
         option(help = "only one key without an encrypted copy, for example for previews").flag()
 
@@ -48,6 +53,10 @@ internal class Keygen(private val terminal: () -> Terminal) : CliktCommand(name 
             copy ?: file.resolveSibling("${file.fileName.toString().removeSuffix(".key")}.keys")
         for (it in if (one) listOf(file) else listOf(file, copy)) if (it.exists())
             throw UsageError("$it exists. Updates of released apps need their key.")
+        if (one && server != null) throw UsageError("--one keeps no copy. Use `overdub key save`.")
+        val shop = server?.let(::DeploymentServer)
+        // before anybody writes codes down
+        if (shop != null) mustHaveNoKey(shop)
         val first = SigningKey(newKeyPair().private)
         if (one) {
             writePrivately(file, first.pem)
@@ -58,15 +67,32 @@ internal class Keygen(private val terminal: () -> Terminal) : CliktCommand(name 
             return
         }
         val keys = mapOf(KeyFile.FIRST to first, KeyFile.BACKUP to SigningKey(newKeyPair().private))
-        keep(keys, copy, terminal())
+        keep(keys, copy, terminal(), shop)
         // only now, so that nobody uses a key that is not safe yet
         writePrivately(file, first.pem)
         echo("$file signs your updates. Keep it secret, and do not commit it.")
-        echo("$copy has both keys, encrypted. Its codes open it, that was tried just now.")
-        echo("Keep a copy of it in another place, for example with your backups.")
+        echo("$copy has both keys, encrypted. The codes open it, that was tried just now.")
+        echo(whereKept(copy, server))
         echo()
         echo("For overdub { } in the build file:")
         echo(publicKeysLine(keys))
+        if (server != null) {
+            echo()
+            echo("Enter the first of them in the settings of the app on the server.")
+        }
+    }
+
+    private fun mustHaveNoKey(shop: DeploymentServer) {
+        val claims =
+            shop.keyClaims()
+                ?: throw PrintMessage("The server is too old for this. Update it first.", 1, true)
+        if (claims.current.isNotEmpty())
+            throw PrintMessage(
+                "The app has the key ${claims.current} on the server already. Updates of released " +
+                    "apps need it, so keep that one: overdub key save overdub.key --server …",
+                1,
+                true,
+            )
     }
 }
 

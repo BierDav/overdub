@@ -108,6 +108,19 @@ internal class KeyFile private constructor(private val entries: List<Entry>) {
             return KeyFile(entries)
         }
 
+        /**
+         * The file of a server has all copies of an app, one after the other. Junk between them is
+         * left out: somebody may have put it there to hide the others.
+         */
+        fun readAll(text: String): List<KeyFile> {
+            val copies = mutableListOf<StringBuilder>()
+            for (line in text.lineSequence()) {
+                if (line.trim() == FIRST_LINE) copies += StringBuilder()
+                copies.lastOrNull()?.appendLine(line)
+            }
+            return copies.mapNotNull { read(it.toString()) }
+        }
+
         /** Null if it is not such a file. It can come from a server, so anything can be in it. */
         fun read(text: String): KeyFile? {
             if (text.length > MAX_SIZE) return null

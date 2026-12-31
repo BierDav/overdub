@@ -119,6 +119,45 @@ internal class DeploymentServer(
                 )
         )
 
+    /** @param file of `overdub key save`. The server adds it to those that it has */
+    fun keepKeys(file: String) {
+        send(
+            HttpRequest.newBuilder(URI("$address/keys"))
+                .header("Authorization", "Bearer ${token()}")
+                .POST(BodyPublishers.ofString(file))
+        )
+    }
+
+    /** All copies of the encrypted keys, the newest one first. Empty if there is none. */
+    fun keys(): String =
+        send(
+                HttpRequest.newBuilder(URI("$address/keys"))
+                    .header("Authorization", "Bearer ${token()}"),
+                isOptional = true,
+            )
+            .orEmpty()
+
+    /**
+     * @property current the public key that the app has on the server, empty for none
+     * @property copies the public keys that each copy claims to have
+     */
+    class KeyClaims(val current: String, val copies: List<Set<String>>)
+
+    /** Null if the server is one from before. */
+    fun keyClaims(): KeyClaims? {
+        val request =
+            HttpRequest.newBuilder(URI("$address/keys/claims"))
+                .header("Authorization", "Bearer ${token()}")
+        val lines = send(request, isOptional = true)?.lines() ?: return null
+        val current = lines.first()
+        // whatever else answers here is not one of ours
+        if (!current.startsWith("app")) return null
+        return KeyClaims(
+            current.removePrefix("app").trim(),
+            lines.drop(1).map { it.split(' ').drop(1).toSet() },
+        )
+    }
+
     /** Keeps what live previews of this release need, see [ReleaseFiles]. */
     fun keepRelease(name: String, files: ByteArray): String =
         send(
@@ -243,7 +282,11 @@ internal class DeploymentServer(
 
     /** Null if there is nothing, and that [isOptional]. */
     private fun send(request: HttpRequest.Builder, isOptional: Boolean): String? =
-        bytes(request, isOptional)?.decodeToString()
+        bytes(request, isOptional)?.let(::printable)
+
+    /** Somebody may have taken the server over, and could write over what this command has said. */
+    private fun printable(text: ByteArray) =
+        text.decodeToString().filterNot { it.isISOControl() && it != '\n' }
 
     private fun bytes(request: HttpRequest.Builder, isOptional: Boolean): ByteArray? =
         try {
@@ -253,7 +296,7 @@ internal class DeploymentServer(
                 isOptional && answer.statusCode() == NOT_FOUND -> null
                 else ->
                     throw PrintMessage(
-                        "$address: ${answer.body().decodeToString().ifBlank { "error ${answer.statusCode()}" }}",
+                        "$address: ${printable(answer.body()).ifBlank { "error ${answer.statusCode()}" }}",
                         1,
                         true,
                     )
