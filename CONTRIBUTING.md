@@ -68,5 +68,6 @@ Keep a copy of the key and the password in a safe place.
 ## Pull requests
 
 - One topic each, with a line in `CHANGELOG.md` if users notice it.
+- Open it as a draft. Mark it as ready when it is reviewed and next to be merged: that starts the [Mac jobs](docs/testing.md#running-a-ci-job-locally).
 - New tests have to fail without your change. Say in the pull request that you saw it.
 - Entries in `config/detekt/baseline-*.xml` may only be removed, or get another file name when their code moves.

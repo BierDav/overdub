@@ -1,9 +1,10 @@
 # Everything that has to work before a change is merged, in less than five minutes. `Verify` is the
 # one check to require. See docs/testing.md before you add a job: 20 of them run at the same time,
-# and 5 of these on Macs.
+# and 5 of these on Macs. A draft leaves the Macs to those that are about to be merged.
 name: CI
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   # A release tests its own version in the small apps.
@@ -89,8 +90,7 @@ jobs:
 
   plugin:
     name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
-    # Without a cache, a Mac takes this long.
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -108,27 +108,10 @@ jobs:
             tests: other
             tasks: >-
               :overdub-apk:test :overdub-apk-tools:test :overdub-runtime:jvmTest :overdub-cli:test :overdub-dev:jvmTest :overdub-dev-ui:jvmTest
-          - name: Native resources
-            tests: apple-resources
-            tasks: -Poverdub.apple=macos
-            os: macos-15
-          # The only one of these that builds the files for iOS, too.
-          - name: Native modules
-            tests: apple-modules
-            tasks: :overdub-runtime:checkKotlinAbi
-            os: macos-15
-          - name: Native apps with Kotlin 2.4
-            tests: apple-kotlin24
-            tasks: -Poverdub.apple=macos :overdub-runtime:macosArm64Test :overdub-dev-ui:jvmNucleusTest
-            os: macos-15
-          - name: Native apps
-            tests: apple-apps
-            tasks: -Poverdub.apple=macos
-            os: macos-15
-    steps:
+    steps: &plugin-steps
       - uses: actions/checkout@v7
       - uses: ./.github/actions/gradle
-        with: { cache: "${{ matrix.os && 'macos' || 'linux' }}" }
+        with: { cache: "${{ runner.os == 'macOS' && 'macos' || 'linux' }}" }
       # A release signs its files, which can fail by itself. This key is only for this run.
       - name: Make a key to sign with
         run: |
@@ -152,6 +135,36 @@ jobs:
         with:
           name: reports of ${{ matrix.name }}
           path: '**/build/reports/'
+
+  # The tests of the plugin that need a Mac. A pull request gets them when it is no draft any more.
+  plugin-mac:
+    name: ${{ matrix.name }}
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ${{ matrix.os }}
+    # Without a cache, a Mac takes this long.
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Native resources
+            tests: apple-resources
+            tasks: -Poverdub.apple=macos
+            os: macos-15
+          # The only one of these that builds the files for iOS, too.
+          - name: Native modules
+            tests: apple-modules
+            tasks: :overdub-runtime:checkKotlinAbi
+            os: macos-15
+          - name: Native apps with Kotlin 2.4
+            tests: apple-kotlin24
+            tasks: -Poverdub.apple=macos :overdub-runtime:macosArm64Test :overdub-dev-ui:jvmNucleusTest
+            os: macos-15
+          - name: Native apps
+            tests: apple-apps
+            tasks: -Poverdub.apple=macos
+            os: macos-15
+    steps: *plugin-steps
 
   apps:
     name: ${{ matrix.name }}
@@ -179,14 +192,7 @@ jobs:
             os: windows-latest
             cache: windows
             tasks: :overdub-cli:installDist :overdub-dev-ui:jvmNucleusTest :overdub-cli:test --tests '*GradleProcessTest*'
-          # An older Xcode than the newest on purpose: it finds classes of a newer iOS that Overdub
-          # must not link, see isObjCClass().
-          - name: Sample for iOS
-            os: macos-15
-            cache: macos
-            directory: samples/counter
-            tasks: iosSimulatorApp -PagentTools=true
-    steps:
+    steps: &app-steps
       - uses: actions/checkout@v7
       - uses: ./.github/actions/gradle
         with: { cache: '${{ matrix.cache }}' }
@@ -223,13 +229,32 @@ jobs:
           name: reports of ${{ matrix.name }}
           path: '**/build/reports/'
 
+  apps-mac:
+    name: ${{ matrix.name }}
+    if: ${{ !inputs.version && !github.event.pull_request.draft }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # An older Xcode than the newest on purpose: it finds classes of a newer iOS that Overdub
+          # must not link, see isObjCClass().
+          - name: Sample for iOS
+            os: macos-15
+            cache: macos
+            directory: samples/counter
+            tasks: iosSimulatorApp -PagentTools=true
+    steps: *app-steps
+
   verify:
     name: Verify
-    if: ${{ always() && !inputs.version }}
-    needs: [lint, compiler, plugin, apps]
+    # Without the Macs there is nothing to say yet.
+    if: ${{ always() && !inputs.version && !github.event.pull_request.draft }}
+    needs: [lint, compiler, plugin, plugin-mac, apps, apps-mac]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - run: test "$RESULTS" = "success success success success"
+      - run: test "$RESULTS" = "success success success success success success"
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
