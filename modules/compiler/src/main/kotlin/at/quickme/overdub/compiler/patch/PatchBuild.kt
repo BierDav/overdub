@@ -504,8 +504,10 @@ internal fun OverdubExtension.patch(
             all.any { it in generated } && all.all { it.isConst || it in generated }
         }
     val files = m.files.mapTo(HashSet()) { Keys.touch(it) }
-    for ((file, old) in order) if (file.startsWith("touch:") && file !in files)
-        for ((_, w) in s0.initDiff(old, emptyList()) { false }) errs.add(
+    val gone = order.filterKeys { it.startsWith("touch:") && it !in files }
+    // Hot reload first compares only the files that changed.
+    if (o["subset"] == null)
+        for ((file, old) in gone) for ((_, w) in s0.initDiff(old, emptyList()) { false }) errs.add(
             "${file.substringAfterLast('/')} is gone: $w. Keep it, or ship a new store build"
         )
     for (f in m.files) if (!skipFile(f) && !onlyResources(f))

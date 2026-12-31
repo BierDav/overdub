@@ -37,6 +37,20 @@ class DevComparisonTest {
         assertFalse(merged.exists())
     }
 
+    /** The first comparison only gets the files that changed, and the others are still there. */
+    @Test
+    fun `a file that is not compared is not gone`() {
+        val other = "\n// FILE: Other.kt\nval first = println(\"start\")"
+        // so that the first file ends in the same way with and without the other one
+        val end = "\n// FILE: End.kt\nconst val END = 1"
+        val all = source + other + end
+        app.compile(app.host, "mode" to "host", *module, source = all)
+        compare(all)
+        assertTrue(File(cache, "classes.src/Other.kt").delete())
+        compare("fun items() = listOf(2)$end", "subset" to app.host.path)
+        assertTrue(File(cache, "merged").exists())
+    }
+
     @Test
     fun `a contract in a body is part of what callers see`() {
         val contract =
