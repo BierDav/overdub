@@ -141,6 +141,33 @@ class RefusedPatchTest {
         assertContains(messages, "Keep the inherited implementation")
     }
 
+    /** An entry of the update would end in a `ClassCastException` there. */
+    @Test
+    fun `a library that needs a real enum refuses a changed one`() {
+        fun app(entries: String, use: String) =
+            """
+            enum class Mode { $entries }
+            class Holder<T : Enum<T>>(val value: T)
+            fun result(): String { val all = mutableMapOf(Mode.A to 1); return "" + $use }
+            """
+        val uses =
+            mapOf(
+                "EnumMap" to "java.util.EnumMap<Mode, Int>(all)",
+                "of" to "java.util.EnumSet.of(Mode.A)",
+                "Holder" to "Holder(Mode.A).value",
+            )
+        for ((name, use) in uses) {
+            val app = Build(app("A, B", use), Build.DEFAULTS)
+            app.compileHost()
+            assertContains(
+                app.compilePatch(app("A, B, C", use), expectSuccess = false),
+                "$name needs a real enum, and Mode exists only in the update or is replaced by it",
+            )
+            // the enum itself is as before
+            app.compilePatch(app("A, B", "$use + 1"))
+        }
+    }
+
     @Test
     fun `changed resource with a rewritten accessor refuses the patch build`() {
         fun app(hash: Int, position: String) =

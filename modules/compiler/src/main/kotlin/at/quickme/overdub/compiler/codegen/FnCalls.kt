@@ -236,7 +236,8 @@ private fun FnGen.call0(e: IrCall, w: Int): Pair<Int, Int> {
                     val s = tmp()
                     emit(Op.GFP, s, q, 1)
                     val r = d(w)
-                    emit(Op.CMPJ, r, p, s)
+                    // not only which one comes first, but also how far they are apart
+                    emit(Op.SUB, r, p, s)
                     return r to 5
                 }
             }
@@ -258,6 +259,40 @@ private fun FnGen.call0(e: IrCall, w: Int): Pair<Int, Int> {
         },
     )
 }
+
+/**
+ * The entries of an enum in an update are objects of the interpreter, not of `java.lang.Enum`. They
+ * cannot go where [fn] of the installed app takes only those, as in `EnumMap` or `putSerializable`.
+ */
+private fun FnGen.noRealEnum(
+    fn: IrFunction,
+    targs: List<IrType?>,
+    peek: ((Int) -> IrExpression?)?,
+) {
+    fun IrType?.isEnum() =
+        this?.makeNotNull()?.classOrNull?.owner?.kotlinFqName?.asString() in ONLY_REAL_ENUMS
+    val types = (fn as? IrConstructor)?.parentAsClass?.typeParameters.orEmpty() + fn.typeParameters
+    val c =
+        types.zip(targs).firstNotNullOfOrNull { (p, t) ->
+            t.enumOfUpdate(g)?.takeIf { p.superTypes.any { it.isEnum() } }
+        }
+            ?: fn.parameters.indices.firstNotNullOfOrNull { i ->
+                if (fn.parameters[i].type.isEnum()) peek?.invoke(i)?.type.enumOfUpdate(g) else null
+            }
+            ?: return
+    val name =
+        if (fn.kotlinFqName.asString().startsWith("kotlinx.serialization.")) "its serializer"
+        else (fn as? IrConstructor)?.parentAsClass?.name ?: fn.name
+    no("$name needs a real enum, and ${c.name} exists only in the update or is replaced by it")
+}
+
+/** The class if the values of this type are entries that the interpreter has made. */
+internal fun IrType?.enumOfUpdate(g: Gen): IrClass? =
+    this?.classOrNull?.owner?.takeIf {
+        (it.kind == ClassKind.ENUM_CLASS || it.kind == ClassKind.ENUM_ENTRY) && g.isInterp(it)
+    }
+
+private val ONLY_REAL_ENUMS = setOf("kotlin.Enum", "java.lang.Enum", "java.io.Serializable")
 
 /** What asks for the `java.lang.Class` of a class or an object. */
 private val JAVA_CLASS =
@@ -300,6 +335,7 @@ internal fun FnGen.invoke(
             op(Op.CALI, 'I', g.create(fn0), b)
             return b to 0
         }
+        noRealEnum(fn0, targs, peek)
         val filler = filler(fn0, peek)
         val plain = tmp()
         if (filler != null) {
@@ -441,6 +477,7 @@ internal fun FnGen.invoke(
         return b to rk
     }
     val b = alloc(maxOf(1, ps.size))
+    noRealEnum(fn, targs, peek)
     val other = g.isOther(fn)
     if (other && fn.isInline && fn.typeParameters.any { it.isReified })
         return reifiedOfOther(fn, targs, b, peek, arg) to rk

@@ -679,6 +679,9 @@ internal constructor(
             g.nf = other.fields
             g.flags = other.flags
         } else fields(g, c)
+        // The object that native code sees instead of an entry has to be comparable as well.
+        if (g.flags and ENUM != 0 && nativeSup.isNotEmpty())
+            nativeSup.add(builtIns.comparableClass.owner)
         if (
             c.kind != ClassKind.INTERFACE &&
                 c.kind != ClassKind.ANNOTATION_CLASS &&
@@ -686,23 +689,13 @@ internal constructor(
         ) {
             val root = nativeSup.firstOrNull { it.kind != ClassKind.INTERFACE }
             if (root != null) g.nativeRootArgs = true
-            val ifs =
-                nativeSup
-                    .filter { it.kind == ClassKind.INTERFACE }
-                    .distinct()
-                    .filter { i -> nativeSup.none { o -> o !== i && o.isSubclassOf(i) } }
+            val ifs = mostDerived(nativeSup.filter { it.kind == ClassKind.INTERFACE })
             if (g.sup?.nativeRootArgs == true) {
                 if (ifs.isNotEmpty() && ifs.any { i -> !g.sup!!.ir!!.isSubclassOf(i) })
                     no("${c.name}: new native interface below a native base class")
                 g.nativeRootArgs = true
                 g.nativeBridge = g.sup!!.nativeBridge
-            } else
-                g.nativeBridge =
-                    "bridge:" +
-                        (root?.let { Keys.cls(it) } ?: "") +
-                        "|" +
-                        ifs.map { Keys.cls(it) }.sorted().joinToString("|") +
-                        if (root == null && supC != null) "" else ""
+            } else g.nativeBridge = bridgeOf(root, ifs)
             g.also { bridgeInfo[g.nativeBridge!!] = Pair(root, ifs) }
         } else if (g.sup?.nativeBridge != null) {
             g.nativeBridge = g.sup!!.nativeBridge
@@ -779,6 +772,21 @@ internal constructor(
          */
         const val PATCH_ONLY = ":new"
 
+        /** In [GCls.flags]: its objects are entries of an enum. */
+        private const val ENUM = 2
+
+        fun mostDerived(interfaces: List<IrClass>) =
+            interfaces.distinct().let { all ->
+                all.filter { i -> all.none { o -> o !== i && o.isSubclassOf(i) } }
+            }
+
+        /** The name of the class whose objects native code sees for those of an update. */
+        fun bridgeOf(root: IrClass?, interfaces: List<IrClass>) =
+            "bridge:" +
+                (root?.let { Keys.cls(it) } ?: "") +
+                "|" +
+                interfaces.map { Keys.cls(it) }.sorted().joinToString("|")
+
         /** The packages of the functions in our templates start with one of these. */
         private val COPIED =
             listOf("kotlin.", "kotlinx.", "androidx.compose.", "org.jetbrains.compose.")
@@ -815,6 +823,7 @@ internal constructor(
                     else -> emptyList()
                 }
             }
+        if (g.flags and ENUM != 0 && g.nativeBridge != null) ofEntry(g)
         for (f in fs) {
             val r = f.real()
             if (r.dispatchReceiverParameter == null) continue
@@ -858,6 +867,35 @@ internal constructor(
                     }
                 }
             }
+        }
+    }
+
+    /** What native code gets from an entry, unless the enum has its own version. */
+    private fun ofEntry(g: GCls) {
+        val name = GFn("name of ${g.name}", listOf(0), 0, false)
+        FnGen(this, name, name, null, null).apply {
+            val r = tmp()
+            emit(Op.GFO, r, r, 0)
+            emit(Op.RTO, r)
+            finish()
+        }
+        val order = GFn("order of ${g.name}", listOf(0, 0), kindOf(builtIns.intType), false)
+        FnGen(this, order, order, null, null).apply {
+            val a = tmp()
+            val b = tmp()
+            emit(Op.GFP, a, a, 1)
+            emit(Op.GFP, b, b, 1)
+            emit(Op.SUB, a, a, b)
+            emit(Op.RTP, a)
+            finish()
+        }
+        for ((c, member, version) in
+            listOf(
+                Triple(builtIns.anyClass.owner, "toString", name),
+                Triple(builtIns.comparableClass.owner, "compareTo", order),
+            )) {
+            val f = c.functions.single { it.name.asString() == member }
+            g.bridge["bm:" + Keys.fn(f)] = version
         }
     }
 
@@ -942,6 +980,8 @@ internal constructor(
                     x.emit(Op.SFO, b, 0, t)
                     x.emit(Op.LDI, t, i)
                     x.emit(Op.SFP, b, 1, t)
+                    val gc = cls(ec, emptyMap())
+                    if (gc.nativeBridge != null) x.bridgeNew(gc, null, b)
                     x.emit(Op.LDI, t, i)
                     x.emit(Op.ASO, arr, t, b)
                     val ini = e.initializerExpression?.expression

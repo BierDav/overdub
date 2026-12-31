@@ -309,7 +309,12 @@ internal fun FnGen.unsigned(kind: Int, elements: List<IrVarargElement>): Int {
 internal fun FnGen.vararg(e: IrVararg, w: Int): Int {
     val un = unsignedArray(e.type)
     if (un >= 0) return unsigned(un, e.elements)
-    val et = subst(e.varargElementType)
+    // Entries of an enum in an update are not Serializable. Whoever takes both an entry and a text
+    // takes everything.
+    val isMixed =
+        e.varargElementType.classFqName?.asString() == "java.io.Serializable" &&
+            e.elements.any { x -> (x as? IrExpression)?.type.enumOfUpdate(g) != null }
+    val et = if (isMixed) g.builtIns.anyNType else subst(e.varargElementType)
     val ak = kindOf(e.varargElementType).let { if (e.type.isPrimArray()) it else 0 }
     val els = e.elements
     val arr = tmp()
