@@ -87,6 +87,7 @@ primitives:
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/Safety.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/Reach.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/Annotations.kt
+      - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/AnnotatedObjects.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/patch/Link.kt
       - modules/compiler/src/main/kotlin/at/quickme/overdub/compiler/codegen/
     docs:

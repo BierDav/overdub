@@ -164,6 +164,12 @@ class GCls(val name: String, val ir: IrClass?) {
     /** Not an anonymous object or a class inside of a function. */
     var isDeclared = ir?.isInsideCode() == false
 
+    /**
+     * Set if the app can read annotations of this object while it runs: what to say, because the
+     * objects of an update have none.
+     */
+    var annotated: String? = null
+
     /** The module that supplied this class, or null for the module that starts the app. */
     internal var part: Part? = null
 

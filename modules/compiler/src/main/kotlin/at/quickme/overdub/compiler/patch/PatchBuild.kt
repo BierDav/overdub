@@ -12,7 +12,6 @@ import at.quickme.overdub.compiler.Item
 import at.quickme.overdub.compiler.ModuleState
 import at.quickme.overdub.compiler.OverdubExtension
 import at.quickme.overdub.compiler.Toolchain
-import at.quickme.overdub.compiler.annotationMessage
 import at.quickme.overdub.compiler.codegen.Extended
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.Gen
@@ -630,16 +629,22 @@ internal fun OverdubExtension.patch(
     // A device compares the bodies of a universal update with what the plugin of its app wrote.
     val universal = !isOther && (installed.family != null || o["universal"] != null)
     val bodies = HashMap<Int, String>()
+    val mustBeSame = LinkedHashMap<String, String>()
     if (universal) {
         if (installed.family == null)
             return refuse(
                 listOf("this release has no link information. Rebuild it with the current plugin")
             )
+        val annotated = AnnotatedObjects(g, its) { it in offered }.makers()
         // A body unchanged on this machine may differ on the phone. Keep entries that the
         // safety checks forced even when their own hash did not change.
         for (i in its) {
             val (id, hash) = fns[i.key] ?: continue
             if (id !in installed.portable) continue
+            if (i !in changed && i in annotated) {
+                mustBeSame[i.key] = i.hash
+                continue
+            }
             if (i !in changed || i.hash != hash) bodies[id] = i.hash
             add(i)
         }
@@ -685,10 +690,6 @@ internal fun OverdubExtension.patch(
         errs +=
             Annotations(m.sources().filterNot(::skipFile), host)
                 .problems(installed.annotations, interp::contains)
-        // An object that such code makes is of a class of its own, which has no annotations.
-        for (i in changed + fresh) (i.fn ?: i.e)?.let(Annotations::inside)?.let {
-            errs.add(annotationMessage(it))
-        }
     }
     val replaced = interp.filter { c -> shapes.containsKey(Keys.cls(c).dropLast(1)) }
     // A property that got its own getter or setter: the installed app has only the default one,
@@ -797,7 +798,7 @@ internal fun OverdubExtension.patch(
                 .all { it.isEmpty() }
         val known = others.parts.none { it.isCompileOnly || it.isBroken || it.errors.isNotEmpty() }
         if (simple && known && keepRe == null && its.all { it.key in fns }) {
-            val state = DevState.capture(this, m, part, its, bodies, t)
+            val state = DevState.capture(this, m, part, its, bodies, mustBeSame, t)
             if (state?.save(this, part, exporter.names, g) == true) return
         }
         if (o["subset"] != null) return
@@ -868,7 +869,8 @@ internal fun OverdubExtension.patch(
     // the developer sees the build, and an incremental one keeps the code of unchanged files
     l.hasLines = l.debugNames && reload == null
     l.throughApp = reload != null || universal
-    if (universal) l.universal = UniversalWriter(installed, bodies, fresh)
+    l.refusesAnnotated = o["mode"] != "dev"
+    if (universal) l.universal = UniversalWriter(installed, bodies, fresh, mustBeSame)
     l.doubled = clashes.installed
     l.mixed = clashes.mixed
     val bytes = l.write(o["label"] ?: "patch")

@@ -91,6 +91,9 @@ internal class Link(
     var throughApp = false
     var universal: UniversalWriter? = null
 
+    /** Whether an object that would lose its annotations is an error, see [GCls.annotated]. */
+    var refusesAnnotated = false
+
     // ---- references to other modules
     private val linked = HashMap<String, Any>()
 
@@ -338,6 +341,7 @@ internal class Link(
         if (c.id >= 0) return c.id
         c.id = classes.size
         classes.add(c)
+        if (refusesAnnotated) c.annotated?.let(errors::add)
         for ((k, m) in c.methods) {
             keys.getOrPut(k) { keys.size }
             fn(m)

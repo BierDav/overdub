@@ -14,8 +14,12 @@ import kotlin.test.assertNotEquals
  *
  * @return the report about the update
  */
-internal fun assertUpdateMatchesNative(a: String, b: String): String {
-    val app = Modules(a)
+internal fun assertUpdateMatchesNative(
+    a: String,
+    b: String,
+    isUniversal: Boolean = false,
+): String {
+    val app = Modules(a, isUniversal = isUniversal)
     app.compileHost()
     val before = app.run(app.host)
     val native = Modules(b).run { run(compile("native")) }
@@ -48,8 +52,17 @@ internal fun refusal(a: String, b: String): String {
  *
  * @param isShared whether other apps have the same modules, so that each has to be compiled only
  *   once. That is for tests with many small apps, so what they do not need is left out, too.
+ * @param isUniversal whether an update is for all builds of the app, so that it also has the
+ *   functions that did not change
  */
-internal class Modules(private val source: String, private val isShared: Boolean = false) {
+internal class Modules(
+    private val source: String,
+    private val isShared: Boolean = false,
+    isUniversal: Boolean = false,
+) {
+    private val universal =
+        if (isUniversal) listOf("universal" to "embed :app/desktop") else emptyList()
+
     private val dir =
         kotlin.io.path.createTempDirectory("overdub-modules").toFile().also {
             Runtime.getRuntime().addShutdownHook(Thread { it.deleteRecursively() })
@@ -81,7 +94,10 @@ internal class Modules(private val source: String, private val isShared: Boolean
     }
 
     /** The same app with its store build, for one more update at the same time. */
-    fun copy() = Modules(source, isShared).also { dir.copyRecursively(it.dir, overwrite = true) }
+    fun copy() =
+        Modules(source, isShared, universal.isNotEmpty()).also {
+            dir.copyRecursively(it.dir, overwrite = true)
+        }
 
     private fun parse(source: String): List<Source> =
         source.split(Regex("(?m)^ *// (?=MODULE: |PLAIN: )")).drop(1).map { text ->
@@ -111,7 +127,10 @@ internal class Modules(private val source: String, private val isShared: Boolean
     }
 
     fun compileHost(): File =
-        compile("host") { m -> listOf("mode" to "host", "manifest" to manifest(m)) }
+        compile("host") { m ->
+            listOf("mode" to "host", "manifest" to manifest(m)) +
+                if (m.isApp) universal else emptyList()
+        }
 
     /** What `overdub update` does if another version of the plugin has made the store build. */
     private fun describe(modules: List<Source>, failed: (String) -> Unit) {
@@ -162,6 +181,7 @@ internal class Modules(private val source: String, private val isShared: Boolean
                 "out" to if (m.isApp) update.path else part(mode, m),
                 "report" to if (m.isApp) report.path else part(mode, m) + ".txt",
             ) +
+                (if (m.isApp) universal else emptyList()) +
                 if (mode != "dev") emptyList()
                 else listOf("refreshed" to File(dir, "${m.name}.refreshed").path)
         }
@@ -443,6 +463,7 @@ package sample
 import at.quickme.overdub.OverdubHost
 object Host : OverdubHost() {
     override val hostId: String get() = ""
+    override val inventory: String get() = ""
     override val nFns: Int get() = 0
     override val part: String get() = ""
     override val uses: List<OverdubHost> get() = emptyList()
