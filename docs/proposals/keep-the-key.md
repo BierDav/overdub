@@ -1,6 +1,6 @@
 # Proposal: Overdub keeps the signing key safe
 
-Status: proposed, nothing is built.
+Status: the owner has chosen A, with two codes. Nothing is built yet.
 
 If the private key of an app is lost, its installed releases never get an update again. Today `overdub keygen` writes two plain files next to each other and tells the owner to move one away. Everything after that is up to the owner. Owners expect that their key survives because their deployment server is backed up. It does not: the server never gets it ([ADR 0010](../decisions/0010-optional-deployment-server.md)).
 
@@ -72,7 +72,9 @@ This format does not notice changes, so each block has a checksum (HMAC) over th
 security find-generic-password -s "<name>" -w | overdub key save - --server …
 ```
 
-`security` prints a text of several lines as hexadecimal digits, so the command accepts these as well (tried on a Mac). A key that was made in the Secure Enclave cannot leave it. The command always makes new codes. The files stay where they are, and it tells the owner to delete the plain backup key. If there is only one key, it says that the next store release should have a second.
+`security` prints a text of several lines as hexadecimal digits, so the command accepts these as well (tried on a Mac). A key that was made in the Secure Enclave cannot leave it. The command always makes new codes. The files stay where they are, and it tells the owner to delete the plain backup key.
+
+**An app that is already released with one key needs no new store build.** Nothing in the app changes. The file then holds one key with one code, and `key save` compares it with the kept release, or with `publicKeys` in the build file if the release was kept before Overdub recorded its keys. It says that the next store release should have a second key.
 
 ### What the owner sees
 
@@ -105,6 +107,8 @@ The console says "stored on 3 January", never "safe", and `publish` says which k
 - **The server never replaces or deletes a copy, it adds one,** up to 20 with 16 KB each. A token for Main can add and fetch. One for tracks and a GitHub job can do neither. Somebody who has signed in can always add one, by uploading `overdub.keys` in the console. `check` and `restore` try all copies until one opens, so junk hides nothing.
 - **When an app is disconnected, its copies stay for 30 days.** Only somebody who can still push to its repository at that moment, or who made the app if it has none, can get them, never a new app of the same name. The console shows them, and who disconnected the app and when. Nobody can shorten the 30 days.
 - **An app can be connected before it has a key,** because `keygen` needs the server and the server wants a key. The owner pastes the public key later, as today. No token gets a new right for this. If the app has a key already, `keygen --server` stops before it makes any.
+
+- **What a loss means is said in one sentence,** by `keygen` and `key save` next to the codes, and by the console next to the copy: "If you lose this computer and both codes, nobody can ever update the installed apps again. Keep the first code in your password manager and the second one on paper."
 
 ## What this does not solve
 
