@@ -17,7 +17,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
 
-/** The app as it was shipped, for everybody at once, also against somebody who has stolen the key. */
+/**
+ * The app as it was shipped, for everybody at once, also against somebody who has stolen the key.
+ */
 internal class WithdrawalTest : TestServer() {
     @Test
     fun `a withdrawal reaches everybody at once, whatever the plan says`() = test {
