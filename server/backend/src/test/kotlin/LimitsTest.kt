@@ -211,10 +211,12 @@ internal class LimitsTest : TestServer() {
     @Test
     fun `very many updates of a thief slow nothing down`() = test {
         connect()
-        val update = publish()
+        // only one, and without a way back
+        publish(listOf(signed(BUILD, number, update(BUILD))))
+        val update = number
         // PostgreSQL does that by itself now and then. From here on it expects one of everything.
         if (System.getenv("OVERDUB_TEST_DATABASE") != null) db.use { run("ANALYZE") }
-        val many = 20_000
+        val many = 40_000
         db.use {
             run(
                 """INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan,
@@ -241,8 +243,8 @@ internal class LimitsTest : TestServer() {
         assertTrue(before < 20.seconds, "$before")
         newKey()
         number = update + 1_000_000
-        withdraw()
         val time = measureTime {
+            withdraw()
             tracks.cleanUp()
             for (i in 1..50) assertEquals(number, device(i))
             // builds that have none, or only the withdrawal
