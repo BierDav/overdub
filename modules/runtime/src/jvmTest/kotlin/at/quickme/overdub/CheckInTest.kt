@@ -132,6 +132,17 @@ class CheckInTest {
     }
 
     @Test
+    fun `an old version that is still open does not speak for the new one`() {
+        val old = start()
+        old.signal("opened")
+        start("newer").signal("done")
+        assertFalse(old.download(address))
+        assertEquals(emptyList(), said)
+        start("newer").download(address)
+        assertEquals(listOf("- 1 done"), lines("signal"))
+    }
+
+    @Test
     fun `a crash is told once, without its message, as soon as the server listens`() {
         // the ID is random, so it can look like a part of the message
         java.io.File(directory, "id").writeText("5678".repeat(8))
@@ -161,6 +172,19 @@ class CheckInTest {
         for (secret in listOf("1234", "5678", "4321", ": 9")) assertFalse(secret in text, text)
         after.download(address)
         assertEquals(emptyList(), lines("failed") + lines("crash"))
+    }
+
+    @Test
+    fun `a crash during the check-in is told the next time`() {
+        val reports = Reports(Folder(directory.path))
+        reports.crash(1, IllegalStateException())
+        val sent = checkNotNull(reports.checkIn(null, emptySet()))
+        reports.crash(2, IllegalStateException())
+        reports.arrived(sent)
+        val next = checkNotNull(reports.checkIn(null, emptySet()))
+        assertContains(next.text, "crash 2")
+        reports.arrived(next)
+        assertFalse("crash" in checkNotNull(reports.checkIn(null, emptySet())).text)
     }
 
     @Test

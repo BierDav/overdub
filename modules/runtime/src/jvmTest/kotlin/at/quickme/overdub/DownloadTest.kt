@@ -132,6 +132,7 @@ class DownloadTest {
 
     @Test
     fun `other answers are no update, and the app says so`() {
+        directory.delete()
         val app = start()
         for (answer in listOf("<html>Log in</html>", "../../secret", "no-hash.ovd", "")) {
             files["/updates/host/latest"] = answer.toByteArray()
@@ -150,6 +151,7 @@ class DownloadTest {
         server.stop(0)
         assertFalse(app.download(address), "no server")
         assertContains(app.problem.orEmpty(), "no answer from the server")
+        assertFalse(directory.exists(), "an app without updates has no files")
     }
 
     @Test

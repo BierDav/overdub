@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-12-24
-- **Changed:** 2026-12-27. The generated app can start a background check and Compose can confirm startup.
+- **Changed:** 2026-12-27. The generated app can start a background check and Compose can confirm startup. 2026-12-31. Several processes share the folder.
 
 ## Context
 
@@ -32,6 +32,18 @@ One exception is enough for a new update, because its users should not see a sec
 **The app downloads through `Updates` as well.** Going back only works if the app does not fetch the bad update again at the next start, so both belong together. It is one request for `latest` and one for the file. When to ask is up to the app.
 
 **A process may start without a UI,** for example when Android delivers a push message, or iOS a silent one. It never calls `worked()`, and a few of them would condemn a good update. Such apps say so with `withUi = false`, and call `opened()` when the UI starts. Exceptions count in any case.
+
+**Several processes may share the folder.** Android runs a service in a process of its own if the manifest says so, and somebody can open a desktop app twice. They all call `start`. A file with three locks keeps them apart. The system takes a lock back when its process ends, however that happens.
+
+- *Change:* whoever changes the files holds it for a moment and reads them again first. Nobody waits longer than a second. A process that the system has frozen must not stop the app, so after that it goes on without.
+- *Trial:* a start holds it until `worked()`. As long as it is taken, the last start in the memory is not a failed one, because it may still work. This holds for one start only: if a third one begins within the same few seconds, the first two can count as failed.
+- *Alive:* every process shares it until its end. The files of older updates are only deleted by a start that is alone, because Android reads a font when it is drawn.
+
+Each process counts only its own run. The memory also says how often the update has worked. So a process sees that another one has started to count again, and a late crash does not bring back the bad runs from before that.
+
+What a process says about its update counts only while that is still the current one. A new process does not wait for the old ones: it takes the next update at once, so two versions can run next to each other for a while. A service that runs for weeks would otherwise keep a repair away. If the files belong to a newer version of the app by now, an old process leaves them alone.
+
+On Android, a process with a colon in its name is not the one with the UI, so its starts do not count, even without `withUi = false`. iOS has one process for each app and gets none of this: the system ends an app that is suspended while it holds a lock in a shared folder.
 
 **The generated shortcuts use the same lifecycle.** `OverdubApp.start` installs first. Only the first call schedules a background download, so a repair can arrive even if composition fails. `OverdubApp.UpdateEffect` calls `opened()` and waits five seconds in composition before calling `worked()`. Leaving composition cancels the wait. Apps with their own health check or scheduling can still call `Updates` directly.
 

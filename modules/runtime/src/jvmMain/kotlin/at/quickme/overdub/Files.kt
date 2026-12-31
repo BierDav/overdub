@@ -5,6 +5,7 @@ import java.io.IOException
 
 internal actual class Folder actual constructor(path: String) {
     private val directory = File(path)
+    actual val processes = Processes.of(directory.absolutePath)
 
     actual fun read(name: String): ByteArray? {
         val file = File(directory, name)

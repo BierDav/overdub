@@ -14,10 +14,15 @@ import kotlin.uuid.Uuid
  * - `signals`: lines like `<number or -> <count> <name>`
  */
 internal class Reports(private val folder: Folder) {
-    private val lock = newLock()
+    private val processes = folder.processes
 
-    /** @property signals what the file had in it, to keep those that came later */
-    class Sent(val text: String, val signals: Map<String, Int>)
+    /** What the files had in them, to keep what came later. */
+    class Sent(
+        val text: String,
+        val signals: Map<String, Int>,
+        val failed: String?,
+        val crash: String?,
+    )
 
     fun failed(update: Long) {
         folder.write(FAILED, "$update".encodeToByteArray())
@@ -41,7 +46,9 @@ internal class Reports(private val folder: Folder) {
      */
     fun checkIn(running: Current?, groups: Set<String>): Sent? {
         val id = id() ?: return null
-        val signals = locked { signals() }
+        val signals = processes.oneAtATime { signals() }
+        val failed = text(FAILED)
+        val crash = text(CRASH)
         val text = buildString {
             appendLine(CHECK_IN)
             appendLine("id $id")
@@ -52,15 +59,17 @@ internal class Reports(private val folder: Folder) {
             for ((key, count) in signals) appendLine(
                 "signal ${key.substringBefore(' ')} $count ${key.substringAfter(' ')}"
             )
-            text(FAILED)?.let { appendLine("failed $it") }
-            text(CRASH)?.let { append("crash $it") }
+            failed?.let { appendLine("failed $it") }
+            crash?.let { append("crash $it") }
         }
-        return Sent(text, signals)
+        return Sent(text, signals, failed, crash)
     }
 
     fun arrived(sent: Sent) {
-        folder.delete(FAILED)
-        folder.delete(CRASH)
+        processes.oneAtATime {
+            if (text(FAILED) == sent.failed) folder.delete(FAILED)
+            if (text(CRASH) == sent.crash) folder.delete(CRASH)
+        }
         if (sent.signals.isNotEmpty())
             change { now ->
                 now.mapValues { (key, count) -> count - (sent.signals[key] ?: 0) }
@@ -69,8 +78,9 @@ internal class Reports(private val folder: Folder) {
     }
 
     @OptIn(ExperimentalUuidApi::class)
-    private fun id(): String? =
+    private fun id(): String? = processes.oneAtATime {
         text(ID) ?: Uuid.random().toHexString().takeIf { folder.write(ID, it.encodeToByteArray()) }
+    }
 
     private fun text(name: String) =
         try {
@@ -88,21 +98,12 @@ internal class Reports(private val folder: Folder) {
         else null
     }
 
-    private fun change(edit: (Map<String, Int>) -> Map<String, Int>) = locked {
+    private fun change(edit: (Map<String, Int>) -> Map<String, Int>) = processes.oneAtATime {
         val lines =
             edit(signals()).map { (key, count) ->
                 "${key.substringBefore(' ')} $count ${key.substringAfter(' ')}"
             }
         folder.write(SIGNALS, lines.joinToString("\n").encodeToByteArray())
-    }
-
-    private fun <T> locked(action: () -> T): T {
-        lockOn(lock)
-        try {
-            return action()
-        } finally {
-            lockOff(lock)
-        }
     }
 
     companion object {

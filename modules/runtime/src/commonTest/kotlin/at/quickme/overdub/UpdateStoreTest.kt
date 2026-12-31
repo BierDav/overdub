@@ -34,6 +34,8 @@ class UpdateStoreTest {
     private val running
         get() = Overdub.active?.label?.substringAfterLast('.')?.toInt()
 
+    private fun files() = folder.names().toSet() - Processes.FILE
+
     private fun assertRuns(number: Int?) = assertEquals(number, running)
 
     /** The app has worked with these updates, one after the other. */
@@ -216,7 +218,7 @@ class UpdateStoreTest {
         start().accept(Signed.update(3))
         start(host = TestHost("new"))
         assertRuns(null)
-        assertEquals(emptyList(), folder.names())
+        assertEquals(emptySet(), files())
     }
 
     @Test
@@ -249,7 +251,7 @@ class UpdateStoreTest {
             folder.write("memory", damage.encodeToByteArray())
             val next = start()
             assertRuns(null)
-            assertEquals(emptyList(), folder.names())
+            assertEquals(emptySet(), files())
             assertTrue(next.accept(Signed.update(1)), "the updates can come again")
             folder.keepOnly(emptySet())
         }
@@ -307,12 +309,12 @@ class UpdateStoreTest {
     @Test
     fun onlyFilesThatAreNeededStay() {
         history(1, 2, 3)
-        assertEquals(setOf("2.ovd", "3.ovd", "memory"), folder.names().toSet())
+        assertEquals(setOf("2.ovd", "3.ovd", "memory"), files())
         assertTrue(start().accept(Signed.update(4)))
         start().crashed(crash)
         start()
         // the last two are for a deployment server
-        assertEquals(setOf("3.ovd", "memory", "failed", "crash"), folder.names().toSet())
+        assertEquals(setOf("3.ovd", "memory", "failed", "crash"), files())
     }
 
     @Test

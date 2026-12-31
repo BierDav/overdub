@@ -248,7 +248,7 @@ Three things to know:
 
 - Without confirmation, every new update is gone after two UI starts.
 - If scheduling manually, start `download` early on a background thread. If the app crashes, the repair should arrive before that.
-- If the system can start your app without a UI, call `Updates.start(…, withUi = false)`, and `Updates.opened()` when an activity starts or a scene enters the foreground. Otherwise such starts look like some that did not work. Android does it for push messages, for example, and iOS for silent push messages and background tasks.
+- If the system can start your app without a UI, call `Updates.start(…, withUi = false)`, and `Updates.opened()` when an activity starts or a scene enters the foreground. Otherwise such starts look like some that did not work. Android does it for push messages, for example, and iOS for silent push messages and background tasks. A process of its own on Android, such as `android:process=":push"`, counts as one without a UI by itself. With a name of another kind, such as `com.example.push`, it needs `withUi = false` as well.
 
 [ADR 0009](docs/decisions/0009-updates-go-back-by-themselves.md) explains the rules. If you want to store updates in your own way, use `Overdub.open` and `Overdub.install`, which `Updates` is made of. They do not go back and do not notice an old update, and on Android they keep the fonts of an update in the cache folder.
 
