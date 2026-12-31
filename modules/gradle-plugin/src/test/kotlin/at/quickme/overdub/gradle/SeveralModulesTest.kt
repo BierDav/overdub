@@ -384,6 +384,29 @@ class SeveralModulesTest {
         app.delete()
     }
 
+    /** Nothing but the target says which of the files of a module belong to the app. */
+    @Test
+    @Tag("apple-modules")
+    @EnabledOnOs(OS.MAC)
+    fun `modules with more targets than the app`() {
+        project("iosArm64(); iosSimulatorArm64()")
+        for (module in listOf("core", "design", "feature/home")) {
+            val file = File(app.dir, "$module/build.gradle.kts")
+            file.writeText(
+                file.readText().replace("iosArm64();", "jvm(); macosArm64(); iosArm64();")
+            )
+        }
+        write(old = true)
+        for (target in listOf("IosArm64", "IosSimulatorArm64")) {
+            val tasks = app.run("overdubUpdate$target", "-Poverdub.mode=patch", "--dry-run").output
+            for (module in listOf(":core", ":feature:home")) assertEquals(
+                listOf("$module:compileKotlin$target"),
+                Regex("$module:compileKotlin\\w+").findAll(tasks).map { it.value }.toList(),
+            )
+        }
+        app.delete()
+    }
+
     /** Updates are often built on another computer than the app: nothing may depend on a folder. */
     private fun assertSameElsewhere() {
         val copy = TestApp()

@@ -141,6 +141,9 @@ internal class AppModules(private val project: Project) {
                 .artifactView {
                     withVariantReselection()
                     componentFilter(isWanted)
+                    // Gradle forgets what the app asked for. A module can have more targets.
+                    val wanted = it.attributes
+                    for (key in wanted.keySet()) attributes.copy(key, wanted)
                     attributes.attribute(Usage.USAGE_ATTRIBUTE, usage)
                 }
                 .artifacts
