@@ -167,6 +167,7 @@ internal class Build(
         source: String = this.source,
         expectSuccess: Boolean = true,
         plugin: String? = null,
+        libraries: List<File> = Compiler.LIBRARIES,
     ): String {
         val sources = File(out.path + ".src").apply { mkdirs() }
         val prepared = File(out.path + ".resources").apply { deleteRecursively() }
@@ -209,7 +210,8 @@ internal class Build(
                         (api?.map { "api" to it }?.plus("defaults" to "off").orEmpty()),
                     plugin ?: Compiler.PLUGIN,
                 )
-        val (success, messages) = Compiler.compile(sources, out, arguments(overdub))
+        val (success, messages) =
+            Compiler.compile(sources, out, arguments(overdub), libraries = libraries)
         assertEquals(expectSuccess, success, messages)
         return messages
     }

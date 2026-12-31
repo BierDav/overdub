@@ -85,6 +85,10 @@ tasks.test {
     val otherPlugin = providers.gradleProperty("overdub.otherPlugin").orElse("false")
     inputs.property("otherPlugin", otherPlugin)
     systemProperty("overdub.otherPlugin", otherPlugin.get())
+    systemProperty("overdub.freeze", providers.gradleProperty("overdub.freeze").getOrElse("false"))
+    // The test would otherwise be up to date with another app.
+    inputs.dir("src/test/frozen").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("overdub.frozen", file("src/test/frozen").path)
     // Keep an unfiltered local run and put any new test classes in the last CI group. Every group
     // takes about as long as the others.
     providers.gradleProperty("overdub.compilerTests").orNull?.let { group ->
