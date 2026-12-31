@@ -17,6 +17,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 
 /**
  * The app as it was shipped, for everybody at once, also against somebody who has stolen the key.
@@ -219,22 +220,68 @@ internal class WithdrawalTest : TestServer() {
         assertEquals(number, device(2, "running $second worked", build = OTHER))
     }
 
-    /** Then it does not know since when. */
+    /** Then this one does not know since when, and the clock there may have been ahead. */
     @Test
     fun `the key may have been changed on the earlier server`() = test {
+        for (stolen in listOf(SignedUpdate.BACK - 1, time + 1.hours.inWholeMilliseconds)) {
+            connect()
+            earlier(publish(), stolen)
+            // it looks like a withdrawal
+            db.use { run("UPDATE rollouts SET state = 'DONE', plan = ?", AT_ONCE) }
+            db.use { run("UPDATE files SET label = ''") }
+            newKey()
+            // what the first start leaves, see MigrationTest
+            db.use { run("UPDATE apps SET key_since = 1") }
+            number += 10
+            withdraw()
+            assertEquals(number, device(1, "running $stolen worked"))
+            assertEquals(number, device(2))
+            // a server that goes back for a while and publishes: only the next one goes out
+            val end = number
+            earlier(publish())
+            assertEquals(end, device(3))
+            val next = publish()
+            assertEquals(next, device(3))
+            db.use { run("DELETE FROM apps") }
+        }
+    }
+
+    /** All that comes after the last number is taken then, and it goes on with the time. */
+    @Test
+    fun `a thief who fills the numbers does not keep the owner waiting`() = test {
         connect()
-        earlier(publish(), SignedUpdate.BACK - 1)
+        val auth = "Authorization" to "Bearer ${token()}"
+        val stolen = publish()
+        fun around(at: Long) = (at - 3_000..at + 3_000 step 3).toList()
+        val day = time + 1.days.inWholeMilliseconds
+        suspend fun fill(numbers: List<Long>) = db.use {
+            for (number in numbers) run(
+                """INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan, created_by, created_at)
+                SELECT 'x' || ?, app, title, ?, 'REPLACED', 0, 1, plan, 'x', created_at + 60000
+                FROM rollouts WHERE number = ?""",
+                "$number",
+                number,
+                stolen,
+            )
+        }
+        suspend fun next() = get("/shop/rollouts/last", auth).bodyAsText().toLong() + 2
+        fill(around(day))
         newKey()
-        db.use { run("UPDATE apps SET key_since = 0") }
-        number += 10
+        // as the command line does: there is time to sign, and the numbers from now on are free
+        number = next()
+        assertTrue(number in time + 30_000..time + 120_000, "$number at $time")
         withdraw()
-        assertEquals(number, device(1, "running ${SignedUpdate.BACK - 1} worked"))
-        // a server that goes back for a while and publishes
-        val update = publish()
-        earlier(update)
-        assertEquals(update, device(1))
-        val next = publish()
-        assertEquals(next, device(1))
+        assertEquals(number, device(1, "running ${day + 3_000} worked"))
+        // here as well, and what comes next is still newer than the withdrawal
+        fill(around(number + 3_002))
+        val end = number
+        number = next()
+        assertTrue(number > end + 6_000, "$number after $end")
+        assertEquals(
+            HttpStatusCode.OK,
+            publish(listOf(signed(BUILD, number, update(BUILD)))).status,
+        )
+        assertEquals(number, device(2))
     }
 
     @Test

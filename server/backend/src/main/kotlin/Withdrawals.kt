@@ -88,17 +88,45 @@ internal const val IS_SHIPPED = "CASE WHEN f.label = '' THEN 1 ELSE 0 END AS is_
 
 /** The last [Withdrawal] of the [build]. */
 internal fun Transaction.end(app: String, build: String): Rollouts.File? =
-    one(
-        """SELECT r.*, f.name AS file, $IS_SHIPPED FROM rollouts r JOIN files f ON f.rollout = r.id
-            WHERE r.app = ? AND r.track = ? AND r.feed = '' AND r.state = ? AND r.plan = ? AND f.build = ?
-            AND f.is_back = 0 AND f.label = '' ORDER BY r.place DESC, r.number DESC LIMIT 1""",
-        app,
-        MAIN_TRACK,
-        State.DONE.name,
-        AT_ONCE,
-        build,
-        row = Rollouts::File,
-    )
+    updatesOf(build)?.let { updates ->
+        one(
+            """SELECT r.*, f.name AS file, $IS_SHIPPED FROM $updates AND f.is_back = 0 AND f.label = ''
+            AND r.app = ? AND r.track = ? AND r.feed = '' AND r.state = ? AND r.plan = ?
+            ORDER BY r.place DESC, r.number DESC LIMIT 1""",
+            build,
+            app,
+            MAIN_TRACK,
+            State.DONE.name,
+            AT_ONCE,
+            row = Rollouts::File,
+        )
+    }
+
+/**
+ * Tables for a query about the updates `f` of one build and their rollouts `r`, with the build as
+ * its first value. Null if there are none.
+ *
+ * A thief can leave very many, for this build or for others. So few files come first and then their
+ * rollouts, and otherwise the newest rollouts. PostgreSQL keeps to the LIMIT, and because of the
+ * order it uses the index: it expects very many for every build, and would read them all.
+ */
+internal fun Transaction.updatesOf(build: String): String? {
+    val files =
+        count(
+            "SELECT count(*) FROM (SELECT 1 FROM files WHERE build = ? ORDER BY name LIMIT $FEW) f",
+            build,
+        )
+    val some = "SELECT rollout, name, label, is_back FROM files WHERE build = ?"
+    return when (files) {
+        0 -> null
+        // more than it has counted, in case another one comes meanwhile
+        in 1..<FEW ->
+            "($some ORDER BY name LIMIT ${2 * FEW}) f CROSS JOIN rollouts r WHERE r.id = f.rollout"
+        else -> "rollouts r CROSS JOIN ($some) f WHERE f.rollout = r.id"
+    }
+}
+
+private const val FEW = 1_000
 
 /** What the device runs may have a higher number, and be of an earlier key. */
 internal fun Transaction.runsOlder(app: String, report: Report, end: Row): Boolean {

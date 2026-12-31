@@ -212,7 +212,7 @@ internal constructor(
                 who,
                 time,
             )
-            val number = maxOf(time, with(rollouts) { lastNumber(app) } + 2)
+            val number = maxOf(time, lastNumber(app, time) + 2)
             val (files, store) = make(id, number)
             run(
                 """UPDATE rollouts SET state = ?, step_since = ?
@@ -297,26 +297,30 @@ internal constructor(
                 row = ::info,
             )
         val main = if (name.isEmpty() || name == MAIN_TRACK) listOf(MAIN) else emptyList()
+        val updates = updatesOf(build)
         (main + found).map { track ->
             val apk = feed?.let { current(app, "$it/${track.name}") }?.second
             track.copy(
                 updatedAt = if (track.isMain) apk?.publishedAt ?: 0 else track.updatedAt,
                 apk = apk,
-                patch =
-                    query(
-                            """SELECT r.* FROM rollouts r JOIN files f ON f.rollout = r.id
-                                WHERE r.app = ? AND r.track = ? AND r.feed = '' AND r.state IN ($OPEN)
-                                AND f.build = ? AND f.is_back = 0 AND r.place >= 0 ORDER BY r.place DESC, r.number DESC LIMIT 2""",
-                            app,
-                            track.name,
-                            build,
-                            row = ::Row,
-                        )
-                        .firstOrNull { it.isForAll }
-                        ?.number,
+                patch = updates?.let { patch(app, track.name, build, it) },
             )
         }
     }
+
+    /** The newest update that everybody gets. */
+    private fun Transaction.patch(app: String, track: String, build: String, updates: String) =
+        query(
+                """SELECT r.* FROM $updates AND f.is_back = 0
+                AND r.app = ? AND r.track = ? AND r.feed = '' AND r.state IN ($OPEN)
+                AND r.place >= 0 ORDER BY r.place DESC, r.number DESC LIMIT 2""",
+                build,
+                app,
+                track,
+                row = ::Row,
+            )
+            .firstOrNull { it.isForAll }
+            ?.number
 
     /** For whoever has no app that could ask by itself. */
     suspend fun mainApk(app: String): Pair<String, Long>? = db.use {

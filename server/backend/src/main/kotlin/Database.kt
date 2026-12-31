@@ -85,8 +85,12 @@ class Database(url: String) : AutoCloseable {
                     )
             }
         }
-        if (!has("apps", "key_since"))
+        if (!has("apps", "key_since")) {
             execute("ALTER TABLE apps ADD COLUMN key_since BIGINT NOT NULL DEFAULT 0")
+            // The key may have been changed there already. So everything from before is older than
+            // what comes now, also if the clock was ahead.
+            execute("UPDATE apps SET key_since = 1")
+        }
         if (!has("rollouts", "key_since")) {
             execute("ALTER TABLE rollouts ADD COLUMN key_since BIGINT")
             execute(dialect("ALTER TABLE rollouts ADD COLUMN $PLACE"))

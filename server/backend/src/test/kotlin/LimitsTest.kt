@@ -15,6 +15,7 @@ import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
@@ -198,7 +199,13 @@ internal class LimitsTest : TestServer() {
         val time = measureTime {
             tracks.cleanUp()
             for (i in 1..50) assertEquals(number, device(i))
+            // builds that have none, or only the withdrawal
+            for (i in 51..100) assertNull(device(i, build = OTHER))
+            number += 10
+            withdraw(OTHER, more = "&others=stay")
+            for (i in 101..150) assertEquals(number, device(i, build = OTHER))
         }
-        assertTrue(time < 5.seconds, "$time")
+        // a minute or more without that, and a busy computer needs some seconds
+        assertTrue(time < 20.seconds, "$time")
     }
 }

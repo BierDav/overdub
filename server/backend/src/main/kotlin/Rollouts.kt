@@ -141,14 +141,15 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         since: Order? = null,
     ): List<File> {
         val isApk = build.startsWith("apk/")
+        val updates = updatesOf(build) ?: return emptyList()
         return query(
-            """SELECT r.*, f.name AS file, $IS_SHIPPED FROM rollouts r JOIN files f ON f.rollout = r.id
-            WHERE r.app = ? AND r.track = ? AND r.feed = ? AND f.build = ? AND f.is_back = 0
+            """SELECT r.*, f.name AS file, $IS_SHIPPED FROM $updates AND f.is_back = 0
+            AND r.app = ? AND r.track = ? AND r.feed = ?
             AND (r.place, r.number) >= (?, ?) ORDER BY r.place DESC, r.number DESC LIMIT 20""",
+            build,
             app,
             if (isApk) build.substringAfterLast('/') else track,
             if (isApk) build else "",
-            build,
             since?.place ?: 0,
             since?.number ?: 0,
             row = ::File,
@@ -329,23 +330,8 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
 
     // ---- publishing
 
-    /** The highest number of the [app]. The next one has to be higher, whatever the time is. */
-    suspend fun last(app: String): Long = db.use { lastNumber(app) }
-
-    /**
-     * Not one that is further ahead than [checkTime] allows: an APK of an earlier server can have
-     * it, and nothing could follow.
-     */
-    internal fun Transaction.lastNumber(app: String): Long =
-        checkNotNull(
-            one(
-                "SELECT max(number) FROM rollouts WHERE app = ? AND number BETWEEN 0 AND ?",
-                app,
-                now() + MAX_AHEAD,
-            ) {
-                it.getLong(1)
-            }
-        )
+    /** The next number has to be higher, whatever the time is. */
+    suspend fun last(app: String): Long = db.use { lastNumber(app, now()) }
 
     /** The builds of the [app] whose updates a [Withdrawal] has left. */
     suspend fun withUpdates(app: String): List<String> = db.use { withUpdates(app) }
