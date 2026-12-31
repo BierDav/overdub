@@ -2,7 +2,9 @@
 
 package at.quickme.overdub.compiler.codegen
 
+import at.quickme.overdub.compiler.Annotations
 import at.quickme.overdub.compiler.host.AbsentLibraries
+import at.quickme.overdub.compiler.objectMessage
 import at.quickme.overdub.compiler.parts.Others
 import at.quickme.overdub.compiler.parts.Version
 import at.quickme.overdub.compiler.parts.superNames
@@ -652,6 +654,7 @@ internal constructor(
         }
         val g = GCls(Keys.cls(c), c)
         classes[key] = g
+        if (jvm && !clr && c.isInsideCode()) g.annotated = Annotations.of(c)?.let(::objectMessage)
         if (!isInterp(c)) no("class ${c.name} is native")
         val other = others.cls(c)?.takeIf { isOther(c) }
         if (other != null) g.ext = Ext("cls:" + Keys.cls(c))

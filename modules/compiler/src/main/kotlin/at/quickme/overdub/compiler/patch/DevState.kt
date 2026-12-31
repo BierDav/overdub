@@ -28,6 +28,7 @@ private constructor(
     private val sources: Map<String, Source>,
     private val rows: List<Row>,
     private val bodies: Map<Int, String>,
+    private val mustBeSame: Map<String, String>,
     private val sensitive: Set<String>,
     private val dependencies: String,
 ) {
@@ -63,6 +64,10 @@ private constructor(
             }
             o.many(bodies.entries) { (id, hash) ->
                 o.writeInt(id)
+                o.text(hash)
+            }
+            o.many(mustBeSame.entries) { (key, hash) ->
+                o.text(key)
                 o.text(hash)
             }
             o.many(sensitive) { o.text(it) }
@@ -152,6 +157,7 @@ private constructor(
             sources + next.sources,
             rows.map { row -> updated[row.key]?.let { next.rows[it] } ?: row },
             bodies.filterKeys { it !in ids } + next.bodies,
+            mustBeSame.filterKeys { it !in updated } + next.mustBeSame,
             sensitive + next.sensitive,
             dependencies,
         )
@@ -181,7 +187,7 @@ private constructor(
         link.doubled = clashes.installed
         link.mixed = clashes.mixed
         if (part.installed.family != null)
-            link.universal = UniversalWriter(part.installed, bodies, emptyList())
+            link.universal = UniversalWriter(part.installed, bodies, emptyList(), mustBeSame)
         val bytes = link.write(options.main["label"] ?: "patch")
         if (link.errors.isNotEmpty()) return false
         File(options.main.getValue("report"))
@@ -209,6 +215,7 @@ private constructor(
                         .toMap(),
                     i.many { Row(i.text(), i.text(), i.text(), i.readInt()) },
                     i.many { i.readInt() to i.text() }.toMap(),
+                    i.many { i.text() to i.text() }.toMap(),
                     i.many { i.text() }.toSet(),
                     i.text(),
                 )
@@ -289,6 +296,7 @@ private constructor(
             part: Part,
             items: List<Item>,
             bodies: Map<Int, String>,
+            mustBeSame: Map<String, String>,
             safety: Safety,
         ): DevState? {
             val classes = ext.o["subset"]?.let { File(it).canonicalFile }
@@ -323,6 +331,7 @@ private constructor(
                 sources,
                 rows,
                 bodies,
+                mustBeSame,
                 sensitive,
                 signature(ext.others.parts, sensitive),
             )

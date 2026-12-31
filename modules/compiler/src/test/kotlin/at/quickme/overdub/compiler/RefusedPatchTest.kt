@@ -53,8 +53,8 @@ class RefusedPatchTest {
                 app("/new") to "songs is new or changed",
                 app("/old", "class Other(@Get(\"b\") val name: String)") to
                     "name is new or changed",
-                app("/old", "fun any(): Any = object { @Get(\"c\") fun call() = 1 }") to
-                    "call is new",
+                app("/old", "fun any(): Any = object { @Get(\"c\") fun call() = 1 }", "+ any()") to
+                    "call has annotations",
                 app("/old").replace("(@Get(\"a\") val", "(val") to "lost its annotations",
                 app("/old", column = "b") to "Row is new or changed",
                 app("/old", hasMore = false) to "Row.more():kotlin.Int is gone",
@@ -63,7 +63,7 @@ class RefusedPatchTest {
         for ((source, reason) in changes) {
             val messages = app.compilePatch(source, expectSuccess = false)
             assertContains(messages, reason)
-            assertContains(messages, "Reflection would still see")
+            assertContains(messages, "If nobody reads them, give the annotation class")
         }
         val harmless = "@Quiet(\"b\") @Deprecated(\"c\") @Risky class New"
         app.compilePatch(app("/old", harmless, "+ \"!\""))

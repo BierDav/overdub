@@ -336,6 +336,7 @@ internal object PartFile {
             writeInt(c.flags)
             many(c.cells) { writeInt(it) }
             writeBoolean(c.isDeclared)
+            textOrNull(c.annotated)
             for (m in listOf(c.methods, c.bridge)) many(m.entries) { (k, f) ->
                 text(k)
                 writeInt(id(f))
@@ -429,6 +430,7 @@ internal object PartFile {
             c.flags = i.readInt()
             c.cells += i.many { i.readInt() }
             c.isDeclared = i.readBoolean()
+            c.annotated = i.textOrNull()
             for (m in listOf(c.methods, c.bridge)) i.many { m[i.text()] = fns[i.readInt()] }
             later.add {
                 c.sup = classes.getOrNull(sup)

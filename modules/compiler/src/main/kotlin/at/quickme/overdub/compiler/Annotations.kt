@@ -83,24 +83,24 @@ internal class Annotations(files: List<IrFile>, private val host: IrClass) {
         x.annotations.filter { it.isVisible() }.map { it.dump() }.sorted().joinToString("")
 
     companion object {
-        /** An annotation inside of this code, for example of an anonymous object. */
-        fun inside(code: IrElement): IrDeclaration? {
-            var found: IrDeclaration? = null
-            code.acceptVoid(
-                object : IrVisitorVoid() {
-                    override fun visitElement(element: IrElement) {
-                        if (found == null) element.acceptChildrenVoid(this)
-                    }
+        /**
+         * What has an annotation in [c], a class inside of code. Reflection still finds those of
+         * members that it only inherits.
+         */
+        fun of(c: IrClass): IrDeclaration? =
+            (listOf(c) + c.declarations.filterNot { it.isFakeOverride }).find { d ->
+                partsOf(d).any { x -> x.annotations.any { it.isVisible() } }
+            }
 
-                    override fun visitClass(declaration: IrClass) {
-                        val all = listOf(declaration) + declaration.declarations
-                        found = found ?: all.find { d -> d.annotations.any { it.isVisible() } }
-                        super.visitClass(declaration)
-                    }
-                }
-            )
-            return found
-        }
+        /** Everything in [d] that can have annotations of its own. */
+        fun partsOf(d: IrDeclaration): List<IrAnnotationContainer> =
+            when (d) {
+                is IrFunction -> listOf(d) + d.parameters
+                is IrProperty ->
+                    listOfNotNull(d, d.backingField) +
+                        listOfNotNull(d.getter, d.setter).flatMap(::partsOf)
+                else -> listOf(d)
+            }
 
         /** Can the app read it while it runs, and does somebody do that? */
         private fun IrConstructorCall.isVisible() = symbol.owner.parentAsClass.isVisible()
@@ -218,13 +218,17 @@ internal fun annotationMessage(d: IrDeclaration): String {
     return "${loc(d)}: $name is new or changed and has annotations that the app can read while it runs, such as ${nameOfFirst(d)}. $ADVICE"
 }
 
+/** For a member of an object that the update makes, see [Annotations.of]. */
+internal fun objectMessage(d: IrDeclaration): String {
+    val name = (d as? IrDeclarationWithName)?.name ?: "it"
+    return "${loc(d)}: $name has annotations that the app can read while it runs, such as ${nameOfFirst(d)}. It is in an object that the update would make, and those have none. $OR_STORE"
+}
+
 private fun nameOfFirst(d: IrDeclaration): String {
-    val all =
-        d.annotations +
-            (d as? IrProperty)?.backingField?.annotations.orEmpty() +
-            (d as? IrFunction)?.parameters?.flatMap { it.annotations }.orEmpty()
+    val all = Annotations.partsOf(d).flatMap { it.annotations }
     return "@" + (all.firstOrNull()?.symbol?.owner?.parentAsClass?.name ?: "?")
 }
 
-private const val ADVICE =
-    "Reflection would still see those of the installed app. If nobody reads them, give the annotation class `@Retention(AnnotationRetention.BINARY)`, otherwise ship a new store build"
+private const val OR_STORE =
+    "If nobody reads them, give the annotation class `@Retention(AnnotationRetention.BINARY)`, otherwise ship a new store build"
+private const val ADVICE = "Reflection would still see those of the installed app. $OR_STORE"

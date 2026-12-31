@@ -11,11 +11,15 @@ import java.security.MessageDigest
  * The archive contains an index followed by the ordinary update, in order. Only its index needs
  * signing. Each line names a slice by digest and length. Optional slices also name the entry and
  * the compiler's content hash, which is independent of literal pool numbers.
+ *
+ * @param mustBeSame key and content of unchanged functions that the update has no code for. A
+ *   device whose app has another version of one needs a new build.
  */
 internal class UniversalWriter(
     private val installed: Manifest,
     private val bodies: Map<Int, String>,
     private val fresh: List<Item>,
+    private val mustBeSame: Map<String, String>,
 ) {
     private val reference = installed.hostId
     val family = checkNotNull(installed.family)
@@ -36,6 +40,7 @@ internal class UniversalWriter(
         // caller reached. Record its hash and whether the archive contains its body.
         for (item in fresh) if (item.fn != null)
             relocations.appendLine("A ${sha(item.key)} ${item.hash} ${item.g?.id ?: -1}")
+        for ((key, hash) in mustBeSame) relocations.appendLine("A ${sha(key)} $hash -1")
         val indices = all.associate { (id, f) -> id to f.id }
         for ((key, entry) in installed.functions) {
             val (id, hash) = entry
