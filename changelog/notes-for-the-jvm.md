@@ -1,0 +1,1 @@
+- The report of an update has a note with file and line if it adds or changes a class that is `java.io.Serializable`, because Java serialization of it throws a `NotSerializableException`, and where code asks for the Java class of an object that can be of a class in the update. Before, the build said nothing. This needs no new store build.
