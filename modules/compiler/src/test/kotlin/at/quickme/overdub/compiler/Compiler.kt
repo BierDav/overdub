@@ -64,8 +64,9 @@ internal object Compiler {
         out: File,
         arguments: List<String> = emptyList(),
         modules: List<File> = emptyList(),
+        libraries: List<File> = LIBRARIES,
     ): Result {
-        val classpath = (modules.map { it.path } + CLASSPATH).joinToString(File.pathSeparator)
+        val classpath = (modules + libraries).joinToString(File.pathSeparator) { it.path }
         val common =
             listOf(sources.path, "-d", out.path, "-cp", classpath, "-no-stdlib", "-no-reflect") +
                 listOf("-nowarn", "-jvm-target", "17", "-Xplugin=$COMPOSE_PLUGIN") +
