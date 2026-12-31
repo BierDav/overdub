@@ -28,8 +28,9 @@ suspend fun chosen(n: Int, text: String?): String {
     return "$a $b"
 }
 
+/** Only 3 waits forever. A slow computer can need longer than that for each of the others. */
 suspend fun tried(n: Int, text: String?) =
-    try { withTimeout(50) { chosen(n, text) } } catch (e: Exception) { if (e is Stop) e.message else "cancelled" }
+    try { withTimeout(if (n == 3) 50 else 30_000) { chosen(n, text) } } catch (e: Exception) { if (e is Stop) e.message else "cancelled" }
 
 fun result() = runBlocking {
     retried() + (0..4).map { tried(it, "x") } + tried(5, null) + comesBack(1) + comesBack(2)
