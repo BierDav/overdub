@@ -102,7 +102,9 @@ internal object PartFile {
                 o.writeInt(it.code?.let(::id) ?: -1)
                 o.textOrNull(it.why)
                 o.many(it.types) { t -> o.text(t) }
+                o.many(it.references) { r -> o.text(r) }
             }
+            o.many(part.references) { o.text(it) }
             o.many(part.texts) {
                 o.text(it.path)
                 o.writeLong(it.offset)
@@ -188,8 +190,10 @@ internal object PartFile {
                     r.fns.getOrNull(i.readInt()),
                     i.textOrNull(),
                     i.many { i.text() }.toSet(),
+                    i.many { i.text() }.toSet(),
                 )
             }
+            part.references = i.many { i.text() }.toSet()
             part.texts = i.many {
                 PatchText(
                     i.text(),

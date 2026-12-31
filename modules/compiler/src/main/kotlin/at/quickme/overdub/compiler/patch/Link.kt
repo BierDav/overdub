@@ -324,23 +324,36 @@ internal class Link(
         p.installed.members[key]?.let(p::at)
     }
 
-    /**
-     * Native code with `x::class` that could meet an object of a class that another module has only
-     * in the update.
-     */
-    private fun looks(): List<Pair<Part, Entry>> = parts.flatMap { p ->
+    /** Native code that has to be in the update because of what another module has there. */
+    private fun looks(): List<Pair<Part, Entry>> = classLooks().let { it + referenceLooks(it) }
+
+    /** It could meet an object of a class that another module has only in the update. */
+    private fun classLooks(): List<Pair<Part, Entry>> = parts.flatMap { p ->
         val classes = parts.filter { it !== p }.flatMap { it.classes.values }
         val known = p.entries.mapTo(HashSet()) { it.id }
         p.looks
             .filter { l -> l.id !in known && classes.any(l::sees) }
             .mapNotNull { l ->
-                if (l.why != null || l.code == null || l.id < 0) {
+                if (!l.canMove) {
                     errors.add(
                         "${l.key} asks for the class of an object that may exist only in the update, but cannot be translated: ${l.why ?: "the installed app has no entry for it"}"
                     )
                     null
-                } else p to Entry(l.id, l.code, l.key + ": ")
+                } else p to Entry(l.id, l.code!!, l.key + ": ")
             }
+    }
+
+    /** It has the same reference to a function as the code of the update in another module. */
+    private fun referenceLooks(others: List<Pair<Part, Entry>>): List<Pair<Part, Entry>> {
+        val known =
+            (parts.flatMap { p -> p.entries.map { p to it.id } } +
+                    others.map { (p, e) -> p to e.id })
+                .toHashSet()
+        val native = parts.flatMap { p ->
+            p.looks.filter { it.canMove && (p to it.id) !in known }.map { p to it }
+        }
+        return sameReferences(parts.flatMap { it.references }, native) { it.second.references }
+            .map { (p, l) -> p to Entry(l.id, l.code!!, l.key + ": ") }
     }
 
     /** What the update says about itself, see [Op]. */

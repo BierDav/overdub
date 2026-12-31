@@ -29,8 +29,12 @@ internal class Version(
 internal class Entry(val id: Int, val code: GFn, val where: String)
 
 /**
- * Code with `x::class`. An object that exists only in the update has a class that native code does
- * not know, so this code has to be in the update if [types] can stand for one.
+ * Code that would be wrong as native code next to some updates.
+ * - `x::class`: an object that exists only in the update has a class that native code does not
+ *   know, so this code has to be in the update if [types] can stand for one.
+ * - `this::onEvent`: the update makes objects of its own for references. They are equal to each
+ *   other, but not to those of native code. So all code with the same one of [references] is in the
+ *   update, or none.
  *
  * @param why why it cannot be translated, null if it can
  */
@@ -40,7 +44,11 @@ internal class Look(
     val code: GFn?,
     val why: String?,
     val types: Set<String>,
+    val references: Set<String>,
 ) {
+    val canMove
+        get() = why == null && code != null && id >= 0
+
     /** @param supers the names of a class and of all above it */
     fun sees(supers: Set<String>) = types.any { it == ANY || it in supers }
 
@@ -111,6 +119,9 @@ internal class Part(
     val reinit = ArrayList<Triple<Int, Int, Int>>()
     var versions: List<Version> = emptyList()
     var looks: List<Look> = emptyList()
+
+    /** The functions and properties that its code in the update has a reference to. */
+    var references: Set<String> = emptySet()
     var texts: Collection<PatchText> = emptyList()
     var files: Collection<PatchFile> = emptyList()
 

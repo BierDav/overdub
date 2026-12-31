@@ -544,8 +544,25 @@ internal fun OverdubExtension.patch(
     val named = interp.filter { it.isDeclared() }.associate { Keys.cls(it) to superNames(it) }
     // the code of an inline function belongs to its callers
     val looks =
-        its.filter { it.fn?.isInline != true }.mapNotNull { i -> look(i, fns[i.key]?.first ?: -1) }
-    for (l in looks) if (named.values.any(l::sees)) add(its.first { it.key == l.key })
+        its.filter { it.fn?.isInline != true }
+            .mapNotNull { i ->
+                look(i, fns[i.key]?.first ?: -1, withReferences = reload == null)
+            }
+    val itemOf = its.associateBy { it.key }
+    for (l in looks) if (named.values.any(l::sees)) add(itemOf.getValue(l.key))
+    val references = HashSet<String>()
+    if (reload == null) {
+        for (i in changed + fresh) (i.fn ?: i.e)?.let { references += references(it) }
+        for (c in interp) references += references(c)
+        val native = looks.filter { itemOf.getValue(it.key) !in changed }
+        for (l in sameReferences(references, native) { it.references }) {
+            if (l.canMove && add(itemOf.getValue(l.key))) references += l.references
+            else
+                notes.add(
+                    "${l.key} stays native, and its references such as `this::onEvent` are not equal to those of the update"
+                )
+        }
+    }
     // static values computed from a changed one, so that they follow in a running app; at a
     // start they are computed again anyway
     val edited = changed.mapNotNullTo(HashSet()) { it.owner as? IrFunction }
@@ -662,6 +679,7 @@ internal fun OverdubExtension.patch(
             Content(installed.content[it], state[it])
         }
     part.looks = looks
+    part.references = references
     part.replaces = replaced.isNotEmpty() || extended.values.any { it.added.isNotEmpty() }
     part.texts = brought.patchTexts
     part.files = brought.patchFiles
@@ -967,9 +985,10 @@ private fun OverdubExtension.changedFiles(installed: Manifest): List<String> {
 private fun IrClass.isDeclared() = kind != ClassKind.ANNOTATION_CLASS
 
 /** Set if [i] contains `x::class`, see [Look]. */
-private fun look(i: Item, id: Int): Look? {
+private fun look(i: Item, id: Int, withReferences: Boolean): Look? {
     val types = LinkedHashSet<String>()
-    (i.fn ?: i.e)!!.acceptVoid(
+    val code = (i.fn ?: i.e)!!
+    code.acceptVoid(
         object : IrVisitorVoid() {
             override fun visitElement(element: IrElement) {
                 element.acceptChildrenVoid(this)
@@ -982,7 +1001,9 @@ private fun look(i: Item, id: Int): Look? {
             }
         }
     )
-    return if (types.isEmpty()) null else Look(i.key, id, i.g, i.why, types)
+    val references = if (withReferences) references(code) else emptySet()
+    return if (types.isEmpty() && references.isEmpty()) null
+    else Look(i.key, id, i.g, i.why, types, references)
 }
 
 private fun IrSimpleFunction.isConstGetter() =

@@ -415,7 +415,10 @@ internal object Interp {
         val first = fn.pk.size - n
         val co =
             if (n == 0) NoO else Array(n) { if (fn.pk[first + it] == OBJECT) o[b + it] else null }
-        val cp = if (n == 0) NoP else LongArray(n) { p[b + it] }
+        // the same the other way round, and two references compare both arrays
+        val cp =
+            if (n == 0) NoP
+            else LongArray(n) { if (fn.pk[first + it] == OBJECT) 0L else p[b + it] }
         if (rk < 0) return mkClo(c[pc + 5], c[pc + 6] != 0, fn, co, cp, null)
         val k = m.strs[rk]
         val r = mkClo(c[pc + 5], c[pc + 6] != 0, fn, co, cp, k)

@@ -425,4 +425,28 @@ class ModulesTest {
             }
         assertEquals(here, there)
     }
+
+    /** The module that adds the listener has no other change. */
+    @Test
+    fun `a reference to the same function in two modules`() {
+        fun app(more: String) =
+            """
+            // MODULE: core
+            class Model { var saved = 0; fun save() { saved++ } }
+            val listeners = ArrayList<() -> Unit>()
+            // MODULE: feature(core)
+            fun start(model: Model) { listeners.add(model::save) }
+            // MODULE: app(core, feature)
+            fun stop(model: Model) { listeners.remove(model::save)$more }
+            fun result(): String {
+                val model = Model()
+                start(model)
+                listeners.forEach { it() }
+                stop(model)
+                listeners.forEach { it() }
+                return "" + model.saved + listeners.size
+            }
+            """
+        assertUpdateMatchesNative(app(""), app("; model.saved += 5"))
+    }
 }
