@@ -72,7 +72,7 @@ internal fun Transaction.withUpdates(app: String): List<String> =
     }
 
 private const val IS_CURRENT_END =
-    "r.state = ? AND r.plan = ? AND f.label = '' AND r.place = a.key_since"
+    "r.state = ? AND r.plan = ? AND octet_length(f.label) = 0 AND r.place = a.key_since"
 
 /** For people, who copy it into their command line. */
 internal fun shown(builds: List<String>) =
@@ -83,14 +83,17 @@ internal fun shown(builds: List<String>) =
 
 private const val MAX_BUILDS = 1_000
 
-/** Not the label itself: an earlier server has taken any length, and all devices ask for it. */
-internal const val IS_SHIPPED = "CASE WHEN f.label = '' THEN 1 ELSE 0 END AS is_shipped"
+/**
+ * Not the label itself, and not a comparison with it: an earlier server has taken any length, and
+ * all devices ask for it. Both databases know its size without reading it.
+ */
+private const val IS_SHIPPED = "CASE WHEN octet_length(f.label) = 0 THEN 1 ELSE 0 END AS is_shipped"
 
 /** The last [Withdrawal] of the [build]. */
 internal fun Transaction.end(app: String, build: String): Rollouts.File? =
     updatesOf(build)?.let { updates ->
         one(
-            """SELECT r.*, f.name AS file, $IS_SHIPPED FROM $updates AND f.is_back = 0 AND f.label = ''
+            """SELECT r.*, f.name AS file, f.is_shipped FROM $updates AND f.is_back = 0 AND f.is_shipped = 1
             AND r.app = ? AND r.track = ? AND r.feed = '' AND r.state = ? AND r.plan = ?
             ORDER BY r.place DESC, r.number DESC LIMIT 1""",
             build,
@@ -116,12 +119,12 @@ internal fun Transaction.updatesOf(build: String): String? {
             "SELECT count(*) FROM (SELECT 1 FROM files WHERE build = ? ORDER BY name LIMIT $FEW) f",
             build,
         )
-    val some = "SELECT rollout, name, label, is_back FROM files WHERE build = ?"
+    val some = "SELECT f.rollout, f.name, f.is_back, $IS_SHIPPED FROM files f WHERE f.build = ?"
     return when (files) {
         0 -> null
         // more than it has counted, in case another one comes meanwhile
         in 1..<FEW ->
-            "($some ORDER BY name LIMIT ${2 * FEW}) f CROSS JOIN rollouts r WHERE r.id = f.rollout"
+            "($some ORDER BY f.name LIMIT ${2 * FEW}) f CROSS JOIN rollouts r WHERE r.id = f.rollout"
         else -> "rollouts r CROSS JOIN ($some) f WHERE f.rollout = r.id"
     }
 }

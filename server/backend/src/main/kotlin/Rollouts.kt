@@ -143,7 +143,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         val isApk = build.startsWith("apk/")
         val updates = updatesOf(build) ?: return emptyList()
         return query(
-            """SELECT r.*, f.name AS file, $IS_SHIPPED FROM $updates AND f.is_back = 0
+            """SELECT r.*, f.name AS file, f.is_shipped FROM $updates AND f.is_back = 0
             AND r.app = ? AND r.track = ? AND r.feed = ?
             AND (r.place, r.number) >= (?, ?) ORDER BY r.place DESC, r.number DESC LIMIT 20""",
             build,

@@ -46,7 +46,8 @@ internal class LimitsTest : TestServer() {
     /** An earlier server has taken names of any length. That of an APK is short. */
     @Test
     fun `no query reads the whole name of an update`() {
-        val allowed = listOf("substr(f.label", "f.label = ''", "a.size AS size, f.label AS label")
+        val allowed =
+            listOf("substr(f.label", "octet_length(f.label)", "a.size AS size, f.label AS label")
         val rest =
             sources.values
                 .flatMap { it.lines() }
@@ -54,6 +55,9 @@ internal class LimitsTest : TestServer() {
                     allowed.fold(line) { left, one -> left.replace(one, "") }
                 }
         assertEquals(emptyList(), rest.filter { "f.label" in it })
+        // without its table it would not be found above
+        val hidden = Regex("SELECT .*(?<!AS |substr\\()(?<![.a-z_])label\\b")
+        assertEquals(emptyList(), rest.filter { hidden.containsMatchIn(it) })
     }
 
     @Test
@@ -164,6 +168,33 @@ internal class LimitsTest : TestServer() {
         pass(1)
         val left = db.use { count("SELECT count(*) FROM rollouts WHERE state <> 'DONE'") }
         assertEquals(0, left)
+    }
+
+    /** An earlier server has taken any length, and SQLite reads a text to compare it. */
+    @Test
+    fun `very long names of a thief slow nothing down`() = test {
+        connect()
+        publish()
+        db.use {
+            for (i in 1..200) {
+                run(
+                    """INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan, created_by, created_at)
+                    SELECT 'x$i', app, title, number - ${2 * i}, 'REPLACED', 0, 1, plan, 'x', created_at
+                    FROM rollouts WHERE id NOT LIKE 'x%'"""
+                )
+                run(
+                    """INSERT INTO files (name, rollout, build, label, is_back, content)
+                    SELECT 'x$i', 'x$i', build, ?, 0, content FROM files WHERE name NOT LIKE 'x%' AND is_back = 0""",
+                    "x".repeat(1_000_000),
+                )
+            }
+        }
+        newKey()
+        number += 1_000
+        withdraw()
+        val time = measureTime { for (i in 1..50) assertEquals(number, device(i)) }
+        // about 15 s if each check-in reads them
+        assertTrue(time < 5.seconds, "$time")
     }
 
     /** Each of them has the only connection to SQLite, and the owner waits. */

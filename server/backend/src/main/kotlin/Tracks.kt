@@ -212,7 +212,7 @@ internal constructor(
                 who,
                 time,
             )
-            val number = maxOf(time, lastNumber(app, time) + 2)
+            val number = maxOf(time, lastNumber(app, time, branch = name) + 2)
             val (files, store) = make(id, number)
             run(
                 """UPDATE rollouts SET state = ?, step_since = ?

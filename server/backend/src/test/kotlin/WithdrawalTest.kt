@@ -246,34 +246,62 @@ internal class WithdrawalTest : TestServer() {
         }
     }
 
+    /** A thief leaves no room for a number and its neighbours [around] a time. */
+    private suspend fun Server.fill(around: Long) = db.use {
+        for (number in around - 3_000..around + 3_000 step 3) run(
+            """INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan, created_by, created_at)
+            SELECT 'x' || ?, id, 'Full', ?, 'REPLACED', 0, 1, plan, 'x', ? FROM apps""",
+            "$number",
+            number,
+            time + 60_000,
+        )
+    }
+
+    /** A track has a key of its own. So its numbers have to rise when the one of Main changes. */
+    @Test
+    fun `a track counts on from its own numbers, and Main not from those`() = test {
+        connect()
+        publish()
+        newKey()
+        val day = time + 1.days.inWholeMilliseconds
+        val ahead = day - 3_500
+        db.use {
+            run(
+                """INSERT INTO tracks (app, name, branch, title, commit_id, changes, machine, updated_at)
+                VALUES ('shop', 'camera', 'camera', '', 'a', 0, 'CI', 1)"""
+            )
+            run(
+                """INSERT INTO rollouts (id, app, track, title, number, state, step, step_since, plan, created_by, created_at, key_since)
+                SELECT 't', id, 'camera', 'Camera', ?, 'DONE', 0, 1, plan, 'CI', 1, key_since FROM apps""",
+                ahead,
+            )
+        }
+        fill(day)
+        val (track, main) =
+            db.use {
+                lastNumber("shop", time, branch = "camera") to lastNumber("shop", time)
+            }
+        assertEquals(ahead, track)
+        assertTrue(main < time + 1.hours.inWholeMilliseconds, "$main at $time")
+    }
+
     /** All that comes after the last number is taken then, and it goes on with the time. */
     @Test
     fun `a thief who fills the numbers does not keep the owner waiting`() = test {
         connect()
         val auth = "Authorization" to "Bearer ${token()}"
-        val stolen = publish()
-        fun around(at: Long) = (at - 3_000..at + 3_000 step 3).toList()
+        publish()
         val day = time + 1.days.inWholeMilliseconds
-        suspend fun fill(numbers: List<Long>) = db.use {
-            for (number in numbers) run(
-                """INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan, created_by, created_at)
-                SELECT 'x' || ?, app, title, ?, 'REPLACED', 0, 1, plan, 'x', created_at + 60000
-                FROM rollouts WHERE number = ?""",
-                "$number",
-                number,
-                stolen,
-            )
-        }
         suspend fun next() = get("/shop/rollouts/last", auth).bodyAsText().toLong() + 2
-        fill(around(day))
+        fill(day)
         newKey()
         // as the command line does: there is time to sign, and the numbers from now on are free
         number = next()
-        assertTrue(number in time + 30_000..time + 120_000, "$number at $time")
+        assertTrue(number in time + 500_000..time + 700_000, "$number at $time")
         withdraw()
         assertEquals(number, device(1, "running ${day + 3_000} worked"))
         // here as well, and what comes next is still newer than the withdrawal
-        fill(around(number + 3_002))
+        fill(number + 3_002)
         val end = number
         number = next()
         assertTrue(number > end + 6_000, "$number after $end")
