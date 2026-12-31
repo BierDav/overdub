@@ -289,7 +289,10 @@ The app in the store trusts exactly the keys that it was built with. Nobody can 
 
 `openssl pkcs8 -in overdub.keys -out overdub.key` with the code does the same for the first key, without Overdub. It reads only the first key in the file, and says "bad decrypt" if that one has another code. So keep only the part from `overdub keys 1` on that belongs to your code, if the file is from the server and has several copies. It does not notice if somebody has changed the file, so compare the public key.
 
-**Only one code is lost, and you still have the key?** Nobody else has the code, so the key is still good. Make a new file with new codes: `overdub key save`, with the keys that you have. If it was the second code, the backup key itself is lost with it, so give the next store release a new one with `overdub key next overdub.key --file next.keys --server …`.
+**Only one code is lost, and nobody has found it?** Then the keys are still good.
+
+- **The first code, and you still have `overdub.key`:** run `overdub key save overdub.key --file first.keys --server …`. That gives this key a new code. **Keep the old `overdub.keys` and the second code as well.** The backup key is only in that file.
+- **The second code:** the backup key is lost with it. The first one goes on signing, but nothing can end it if it is stolen. So give the next store release a new backup key, with `overdub key next overdub.key --file next.keys --server …`.
 
 #### When a key is stolen
 

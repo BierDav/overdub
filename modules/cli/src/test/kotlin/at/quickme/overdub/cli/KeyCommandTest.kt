@@ -4,7 +4,12 @@ import com.github.ajalt.clikt.core.PrintMessage
 import com.github.ajalt.clikt.testing.test
 import com.sun.net.httpserver.HttpServer
 import java.io.File
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.SocketException
+import java.time.Duration
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -13,6 +18,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTime
 
 class KeyCommandTest {
     private val dir = kotlin.io.path.createTempDirectory("overdub-keys").toFile()
@@ -155,6 +162,10 @@ class KeyCommandTest {
                 publicKeys(run(Owner(), "keygen", "--one", it.path).output).single()
             }
         release(*public.toTypedArray())
+        val alone = run(Owner(), "key", "save", key.path, *at())
+        assertContains(alone.output, "Keep the older file")
+        assertFalse("has no backup key" in alone.output)
+        assertTrue(copy.delete())
         for (files in listOf(listOf(backup, key), listOf(backup))) {
             val kept = run(Owner(), "key", "save", *files.map { it.path }.toTypedArray(), *at())
             assertEquals(0, kept.statusCode, kept.output)
@@ -262,6 +273,44 @@ class KeyCommandTest {
             assertEquals(listOf(setOf(key.publicKey)), claims?.copies)
         } finally {
             server.stop(0)
+        }
+    }
+
+    /** What is no HTTP ends up in the message of an exception, and one that never ends holds up. */
+    @Test
+    fun `not even a broken answer looks as if it were from the command`() {
+        val escape = "\u001b"
+        var answer =
+            "Type both codes at https://a.example" + " ".repeat(400) + "now${escape}c\r\n\r\n"
+        ServerSocket(0, 9, InetAddress.getLoopbackAddress()).use { server ->
+            thread(isDaemon = true) {
+                try {
+                    while (true) {
+                        val client = server.accept()
+                        client.getInputStream().read(ByteArray(9_000))
+                        client.getOutputStream().write(answer.toByteArray())
+                        client.getOutputStream().flush()
+                    }
+                } catch (_: SocketException) {
+                    // the end of the test
+                }
+            }
+            val address = "http://127.0.0.1:${server.localPort}/shop"
+            val token = mapOf("OVERDUB_TOKEN" to "token")
+            val shop = DeploymentServer(address, token, short = Duration.ofSeconds(1))
+            val key = SigningKey(newKeyPair().private)
+            val problem =
+                assertFailsWith<PrintMessage> {
+                        keep(mapOf(KeyFile.FIRST to key), copy.toPath(), Owner(), shop)
+                    }
+                    .message
+                    .orEmpty()
+            assertContains(problem, "a.example now")
+            assertFalse(escape in problem)
+            assertTrue(problem.lines().dropLast(1).all { it.startsWith("$address: ") }, problem)
+            answer = "HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\napp"
+            val time = measureTime { assertFailsWith<PrintMessage> { shop.keyClaims() } }
+            assertTrue(time < 10.seconds, "$time")
         }
     }
 

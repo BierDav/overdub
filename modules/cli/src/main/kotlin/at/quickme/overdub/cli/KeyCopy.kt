@@ -53,21 +53,23 @@ internal fun keep(
     val typed = codes.mapValues { (place, code) -> typed(place, code, shown, terminal) }
     writePrivately(file, sealed)
     var isDone = false
+    var isOnServer = false
     try {
         prove(typed, file.readText(), "$file")
         if (server != null) {
             server.keepKeys(sealed)
+            isOnServer = true
             prove(typed, server.keys(), "The copy on the server")
         }
         isDone = true
     } catch (e: PrintMessage) {
-        val inConsole =
-            if (server == null) ""
-            else
-                " If the server takes no more copies, do it without --server and add the file in the console."
-        fail(
-            "${e.message}\nNothing was kept, so these codes open nothing. Throw them away.$inConsole"
-        )
+        val advice =
+            if (isOnServer)
+                "The server has taken the file, but it did not come back as it should. Do not rely on it, but keep these codes until this works: they may open what is there."
+            else if (server != null)
+                "Nothing was kept, so these codes open nothing. Throw them away. If the server takes no more copies, do it without --server and add the file in the console."
+            else "Nothing was kept, so these codes open nothing. Throw them away."
+        fail("${e.message}\n$advice")
     } finally {
         if (!isDone) file.deleteIfExists()
     }
@@ -155,6 +157,10 @@ private class Trusted(project: File) {
             .find { release -> keys.all { it.publicKey in release } }
             ?.let { release -> keys.sortedBy { release.indexOf(it.publicKey) } }
 
+    /** Whether the apps, or the next ones, trust a second key next to this one. */
+    fun hasBackupFor(key: SigningKey) =
+        (releases + listOf(buildFile)).any { key.publicKey in it && it.size > 1 }
+
     private fun placeIn(keys: List<String>, key: String) =
         if (keys.indexOf(key) == 0) KeyFile.FIRST else KeyFile.BACKUP
 
@@ -235,6 +241,10 @@ private class SaveKey(private val terminal: () -> Terminal) : KeyCommand("save")
         echo(whereKept(file, server))
         if (KeyFile.BACKUP in placed)
             echo("The backup key is still in plain text where you had it. Delete that.")
+        else if (trusted.hasBackupFor(placed.values.single()))
+            echo(
+                "The backup key of this app is not in it. Keep the older file that has it, and its code: nothing else can end this key if it is stolen."
+            )
         else
             echo(
                 "This app has no backup key. The next store release should have one: `overdub key next`."

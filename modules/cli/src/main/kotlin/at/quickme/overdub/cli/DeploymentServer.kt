@@ -13,12 +13,16 @@ import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpRequest.BodyPublishers
+import java.net.http.HttpResponse
 import java.net.http.HttpResponse.BodyHandlers
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.Base64
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -26,6 +30,7 @@ import kotlinx.serialization.json.put
 internal class DeploymentServer(
     address: String,
     private val environment: Map<String, String> = System.getenv(),
+    private val short: Duration = Duration.ofSeconds(20),
 ) {
     private val address = address.trimEnd('/')
     private val client = HttpClient.newHttpClient()
@@ -152,7 +157,7 @@ internal class DeploymentServer(
             HttpRequest.newBuilder(URI("$address/keys/claims"))
                 .header("Authorization", "Bearer ${token()}")
                 // `publish` asks this when everything else is done, and must not hang here
-                .timeout(SHORT)
+                .timeout(short)
         val lines = send(request, isOptional = true)?.lines() ?: return null
         // it ends up in what this command says, so nothing but keys may be in it
         if (!CLAIMS.matches(lines.first())) return null
@@ -309,7 +314,7 @@ internal class DeploymentServer(
 
     private fun bytes(request: HttpRequest.Builder, isOptional: Boolean): ByteArray? =
         try {
-            val answer = client.send(request.build(), BodyHandlers.ofByteArray())
+            val answer = answer(request.build())
             when {
                 answer.statusCode() in SUCCESS -> answer.body()
                 isOptional && answer.statusCode() == NOT_FOUND -> null
@@ -321,8 +326,24 @@ internal class DeploymentServer(
                     )
             }
         } catch (e: IOException) {
-            throw PrintMessage("$address does not answer: $e", 1, true)
+            // it can quote what the server has sent
+            throw PrintMessage(said(printable("does not answer: $e".toByteArray())), 1, true)
         }
+
+    /** The time limit of a request ends when the first bytes are there. Here it is for all. */
+    private fun answer(request: HttpRequest): HttpResponse<ByteArray> {
+        val limit = request.timeout().orElse(null)
+        if (limit == null) return client.send(request, BodyHandlers.ofByteArray())
+        val answer = client.sendAsync(request, BodyHandlers.ofByteArray())
+        try {
+            return answer.get(limit.toMillis(), TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            answer.cancel(true)
+            throw IOException("it took too long")
+        } catch (e: ExecutionException) {
+            throw IOException(e.cause)
+        }
+    }
 
     /** A token of the app, or in GitHub Actions the identity of the job, which needs no secret. */
     private fun token(): String {
@@ -378,7 +399,6 @@ internal class DeploymentServer(
     private companion object {
         val SUCCESS = 200..299
         const val NOT_FOUND = 404
-        val SHORT: Duration = Duration.ofSeconds(20)
         /** `app` with the key of the app, or `copy` with those of a copy. */
         val CLAIMS = Regex("(app|copy)( [A-Za-z0-9+/]{87}=)* ?")
         /** More than the longest list of builds that a withdrawal leaves out. */
