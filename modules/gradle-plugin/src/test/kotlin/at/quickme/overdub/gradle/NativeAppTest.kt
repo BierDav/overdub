@@ -83,6 +83,7 @@ class NativeAppTest {
         app.write("src/macosMain/kotlin/Main.kt", MAIN)
         app.write("src/macosMain/kotlin/Screen.kt", SCREEN)
         app.write("src/macosMain/kotlin/Button.kt", button(BUTTON))
+        app.write("src/commonMain/kotlin/Order.kt", order(new = false))
         app.write("src/commonMain/kotlin/App.kt", app(""))
         app.run("linkDebugExecutableMacosArm64", "overdubRelease")
         assertEquals("Ada has 2, sum 3, [1], old", start())
@@ -100,6 +101,7 @@ class NativeAppTest {
         assertContains(names, "\nrequestAuthorization:\n")
         assertContains(names, "\nrequestAccessForMediaType:completionHandler:\n")
 
+        app.write("src/commonMain/kotlin/Order.kt", order(new = true))
         app.write("src/commonMain/kotlin/App.kt", app(CHANGES))
         app.write("src/macosMain/kotlin/Button.kt", button(NEW_BUTTON))
         app.run("overdubUpdateMacosArm64", "-Poverdub.mode=patch")
@@ -144,6 +146,26 @@ class NativeAppTest {
         }
     }
 
+    /**
+     * A constructor that gives all its start values the same arguments. In a file of its own because
+     * hot reload starts the screen again if a class changes.
+     */
+    private fun order(new: Boolean) =
+        """
+        value class Id(val number: Int)
+        class Order(
+            val id: Id, count: Long, vararg extras: Int,
+            val a: Int = 1, val b: Int = 2, val c: Int = 3, val d: Int = 4, val e: Int = 5,
+        ) {
+            val total = count ${if (new) "+ id.number" else ""}
+            val all: Any = listOf(total)
+            init { total.toString() }
+            val sum = a + b
+            val rest = c + d + e
+            val last = extras.size ${if (new) "+ count" else ""}
+        }
+        """
+
     private fun app(
         changes: String,
         body: String = "return text()",
@@ -157,14 +179,6 @@ class NativeAppTest {
 
             interface Named { val name: String }
             data class Person(override val name: String, val things: List<Int>) : Named
-
-            value class Id(val number: Int)
-            class Order(val id: Id, count: Long, vararg extras: Int) {
-                val total = count ${if (new) "+ id.number" else ""}
-                val all: Any = listOf(total)
-                init { total.toString() }
-                val last = extras.size ${if (new) "+ count" else ""}
-            }
 
             fun describe(it: Named, count: Int) =
                 ${if (new) "\"\${it.name} owns \$count (\${label(it.name)})\"" else "\"\${it.name} has \$count\""}

@@ -251,6 +251,68 @@ class StoreBuildTest {
         }
     }
 
+    /** The library calls the app back, or the app looks like a library. */
+    @Test
+    fun `code that could start an update counts as such`() {
+        val more = (1..12).joinToString { "val c$it: Int = $it" }
+        val values =
+            listOf(
+                """"${'$'}p"""",
+                "p == Pass",
+                "own.size",
+                "other.toList()",
+                "listOf(2, 1).sortedWith { a, b -> begin() + a - b }",
+                "hashSetOf(p)",
+                "Kind.FIRST",
+                "top",
+                "org.jetbrains.compose.app.begun()",
+            )
+        for (value in values) {
+            fun app(version: String) =
+                """
+                var start: Runnable? = null
+                fun begin(): Int { start?.run(); return 0 }
+                object Pass
+                class Loud { override fun toString() = "" + begin(); override fun hashCode() = begin(); override fun equals(other: Any?) = begin() == 0 }
+                class Own : AbstractList<Int>() { override val size get() = begin(); override fun get(index: Int) = 0 }
+                enum class Kind { FIRST; val x = begin() }
+                class First(p: Any, own: List<Int>, other: Sequence<Int>, $more) {
+                    val sum = c1 + c2
+                    val before = $value
+                    val after = "$version" + c1
+                    val more = "$version" + c2
+                    val rest = c3 + c4
+                }
+                fun result() = First(Loud(), Own(), sequence { yield(begin()) }).run { after + " " + more }
+                // FILE: Top.kt
+                package sample
+                val top = begin()
+                // FILE: Lookalike.kt
+                package org.jetbrains.compose.app
+                fun begun() = sample.begin()
+                """
+            val app = Build(app("old"))
+            app.compileHost()
+            app.compilePatch(app("new"))
+            Compiler.classLoader(app.host).use { loader ->
+                val code = loader.loadClass("sample.AppKt")
+                val install = Runnable {
+                    Compiler.install(loader, app.patch.readBytes(), "sample.Host")
+                }
+                code.getMethod("setStart", Runnable::class.java).invoke(null, install)
+                assertEquals("new1 new2", code.getMethod("result").invoke(null), value)
+            }
+        }
+    }
+
+    @Test
+    fun `looking for an update again counts for the size`() {
+        for (type in listOf("Int", "String")) for (count in listOf(600, 680)) {
+            val value = if (type == "Int") "1" else "\"\""
+            store("fun g(): $type = $value\nclass Row(p: Int) { ${lines(count) { "val f$it = g()" }} }")
+        }
+    }
+
     private fun lines(count: Int, line: (Int) -> String) =
         (1..count).joinToString("\n", "\n", "\n") { line(it) }
 

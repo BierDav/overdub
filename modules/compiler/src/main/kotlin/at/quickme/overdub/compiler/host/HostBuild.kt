@@ -541,7 +541,8 @@ internal fun OverdubExtension.hostBuild(
         )
     val state = ModuleState(this, m, host, classes, its, resOf, composeFiles, jvm)
     var n = 0
-    val tooLarge = if (jvm) itemsOfLargeConstructors(its) else emptySet()
+    val starts = StartArguments.Finder(::isOfApp)
+    val tooLarge = if (jvm) itemsOfLargeConstructors(its, starts) else emptySet()
     for (i in its) if (
         i.fn?.isInline != true &&
             !(!jvm &&
@@ -555,7 +556,7 @@ internal fun OverdubExtension.hostBuild(
         i.fn?.let { slots(it) { e -> txt!!.text(e) } }?.let { i.key to it }
     }
     val arguments = HashMap<Item, StartArguments>()
-    for (a in StartArguments.of(its)) a.parts.associateWithTo(arguments) { a }
+    for (a in starts.of(its)) a.parts.associateWithTo(arguments) { a }
     val checks = EntryChecks(pluginContext, th, g, host.takeIf { isPart })
     for (i in its) if (i.id >= 0) checks.add(i, arguments[i])
     if (takesFiles) resourceCalls.redirect()

@@ -51,15 +51,15 @@ private val PERMISSION =
  * the checks alone can fill it. Then they are left out: an update that changes one of these start
  * values is refused.
  */
-internal fun itemsOfLargeConstructors(items: List<Item>): Set<Item> =
+internal fun itemsOfLargeConstructors(
+    items: List<Item>,
+    arguments: StartArguments.Finder,
+): Set<Item> =
     items
         .filter { it.kind == "init" || it.kind == "anon" }
         .groupBy { it.owner.parent to ((it.owner as? IrField)?.isStatic == true) }
         .values
-        .filter { group ->
-            val arguments = group.maxOf { it.params.size } * ARGUMENT
-            group.sumOf { CHECK + size(it.e!!) } + StartArguments.arrays(group) * arguments > MOST
-        }
+        .filter { group -> group.sumOf { CHECK + size(it.e!!) } + arguments.size(group) > MOST }
         .flatten()
         .toSet()
 

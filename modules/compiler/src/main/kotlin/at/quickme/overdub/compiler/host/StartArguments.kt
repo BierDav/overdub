@@ -40,10 +40,8 @@ internal class StartArguments(
     /** Set as soon as the constructor has it. */
     lateinit var variable: IrVariable
 
-    companion object {
-        /** About how many bytes it takes to look for an update once more. */
-        private const val LOOK = 100
-
+    /** @param isApp whether an update can change a declaration, in this or another module */
+    class Finder(private val isApp: (IrDeclaration) -> Boolean) {
         /** All constructors for which that is worth it. */
         fun of(items: List<Item>): List<StartArguments> =
             items
@@ -51,12 +49,15 @@ internal class StartArguments(
                 .groupBy { it.owner.parent as? IrClass }
                 .mapNotNull { (c, all) -> c?.let { of(it, all) } }
 
-        /** How many arrays the constructor makes for [all] start values of a class. */
-        fun arrays(all: List<Item>): Int {
+        /** About how many bytes the arrays for [all] start values of a class take. */
+        fun size(all: List<Item>): Int {
+            val array = all.maxOf { it.params.size } * ARGUMENT
             val shared = (all.first().owner.parent as? IrClass)?.let { of(it, all) }
-            return if (shared == null) all.size
-            else all.size - shared.parts.size + 1 + shared.renewed.size
+            return if (shared == null) all.size * array
+            else (all.size - shared.parts.size) * array + shared.size(array)
         }
+
+        private fun StartArguments.size(array: Int) = (1 + renewed.size) * (array + LOOK)
 
         private fun of(c: IrClass, all: List<Item>): StartArguments? {
             // Kotlin/JVM takes only the init blocks out of the constructor of a value class. It has
@@ -69,10 +70,9 @@ internal class StartArguments(
             }
             if (start.parameters.isEmpty() || parts.size < 2 || start.delegation() == null)
                 return null
-            val renewed = renewed(c, parts.associateBy { it.owner })
             val array = start.parameters.size * ARGUMENT
-            if ((1 + renewed.size) * (array + LOOK) >= parts.size * array) return null
-            return StartArguments(start, parts, renewed)
+            return StartArguments(start, parts, renewed(c, parts.associateBy { it.owner }))
+                .takeIf { it.size(array) < parts.size * array }
         }
 
         private fun renewed(c: IrClass, parts: Map<IrDeclaration, Item>): Set<Item> {
@@ -91,15 +91,23 @@ internal class StartArguments(
                     r.add(part)
                     mayHaveUpdate = false
                 }
-                mayHaveUpdate = mayHaveUpdate || code.canStartUpdate()
+                mayHaveUpdate = mayHaveUpdate || code.canStartUpdate(isApp)
             }
             return r
         }
     }
+
+    private companion object {
+        /** About how many bytes it takes to look for an update once more. */
+        const val LOOK = 100
+    }
 }
 
-/** Whether this runs code of the app or of a library that is not known for sure to run none. */
-private fun IrElement.canStartUpdate(): Boolean {
+/**
+ * Whether this could run code of the app. Libraries do that as well: `setOf(user)` calls its
+ * `hashCode`, and `"$user"` its `toString`. So this only trusts what is known.
+ */
+private fun IrElement.canStartUpdate(isApp: (IrDeclaration) -> Boolean): Boolean {
     var found = false
     acceptVoid(
         object : IrVisitorVoid() {
@@ -113,28 +121,43 @@ private fun IrElement.canStartUpdate(): Boolean {
             override fun visitClass(declaration: IrClass) = Unit
 
             override fun visitFunctionAccess(expression: IrFunctionAccessExpression) {
-                if (isHarmless(expression)) super.visitFunctionAccess(expression) else found = true
+                val f = expression.symbol.owner
+                val isHarmless =
+                    f.isOnlyField() || !isApp(f) && f.isOfLibrary() && isHarmless(expression)
+                if (isHarmless) super.visitFunctionAccess(expression) else found = true
             }
 
-            override fun visitGetObjectValue(expression: IrGetObjectValue) {
-                val name = expression.symbol.owner.kotlinFqName.asString()
-                if (HARMLESS.none { name.startsWith(it) }) found = true
+            // the first use of an object, an enum or a file runs its start values
+            private fun use(d: IrDeclarationWithName) {
+                if (isApp(d) || !d.isOfLibrary()) found = true
+            }
+
+            override fun visitGetObjectValue(expression: IrGetObjectValue) =
+                use(expression.symbol.owner)
+
+            override fun visitGetEnumValue(expression: IrGetEnumValue) =
+                use(expression.symbol.owner)
+
+            override fun visitGetField(expression: IrGetField) {
+                val field = expression.symbol.owner
+                if (field.isStatic) use(field)
+                super.visitGetField(expression)
+            }
+
+            override fun visitStringConcatenation(expression: IrStringConcatenation) {
+                if (expression.arguments.all { it.type.isPlain() })
+                    super.visitStringConcatenation(expression)
+                else found = true
             }
         }
     )
     return found
 }
 
-private fun isHarmless(call: IrFunctionAccessExpression): Boolean {
-    val f = call.symbol.owner
-    val name = f.kotlinFqName.asString()
-    if (name == "kotlin.lazy" || f.isOnlyField()) return true
-    if (call.arguments.any { it is IrFunctionExpression || it.isFunction() }) return false
-    // The app could have made the object that a member belongs to: a `Runnable`, a `Lazy`.
-    val type = f.dispatchReceiverParameter?.type
-    return if (type == null) HARMLESS.any(name::startsWith)
-    else type.isPrimitiveType() || type.isString() || name.startsWith("kotlin.collections.")
-}
+/** @param call of a library function */
+private fun isHarmless(call: IrFunctionAccessExpression): Boolean =
+    call.symbol.owner.kotlinFqName.asString() in STORES ||
+        call.arguments.all { it == null || it.type.isPlain() }
 
 /**
  * Such as `val name = "…"` in a class: no code of its own, and none in a subclass either. Outside of
@@ -146,12 +169,34 @@ private fun IrFunction.isOnlyField() =
         dispatchReceiverParameter != null &&
         (modality == Modality.FINAL || parentClassOrNull?.modality == Modality.FINAL)
 
-private fun IrExpression?.isFunction() =
-    this?.type?.classFqName?.asString().orEmpty().let {
-        it.startsWith("kotlin.Function") ||
-            it.startsWith("kotlin.reflect.") ||
-            it.startsWith("kotlin.coroutines.SuspendFunction")
-    }
+/** Nobody can give an object of this type code of their own. */
+private fun IrType.isPlain(): Boolean {
+    val type = makeNotNull()
+    return type.isPrimitiveType() ||
+        type.isUnsignedType() ||
+        type.isString() ||
+        type.isNothing() ||
+        type.isUnit() ||
+        type.isPrimitiveArray()
+}
 
-/** Libraries that only call what they get. */
-private val HARMLESS = listOf("kotlin.", "kotlinx.", "java.", "androidx.", "org.jetbrains.")
+private fun IrDeclarationWithName.isOfLibrary() =
+    fqNameWhenAvailable?.asString().orEmpty().let { name -> LIBRARIES.any(name::startsWith) }
+
+private val LIBRARIES = listOf("kotlin.", "kotlinx.", "java.", "androidx.", "org.jetbrains.compose.")
+
+/** They only keep what they get. */
+private val STORES =
+    setOf(
+        "androidx.compose.runtime.mutableStateOf",
+        "kotlin.Pair.<init>",
+        "kotlin.arrayOf",
+        "kotlin.collections.arrayListOf",
+        "kotlin.collections.listOf",
+        "kotlin.collections.listOfNotNull",
+        "kotlin.collections.mutableListOf",
+        "kotlin.lazy",
+        "kotlin.lazyOf",
+        "kotlin.to",
+        "kotlinx.coroutines.flow.MutableStateFlow",
+    )
