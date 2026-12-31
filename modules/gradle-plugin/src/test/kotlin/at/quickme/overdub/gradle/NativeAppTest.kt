@@ -104,7 +104,7 @@ class NativeAppTest {
         app.write("src/macosMain/kotlin/Button.kt", button(NEW_BUTTON))
         app.run("overdubUpdateMacosArm64", "-Poverdub.mode=patch")
         assertEquals(
-            "Ada owns 2 (Text), sum 6, [1, 2], late 7, <3>, new false",
+            "Ada owns 2 (Text), sum 6, [1, 2], late 7, <3>, 3[3]5, new false",
             start("build/overdub/patch/macosArm64/update.ovd"),
         )
     }
@@ -157,6 +157,14 @@ class NativeAppTest {
 
             interface Named { val name: String }
             data class Person(override val name: String, val things: List<Int>) : Named
+
+            value class Id(val number: Int)
+            class Order(val id: Id, count: Long, vararg extras: Int) {
+                val total = count ${if (new) "+ id.number" else ""}
+                val all: Any = listOf(total)
+                init { total.toString() }
+                val last = extras.size ${if (new) "+ count" else ""}
+            }
 
             fun describe(it: Named, count: Int) =
                 ${if (new) "\"\${it.name} owns \$count (\${label(it.name)})\"" else "\"\${it.name} has \$count\""}
@@ -212,7 +220,8 @@ class NativeAppTest {
             class Boxed<T>(val value: T) { override fun toString() = "<" + value + ">" }
             fun extra(): String {
                 val late = try { emptyList<Int>().iterator().next() } catch (e: NoSuchElementException) { 7 }
-                return ", late " + late + ", " + Boxed(3)
+                val order = Order(Id(1), 2, 7, 7, 7)
+                return ", late " + late + ", " + Boxed(3) + ", " + order.total + order.all + order.last
             }
             """
 
