@@ -48,8 +48,11 @@ kotlin {
             }
         }
     }
-    iosArm64()
-    iosSimulatorArm64()
+    // See the runtime.
+    if (providers.gradleProperty("overdub.apple").orNull != "macos") {
+        iosArm64()
+        iosSimulatorArm64()
+    }
     macosArm64()
     sourceSets {
         commonMain.dependencies {

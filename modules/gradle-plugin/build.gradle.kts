@@ -50,8 +50,9 @@ tasks.test {
     providers.gradleProperty("overdub.pluginTests").orNull?.let { group ->
         val groups =
             mapOf(
-                "updates" to listOf("UpdateCommandTest", "KlibTest"),
-                "modules" to listOf("SeveralModulesTest", "SetupCommandTest"),
+                "plugin" to listOf("OverdubPluginTest"),
+                "updates" to listOf("UpdateCommandTest"),
+                "modules" to listOf("SeveralModulesTest"),
                 "resources" to listOf("ResourcesTest", "UniversalTest"),
             )
         when (group) {

@@ -28,7 +28,7 @@ jobs:
               :overdub-apk:testClasses :overdub-apk-tools:testClasses :overdub-runtime:jvmTestClasses
               :overdub-dev:jvmTestClasses :overdub-dev-ui:jvmTestClasses :overdub-dev-ui:jvmNucleusTestClasses spotlessCheck detekt
             # One after the other. Together they need more memory than there is.
-            more: updates modules resources other
+            more: plugin updates modules resources other
           - cache: android
             os: ubuntu-24.04
             tasks: >-

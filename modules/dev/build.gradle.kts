@@ -26,17 +26,21 @@ kotlin {
     jvm()
 
     class Slice(val name: String, val sdk: String, val target: String)
-    val slices =
-        mapOf(
-            iosArm64() to Slice("ios-arm64", "iphoneos", "arm64-apple-ios17.5"),
-            iosSimulatorArm64() to
+    val slices = buildMap {
+        // See the runtime.
+        if (providers.gradleProperty("overdub.apple").orNull != "macos") {
+            put(iosArm64(), Slice("ios-arm64", "iphoneos", "arm64-apple-ios17.5"))
+            put(
+                iosSimulatorArm64(),
                 Slice(
                     "ios-arm64_x86_64-simulator",
                     "iphonesimulator",
                     "arm64-apple-ios17.5-simulator",
                 ),
-            macosArm64() to Slice("macos-arm64", "macosx", "arm64-apple-macosx14.5"),
-        )
+            )
+        }
+        put(macosArm64(), Slice("macos-arm64", "macosx", "arm64-apple-macosx14.5"))
+    }
     for ((target, slice) in slices) {
         val suffix = target.name.replaceFirstChar(Char::uppercase)
         val compileShim =
