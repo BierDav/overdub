@@ -80,8 +80,9 @@ object Overdub {
         text(hostId)
         text("nothing")
         // Texts, long numbers, classes, functions, keys, static values and entries, then the keys
-        // of four well-known functions, then what to set again, live, texts, groups and files.
-        repeat(16) { number(0) }
+        // of four well-known functions, then what to set again, live, texts, groups, files and
+        // lines.
+        repeat(17) { number(0) }
         return out.toByteArray()
     }
 
@@ -172,7 +173,10 @@ object Overdub {
                 val fl = r.v()
                 val ms = r.ints(r.size() * 2)
                 val br = r.ints(r.size() * 2)
-                ICls(id, n, sup, ifs, nf, fl, ms, br)
+                val cells = r.ints(r.size())
+                if (cells.any { it !in 0 until nf })
+                    throw PatchError("the update is damaged: $n has not enough fields")
+                ICls(id, n, sup, ifs, nf, fl, ms, br, cells)
             }
         val fns =
             Array(r.size()) {
@@ -183,7 +187,8 @@ object Overdub {
                 val s = r.v()
                 val code = r.ints(r.size())
                 val h = r.ints(r.size() * 4)
-                Fn(n, pk, ret, nr, s and 1 != 0, code, h, s and 2 != 0)
+                val lines = r.ints(r.size() * 2)
+                Fn(n, pk, ret, nr, s and 1 != 0, code, h, s and 2 != 0, lines)
             }
         val nk = r.v()
         // each of them is mentioned somewhere
@@ -208,6 +213,7 @@ object Overdub {
                 )
             }
         val files = List(r.size()) { r.file() }
+        places(r, strs, fns)
         val parts =
             if (lv and Op.HAS_PARTS == 0) emptyList() else List(r.size()) { r.str() to r.str() }
         if (r.left != 0) throw PatchError("the update is damaged: ${r.left} bytes too many")
@@ -245,6 +251,19 @@ object Overdub {
                 it.files = files
                 it.link()
             }
+    }
+
+    /** Where each function begins in the source. An update without names does not say it. */
+    private fun places(r: Reader, strs: Array<String>, fns: Array<Fn>) {
+        val n = r.size()
+        if (n == 0) return
+        if (n != fns.size) throw PatchError("the update is damaged: $n places")
+        for (f in fns) {
+            val file = r.v()
+            if (file < 0) continue
+            f.file = strs[file]
+            f.firstLine = r.v()
+        }
     }
 
     private fun entries(all: IntArray, skip: Set<Int>, bindings: Bindings?): IntArray {

@@ -162,7 +162,7 @@ private constructor(
     }
 
     companion object {
-        private val EMPTY_FUNCTION = ByteArray(7)
+        private val EMPTY_FUNCTION = ByteArray(8)
         private val DIGEST = Regex("[0-9a-f]{64}")
         private val FAMILY = Regex("u[0-9a-f]{16}")
 

@@ -285,6 +285,9 @@ internal object PartFile {
             writeInt(f.nregs)
             many(f.code.asList()) { writeInt(it) }
             many(f.handlers) { h -> many(h.asList()) { writeInt(it) } }
+            textOrNull(f.file)
+            writeInt(f.firstLine)
+            many(f.lines) { l -> l.forEach(::writeInt) }
             for (m in listOf(f.groupKeys, f.callFlags)) many(m.entries) { (k, v) ->
                 writeInt(k)
                 writeInt(v)
@@ -329,6 +332,7 @@ internal object PartFile {
             many(c.ifaces) { writeInt(id(it)) }
             writeInt(c.nf)
             writeInt(c.flags)
+            many(c.cells) { writeInt(it) }
             writeBoolean(c.isDeclared)
             for (m in listOf(c.methods, c.bridge)) many(m.entries) { (k, f) ->
                 text(k)
@@ -378,6 +382,9 @@ internal object PartFile {
             f.code = i.many { i.readInt() }.toIntArray()
             f.n = f.code.size
             f.handlers += i.many { i.many { i.readInt() }.toIntArray() }
+            f.file = i.textOrNull()
+            f.firstLine = i.readInt()
+            f.lines += i.many { intArrayOf(i.readInt(), i.readInt()) }
             for (m in listOf(f.groupKeys, f.callFlags)) i.many { m[i.readInt()] = i.readInt() }
             i.many { fix(f) }
             return f
@@ -417,6 +424,7 @@ internal object PartFile {
             val ifaces = i.many { i.readInt() }
             c.nf = i.readInt()
             c.flags = i.readInt()
+            c.cells += i.many { i.readInt() }
             c.isDeclared = i.readBoolean()
             for (m in listOf(c.methods, c.bridge)) i.many { m[i.text()] = fns[i.readInt()] }
             later.add {

@@ -42,7 +42,7 @@ class FontFilesTest {
                 text("$font/a.ttf") +
                 byteArrayOf(2, (font.length * 2).toByte()) +
                 font.encodeToByteArray()
-        val content = Signed.payload(1).dropLast(1).toByteArray() + byteArrayOf(2) + file
+        val content = Signed.payload(1).dropLast(2).toByteArray() + byteArrayOf(2) + file + 0
         val signature =
             Signature.getInstance("SHA256withECDSA").run {
                 initSign(key.private)

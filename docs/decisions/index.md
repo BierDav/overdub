@@ -23,5 +23,6 @@ Durable decisions that shape Overdub, each with its reasons. When you add or sup
 | [0017](0017-android-development-builds.md) | Development apps can replace their Android package | accepted | 2026-12-27 |
 | [0018](0018-agent-sessions.md) | Agents observe the app and drive separate scenes | accepted | 2026-12-28 |
 | [0019](0019-tracks-for-branches.md) | Branches are tracks in the release app | accepted | 2026-12-28 |
+| [0020](0020-format-6.md) | Format 6 drops dead objects, keeps `@Volatile` and names lines | accepted | 2026-12-31 |
 | [0021](0021-one-cache-for-ci.md) | CI shares one small cache and answers in five minutes | accepted | 2026-12-31 |
 | [0022](0022-windows-of-other-toolkits.md) | The controls support window toolkits by themselves | accepted | 2026-12-31 |

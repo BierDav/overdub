@@ -387,6 +387,34 @@ fun FnGen.rtn(n: String): Native {
 }
 
 // ---- fields
+/** Puts the object in [r] into a new cell, and that into [r]. */
+internal fun FnGen.newCell(r: Int) {
+    val c = tmp()
+    emit(Op.CEL, c)
+    emit(Op.CSO, c, r)
+    emit(Op.MOVO, r, c)
+}
+
+/** Reads the field number [i] of the interpreted object in [o]. */
+internal fun FnGen.read(fl: IrField, d: Int, o: Int, i: Int) {
+    val k = kindOf(fl.type)
+    if (fl.isVolatile()) {
+        val c = tmp()
+        emit(Op.GFO, c, o, i)
+        emit(if (k == 0) Op.CGO else Op.CGP, d, c)
+    } else emit(if (k == 0) Op.GFO else Op.GFP, d, o, i)
+}
+
+/** Writes [v] into the field number [i] of the interpreted object in [o]. */
+internal fun FnGen.write(fl: IrField, o: Int, i: Int, v: Int) {
+    val k = kindOf(fl.type)
+    if (fl.isVolatile()) {
+        val c = tmp()
+        emit(Op.GFO, c, o, i)
+        emit(if (k == 0) Op.CSO else Op.CSP, c, v)
+    } else emit(if (k == 0) Op.SFO else Op.SFP, o, i, v)
+}
+
 private fun FnGen.fieldOwner(fl: IrField): IrClass? = fl.parent as? IrClass
 
 internal fun FnGen.getField(e: IrGetField, w: Int): Int {
@@ -399,13 +427,14 @@ internal fun FnGen.getField(e: IrGetField, w: Int): Int {
         e.receiver?.let { effect(it) }
         val t = tmp()
         emit2(Op.GST, t, 'V', g.propStatic(p))
+        if (fl.isVolatile()) emit(Op.CGO, t, t)
         r = tmp()
         conv(t, 0, r, k)
     } else if (g.added(fl) != null) {
         val x = g.added(fl)!!
         val o = addedOf(ev(e.receiver!!), x, fl)
         r = tmp()
-        emit(if (k == 0) Op.GFO else Op.GFP, r, o, g.addedCls(x).fieldIdx[fl]!!)
+        read(fl, r, o, g.addedCls(x).fieldIdx[fl]!!)
     } else if (c != null && g.isInterp(c) && fl.name.asString() == "\$stable") {
         r = d(w)
         // of a class in another module nobody knows it, and 8 is always right: unstable
@@ -413,8 +442,8 @@ internal fun FnGen.getField(e: IrGetField, w: Int): Int {
     } else if (c != null && g.isInterp(c)) {
         val o = ev(e.receiver ?: no("static field in patch class"))
         r = d(if (k == kindOf(e.type)) w else -1)
-        emit(
-            if (k == 0) Op.GFO else Op.GFP,
+        read(
+            fl,
             r,
             o,
             g.cls(c, curT, curInst).let { it.fieldIdx[fl.symbol] ?: no("field ${fl.name}") },
@@ -475,7 +504,7 @@ private fun FnGen.addedOf(o: Int, x: Extended, fl: IrField): Int {
 
 internal fun FnGen.isSet(o: Int, x: Extended, fl: IrField): Int {
     val t = tmp()
-    emit(Op.GFO, t, addedOf(o, x, fl), g.addedCls(x).fieldIdx[fl]!!)
+    read(fl, t, addedOf(o, x, fl), g.addedCls(x).fieldIdx[fl]!!)
     val z = tmp()
     emit(Op.NUL, z)
     val r = tmp()
@@ -485,12 +514,7 @@ internal fun FnGen.isSet(o: Int, x: Extended, fl: IrField): Int {
 }
 
 internal fun FnGen.setAdded(o: Int, x: Extended, fl: IrField, v: Int) =
-    emit(
-        if (kindOf(fl.type) == 0) Op.SFO else Op.SFP,
-        addedOf(o, x, fl),
-        g.addedCls(x).fieldIdx[fl]!!,
-        v,
-    )
+    write(fl, addedOf(o, x, fl), g.addedCls(x).fieldIdx[fl]!!, v)
 
 internal fun FnGen.setField(e: IrSetField) {
     val fl = e.symbol.owner
@@ -501,7 +525,11 @@ internal fun FnGen.setField(e: IrSetField) {
         e.receiver?.let { effect(it) }
         val t = tmp()
         evTo(e.value, t, 0)
-        fix1(Op.SST, 'V', g.propStatic(p), t)
+        if (fl.isVolatile()) {
+            val c = tmp()
+            emit2(Op.GST, c, 'V', g.propStatic(p))
+            emit(Op.CSO, c, t)
+        } else fix1(Op.SST, 'V', g.propStatic(p), t)
     } else if (g.added(fl) != null) {
         val o = tmp()
         evTo(e.receiver!!, o, 0)
@@ -513,12 +541,7 @@ internal fun FnGen.setField(e: IrSetField) {
         evTo(e.receiver!!, o, 0)
         val v = tmp()
         evTo(e.value, v, k)
-        emit(
-            if (k == 0) Op.SFO else Op.SFP,
-            o,
-            g.cls(c, curT, curInst).fieldIdx[fl.symbol]!!,
-            v,
-        )
+        write(fl, o, g.cls(c, curT, curInst).fieldIdx[fl.symbol]!!, v)
     } else {
         ofOther(fl)
         val b = alloc(2)
@@ -656,6 +679,7 @@ private fun FnGen.closure(
     val b = alloc(capRegs.size)
     for ((i, c) in capRegs.withIndex()) conv(c.first, c.second, b + i, c.second)
     val p = f.n
+    reads(b, capRegs.map { it.second })
     f.add(Op.CLO)
     f.add(d)
     fix('I', fn, p)

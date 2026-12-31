@@ -194,6 +194,7 @@ internal fun OverdubExtension.patch(
         en.mapTo(part.entries) { (id, f) -> Entry(id, f, lc[f] ?: "") }
         val l = Link(x.g, part)
         l.debugNames = o["names"] != "false"
+        l.hasLines = l.debugNames
         val bytes = l.write(o["label"] ?: "patch")
         errs.addAll(l.errors)
         val rep =
@@ -789,6 +790,8 @@ internal fun OverdubExtension.patch(
     errs += clashes.changes()
     val l = Link(g, part, parts)
     l.debugNames = o["names"] != "false"
+    // the developer sees the build, and an incremental one keeps the code of unchanged files
+    l.hasLines = l.debugNames && reload == null
     l.throughApp = reload != null || universal
     if (universal) l.universal = UniversalWriter(installed, bodies, fresh)
     l.doubled = clashes.installed

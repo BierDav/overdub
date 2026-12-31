@@ -133,7 +133,18 @@ object Op {
 
     /** Like LDI, for the flags of a call that hot reload may have to change. */
     const val LDF = 128
-    const val FORMAT = 5
+
+    /** Drops the references in a range of registers: the first one, and how many. */
+    const val CLR = 129
+
+    // The value of a `@Volatile` property is in a cell: a new one, and reading and writing an
+    // object or a number in it.
+    const val CEL = 130
+    const val CGO = 131
+    const val CSO = 132
+    const val CGP = 133
+    const val CSP = 134
+    const val FORMAT = 6
 
     /**
      * A number of the installed app, such as that of a function, has the place of its module in the

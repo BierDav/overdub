@@ -106,7 +106,21 @@ class GFn(val name: String, val pk: List<Int>, val ret: Int, val suspend: Boolea
     /** Positions in [code] of [ComposableCall.flags], and the names of the calls. */
     val callFlags = HashMap<Int, Int>()
 
+    /** The source file and the first line of the function, null and 0 if nobody wrote it. */
+    var file: String? = null
+    var firstLine = 0
+
+    /** Positions in [code], each with the line from there on, counted from [firstLine]. */
+    val lines = ArrayList<IntArray>()
+
+    /** The line that the next instruction comes from. */
+    var line = 0
+
     fun add(x: Int) {
+        if (line != (lines.lastOrNull()?.get(1) ?: 0)) {
+            if (lines.lastOrNull()?.get(0) == n) lines.removeLast()
+            if (line != (lines.lastOrNull()?.get(1) ?: 0)) lines += intArrayOf(n, line)
+        }
         if (n == code.size) code = code.copyOf(n * 2)
         code[n++] = x
     }
@@ -114,6 +128,9 @@ class GFn(val name: String, val pk: List<Int>, val ret: Int, val suspend: Boolea
 
 class GCls(val name: String, val ir: IrClass?) {
     var sup: GCls? = null
+
+    /** The numbers of its own `@Volatile` fields, which have a cell of the runtime in them. */
+    val cells = ArrayList<Int>()
     val ifaces = ArrayList<GCls>()
     var nf = 0
     var flags = 0
@@ -209,7 +226,20 @@ class Native(
     val sup: IrClassSymbol? = null,
     val suspend: Boolean = false,
     val extra: Any? = null,
-)
+) {
+    /** How many registers it reads, null if only the entry point knows. */
+    val arguments: Int?
+        get() =
+            when (kind) {
+                "call",
+                "new" -> (target as? IrFunction)?.parameters?.size?.minus(mask.countOneBits())
+                "obj",
+                "kcls",
+                "zero",
+                "touch" -> 0
+                else -> null
+            }
+}
 
 /**
  * A class of the installed app whose fields or constructors are different in the patch. It stays
@@ -258,6 +288,10 @@ fun IrConstructor.delegation(): org.jetbrains.kotlin.ir.expressions.IrDelegating
     (body as? org.jetbrains.kotlin.ir.expressions.IrBlockBody)?.statements?.firstNotNullOfOrNull {
         it as? org.jetbrains.kotlin.ir.expressions.IrDelegatingConstructorCall
     }
+
+private val VOLATILE = listOf("kotlin.concurrent.Volatile", "kotlin.jvm.Volatile").map(::FqName)
+
+fun IrField.isVolatile(): Boolean = VOLATILE.any { hasAnnotation(it) }
 
 object Keys {
     private val interpreted = ThreadLocal<(IrClass) -> Boolean>()

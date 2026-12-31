@@ -120,7 +120,7 @@ private fun FnGen.call0(e: IrCall, w: Int): Pair<Int, Int> {
             a0.boundValues.firstOrNull()?.let { evTo(it, b, 0) }
             if (c != null && g.isInterp(c)) {
                 val t = tmp()
-                emit(Op.GFO, t, b, g.cls(c, emptyMap()).fieldIdx[p.backingField!!.symbol]!!)
+                p.backingField!!.let { read(it, t, b, g.cls(c, emptyMap()).fieldIdx[it.symbol]!!) }
                 val z = tmp()
                 emit(Op.NUL, z)
                 val r = tmp()
@@ -141,7 +141,7 @@ private fun FnGen.call0(e: IrCall, w: Int): Pair<Int, Int> {
         if (c != null && g.isInterp(c)) {
             val o = ev(pr.dispatchReceiver ?: pr.arguments[0]!!)
             val t = tmp()
-            emit(Op.GFO, t, o, g.cls(c, emptyMap()).fieldIdx[p.backingField!!.symbol]!!)
+            p.backingField!!.let { read(it, t, o, g.cls(c, emptyMap()).fieldIdx[it.symbol]!!) }
             val z = tmp()
             emit(Op.NUL, z)
             val r = tmp()
@@ -259,6 +259,29 @@ private fun FnGen.call0(e: IrCall, w: Int): Pair<Int, Int> {
     )
 }
 
+/** What asks for the `java.lang.Class` of a class or an object. */
+private val JAVA_CLASS =
+    listOf("java", "javaClass", "javaObjectType", "javaPrimitiveType").mapTo(HashSet()) {
+        "kotlin.jvm.<get-$it>"
+    }
+
+/** A class that exists only in the update has no `java.lang.Class`, so [e] cannot ask for it. */
+private fun FnGen.checkJavaClass(e: IrExpression) {
+    val type =
+        when (e) {
+            is IrClassReference -> e.classType
+            is IrGetClass -> e.argument.type
+            else -> e.type
+        }
+    val c = subst(type).classOrNull?.owner ?: return
+    if (!g.isInterp(c)) return
+    val name = if (c.name.isSpecial) "an anonymous object" else "${c.kotlinFqName}"
+    no(
+        "$name exists only in the update or is replaced by it, so it has no Java class. " +
+            "Keep ::class.java and javaClass of it out of the update, or ship a new store build"
+    )
+}
+
 /** Generic call. Result register and its kind. */
 internal fun FnGen.invoke(
     fn0: IrFunction,
@@ -305,6 +328,7 @@ internal fun FnGen.invoke(
         )
         return b to 0
     }
+    if (fn0.kotlinFqName.asString() in JAVA_CLASS) peek?.invoke(0)?.let(::checkJavaClass)
     // Generated code (Metro DI) may call the JVM static twin of an object or companion
     // function: a declaration that is not part of its class. Use the real one.
     if (
@@ -728,9 +752,9 @@ private fun FnGen.defaultOfOther(
     val value = g.defaultFn(owner, i)
     val c = alloc(ps.size)
     // it can only use the parameters in front of it
-    for (j in ps.indices) if (j < i || omitted and (1L shl j) == 0L)
-        conv(b + j, kindOf(ps[j].type), c + j, value.pk[j])
-    op(Op.CALI, 'I', value, c)
+    val isGiven = { j: Int -> j < i || omitted and (1L shl j) == 0L }
+    for (j in ps.indices) if (isGiven(j)) conv(b + j, kindOf(ps[j].type), c + j, value.pk[j])
+    op(Op.CALI, 'I', value, c, isGiven)
     conv(c, value.ret, b + i, kindOf(ps[i].type))
 }
 
@@ -1025,7 +1049,7 @@ private fun FnGen.inline(t: IrSimpleFunction, e: IrFunctionAccessExpression, w: 
         val a = e.arguments[i] // defaults run after all given arguments
         if (g.inlinableParam(t, i)) {
             if (a is IrFunctionExpression) {
-                binds.add(p.symbol to LamArg(a, saved, sT))
+                binds.add(p.symbol to LamArg(a, saved, sT, source))
                 continue
             }
             if (a is IrGetValue && vars[a.symbol].let { it is LamArg || it is SuspArg }) {
@@ -1045,6 +1069,7 @@ private fun FnGen.inline(t: IrSimpleFunction, e: IrFunctionAccessExpression, w: 
                             p.defaultValue!!.expression as IrFunctionExpression,
                             LinkedHashMap(vars),
                             nt,
+                            null,
                         )
                 )
                 continue
@@ -1076,13 +1101,17 @@ private fun FnGen.inline(t: IrSimpleFunction, e: IrFunctionAccessExpression, w: 
     val end = Label()
     val old = targets[t.symbol]
     targets[t.symbol] = Target(if (e.type.isUnit()) -1 else res, rk, end, tries.size, true)
-    val stk = tokenIf(t)
+    tokenIf(t)
+    // a crash in here is one in the line with the call
+    val file = source
+    source = null
     when (val b = t.body!!) {
         is IrBlockBody -> for (s in b.statements) stmt(s)
         is IrExpressionBody ->
             if (e.type.isUnit()) effect(b.expression) else evTo(b.expression, res, rk)
         else -> no("inline body")
     }
+    source = file
     mark(end)
     if (old == null) targets.remove(t.symbol) else targets[t.symbol] = old
     vars = saved
@@ -1107,6 +1136,9 @@ internal fun FnGen.inlineLambda(l: LamArg, args: List<IrExpression>, w: Int, rk:
     val sI = curInst
     vars = LinkedHashMap(l.vars)
     curT = l.tsub
+    val file = source
+    val line = f.line
+    source = l.source
     for ((i, p) in fn.parameters.withIndex()) vars[p.symbol] =
         if (p.symbol in g.an.refs) {
             val q = tmp()
@@ -1119,6 +1151,8 @@ internal fun FnGen.inlineLambda(l: LamArg, args: List<IrExpression>, w: Int, rk:
     val unit = fn.returnType.isUnit()
     targets[fn.symbol] = Target(if (unit) -1 else res, rk, end, tries.size, true)
     for (s in (fn.body as IrBlockBody).statements) stmt(s)
+    source = file
+    f.line = line
     mark(end)
     if (old == null) targets.remove(fn.symbol) else targets[fn.symbol] = old
     vars = saved

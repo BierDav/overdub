@@ -30,12 +30,8 @@ binaryOp/eqNullableToPrimitiveWithSideEffects.kt
 # Reflection: names, equality and types of references to functions and of local classes. An object
 # of the update has no Java class of its own.
 boxInline/anonymousObject/capturedLocalFunReflection.kt
-boxInline/anonymousObject/inlineFromObjectWithThisEscape.kt
 boxInline/anonymousObject/kt16193.kt
-boxInline/anonymousObject/kt19434.kt
-boxInline/anonymousObject/kt19434_2.kt
 boxInline/enclosingInfo/kt52417.kt
-boxInline/innerClasses/kt10259.kt
 callableReference/funInterfaceConstructor/funInterfaceConstructorEquality.kt
 callableReference/function/local/localFunctionName.kt
 contextParameters/callableReferences/contextual/boundContextArguments.kt
