@@ -34,6 +34,7 @@ class NativeAppTest {
         checkUpdate("2.5.0")
         app.write("src/macosMain/kotlin/Button.kt", button(BUTTON))
 
+        app.write("src/commonMain/kotlin/Order.kt", order(new = false))
         app.write("src/commonMain/kotlin/App.kt", app(""))
         app.useGradleOfThisBuild()
         assertEquals(
