@@ -30,7 +30,10 @@ class OtherPluginTest {
     @Test
     fun `two versions that see the source differently refuse the update`() {
         val one = "F\t0\ta\tone"
-        assertContains(problem(listOf(one), listOf("F\t0\ta\tother")), "only one of them knows 'F one'")
+        assertContains(
+            problem(listOf(one), listOf("F\t0\ta\tother")),
+            "only one of them knows 'F one'",
+        )
         assertContains(problem(listOf(one, one), listOf(one)), "'F one' is there twice")
         val property = "P\tInt var\tname"
         assertContains(
@@ -41,6 +44,10 @@ class OtherPluginTest {
         assertContains(
             problem(listOf(one), listOf(one), more = "Q\tsomething"),
             "does not know what 'Q' in the release is",
+        )
+        assertContains(
+            problem(listOf(one), listOf(one), more = "j\tNEW\tsomething"),
+            "does not know what 'j NEW' in the release is",
         )
     }
 }

@@ -56,17 +56,15 @@ internal class Update : CliktCommand(name = "update") {
                         echo("building the updates for $release")
                         // Gradle sees every app's installed modules, even when an archive
                         // already supplied all of that app's updates.
+                        val runs = runsFor(targets)
                         // One run asks one version of the plugin what has changed.
-                        for (same in targets.groupBy { it.builtWith }.values) {
-                            val runs = runsFor(same)
-                            for (run in runs) build(
-                                release,
-                                run,
-                                targets,
-                                linked.keys,
-                                run[0].path.takeIf { runs.size > 1 },
-                            )
-                        }
+                        for (run in runs) for (same in run.groupBy { it.builtWith }.values) build(
+                            release,
+                            same,
+                            targets,
+                            linked.keys,
+                            run[0].path.takeIf { runs.size > 1 },
+                        )
                     }
                     targets.map { it.result(seen, archives, linked[it], publication) }
                 }
@@ -151,8 +149,7 @@ internal class Update : CliktCommand(name = "update") {
         // The aggregate task ignores removed targets. Exclude only targets that are already linked
         // or need another version of the plugin, in a module that still has work to do.
         val exclude =
-            all
-                .filter { it !in apps && it.task in tasks }
+            all.filter { it !in apps && it.task in tasks }
                 .flatMap {
                     listOf("-x", it.task + it.target.replaceFirstChar(Char::uppercase))
                 }

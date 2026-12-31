@@ -71,6 +71,7 @@ fun Test.useHarness(classpath: FileCollection) {
     val templateFiles = templates
     inputs.files(plugin, templateFiles, classpath)
     maxHeapSize = "3g"
+    systemProperty("overdub.classes", layout.buildDirectory.get().asFile.path)
     doFirst {
         systemProperty("overdub.plugin", plugin.get().asFile.path)
         systemProperty("overdub.templates", templateFiles.asFile.path)
@@ -84,7 +85,6 @@ tasks.test {
     val otherPlugin = providers.gradleProperty("overdub.otherPlugin").orElse("false")
     inputs.property("otherPlugin", otherPlugin)
     systemProperty("overdub.otherPlugin", otherPlugin.get())
-    systemProperty("overdub.classes", layout.buildDirectory.get().asFile.path)
     // Keep an unfiltered local run and put any new test classes in the last CI group. Every group
     // takes about as long as the others.
     providers.gradleProperty("overdub.compilerTests").orNull?.let { group ->
