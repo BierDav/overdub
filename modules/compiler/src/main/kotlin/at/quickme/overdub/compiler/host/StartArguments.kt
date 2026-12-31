@@ -54,7 +54,11 @@ internal class StartArguments(
             val array = all.maxOf { it.params.size } * ARGUMENT
             val shared = (all.first().owner.parent as? IrClass)?.let { of(it, all) }
             return if (shared == null) all.size * array
-            else (all.size - shared.parts.size) * array + shared.size(array)
+            else
+                (all.size - shared.parts.size) * array +
+                    shared.size(array) +
+                    shared.parts.size * SHARED +
+                    codeSize(shared.start.delegation()!!)
         }
 
         private fun StartArguments.size(array: Int) = (1 + renewed.size) * (array + LOOK)
@@ -71,8 +75,9 @@ internal class StartArguments(
             if (start.parameters.isEmpty() || parts.size < 2 || start.delegation() == null)
                 return null
             val array = start.parameters.size * ARGUMENT
-            return StartArguments(start, parts, renewed(c, parts.associateBy { it.owner }))
-                .takeIf { it.size(array) < parts.size * array }
+            return StartArguments(start, parts, renewed(c, parts.associateBy { it.owner })).takeIf {
+                it.size(array) < parts.size * array
+            }
         }
 
         private fun renewed(c: IrClass, parts: Map<IrDeclaration, Item>): Set<Item> {
@@ -100,6 +105,9 @@ internal class StartArguments(
     private companion object {
         /** About how many bytes it takes to look for an update once more. */
         const val LOOK = 100
+
+        /** What a check with the shared array takes more than one with its own. */
+        const val SHARED = 20
     }
 }
 
@@ -144,6 +152,12 @@ private fun IrElement.canStartUpdate(isApp: (IrDeclaration) -> Boolean): Boolean
                 super.visitGetField(expression)
             }
 
+            override fun visitSetField(expression: IrSetField) {
+                val field = expression.symbol.owner
+                if (field.isStatic) use(field)
+                super.visitSetField(expression)
+            }
+
             override fun visitStringConcatenation(expression: IrStringConcatenation) {
                 if (expression.arguments.all { it.type.isPlain() })
                     super.visitStringConcatenation(expression)
@@ -155,13 +169,21 @@ private fun IrElement.canStartUpdate(isApp: (IrDeclaration) -> Boolean): Boolean
 }
 
 /** @param call of a library function */
-private fun isHarmless(call: IrFunctionAccessExpression): Boolean =
-    call.symbol.owner.kotlinFqName.asString() in STORES ||
-        call.arguments.all { it == null || it.type.isPlain() }
+private fun isHarmless(call: IrFunctionAccessExpression): Boolean {
+    val f = call.symbol.owner
+    val name = f.kotlinFqName.asString()
+    // `enumValueOf<Kind>("A")` is the first use of `Kind`
+    val usesType =
+        f.typeParameters.any {
+            it.isReified && call.typeArguments[it.index]?.isPlain() != true
+        }
+    return name in STORES ||
+        name !in BY_NAME && !usesType && call.arguments.all { it == null || it.type.isPlain() }
+}
 
 /**
- * Such as `val name = "…"` in a class: no code of its own, and none in a subclass either. Outside of
- * a class, the first use runs the start values of the file.
+ * Such as `val name = "…"` in a class: no code of its own, and none in a subclass either. Outside
+ * of a class, the first use runs the start values of the file.
  */
 private fun IrFunction.isOnlyField() =
     this is IrSimpleFunction &&
@@ -183,7 +205,17 @@ private fun IrType.isPlain(): Boolean {
 private fun IrDeclarationWithName.isOfLibrary() =
     fqNameWhenAvailable?.asString().orEmpty().let { name -> LIBRARIES.any(name::startsWith) }
 
-private val LIBRARIES = listOf("kotlin.", "kotlinx.", "java.", "androidx.", "org.jetbrains.compose.")
+private val LIBRARIES =
+    listOf("kotlin.", "kotlinx.", "java.", "androidx.", "org.jetbrains.compose.")
+
+/** They run code that only its name says. */
+private val BY_NAME =
+    setOf(
+        "java.lang.Class.forName",
+        "java.lang.System.load",
+        "java.lang.System.loadLibrary",
+        "java.util.ResourceBundle.getBundle",
+    )
 
 /** They only keep what they get. */
 private val STORES =

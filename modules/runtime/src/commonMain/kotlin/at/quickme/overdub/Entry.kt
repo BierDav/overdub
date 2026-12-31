@@ -108,7 +108,13 @@ annotation class OverdubInternalApi
 @OverdubCompilerApi
 fun overdubCheckAny(first: Int, last: Int): Boolean {
     val t = overdubTab
-    return overdubSeen != null || t != null && (first..last).any { t[it] != null }
+    return overdubSeen != null || t != null && hasAny(t, first, last)
+}
+
+/** Each new object of a class can ask this, so it creates nothing. */
+internal fun hasAny(t: Array<out Any?>, first: Int, last: Int): Boolean {
+    for (i in first..last) if (t[i] != null) return true
+    return false
 }
 
 @OverdubCompilerApi

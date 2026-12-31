@@ -59,12 +59,12 @@ internal fun itemsOfLargeConstructors(
         .filter { it.kind == "init" || it.kind == "anon" }
         .groupBy { it.owner.parent to ((it.owner as? IrField)?.isStatic == true) }
         .values
-        .filter { group -> group.sumOf { CHECK + size(it.e!!) } + arguments.size(group) > MOST }
+        .filter { group -> group.sumOf { CHECK + codeSize(it.e!!) } + arguments.size(group) > MOST }
         .flatten()
         .toSet()
 
 /** About as many bytes as [e] has as code. */
-private fun size(e: IrElement): Int {
+internal fun codeSize(e: IrElement): Int {
     val counter = CodeSize()
     e.acceptVoid(counter)
     return counter.bytes

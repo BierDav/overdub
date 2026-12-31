@@ -184,7 +184,8 @@ class StoreBuildTest {
             val all = (1..fields).joinToString { "val c$it: Int" }
             val arguments = (1..fields).joinToString()
             // each reads the one before it: a getter that only returns a field starts no update
-            val chain = (1..fields).joinToString("; ") { "val v$it = ${if (it == 1) 0 else "v${it - 1}"}" }
+            val chain =
+                (1..fields).joinToString("; ") { "val v$it = ${if (it == 1) 0 else "v${it - 1}"}" }
             return "class Row($all) { val more = $value; $chain }\n" +
                 "fun result() = \"\" + Row($arguments).run { c$fields + more }"
         }
@@ -241,7 +242,8 @@ class StoreBuildTest {
             assertContains(code, "overdubCheckAny", message = name)
         }
         app.compilePatch(app("new"))
-        for (name in listOf("inBlock", "inField", "inGetter")) Compiler.classLoader(app.host).use { loader ->
+        for (name in listOf("inBlock", "inField", "inGetter")) Compiler.classLoader(app.host).use {
+            loader ->
             val code = loader.loadClass("sample.AppKt")
             val install = Runnable {
                 Compiler.install(loader, app.patch.readBytes(), "sample.Host")
@@ -266,6 +268,9 @@ class StoreBuildTest {
                 "Kind.FIRST",
                 "top",
                 "org.jetbrains.compose.app.begun()",
+                "enumValueOf<Kind>(\"FIRST\")",
+                "enumValues<Kind>().size",
+                "Class.forName(\"sample.Kind\")",
             )
         for (value in values) {
             fun app(version: String) =
@@ -309,8 +314,31 @@ class StoreBuildTest {
     fun `looking for an update again counts for the size`() {
         for (type in listOf("Int", "String")) for (count in listOf(600, 680)) {
             val value = if (type == "Int") "1" else "\"\""
-            store("fun g(): $type = $value\nclass Row(p: Int) { ${lines(count) { "val f$it = g()" }} }")
+            store(
+                "fun g(): $type = $value\nclass Row(p: Int) { ${lines(count) { "val f$it = g()" }} }"
+            )
         }
+    }
+
+    /**
+     * The super constructor can be large as well, and each check with the shared array is longer.
+     */
+    @Test
+    fun `a large call of the super constructor counts for the size`() {
+        val names = (1..127).joinToString { "p$it" }
+        val lists = (1..3).joinToString { "listOf<Any?>($names)" }
+        val old =
+            """
+            // MODULE: core
+            @JvmInline value class Tint(val value: ULong)
+            open class Base(a: Any, b: Any, c: Any)
+            class Row(${(1..127).joinToString { "p$it: Tint" }}) : Base($lists) {
+                ${(1..866).joinToString("\n") { "val f$it: Tint = p127" }}
+            }
+            // MODULE: app(core)
+            fun result() = "a"
+            """
+        assertUpdateMatchesNative(old, old.replace("\"a\"", "\"b\""))
     }
 
     private fun lines(count: Int, line: (Int) -> String) =

@@ -148,8 +148,8 @@ class NativeAppTest {
     }
 
     /**
-     * A constructor that gives all its start values the same arguments. In a file of its own because
-     * hot reload starts the screen again if a class changes.
+     * A constructor that gives all its start values the same arguments. In a file of its own
+     * because hot reload starts the screen again if a class changes.
      */
     private fun order(new: Boolean) =
         """

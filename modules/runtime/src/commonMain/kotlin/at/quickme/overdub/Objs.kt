@@ -441,7 +441,7 @@ fun overdubCheckAnyIn(host: OverdubHost, first: Int, last: Int): Boolean {
     val n = host.number
     if (n == 0) return false
     val t = overdubTabs?.get(n)
-    return overdubSeenIn != null || t != null && (first..last).any { t[it] != null }
+    return overdubSeenIn != null || t != null && hasAny(t, first, last)
 }
 
 // Called from the entry checks of such a module.
