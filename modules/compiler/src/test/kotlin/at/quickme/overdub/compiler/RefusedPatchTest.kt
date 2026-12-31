@@ -180,6 +180,19 @@ class RefusedPatchTest {
         assertContains(messages, "Keep the inherited implementation")
     }
 
+    /** Native code would call the old one without a word. */
+    @Test
+    fun `an override that native code cannot reach is refused`() {
+        fun app(more: String) =
+            "fun make(): Any = object : ArrayList<Int>() { val n = 1; $more }\nfun result() = make().toString()"
+        val build = Build(app(""))
+        build.compileHost()
+        val new = app("override fun toArray(): Array<Any?> = arrayOf(\"new\")")
+        val message = build.compilePatch(new, expectSuccess = false)
+        val refusal = "App\\.kt:\\d+: .*Keep the inherited implementation or ship the override"
+        assertContains(message, Regex(refusal))
+    }
+
     /** An entry of the update would end in a `ClassCastException` there. */
     @Test
     fun `a library that needs a real enum refuses a changed one`() {

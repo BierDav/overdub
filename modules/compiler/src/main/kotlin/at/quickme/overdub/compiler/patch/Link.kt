@@ -162,10 +162,39 @@ internal class Link(
                 }
         }
         val at = asked[key] ?: home
-        // all code has to agree on the bridge class of an object
-        val order = if (BRIDGES.any(key::startsWith)) parts else listOf(at) + parts
-        return order.firstNotNullOfOrNull { p ->
+        return (listOf(at) + parts).firstNotNullOfOrNull { p ->
             if (p === at || p.offers(key)) reach(p, key) else null
+        }
+    }
+
+    /** A place in the code that needs a bridge class. */
+    private inner class BridgeUse(val f: GFn, val fix: Fix) {
+        val key = fix.v as String
+        val home = f.part ?: own
+        val where = where(f)
+        val place = cur
+
+        fun isIn(p: Part) = (p === home || p.offers(key)) && key in p.installed.natives
+    }
+
+    /** By [GCls.bridgeOwner]. */
+    private val bridges = LinkedHashMap<String, MutableList<BridgeUse>>()
+
+    /** Takes everything that code does with the bridge class of an object from one module. */
+    private fun linkBridges() {
+        for (uses in bridges.values) {
+            val (known, unknown) = uses.partition { u -> parts.any(u::isIn) }
+            for (u in unknown) errors.add("${u.where}: ${missing(u.key, u.home)}")
+            val needsObject = known.filter { !it.key.startsWith("bridge:") }
+            val all = parts.firstOrNull { p -> known.all { it.isIn(p) } }
+            if (all == null && needsObject.isNotEmpty()) {
+                val keys = known.map { it.key }.distinct().joinToString()
+                errors.add(
+                    "${needsObject[0].where}: the installed app has what this needs from the base class only in different modules, which do not work together: $keys. Ship this change in the next store build"
+                )
+            } else
+                for (u in known) u.f.code[u.fix.pos] =
+                    reach(all ?: parts.first(u::isIn), u.key, u.place) ?: 0
         }
     }
 
@@ -182,14 +211,14 @@ internal class Link(
         mixed.map { (name, why) -> Regex("(?<![\\w.])${Regex.escape(name)}(?!\\w)") to why }
     }
 
-    private fun reach(p: Part, key: String): Int? {
+    private fun reach(p: Part, key: String, at: String = cur): Int? {
         val id = p.installed.natives[key] ?: return null
         val clash =
             p.installed.placeOf(id)?.let { doubled[ModuleState.inApp(it)] }
                 ?: mixedNames.firstOrNull { (name, _) -> name.containsMatchIn(key) }?.second
         clash?.let {
             errors.add(
-                "$cur$it, and the installed app has only one of them. The update cannot tell which one, and it needs $key. Rename the other one, and make a new store build"
+                "$at$it, and the installed app has only one of them. The update cannot tell which one, and it needs $key. Rename the other one, and make a new store build"
             )
         }
         return p.at(id)
@@ -279,11 +308,15 @@ internal class Link(
             f.code[x.pos] =
                 when (x.kind) {
                     'N' ->
-                        native(x.v as String, f.part ?: own)
-                            ?: run {
-                                errors.add("${where(f)}: ${missing(x.v, f.part ?: own)}")
-                                0
-                            }
+                        if (x.owner != null) {
+                            bridges.getOrPut(x.owner!!) { ArrayList() } += BridgeUse(f, x)
+                            0
+                        } else
+                            native(x.v as String, f.part ?: own)
+                                ?: run {
+                                    errors.add("${where(f)}: ${missing(x.v, f.part ?: own)}")
+                                    0
+                                }
                     'I' -> fn(x.v as GFn)
                     'S' -> s(x.v as String)
                     'L' -> longs.getOrPut(x.v as Long) { longs.size }
@@ -363,6 +396,7 @@ internal class Link(
         val entries = parts.flatMap { p -> p.entries.map { p to it } } + looks()
         for ((p, e) in entries) places[e.code] = p to e.where
         for ((_, e) in entries) fn(e.code, entry = true)
+        linkBridges()
         universal?.entries(entries.map { (p, e) -> p.at(e.id) to real(e.code) })
         val k = ANY_KEYS.map { keys.getOrPut(it) { keys.size } }
         val o = UpdateWriter()
@@ -394,12 +428,13 @@ internal class Link(
                 c.bridge.entries.flatMap { (kk, m) -> members(kk).map { it to real(m).id } }.toMap()
             // an override that native code cannot reach would silently not be called
             for ((m, kk) in c.bridge.entries.groupBy({ it.value }, { it.key })) if (
-                kk.none { k ->
-                    members(k).isNotEmpty() || ANY_MEMBERS.any { k.endsWith(".$it") }
-                } && m !in c.methods.filterKeys { it == "compareTo" }.values
+                kk.any { k -> parts.any { it.installed.isFixed(c.nativeBridge, k) } } ||
+                    kk.none { k ->
+                        members(k).isNotEmpty() || ANY_MEMBERS.any { k.endsWith(".$it") }
+                    } && m !in c.methods.filterKeys { it == "compareTo" }.values
             )
                 errors.add(
-                    "${c.name} overrides ${m.name}, but the installed app cannot call the new version. Keep the inherited implementation or ship the override in the next store build"
+                    "${c.ir?.let { loc(it) + ": " }.orEmpty()}${c.name} overrides ${m.name}, but the installed app cannot call the new version. Keep the inherited implementation or ship the override in the next store build"
                 )
             v(br.size)
             for ((a, b) in br) {
@@ -531,8 +566,6 @@ private fun Gen.libraryEntry(key: String): String? {
 
 /** The runtime looks for these four. */
 private val ANY_KEYS = listOf("equals(kotlin.Any?)", "hashCode()", "toString()", "compareTo")
-
-private val BRIDGES = listOf("bridge:", "super:bridge:", "prot:bridge:")
 
 /** Every object of a patch class forwards these itself. */
 private val ANY_MEMBERS =

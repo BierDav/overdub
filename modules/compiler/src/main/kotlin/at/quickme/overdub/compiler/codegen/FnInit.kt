@@ -285,6 +285,7 @@ private fun FnGen.delegating(s: IrFunctionAccessExpression, k: IrClass) {
                 t,
                 mask,
                 extra = info,
+                owner = gc.bridgeOwner,
             ),
             b,
         )

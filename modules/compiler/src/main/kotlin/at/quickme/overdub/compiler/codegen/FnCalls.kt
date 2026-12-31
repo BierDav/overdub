@@ -970,8 +970,9 @@ internal fun FnGen.protectedMember(d: IrDeclaration, recv: IrType?, set: Boolean
             suspend = susp,
             extra = c,
         )
-    val nb = g.cls(c, curT, curInst).nativeBridge ?: no("protected member $key")
-    return protectedOfBridge(nb, g.bridgeInfo[nb]?.let { appFileOf(it) }, d, set)
+    val gc = g.cls(c, curT, curInst)
+    val nb = gc.nativeBridge ?: no("protected member $key")
+    return protectedOfBridge(nb, g.bridgeInfo[nb]?.let { appFileOf(it) }, d, set, gc.bridgeOwner)
 }
 
 internal fun FnGen.superCall(
@@ -986,7 +987,9 @@ internal fun FnGen.superCall(
     val c = cls
     if (c != null) {
         if (rc != null && c.ir != null && rc !== c.ir) no("super@${rc.name} inside a patch class")
-        if (fn.parentAsClass.isAny()) {
+        val root = c.nativeBridge?.let { g.bridgeInfo[it] }?.first
+        val isText = g.jvm && root?.isThrowable() == true && fn.name.asString() == "toString"
+        if (fn.parentAsClass.isAny() && !isText) {
             native(
                 rtn(
                     when (fn.name.asString()) {
@@ -1008,6 +1011,7 @@ internal fun FnGen.superCall(
                 sup = sq,
                 suspend = fn.isSuspend,
                 extra = c.nativeBridge,
+                owner = c.bridgeOwner,
             ),
             b,
         )
@@ -1200,7 +1204,13 @@ internal fun FnGen.inlineLambda(l: LamArg, args: List<IrExpression>, w: Int, rk:
 }
 
 /** Access to a protected library member of a patch class, through its bridge class. */
-fun protectedOfBridge(bridge: String, file: IrFile?, d: IrDeclaration, set: Boolean) =
+fun protectedOfBridge(
+    bridge: String,
+    file: IrFile?,
+    d: IrDeclaration,
+    set: Boolean,
+    owner: String? = null,
+) =
     Native(
         "prot:" +
             bridge +
@@ -1212,4 +1222,5 @@ fun protectedOfBridge(bridge: String, file: IrFile?, d: IrDeclaration, set: Bool
         if (set) 1 else 0,
         suspend = d is IrFunction && d.isSuspend,
         extra = bridge,
+        owner = owner,
     )

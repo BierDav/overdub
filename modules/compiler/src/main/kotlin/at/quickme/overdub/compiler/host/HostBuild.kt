@@ -23,6 +23,7 @@ import at.quickme.overdub.compiler.codegen.isAny
 import at.quickme.overdub.compiler.codegen.isExtendable
 import at.quickme.overdub.compiler.codegen.isForSubclasses
 import at.quickme.overdub.compiler.codegen.isInsideCode
+import at.quickme.overdub.compiler.codegen.isThrowable
 import at.quickme.overdub.compiler.codegen.isZero
 import at.quickme.overdub.compiler.codegen.loc
 import at.quickme.overdub.compiler.codegen.mk
@@ -504,8 +505,22 @@ internal fun OverdubExtension.hostBuild(
     if (jvm)
         for (n in g.natives.values.filter { it.kind == "bridge" }) {
             val root = (n.extra as Pair<*, *>).first as IrClass? ?: continue
+            val key = n.key.substringBefore('#')
+            if (root.isThrowable()) {
+                val text =
+                    g.builtIns.anyClass.owner.functions.single { it.name.asString() == "toString" }
+                reg(
+                    Native(
+                        "super:" + key + "." + Keys.fn(text),
+                        n.file,
+                        "superB",
+                        text,
+                        sup = root.symbol,
+                        extra = key,
+                    )
+                )
+            }
             for (d in root.protectedLibraryMembers(::isOfApp)) {
-                val key = n.key.substringBefore('#')
                 reg(protectedOfBridge(key, n.file, d, false))
                 if (d is IrField && !d.isFinal) reg(protectedOfBridge(key, n.file, d, true))
             }
@@ -572,6 +587,7 @@ internal fun OverdubExtension.hostBuild(
             "${if (neighbors.isHidden(g.natives.getValue(k))) "n" else "N"}\t$v\t$k"
         )
         for ((k, v) in th.bmIds) add("B\t$v\t$k")
+        for ((k, v) in th.fixedMembers) for (x in v) add("s\t$k\t$x")
         for (i in its) add("F\t${i.id}\t${i.hash}\t${i.key}")
         addAll(state.lines)
         for ((k, v) in state.hashes) add("k\t$v\t$k")

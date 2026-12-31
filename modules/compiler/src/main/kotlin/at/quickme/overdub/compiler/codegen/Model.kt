@@ -73,7 +73,10 @@ class Ext(val name: String, val member: String = "")
  * native, an [IrFunction] of this module or a [Callee]), I=own function, S=string, L=long, C=class,
  * V=static, K=method key.
  */
-class Fix(val pos: Int, val kind: Char, val v: Any, val opPos: Int = -1)
+class Fix(val pos: Int, val kind: Char, val v: Any, val opPos: Int = -1) {
+    /** For a [Native] that belongs to a bridge class: the [GCls.bridgeOwner]. */
+    var owner: String? = null
+}
 
 class GFn(val name: String, val pk: List<Int>, val ret: Int, val suspend: Boolean) {
     var code = IntArray(64)
@@ -142,6 +145,21 @@ class GCls(val name: String, val ir: IrClass?) {
     var nativeBridge: String? = null
     var nativeRootArgs = false
 
+    /**
+     * Says which code works with the bridge class of the same objects. Several modules can have one
+     * with this name, each with other constructors, so the constructors and all that needs an
+     * object of it have to come from the same module. Subclasses go through the constructor of the
+     * class directly below the native one.
+     */
+    val bridgeOwner: String
+        get() {
+            var c = this
+            while (c.sup?.nativeBridge == nativeBridge) c = c.sup!!
+            // all anonymous objects of a function have the same name
+            val place = c.ir?.takeIf { it.isInsideCode() }?.startOffset
+            return listOfNotNull(c.name, place, nativeBridge).joinToString("|")
+        }
+
     /** Not an anonymous object or a class inside of a function. */
     var isDeclared = ir?.isInsideCode() == false
 
@@ -190,6 +208,29 @@ fun IrSimpleFunction.isJavaCollectionMember() =
             }
         }
 
+fun IrClass.isJavaClass() = origin == IrDeclarationOrigin.IR_EXTERNAL_JAVA_DECLARATION_STUB
+
+/**
+ * Whether objects of an update below this class of the app keep the member [f] of a Java
+ * collection. Kotlin 2.5 compiles `super.size` to an endless recursion when a Kotlin class sits
+ * between a class and the Java collection, and with type arguments functions have a second version.
+ */
+fun IrClass.keeps(f: IrSimpleFunction) =
+    kind != ClassKind.INTERFACE && f.modality != Modality.ABSTRACT && f.isJavaCollectionMember()
+
+/** Both versions of `toArray` in a Java collection. Kotlin's collections do not have them. */
+fun IrSimpleFunction.isToArray() =
+    origin == IrDeclarationOrigin.IR_EXTERNAL_JAVA_DECLARATION_STUB &&
+        name.asString() == "toArray" &&
+        parameters.drop(1).all { it.type.classOrNull?.owner?.name?.asString() == "Array" } &&
+        parentAsClass.getAllSuperclasses().any {
+            it.kotlinFqName.asString().startsWith("kotlin.collections.")
+        }
+
+/** On the JVM these have a `toString` of their own, which Kotlin's `Throwable` does not declare. */
+fun IrClass.isThrowable() =
+    (getAllSuperclasses() + this).any { it.kotlinFqName.asString() == "kotlin.Throwable" }
+
 /** Protected functions and fields that a class inherits from library classes. */
 fun IrClass.protectedLibraryMembers(isApp: (IrClass) -> Boolean): List<IrDeclaration> {
     val r = LinkedHashSet<IrDeclaration>()
@@ -226,6 +267,7 @@ class Native(
     val sup: IrClassSymbol? = null,
     val suspend: Boolean = false,
     val extra: Any? = null,
+    val owner: String? = null,
 ) {
     /** How many registers it reads, null if only the entry point knows. */
     val arguments: Int?

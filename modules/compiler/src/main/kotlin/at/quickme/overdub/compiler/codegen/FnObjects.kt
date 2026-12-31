@@ -951,6 +951,7 @@ fun FnGen.bridgeNew(gc: GCls, superCtor: IrConstructor?, b: Int) {
             "bridge",
             superCtor,
             extra = info,
+            owner = gc.bridgeOwner,
         ),
         b,
     )

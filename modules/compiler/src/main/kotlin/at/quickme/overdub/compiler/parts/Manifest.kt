@@ -37,6 +37,14 @@ internal class Manifest(val lines: List<String>) {
     /** Numbers of the overridable members that native code can call on objects of an update. */
     val members = HashMap<String, Int>()
 
+    /**
+     * The class that native code sees for objects of an update, with a member it does not pass on.
+     */
+    private val fixedMembers = HashSet<Pair<String, String>>()
+
+    fun isFixed(bridge: String?, member: String) =
+        bridge != null && bridge to member in fixedMembers
+
     /** Functions with their number, or -1, and the hash of their content. */
     val functions = HashMap<String, Pair<Int, String>>()
     val shapes = HashMap<String, String>()
@@ -90,6 +98,7 @@ internal class Manifest(val lines: List<String>) {
                 hidden.add(p[2])
             }
             "B" -> members[p[2]] = p[1].toInt()
+            "s" -> fixedMembers.add(p[1] to p[2])
             "F" -> functions[p[3]] = p[1].toInt() to p[2]
             "C" -> shapes[p[2]] = p[1]
             "P" -> properties[p[2]] = p[1]

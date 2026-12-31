@@ -36,6 +36,7 @@ internal object PartFile {
             "N",
             "n",
             "B",
+            "s",
             "@",
             "D",
             "A",
@@ -315,6 +316,7 @@ internal object PartFile {
                     is Callee -> callee(v)
                     else -> error("fix ${x.kind}")
                 }
+                if (x.kind == 'N') textOrNull(x.owner)
             }
         }
 
@@ -406,7 +408,8 @@ internal object PartFile {
                     'V' -> i.readInt().let { { statics[it] } }
                     else -> error("fix $kind")
                 }
-            later.add { f.fixes.add(Fix(pos, kind, value(), op)) }
+            val owner = if (kind == 'N') i.textOrNull() else null
+            later.add { f.fixes.add(Fix(pos, kind, value(), op).also { it.owner = owner }) }
         }
 
         private fun callee(): () -> Any {
