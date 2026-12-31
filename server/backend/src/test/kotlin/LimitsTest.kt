@@ -15,6 +15,7 @@ import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -259,9 +260,14 @@ internal class LimitsTest : TestServer() {
     private fun flood(
         updates: Int = 40_000,
         forBuild: Int = updates,
+        isUpgrade: Boolean = true,
+        then: suspend Server.() -> Unit = {},
         count: suspend Server.() -> Unit,
     ) = test {
         if (System.getenv("OVERDUB_TEST_DATABASE") == null) return@test
+        // what other tests have deleted still takes room, and then it does not plan as for a new
+        // one
+        db.use { run("TRUNCATE apps CASCADE") }
         connect()
         publish(listOf(signed(BUILD, number, update(BUILD))))
         val update = number
@@ -273,7 +279,7 @@ internal class LimitsTest : TestServer() {
         // an earlier server has taken them, and has none of these
         val indexes = listOf("files_by_build", "rollouts_by_feed")
         db.use {
-            for (index in indexes) run("DROP INDEX $index")
+            if (isUpgrade) for (index in indexes) run("DROP INDEX $index")
             run(
                 """INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan, created_by, created_at)
                 SELECT 'x' || i, app, title, number - 5 * i, 'DONE', 0, 1, ?, 'x', created_at
@@ -302,6 +308,7 @@ internal class LimitsTest : TestServer() {
         number += 10
         quickly("withdrawal") { withdraw(more = "&others=stay") }
         repeat(7) { assertEquals(number, quickly("check-in") { device(11 + it) }) }
+        then()
     }
 
     @Test fun `it has counted one update before a new index`() = flood { db.use { run("ANALYZE") } }
@@ -320,6 +327,34 @@ internal class LimitsTest : TestServer() {
             others("SELECT 'app' || i FROM generate_series(1, 1000) AS s(i)")
             db.use { run("ANALYZE") }
         }
+
+    @Test
+    fun `it has a plan from before the flood`() =
+        flood(updates = 200_000, forBuild = 900, isUpgrade = false) {
+
+            // until then it plans as if there were more
+            db.use { run("ANALYZE") }
+            repeat(20) { device(100 + it) }
+        }
+
+    /** A device finds its few offers among millions. */
+    @Test
+    fun `only the queries about updates read whole tables`() {
+        fun Transaction.isOn() = one("SHOW enable_nestloop") { it.getString(1) } == "on"
+        flood(
+            updates = 2_000,
+            then = {
+                db.use {
+                    assertEquals(number, end("shop", BUILD)?.rollout?.number)
+                    assertTrue(isOn())
+                    withUpdates("shop")
+                    assertTrue(isOn())
+                    assertFalse(readOnce { isOn() })
+                    assertTrue(isOn())
+                }
+            },
+        ) {}
+    }
 
     /** One update of a build of its own for each row of [apps]. */
     private suspend fun Server.others(apps: String) = db.use {

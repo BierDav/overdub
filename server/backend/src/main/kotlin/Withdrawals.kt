@@ -13,7 +13,6 @@ class Withdrawal(val leavesOthers: Boolean)
 
 /** Stops if the owner has mistyped a build or forgotten one. */
 internal fun Transaction.check(withdrawal: Withdrawal, app: String, builds: List<String>) {
-    readOnce()
     val unknown = builds.filter { !knows(app, it) }
     if (unknown.isNotEmpty())
         throw Refused(
@@ -30,7 +29,7 @@ internal fun Transaction.check(withdrawal: Withdrawal, app: String, builds: List
         )
 }
 
-private fun Transaction.knows(app: String, build: String) =
+private fun Transaction.knows(app: String, build: String) = readOnce {
     count(
         """SELECT (SELECT count(*) FROM files f JOIN rollouts r ON r.id = f.rollout WHERE r.app = ? AND f.build = ?)
         + (SELECT count(*) FROM releases WHERE app = ? AND build = ?)
@@ -42,6 +41,7 @@ private fun Transaction.knows(app: String, build: String) =
         app,
         build,
     ) > 0
+}
 
 /**
  * Builds on Main with something newer than their last [Withdrawal]. One of an earlier key does not
@@ -51,9 +51,8 @@ private fun Transaction.knows(app: String, build: String) =
  * Somebody can have made up millions of builds. So the database counts, there are not many more
  * than [MAX_BUILDS], and the first ones are those that the repository knows.
  */
-internal fun Transaction.withUpdates(app: String): List<String> {
-    readOnce()
-    return query(
+internal fun Transaction.withUpdates(app: String): List<String> = readOnce {
+    query(
         """SELECT f.build FROM apps a JOIN rollouts r ON r.app = a.id JOIN files f ON f.rollout = r.id
             WHERE a.id = ? AND r.track = ? AND r.feed = '' AND f.is_back = 0
             AND length(f.build) = 16 AND ltrim(f.build, '0123456789abcdef') = ''
@@ -94,7 +93,7 @@ private const val IS_SHIPPED = "CASE WHEN octet_length(f.label) = 0 THEN 1 ELSE 
 
 /** The last [Withdrawal] of the [build]. */
 internal fun Transaction.end(app: String, build: String): Rollouts.File? =
-    updatesOf(build)?.let { updates ->
+    updatesOf(build)?.ask { updates ->
         one(
             """SELECT r.*, f.name AS file, f.is_shipped FROM $updates AND f.is_back = 0 AND f.is_shipped = 1
             AND r.app = ? AND r.track = ? AND r.feed = '' AND r.state = ? AND r.plan = ?
@@ -108,6 +107,16 @@ internal fun Transaction.end(app: String, build: String): Rollouts.File? =
         )
     }
 
+/** @property areMany so many that no query may look for each of them, see [Transaction.readOnce] */
+internal class Updates(
+    private val transaction: Transaction,
+    private val tables: String,
+    private val areMany: Boolean,
+) {
+    /** @param action asks about these tables, see [updatesOf] */
+    fun <T> ask(action: (String) -> T): T = transaction.readOnce(areMany) { action(tables) }
+}
+
 /**
  * Tables for a query about the updates `f` of one build and their rollouts `r`, with the build as
  * its first value. Null if there are none.
@@ -119,25 +128,26 @@ internal fun Transaction.end(app: String, build: String): Rollouts.File? =
  * It may also find each of the few among all rollouts of the app. It cannot look into a query with
  * an OFFSET, so there it has only the ID.
  */
-internal fun Transaction.updatesOf(build: String): String? {
+internal fun Transaction.updatesOf(build: String): Updates? {
     val files =
         count(
             "SELECT count(*) FROM (SELECT 1 FROM files WHERE build = ? ORDER BY name LIMIT $FEW) f",
             build,
         )
-    if (files == FEW) readOnce()
     val some = "SELECT f.rollout, f.name, f.is_back, $IS_SHIPPED FROM files f WHERE f.build = ?"
-    return when (files) {
-        0 -> null
-        // more than it has counted, in case another one comes meanwhile
-        in 1..<FEW -> {
-            val few = "($some ORDER BY f.name LIMIT ${2 * FEW}) f CROSS JOIN"
-            if (isPostgres)
-                "$few LATERAL (SELECT * FROM rollouts WHERE id = f.rollout OFFSET 0) r WHERE r.id = f.rollout"
-            else "$few rollouts r WHERE r.id = f.rollout"
+    val tables =
+        when (files) {
+            0 -> return null
+            // more than it has counted, in case another one comes meanwhile
+            in 1..<FEW -> {
+                val few = "($some ORDER BY f.name LIMIT ${2 * FEW}) f CROSS JOIN"
+                if (isPostgres)
+                    "$few LATERAL (SELECT * FROM rollouts WHERE id = f.rollout OFFSET 0) r WHERE r.id = f.rollout"
+                else "$few rollouts r WHERE r.id = f.rollout"
+            }
+            else -> "rollouts r CROSS JOIN ($some) f WHERE f.rollout = r.id"
         }
-        else -> "rollouts r CROSS JOIN ($some) f WHERE f.rollout = r.id"
-    }
+    return Updates(this, tables, areMany = files == FEW)
 }
 
 private const val FEW = 1_000

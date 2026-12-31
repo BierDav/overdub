@@ -142,18 +142,20 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     ): List<File> {
         val isApk = build.startsWith("apk/")
         val updates = updatesOf(build) ?: return emptyList()
-        return query(
-            """SELECT r.*, f.name AS file, f.is_shipped FROM $updates AND f.is_back = 0
+        return updates.ask { tables ->
+            query(
+                """SELECT r.*, f.name AS file, f.is_shipped FROM $tables AND f.is_back = 0
             AND r.app = ? AND r.track = ? AND r.feed = ?
             AND (r.place, r.number) >= (?, ?) ORDER BY r.place DESC, r.number DESC LIMIT 20""",
-            build,
-            app,
-            if (isApk) build.substringAfterLast('/') else track,
-            if (isApk) build else "",
-            since?.place ?: 0,
-            since?.number ?: 0,
-            row = ::File,
-        )
+                build,
+                app,
+                if (isApk) build.substringAfterLast('/') else track,
+                if (isApk) build else "",
+                since?.place ?: 0,
+                since?.number ?: 0,
+                row = ::File,
+            )
+        }
     }
 
     private fun Transaction.offer(

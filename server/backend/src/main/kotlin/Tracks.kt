@@ -309,16 +309,19 @@ internal constructor(
     }
 
     /** The newest update that everybody gets. */
-    private fun Transaction.patch(app: String, track: String, build: String, updates: String) =
-        query(
-                """SELECT r.* FROM $updates AND f.is_back = 0
+    private fun Transaction.patch(app: String, track: String, build: String, updates: Updates) =
+        updates
+            .ask { tables ->
+                query(
+                    """SELECT r.* FROM $tables AND f.is_back = 0
                 AND r.app = ? AND r.track = ? AND r.feed = '' AND r.state IN ($OPEN)
                 AND r.place >= 0 ORDER BY r.place DESC, r.number DESC LIMIT 2""",
-                build,
-                app,
-                track,
-                row = ::Row,
-            )
+                    build,
+                    app,
+                    track,
+                    row = ::Row,
+                )
+            }
             .firstOrNull { it.isForAll }
             ?.number
 
@@ -389,7 +392,7 @@ internal constructor(
         } while (deleted.isNotEmpty())
     }
 
-    private fun Transaction.oldFiles(time: Long): List<String> =
+    private fun Transaction.oldFiles(time: Long): List<String> = readOnce {
         query(
             """SELECT r.id FROM rollouts r JOIN tracks t ON t.app = r.app AND t.name = r.track
             WHERE EXISTS (SELECT 1 FROM files f WHERE f.rollout = r.id)
@@ -400,6 +403,7 @@ internal constructor(
         ) {
             it.getString(1)
         }
+    }
 
     /**
      * All but the last two of each channel, and the last one that is done: until the next one is,

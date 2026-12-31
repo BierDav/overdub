@@ -39,6 +39,9 @@ class Database(url: String) : AutoCloseable {
                     // Files come as they are from the first time on. As text, which is what the
                     // driver begins with, one takes three times its size.
                     addDataSourceProperty("prepareThreshold", "-1")
+                    // It would keep a plan from when there was little. And to compile one that it
+                    // thinks is expensive takes longer than any query here.
+                    connectionInitSql = "SET plan_cache_mode = force_custom_plan; SET jit = off"
                 }
             }
         )
@@ -314,19 +317,20 @@ class Transaction(private val connection: Connection) {
         get() = connection.metaData.databaseProductName == "PostgreSQL"
 
     /**
-     * From here until the end of this transaction, a query reads each table at most once.
+     * A query in the [action] reads each table at most once, if it [isNeeded].
      *
      * PostgreSQL plans with what it has counted some time ago. If somebody has left very many rows
      * since then, it still expects one, and compares all rollouts with all files. That takes
      * minutes. No count is safe from that: a new index makes an old one look fresh, and so do the
      * rows of another app. So it must never plan like that where there can be many. SQLite does
      * not.
+     *
+     * Only for these queries: others find a few rows in a table that is far larger.
      */
-    fun readOnce() {
-        if (!isPostgres) return
+    fun <T> readOnce(isNeeded: Boolean = true, action: () -> T): T {
+        if (!isNeeded || !isPostgres) return action()
         run("SET LOCAL enable_nestloop = off")
-        // otherwise it keeps a plan from before
-        run("SET LOCAL plan_cache_mode = force_custom_plan")
+        return action().also { run("SET LOCAL enable_nestloop = on") }
     }
 
     private fun prepared(sql: String, values: Array<out Any?>) =

@@ -174,15 +174,17 @@ class Signing(
     private fun Transaction.endTracks(app: String) {
         val time = now()
         run("UPDATE tracks SET ended_at = ? WHERE app = ? AND ended_at IS NULL", time, app)
-        run(
-            """UPDATE rollouts SET state = ?, step_since = ? WHERE app = ? AND state = ?
+        readOnce {
+            run(
+                """UPDATE rollouts SET state = ?, step_since = ? WHERE app = ? AND state = ?
             AND track IN (SELECT name FROM tracks WHERE app = ?)""",
-            State.REPLACED.name,
-            time,
-            app,
-            State.DONE.name,
-            app,
-        )
+                State.REPLACED.name,
+                time,
+                app,
+                State.DONE.name,
+                app,
+            )
+        }
     }
 
     private class Row(val applicationId: String, val publicKey: String, val secret: String) {
