@@ -44,7 +44,7 @@ class LoaderTest {
 
     @Test
     fun aSignedUpdateRuns() {
-        Overdub.install(Overdub.open(signed, Signed.KEY, Host))
+        Overdub.install(Overdub.open(signed, listOf(Signed.KEY), Host))
         assertEquals("patched", overdubCall(0))
         assertEquals("1.4.1", Overdub.active?.label)
         Overdub.uninstall()
@@ -53,30 +53,36 @@ class LoaderTest {
 
     @Test
     fun anUpdateWithoutSignatureIsRefused() {
-        assertFailsWith<PatchError> { Overdub.open(payload, Signed.KEY, Host) }
+        assertFailsWith<PatchError> { Overdub.open(payload, listOf(Signed.KEY), Host) }
         assertFailsWith<PatchError> {
-            Overdub.open(SignedUpdate(ByteArray(0), 1, payload).toByteArray(), Signed.KEY, Host)
+            Overdub.open(
+                SignedUpdate(ByteArray(0), 1, payload).toByteArray(),
+                listOf(Signed.KEY),
+                Host,
+            )
         }
     }
 
     @Test
     fun anotherKeyIsRefused() {
-        assertFailsWith<PatchError> { Overdub.open(signed, Signed.OTHER_KEY, Host) }
-        assertFailsWith<PatchError> { Overdub.open(signed, "not Base64!", Host) }
-        assertFailsWith<PatchError> { Overdub.open(signed, "AAAA", Host) }
+        assertFailsWith<PatchError> { Overdub.open(signed, listOf(Signed.OTHER_KEY), Host) }
+        assertFailsWith<PatchError> { Overdub.open(signed, listOf("not Base64!"), Host) }
+        assertFailsWith<PatchError> { Overdub.open(signed, listOf("AAAA"), Host) }
     }
 
     @Test
     fun everyChangedByteOfASignedUpdateIsNoticed() {
         for (i in signed.indices) {
             val changed = signed.copyOf().also { it[i] = (it[i].toInt() xor 1).toByte() }
-            assertFailsWith<PatchError>("byte $i") { Overdub.open(changed, Signed.KEY, Host) }
+            assertFailsWith<PatchError>("byte $i") {
+                Overdub.open(changed, listOf(Signed.KEY), Host)
+            }
         }
     }
 
     @Test
     fun anUpdateForAnotherBuildIsRefused() {
-        val e = assertFailsWith<PatchError> { Overdub.open(signed, Signed.KEY, OtherBuild) }
+        val e = assertFailsWith<PatchError> { Overdub.open(signed, listOf(Signed.KEY), OtherBuild) }
         assertContains(e.message.orEmpty(), "for app build host, this is other")
     }
 
@@ -86,7 +92,7 @@ class LoaderTest {
             Overdub.parse(payload.copyOf(n), Host)
         }
         for (n in signed.indices) assertFailsWith<PatchError>("$n bytes") {
-            Overdub.open(signed.copyOf(n), Signed.KEY, Host)
+            Overdub.open(signed.copyOf(n), listOf(Signed.KEY), Host)
         }
         assertFailsWith<PatchError> { Overdub.parse(payload + 0, Host) }
     }

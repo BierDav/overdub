@@ -79,5 +79,3 @@ internal actual class FileLocks actual constructor(private val folder: String) {
         const val MODE = 0x180
     }
 }
-
-internal actual val IS_SIDE_PROCESS: Boolean = false

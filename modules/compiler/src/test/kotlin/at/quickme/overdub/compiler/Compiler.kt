@@ -39,7 +39,8 @@ internal object Compiler {
         val common =
             listOf(sources.path, "-d", out.path, "-cp", classpath, "-no-stdlib", "-no-reflect") +
                 listOf("-nowarn", "-jvm-target", "17", "-Xplugin=$COMPOSE_PLUGIN") +
-                "-opt-in=androidx.compose.runtime.InternalComposeApi,androidx.compose.runtime.ComposeCompilerApi"
+                // These programs also look at Overdub from the inside, which apps do not.
+                "-opt-in=androidx.compose.runtime.InternalComposeApi,androidx.compose.runtime.ComposeCompilerApi,at.quickme.overdub.OverdubInternalApi"
         // Last, like in an app that applies it after Overdub.
         val serialization =
             if (sources.walk().any { it.isFile && "@Serializable" in it.readText() })

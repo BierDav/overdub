@@ -42,7 +42,6 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
         overdub.embedInventory.convention(
             target.providers
                 .gradleProperty("overdub.embedInventory")
-                .orElse(target.providers.gradleProperty("overdub.universal"))
                 .map(String::toBoolean)
                 .orElse(devKey.map { true }.orElse(false))
         )
@@ -71,13 +70,17 @@ class OverdubPlugin : KotlinCompilerPluginSupportPlugin {
                 templates.set(commonLibraries(target).map { templatesFor(target, it) })
                 module.set(target.provider { moduleOf(target, overdub) })
                 devServer.set(devKey)
+                publicKeys.set(overdub.publicKeys)
+                server.set(overdub.server)
                 output.set(target.layout.buildDirectory.dir("generated/overdub/commonMain/kotlin"))
             }
         target.plugins.withId("org.jetbrains.kotlin.multiplatform") {
             val kotlin = target.extensions.getByType(KotlinMultiplatformExtension::class.java)
             kotlin.sourceSets.named("commonMain") {
                 this.kotlin.srcDir(sources)
-                dependencies { implementation("$GROUP:overdub-runtime:$VERSION") }
+                // The generated host is a part of what this module offers, and has a type from
+                // there.
+                dependencies { api("$GROUP:overdub-runtime:$VERSION") }
             }
             kotlin.targets.configureEach {
                 if (platformType != KotlinPlatformType.common)

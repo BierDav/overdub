@@ -29,18 +29,17 @@ Copy [global.json](global.json) and the package sources in [NuGet.Config](NuGet.
 </ItemGroup>
 ```
 
-Generate a key with the [Overdub CLI](../../README.md#bring-it-to-the-app). Keep the private key outside your app. Use the printed public key and a writable application data directory at startup.
+Generate a key with the [Overdub CLI](../../README.md#bring-it-to-the-app). Keep the private key outside your app. Use the printed public keys and a writable application data directory at startup.
 
 ```kotlin
-import at.quickme.overdub.Updates
 import at.quickme.overdub.dotkt.Host
 
-fun startUpdates(directory: String, publicKey: String) {
-    Updates.start(directory, publicKey, Host)
+fun startUpdates(directory: String, publicKeys: List<String>) {
+    Host.start(directory, publicKeys, server = "https://updates.example.com/shop")
 }
 ```
 
-Call `Updates.worked()` after startup succeeds. Call `Updates.download(server)` on a background thread with your HTTPS endpoint. A downloaded update takes effect at the next start.
+Call `Updates.confirm()` after startup succeeds. `start` asks the server in the background. A downloaded update takes effect at the next start.
 
 Build with `dotnet build -c Release` and preserve the shipped binaries and the manifest in `overdub/net10.0/Release/`. After editing the Kotlin source, run `dotnet build -c Release -p:OverdubMode=patch` in a separate checkout with that manifest. Publish the resulting `update.ovd` with `overdub publish`. The patch build also emits an assembly. Keep shipping the original host assembly. Use `OverdubDirectory` to select a different release directory. Archive each release separately because a new host build writes a new manifest.
 

@@ -8,14 +8,14 @@ This page is about debug builds in an app of their own. [Tracks](tracks.md) use 
 
 ## In the app
 
-Run `overdub keygen dev.key` once. In the **Android application module**, next to the Android application and Kotlin Compose plugins, add the following. Use the same version as the other Overdub modules.
+Run `overdub keygen --one dev.key` once. In the **Android application module**, next to the Android application and Kotlin Compose plugins, add the following. Use the same version as the other Overdub modules.
 
 ```kotlin
 plugins { id("at.quickme.overdub.apk") version "0.1.0-beta.9" }
 
 overdubApk {
     server = "https://example.org/builds"
-    publicKey = "…" // the public point printed by keygen
+    publicKey = "…" // the public key that keygen printed
     channel = "development" // default
 }
 ```

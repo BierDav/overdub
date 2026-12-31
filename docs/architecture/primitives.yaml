@@ -163,6 +163,8 @@ primitives:
     summary: Downloads and keeps updates in the app, and goes back to the last one that worked if one crashes or hangs.
     code:
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/Updates.kt
+      - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/UpdateEvent.kt
+      - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/TrustedKeys.kt
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/UpdateStore.kt
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/UpdateSource.kt
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/Files.kt
@@ -176,6 +178,7 @@ primitives:
       - docs/decisions/0007-signed-static-files.md
       - docs/decisions/0009-updates-go-back-by-themselves.md
       - docs/decisions/0010-optional-deployment-server.md
+      - docs/decisions/0023-trusted-keys-in-order.md
 
   - id: hot-reload
     group: device
@@ -241,6 +244,7 @@ primitives:
       - modules/cli/src/main/resources/overdub-project.gradle
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Release.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Publication.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/ReleaseKeys.kt
       - check/action.yml
     docs:
       - docs/setup.md

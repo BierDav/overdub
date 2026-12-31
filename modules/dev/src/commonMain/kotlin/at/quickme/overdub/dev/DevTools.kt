@@ -3,6 +3,7 @@ package at.quickme.overdub.dev
 import androidx.compose.runtime.mutableStateOf
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.OverdubHost
+import at.quickme.overdub.Updates
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.*
@@ -83,7 +84,7 @@ class DevTools(
 
     /** Report a caught failure without exporting exception messages. */
     fun failure(exception: Throwable) {
-        val trace = Overdub.describeFailure(exception).take(1024)
+        val trace = Updates.describeCrash(exception).take(1024)
         state.update { it.event("failure", trace = trace) }
     }
 

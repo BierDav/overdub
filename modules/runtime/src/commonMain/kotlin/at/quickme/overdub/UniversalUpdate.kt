@@ -7,6 +7,7 @@ import at.quickme.overdub.op.Op
  * immutable pieces. The device chooses pieces before fetching any of them. A dev host authenticates
  * the index through its pinned connection instead.
  */
+@OverdubInternalApi
 class UniversalUpdate
 private constructor(
     val index: ByteArray,

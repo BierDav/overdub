@@ -2,6 +2,7 @@ package at.quickme.overdub.server
 
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.OverdubHost
+import at.quickme.overdub.UpdateEvent
 import at.quickme.overdub.Updates
 import at.quickme.overdub.console.AppSettings
 import at.quickme.overdub.console.Plan
@@ -45,13 +46,17 @@ object App {
                     error("not needed")
             }
         val (folder, key, server, action) = args
-        Updates.start(folder, key, host)
+        val problems = ArrayList<UpdateEvent>()
+        val fine = setOf(UpdateEvent.Kind.READY, UpdateEvent.Kind.UP_TO_DATE)
+        Updates.start(host, folder, listOf(key), server, setOf("staff"), checkNow = false) {
+            if (it.kind !in fine) problems += it
+        }
         println("runs ${Overdub.active?.label ?: "as shipped"}")
         check(action != "crash") { "Jane's order is broken" }
-        Updates.worked()
+        Updates.confirm()
         Updates.signal("checkout-done")
-        println("waiting ${Updates.download(server, setOf("staff"))}")
-        Updates.problem?.let { println("problem $it") }
+        println("waiting ${Updates.checkBlocking().kind == UpdateEvent.Kind.READY}")
+        problems.forEach { println("problem ${it.message}") }
     }
 }
 
@@ -105,7 +110,7 @@ class WholeWayTest {
         try {
             val cli = "at.quickme.overdub.cli.MainKt"
             val key = File(folder, "overdub.key").path
-            val mainKey = java(cli, "keygen", key).trim().lines().last()
+            val mainKey = java(cli, "keygen", key).substringAfter("listOf(\"").substringBefore('"')
             val admin = User("admin", "Administrator", isAdmin = true)
             apps.connect(admin, null, AppSettings("Shop", mainKey, Plan.DEFAULT))
             val address =
@@ -215,7 +220,8 @@ class WholeWayTest {
         try {
             val key = File(folder, "overdub.key").path
             val cli = "at.quickme.overdub.cli.MainKt"
-            val publicKey = java(cli, "keygen", key).trim().lines().last()
+            val publicKey =
+                java(cli, "keygen", key).substringAfter("listOf(\"").substringBefore('"')
             val admin = User("admin", "Administrator", isAdmin = true)
             val plan = Plan(listOf(Step(groups = listOf("staff")), Step(100)), Stop(devices = 0))
             apps.connect(admin, null, AppSettings("Shop", publicKey, plan))

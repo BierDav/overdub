@@ -24,6 +24,12 @@ val desktopNatives = run {
 }
 
 kotlin {
+    compilerOptions {
+        optIn.addAll(
+            "at.quickme.overdub.OverdubInternalApi",
+            "at.quickme.overdub.OverdubCompilerApi",
+        )
+    }
     jvm {
         // Only these tests have Nucleus on their classpath, as only some apps do.
         val main = compilations.getByName("main")

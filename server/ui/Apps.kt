@@ -123,19 +123,22 @@ private fun HowTo(client: Client, app: App) {
     Card {
         Heading("1. In the app")
         Soft(
-            "Ask for updates early, before anything can crash, and once more after it worked, so that you see it here."
+            "Run overdub keygen for both keys. The app asks for updates at its start, and once more after a new one has worked, so that you see it here."
         )
         Code(
             """
-            OverdubApp.start(filesDir.path, "${app.publicKey}", "$address", withUi = false)
-
-            // in the UI
-            LaunchedEffect(Unit) {
-                Updates.opened()
-                delay(5.seconds)
-                Updates.worked()
-                withContext(Dispatchers.IO) { Updates.download("$address") }
+            // build.gradle.kts
+            overdub {
+                release = "1.4.0"
+                publicKeys = listOf("${app.publicKey}", "…the one of the backup key…")
+                server = "$address"
             }
+
+            // at the start, such as Application.onCreate()
+            OverdubApp.start(noBackupFilesDir.path)
+
+            // at the beginning of the UI
+            OverdubApp.UpdateEffect()
             """
                 .trimIndent()
         )
@@ -192,6 +195,9 @@ private fun Settings(client: Client, app: App) {
             Modifier.fillMaxWidth(),
             label = { Text("Public key") },
             singleLine = true,
+            supportingText = {
+                Text("Of the key that signs updates now. After a loss, that is your backup key.")
+            },
         )
         Action(
             "Save",

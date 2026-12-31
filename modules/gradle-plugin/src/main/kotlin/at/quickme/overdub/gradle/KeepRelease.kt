@@ -5,6 +5,7 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.InputFiles
@@ -36,6 +37,11 @@ abstract class KeepRelease : DefaultTask() {
 
     @get:Internal abstract val target: Property<String>
 
+    /** Those that the store build trusts, so that `overdub publish` can check its key. */
+    @get:Internal abstract val publicKeys: ListProperty<String>
+
+    @get:Internal abstract val server: Property<String>
+
     @TaskAction
     fun keep() {
         val dir = releases.dir(release).get().asFile
@@ -54,16 +60,55 @@ abstract class KeepRelease : DefaultTask() {
                     "the store, its updates need this file: set a new `release`. If nobody has " +
                     "it, delete the file and run this task again."
             )
+        keepKeys(File(dir, "keys"))
         dir.mkdirs()
         // `overdub share --live` may have been here before, and Git would not see the files.
         File(dir, ".gitignore").delete()
         new.copyTo(kept, overwrite = true)
+        // Also without any: keys that come later are not in this build.
+        File(dir, "keys").writeText(publicKeys.get().joinToString("") { "$it\n" })
         libraries.get().asFile.copyTo(File(dir, "${target.get()}.libraries"), overwrite = true)
         for ((path, file) in modules.get()) file.copyTo(
             File(dir, "${AppModules.folderOf(path)}/${file.name}"),
             overwrite = true,
         )
         logger.lifecycle("Overdub: keep $dir in Git, updates of ${release.get()} need it")
+    }
+
+    private fun keepKeys(kept: File) {
+        val keys = publicKeys.get().also(PublicKeys::check)
+        when (keys.size) {
+            0 ->
+                logger.warn(
+                    "Overdub: ${release.get()} takes no updates, because overdub { } has no " +
+                        "publicKeys. Set them before you ship, or pass them to OverdubApp.start. " +
+                        "`overdub publish` can only check its key against those in the build file."
+                )
+            1 ->
+                logger.warn(
+                    "Overdub: ${release.get()} trusts only one key. If it is lost, this release " +
+                        "can never be updated again, and if somebody steals it, you cannot stop " +
+                        "them. Add the second one of `overdub keygen` before you ship."
+                )
+        }
+        if (keys.isNotEmpty() && server.orNull.isNullOrBlank())
+            logger.warn(
+                "Overdub: ${release.get()} asks nobody for updates, because overdub { } has no " +
+                    "server. Set it before you ship, unless you pass it to OverdubApp.start or use " +
+                    "Updates.accept."
+            )
+        if (isLocal(server.orNull.orEmpty()))
+            logger.warn(
+                "Overdub: ${release.get()} asks ${server.get()} for updates, which is only for " +
+                    "tests: on another device nobody answers there. Set the real server before " +
+                    "you ship."
+            )
+        if (kept.exists() && kept.readLines().filter { it.isNotBlank() } != keys)
+            throw GradleException(
+                "Overdub: $kept has other keys than overdub { publicKeys }. If the build with " +
+                    "those is in the store, it will never trust the new ones: set a new " +
+                    "`release`. If nobody has it, delete the file and run this task again."
+            )
     }
 
     /** The first line of a manifest names the build. */

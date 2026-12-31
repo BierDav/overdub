@@ -29,7 +29,7 @@ class SeveralModulesTest {
         val kept = File(app.dir, "app/overdub/1.0")
         assertEquals(
             listOf("core/desktop.manifest", "desktop.libraries", "desktop.manifest") +
-                "feature/home/desktop.manifest",
+                listOf("feature/home/desktop.manifest", "keys"),
             kept.walk().filter { it.isFile }.map { it.relativeTo(kept).path }.sorted().toList(),
         )
         val libraries = File(kept, "desktop.libraries").readText()
@@ -562,6 +562,7 @@ class SeveralModulesTest {
             import at.quickme.overdub.app.OverdubApp
             import java.io.File
 
+            @OptIn(at.quickme.overdub.OverdubInternalApi::class)
             fun main(arguments: Array<String>) {
                 arguments.firstOrNull()?.let { Overdub.install(Overdub.parse(File(it).readBytes(), OverdubApp)) }
                 println(text())
@@ -588,6 +589,7 @@ class SeveralModulesTest {
                 return bytes.toByteArray()
             }
 
+            @OptIn(at.quickme.overdub.OverdubInternalApi::class)
             fun main(arguments: Array<String>) {
                 arguments.firstOrNull()?.let { Overdub.install(Overdub.parse(read(it), OverdubApp)) }
                 println(text())

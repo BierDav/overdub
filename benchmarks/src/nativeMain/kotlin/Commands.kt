@@ -1,4 +1,5 @@
 import at.quickme.overdub.Overdub
+import at.quickme.overdub.UpdateEvent
 import at.quickme.overdub.Updates
 import at.quickme.overdub.app.OverdubApp
 import kotlin.time.measureTime
@@ -19,17 +20,16 @@ fun execute(
         }
         "open" -> open(update(0), rest[1], print)
         "start" -> {
-            val time = measureTime { Updates.start(files, rest[0], OverdubApp) }
+            val time = measureTime { start(files, rest[0], null) }
             print("start ${Overdub.active?.label} ${time.inWholeMicroseconds / 1e3} ms")
-            Updates.problem?.let(print)
-            if (rest.size > 1) print("accepted ${Updates.accept(update(1))}")
+            if (rest.size > 1) print("accepted ${Updates.accept(update(1)).kind}")
             print("answer ${work.answer()}")
-            Updates.worked()
+            Updates.confirm()
         }
         "download" -> {
-            Updates.start(files, rest[0], OverdubApp)
+            start(files, rest[0], rest[1])
             var isNew = false
-            val time = measureTime { isNew = Updates.download(rest[1]) }
+            val time = measureTime { isNew = Updates.checkBlocking().kind == UpdateEvent.Kind.READY }
             print("download $isNew ${time.inWholeMicroseconds / 1e3} ms")
         }
         "watch" -> watch()

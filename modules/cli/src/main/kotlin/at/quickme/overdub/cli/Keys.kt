@@ -1,11 +1,14 @@
 package at.quickme.overdub.cli
 
+import at.quickme.overdub.SignedUpdate
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.PrintMessage
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.default
+import com.github.ajalt.clikt.parameters.options.flag
+import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
@@ -28,21 +31,43 @@ import kotlin.io.path.readText
 
 internal class Keygen : CliktCommand(name = "keygen") {
     override fun help(context: Context) =
-        "Makes the key that signs your updates, and prints the public part for the app."
+        "Makes the key that signs your updates and a second one for emergencies, and prints the public parts for the app."
 
     private val file by
         argument(help = "where the private key goes").path().default(Path.of("overdub.key"))
+    private val one by option(help = "only one key, to add to those that you have").flag()
 
     override fun run() {
-        if (file.exists())
-            throw UsageError("$file exists. Updates of released apps need their key.")
-        val pair = newKeyPair()
-        writePrivately(file, SigningKey.toPem(pair.private))
-        echo("The private key is in $file. Keep it secret and never lose it: an app takes only")
-        echo("updates that are signed with the key it was built with. Do not commit it.")
+        val files = if (one) listOf(file) else listOf(file, backupOf(file))
+        for (it in files) if (it.exists())
+            throw UsageError("$it exists. Updates of released apps need their key.")
+        val keys = files.map { place ->
+            val pair = newKeyPair()
+            writePrivately(place, SigningKey.toPem(pair.private))
+            "\"${SigningKey.point(pair.public)}\""
+        }
+        if (one) {
+            echo("The private key is in $file. Keep it secret, and do not commit it.")
+            echo()
+            echo("To add to publicKeys in overdub { }. A later key ends those before it:")
+            echo(keys.single())
+            return
+        }
+        echo("$file signs your updates. Keep it secret, and do not commit it.")
+        echo("${files.last()} is for the day when the first one is lost or stolen. Move it to a")
+        echo("safe place without a network now. An app that gets an update signed with it never")
+        echo("takes one of the first key again.")
         echo()
-        echo("The public key for Updates.start():")
-        echo(SigningKey.point(pair.public))
+        echo("For overdub { } in the build file:")
+        echo(keys.joinToString(prefix = "publicKeys = listOf(", postfix = ")"))
+    }
+
+    private fun backupOf(file: Path): Path {
+        val name = file.fileName.toString()
+        val end = name.substringAfterLast('.', "")
+        return file.resolveSibling(
+            name.removeSuffix(".$end") + ".backup" + if (end.isEmpty()) "" else ".$end"
+        )
     }
 }
 
@@ -68,6 +93,12 @@ internal fun writePrivately(file: Path, text: String) {
 
 /** The private key, a PEM file like those of OpenSSL. */
 internal class SigningKey(private val key: PrivateKey) {
+    /** The place of its public part in [publicKeys], -1 if it is not there. */
+    fun placeIn(publicKeys: List<String>): Int {
+        val probe = "overdub".toByteArray()
+        return SignedUpdate(sign(SignedUpdate.signedPart(0, probe)), 0, probe).signerIn(publicKeys)
+    }
+
     fun sign(payload: ByteArray): ByteArray =
         with(Signature.getInstance("SHA256withECDSA")) {
             initSign(key)

@@ -441,7 +441,7 @@ private fun NewApp(client: Client, repository: Repository?, doing: Doing, back: 
             singleLine = true,
             supportingText = {
                 Text(
-                    "The one in your call of Updates.start(). `overdub keygen` prints it. The private key never comes here."
+                    "The first of publicKeys in your build file. `overdub keygen` prints it. The private key never comes here."
                 )
             },
         )

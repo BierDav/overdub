@@ -7,6 +7,7 @@ import java.security.KeyPairGenerator
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import java.util.Base64
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -19,7 +20,10 @@ import kotlin.test.assertTrue
 class CheckInTest {
     private val directory = kotlin.io.path.createTempDirectory("overdub-check-in").toFile()
     private val paths = java.util.concurrent.CopyOnWriteArrayList<String>()
-    private val said = ArrayList<List<String>>()
+    private val said = java.util.concurrent.CopyOnWriteArrayList<List<String>>()
+
+    /** The server takes a check-in, but does not answer yet. */
+    @Volatile private var hold = java.util.concurrent.CountDownLatch(0)
     private var latest = "check-in 1"
     private var status = 200
 
@@ -36,6 +40,7 @@ class CheckInTest {
                         "latest" -> latest.toByteArray()
                         "check-in" -> {
                             said += it.requestBody.readBytes().decodeToString().trim().lines()
+                            hold.await()
                             offer.toByteArray()
                         }
                         else -> files[path]
@@ -57,6 +62,9 @@ class CheckInTest {
     private val publicKey =
         Base64.getEncoder().encodeToString(key.public.encoded.takeLast(65).toByteArray())
 
+    private val keys = TrustedKeys(listOf(publicKey))
+    private val events = Events()
+
     @AfterTest
     fun clean() {
         server.stop(0)
@@ -66,9 +74,8 @@ class CheckInTest {
 
     private fun start(host: String = "host"): UpdateStore {
         Overdub.uninstall(force = true)
-        return UpdateStore(Folder(directory.path), publicKey, TestHost(host)).also {
-            it.start(true)
-        }
+        events.all.clear()
+        return UpdateStore(Folder(directory.path), keys, TestHost(host), events).also { it.start() }
     }
 
     private fun offer(number: Long, payload: Int) {
@@ -92,10 +99,10 @@ class CheckInTest {
             object : TestHost() {
                 override val inventory = "u1234567890abcdef\n"
             }
-        val app = UpdateStore(Folder(directory.path), publicKey, host)
-        app.start(true)
+        val app = UpdateStore(Folder(directory.path), keys, host, events)
+        app.start()
         offer(42, payload = 2)
-        assertTrue(app.download(address))
+        assertTrue(app.finds(address))
         assertEquals(
             listOf(
                 "/shop/host/current.ovd",
@@ -110,24 +117,24 @@ class CheckInTest {
     @Test
     fun `a server that asks learns how the update does`() {
         val first = start()
-        assertFalse(first.download(address, setOf("staff", "Jane Doe")))
+        assertFalse(first.finds(address, setOf("staff", "Jane Doe")))
         assertEquals("check-in 1", said.last().first())
         assertEquals(listOf("staff"), lines("group"), "a name of a person is no group")
         assertEquals(emptyList(), lines("running"))
         val id = lines("id").single()
 
         offer(7, payload = 1)
-        assertTrue(first.download(address))
-        assertTrue(first.download(address), "it still waits")
+        assertTrue(first.finds(address))
+        assertTrue(first.finds(address), "it still waits")
         val next = start()
-        assertFalse(next.download(address))
+        assertFalse(next.finds(address))
         assertEquals(listOf("7 new"), lines("running"))
-        next.worked()
-        next.download(address)
+        next.confirm()
+        next.finds(address)
         assertEquals(listOf("7 worked"), lines("running"))
         assertEquals(id, lines("id").single())
 
-        start("new version").download(address)
+        start("new version").finds(address)
         assertEquals(id, lines("id").single())
     }
 
@@ -136,9 +143,9 @@ class CheckInTest {
         val old = start()
         old.signal("opened")
         start("newer").signal("done")
-        assertFalse(old.download(address))
+        assertEquals(UpdateEvent.Kind.WARNING, old.check(address, emptySet()).kind)
         assertEquals(emptyList(), said)
-        start("newer").download(address)
+        start("newer").check(address, emptySet())
         assertEquals(listOf("- 1 done"), lines("signal"))
     }
 
@@ -147,7 +154,7 @@ class CheckInTest {
         // the ID is random, so it can look like a part of the message
         java.io.File(directory, "id").writeText("5678".repeat(8))
         offer(7, payload = 1)
-        start().download(address)
+        start().finds(address)
         start()
             .crashed(
                 IllegalStateException(
@@ -157,10 +164,10 @@ class CheckInTest {
             )
         val after = start()
         status = 503
-        assertFalse(after.download(address))
-        assertContains(after.problem.orEmpty(), "went back")
+        assertFalse(after.finds(address))
+        assertEquals(listOf(UpdateEvent.Kind.WENT_BACK, UpdateEvent.Kind.OFFLINE), events.kinds)
         status = 200
-        after.download(address)
+        after.finds(address)
         assertEquals(listOf("7"), lines("failed"))
         assertEquals(listOf("7"), lines("crash"))
         val text = said.last().filter { !it.startsWith("id ") }.joinToString("\n")
@@ -170,7 +177,7 @@ class CheckInTest {
         )
         assertContains(text, "Caused by: java.lang.Exception")
         for (secret in listOf("1234", "5678", "4321", ": 9")) assertFalse(secret in text, text)
-        after.download(address)
+        after.finds(address)
         assertEquals(emptyList(), lines("failed") + lines("crash"))
     }
 
@@ -188,16 +195,51 @@ class CheckInTest {
     }
 
     @Test
+    fun `a slow check does not swallow that the update works`() {
+        offer(1, payload = 1)
+        start().finds(address)
+        val app = start()
+        hold = java.util.concurrent.CountDownLatch(1)
+        fun check() = kotlin.concurrent.thread { app.check(address, emptySet()) }
+        val first = check()
+        while (said.size < 2) Thread.sleep(5)
+        app.confirm()
+        val second = check()
+        while (second.state != Thread.State.WAITING) Thread.sleep(5)
+        hold.countDown()
+        listOf(first, second).forEach { it.join() }
+        assertEquals(listOf("1 worked"), lines("running"))
+    }
+
+    /** The server never had a chance to offer one, so "no update" would be wrong. */
+    @Test
+    fun `an installation that cannot keep its name says so`() {
+        java.io.File(directory, "id/file").mkdirs()
+        val event = start().check(address, emptySet())
+        assertEquals(UpdateEvent.Kind.STORAGE, event.kind)
+        assertEquals(event, events.all.last())
+        assertEquals(emptyList(), said.toList())
+    }
+
+    @Test
+    fun `a later server can offer more than this app understands`() {
+        latest = "check-in 1 2 compressed"
+        offer(7, payload = 1)
+        assertTrue(start().finds(address))
+        assertEquals("check-in 1", said.last().first())
+    }
+
+    @Test
     fun `a login page is no receipt for what the app has told`() {
         val app = start()
         app.signal("checkout-done")
         offer = "<html>Log in</html>"
-        assertFalse(app.download(address))
-        assertContains(app.problem.orEmpty(), "is no update")
+        assertFalse(app.finds(address))
+        assertContains(events.problem.orEmpty(), "is no update")
         offer = ""
-        app.download(address)
+        app.finds(address)
         assertEquals(listOf("- 1 checkout-done"), lines("signal"))
-        assertEquals(null, app.problem)
+        assertEquals(null, events.problem)
     }
 
     @Test
@@ -205,19 +247,19 @@ class CheckInTest {
         val shipped = start()
         repeat(2) { shipped.signal("checkout-done") }
         status = 500
-        shipped.download(address)
-        assertContains(shipped.problem.orEmpty(), "500")
+        shipped.finds(address)
+        assertContains(events.problem.orEmpty(), "500")
         shipped.signal("What is this?")
-        assertContains(shipped.problem.orEmpty(), "no name for a signal")
+        assertContains(events.problem.orEmpty(), "no name for a signal")
         status = 200
         offer(7, payload = 1)
-        start().download(address)
+        start().finds(address)
         assertEquals(listOf("- 2 checkout-done"), lines("signal"), "also after a restart")
         val updated = start()
         updated.signal("checkout-done")
-        updated.download(address)
+        updated.finds(address)
         assertEquals(listOf("7 1 checkout-done"), lines("signal"))
-        updated.download(address)
+        updated.finds(address)
         assertEquals(emptyList(), lines("signal"))
     }
 
@@ -232,20 +274,20 @@ class CheckInTest {
     @Test
     fun `after an update that takes others back, the app never returns to them`() {
         offer(7, payload = 1)
-        start().download(address)
-        start().worked()
+        start().finds(address)
+        start().confirm()
         offer(8L or SignedUpdate.BACK, payload = 2)
-        assertTrue(start().download(address))
+        assertTrue(start().finds(address))
         repeat(3) { start() }
         assertEquals(null, Overdub.active, "it hung twice, but update 7 must not come back")
-        assertFalse(start().download(address))
+        assertFalse(start().finds(address))
     }
 
     @Test
     fun `a folder of files learns nothing`() {
         offer(7, payload = 1)
         latest = offer
-        assertTrue(start().download(address, setOf("staff")))
+        assertTrue(start().finds(address, setOf("staff")))
         assertEquals(emptyList(), said)
         assertFalse(directory.list().orEmpty().contains("id"))
     }
@@ -259,4 +301,16 @@ class CheckInTest {
         assertNotEquals("", module.fns.first().name)
         assertContains(text, "\n    in ${module.fns.first().name}\n    at ")
     }
+
+    @Test
+    fun `coroutines that a crash cancels do not hide where it was`() {
+        val function = Overdub.parse(Signed.payload(1), TestHost()).fns.first()
+        val crash = IllegalStateException()
+        CrashTrace.leaves(crash, frameOf(function))
+        CrashTrace.leaves(CancellationException(), frameOf(function))
+        assertContains(CrashTrace.describe(crash), "\n    in ${function.name}")
+    }
+
+    private fun frameOf(function: Fn) =
+        Frame(function, emptyArray(), LongArray(0)).also { it.cur = it }
 }

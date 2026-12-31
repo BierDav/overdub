@@ -14,9 +14,13 @@ public static class Services
     {
         AllowAutoRedirect = redirect,
         UseCookies = false
-    }) { Timeout = TimeSpan.FromSeconds(60) };
+    }) { Timeout = TimeSpan.FromSeconds(60), MaxResponseContentBufferSize = 64 * 1024 * 1024 };
 
-    public static void InBackground(Action work) => Task.Run(work);
+    public static void InBackground(int delay, Action work) => Task.Run(async () =>
+    {
+        if (delay > 0) await Task.Delay(delay);
+        work();
+    });
 
     public static string Digest(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 

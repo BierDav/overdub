@@ -4,20 +4,20 @@ import at.quickme.overdub.app.OverdubApp
 
 /**
  * Without arguments it waits for `overdub dev`. With the address of a folder that `overdub publish`
- * has written, and the public key, it does what a released app does. That one has both in its code.
+ * has written, and the public keys, it does what a released app does. That one has both in
+ * `overdub { }` of its build file and only passes the folder.
  */
 fun main(arguments: Array<String>) {
-    val isReleased = arguments.size == 2
+    val isReleased = arguments.size >= 2
     if (isReleased) {
-        val (server, publicKey) = arguments
-        OverdubApp.start("build/files", publicKey, server)
+        OverdubApp.start("build/files", arguments.drop(1), server = arguments.first())
     }
     application {
         Window(onCloseRequest = ::exitApplication, title = "Counter") {
             if (!isReleased) Preview("desktop")
             else {
-                App()
                 OverdubApp.UpdateEffect()
+                App()
             }
         }
     }

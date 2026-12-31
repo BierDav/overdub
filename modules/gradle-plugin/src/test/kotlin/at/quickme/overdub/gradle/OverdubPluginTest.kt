@@ -553,6 +553,7 @@ class OverdubPluginTest {
             import java.io.File
 
             ${Rollback.MAIN}
+            @OptIn(at.quickme.overdub.OverdubInternalApi::class)
             fun main(arguments: Array<String>) {
                 if (arguments.size == 2) return withUpdates(arguments[0], arguments[1], ::changing)
                 arguments.firstOrNull()?.let { Overdub.install(Overdub.parse(File(it).readBytes(), OverdubApp)) }

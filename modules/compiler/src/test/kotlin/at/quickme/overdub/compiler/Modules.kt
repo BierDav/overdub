@@ -409,7 +409,8 @@ internal class Modules(private val source: String, private val isShared: Boolean
             )
 
         const val HOST =
-            """package sample
+            """@file:OptIn(at.quickme.overdub.OverdubCompilerApi::class)
+package sample
 import at.quickme.overdub.OverdubHost
 object Host : OverdubHost() {
     override val hostId: String get() = ""

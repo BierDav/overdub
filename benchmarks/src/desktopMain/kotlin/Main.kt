@@ -1,4 +1,5 @@
 import at.quickme.overdub.Overdub
+import at.quickme.overdub.UpdateEvent
 import at.quickme.overdub.Updates
 import at.quickme.overdub.app.OverdubApp
 import java.io.File
@@ -17,14 +18,14 @@ fun main(arguments: Array<String>) {
         }
         "open" -> open(File(rest[0]).readBytes(), rest[1], ::println)
         "start" -> {
-            val time = measureTime { Updates.start("build/files", rest[0], OverdubApp) }
+            val time = measureTime { start("build/files", rest[0], null) }
             println("start ${Overdub.active?.label} ${time.inWholeMicroseconds / 1e3} ms")
-            Updates.worked()
+            Updates.confirm()
         }
         "download" -> {
-            Updates.start("build/files", rest[0], OverdubApp)
+            start("build/files", rest[0], rest[1])
             var isNew = false
-            val time = measureTime { isNew = Updates.download(rest[1]) }
+            val time = measureTime { isNew = Updates.checkBlocking().kind == UpdateEvent.Kind.READY }
             println("download $isNew ${time.inWholeMicroseconds / 1e3} ms")
         }
         "watch" -> watch()

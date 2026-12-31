@@ -26,3 +26,4 @@ Durable decisions that shape Overdub, each with its reasons. When you add or sup
 | [0020](0020-format-6.md) | Format 6 drops dead objects, keeps `@Volatile` and names lines | accepted | 2026-12-31 |
 | [0021](0021-one-cache-for-ci.md) | CI shares one small cache and answers in five minutes | accepted | 2026-12-31 |
 | [0022](0022-windows-of-other-toolkits.md) | The controls support window toolkits by themselves | accepted | 2026-12-31 |
+| [0023](0023-trusted-keys-in-order.md) | An app trusts several keys, and a later one ends those before it | accepted | 2026-12-31 |

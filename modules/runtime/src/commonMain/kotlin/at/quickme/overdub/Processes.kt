@@ -15,12 +15,6 @@ internal expect class FileLocks(folder: String) {
     fun giveBack(lock: Int)
 }
 
-/**
- * True for a process next to the one with the UI, such as `android:process=":push"`. Its name says
- * so on Android. No other system starts one by itself.
- */
-internal expect val IS_SIDE_PROCESS: Boolean
-
 /** The processes of the app that use the updates in one folder. There is one of these for each. */
 internal class Processes private constructor(folder: String) {
     private val threads = newLock()
@@ -28,16 +22,23 @@ internal class Processes private constructor(folder: String) {
     private var depth = 0
 
     /**
+     * Inside of [oneAtATime]: no other process can be in the middle of a change. False if one had
+     * the lock for too long.
+     */
+    var isSure = true
+        private set
+
+    /**
      * While [action] reads and changes the files, no other process does. If one keeps the lock for
      * too long, for example because the system has frozen it, the app goes on without: a start must
-     * not hang.
+     * not hang. Then [isSure] is false, and nothing may be changed.
      *
      * @param writes false if there is nothing to do as long as the app has no updates
      */
     fun <T> oneAtATime(writes: Boolean = true, action: () -> T): T = locked {
         if (writes) files.prepare()
         try {
-            if (depth++ == 0) files.take(CHANGE, shared = false, PATIENCE)
+            if (depth++ == 0) isSure = files.take(CHANGE, shared = false, PATIENCE)
             action()
         } finally {
             if (--depth == 0) files.giveBack(CHANGE)

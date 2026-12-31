@@ -56,6 +56,10 @@ internal class TestApp {
             .readText()
             .trim()
 
+    /** Makes both keys and returns the public one that signs updates. */
+    fun keygen(cli: String, file: String = "overdub.key"): String =
+        output(cli, "keygen", file).substringAfter("listOf(\"").substringBefore('"')
+
     /** Only at the end of a test that passed: otherwise the folder shows what went wrong. */
     fun delete() = dir.deleteRecursively()
 }

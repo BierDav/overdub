@@ -71,7 +71,13 @@ kotlin {
             }
         }
     }
-    compilerOptions { freeCompilerArgs.add("-Xexpect-actual-classes") }
+    compilerOptions {
+        freeCompilerArgs.add("-Xexpect-actual-classes")
+        optIn.addAll(
+            "at.quickme.overdub.OverdubInternalApi",
+            "at.quickme.overdub.OverdubCompilerApi",
+        )
+    }
 
     sourceSets {
         commonMain.dependencies {

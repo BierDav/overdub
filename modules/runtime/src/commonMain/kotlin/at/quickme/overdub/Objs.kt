@@ -11,6 +11,7 @@ import kotlin.coroutines.intrinsics.*
  * One interpreted function. pk/ret are value kinds: 0=ref 1=Boolean 2=Byte 3=Short 4=Char 5=Int
  * 6=Long 7=Float 8=Double.
  */
+@OverdubInternalApi
 class Fn(
     val name: String,
     val pk: ByteArray,
@@ -50,6 +51,7 @@ class Fn(
     val allRef = pk.all { it.toInt() == 0 }
 }
 
+@OverdubInternalApi
 class ICls(
     val id: Int,
     val name: String,
@@ -163,6 +165,7 @@ internal expect fun failedNow(cause: Throwable): Throwable
 /** What every later use throws. [name] is almost what the JVM says. The initializer runs once. */
 internal expect fun failedBefore(name: String, cause: Throwable): Throwable
 
+@OverdubInternalApi
 class Module(
     val hostId: String,
     val label: String,
@@ -248,13 +251,15 @@ internal class Ref(@kotlin.jvm.JvmField var o: Any?, @kotlin.jvm.JvmField var p:
  */
 abstract class OverdubHost {
     abstract val hostId: String
-    abstract val nFns: Int
+    @OverdubCompilerApi abstract val nFns: Int
 
     /** Generated only for apps that take universal updates. */
+    @OverdubCompilerApi
     open val inventory: String
         get() = ""
 
     /** The family for portable previews, or the exact build ID for a host without one. */
+    @OverdubCompilerApi
     val updateTarget: String by lazy {
         when {
             inventory.isEmpty() -> hostId
@@ -264,16 +269,23 @@ abstract class OverdubHost {
     }
 
     /** SHA-256 of the external inventory. Null when local linking needs no extra file. */
+    @OverdubCompilerApi
     val inventoryHash: String? by lazy {
         inventory.takeIf { it.startsWith('@') }?.substringAfter(' ')
     }
 
     /** The name of this module, empty for the one that starts the app. */
+    @OverdubCompilerApi
     open val part: String
         get() = ""
 
     /** The other modules that this one is compiled against and that updates can change, too. */
+    @OverdubCompilerApi
     open val uses: List<OverdubHost>
+        get() = emptyList()
+
+    /** The keys of `overdub { publicKeys }` in the build file. */
+    open val publicKeys: List<String>
         get() = emptyList()
 
     /**
@@ -308,21 +320,25 @@ abstract class OverdubHost {
         return listOf(this) + others
     }
 
-    abstract fun call(id: Int, o: Array<Any?>, p: LongArray, b: Int)
+    @OverdubCompilerApi abstract fun call(id: Int, o: Array<Any?>, p: LongArray, b: Int)
 
+    @OverdubCompilerApi
     abstract suspend fun callS(id: Int, o: Array<Any?>, p: LongArray, b: Int): Any?
 
     /** Whether [text] works in this module. */
+    @OverdubCompilerApi
     open val takesTexts: Boolean
         get() = false
 
     /** Gives Compose a text that is not in the files of the app. */
+    @OverdubCompilerApi
     open fun text(path: String, offset: Long, size: Long, record: ByteArray) {
         throw PatchError("this app cannot take texts from a patch")
     }
 }
 
 /** A text resource of the patch, stored under a [path] that no file of the app has. */
+@OverdubInternalApi
 class Text(val path: String, val offset: Long, val size: Long, val record: ByteArray)
 
 /**
@@ -337,6 +353,7 @@ class Text(val path: String, val offset: Long, val size: Long, val record: ByteA
  * @property calls the arguments in calls of other composable functions, each with a hash
  * @property installedCalls the same for the installed app
  */
+@OverdubInternalApi
 class Group(
     val key: Int,
     val entry: Int,
@@ -347,6 +364,7 @@ class Group(
     val installedCalls: Map<Int, Int>,
 )
 
+@OverdubCompilerApi
 interface IObj {
     fun overdubH(): IO
 }
@@ -355,6 +373,7 @@ interface IObj {
  * Instance of a class that exists only in the patch. If it has native supertypes, a generated
  * bridge object is `self`.
  */
+@OverdubCompilerApi
 open class IO(@kotlin.jvm.JvmField val c: ICls, @kotlin.jvm.JvmField val m: Module) : IObj {
     @kotlin.jvm.JvmField val f: Array<Any?> = arrayOfNulls(c.nf)
     @kotlin.jvm.JvmField val q: LongArray = LongArray(c.nf)
@@ -560,12 +579,14 @@ internal abstract class Clo(
 }
 
 // Small helpers the patch compiler calls like any other native function.
-fun spreadNew(): Any = ArrayList<Any?>()
+@OverdubCompilerApi fun spreadNew(): Any = ArrayList<Any?>()
 
+@OverdubCompilerApi
 fun spreadAdd(l: Any?, v: Any?) {
     (l as ArrayList<Any?>).add(v)
 }
 
+@OverdubCompilerApi
 fun spreadAll(l: Any?, a: Any?) {
     val t = l as ArrayList<Any?>
     if (a is Array<*>) t.addAll(a)
@@ -578,6 +599,7 @@ fun spreadAll(l: Any?, a: Any?) {
 }
 
 @OptIn(ExperimentalUnsignedTypes::class)
+@OverdubCompilerApi
 fun unsignedArr(l: Any?, k: Int): Any {
     val t = l as ArrayList<Any?>
     return when (k) {
@@ -588,8 +610,9 @@ fun unsignedArr(l: Any?, k: Int): Any {
     }
 }
 
-fun spreadSize(l: Any?): Int = (l as ArrayList<Any?>).size
+@OverdubCompilerApi fun spreadSize(l: Any?): Int = (l as ArrayList<Any?>).size
 
+@OverdubCompilerApi
 fun spreadFill(l: Any?, a: Any?) {
     val t = l as ArrayList<Any?>
     if (a is Array<*>) {
@@ -615,12 +638,13 @@ private fun arrKind(a: Any?): Int =
     }
 
 /** Whether the class of [a] exists only in the patch. */
-fun ofPatch(a: Any?): Boolean = a is IObj
+@OverdubCompilerApi fun ofPatch(a: Any?): Boolean = a is IObj
 
-fun enumCopy(a: Any?): Any = (a as Array<Any?>).copyOf()
+@OverdubCompilerApi fun enumCopy(a: Any?): Any = (a as Array<Any?>).copyOf()
 
-fun enumList(a: Any?): Any = (a as Array<Any?>).toList()
+@OverdubCompilerApi fun enumList(a: Any?): Any = (a as Array<Any?>).toList()
 
+@OverdubCompilerApi
 fun enumByName(a: Any?, n: String): Any =
     (a as Array<Any?>).firstOrNull { (it as IObj).overdubH().f[0] == n }
         ?: throw badEnum(
@@ -630,27 +654,30 @@ fun enumByName(a: Any?, n: String): Any =
             n,
         )
 
-fun identityHash(a: Any?): Int = (a as? IObj)?.overdubH()?.idHash() ?: 0
+@OverdubCompilerApi fun identityHash(a: Any?): Int = (a as? IObj)?.overdubH()?.idHash() ?: 0
 
+@OverdubCompilerApi
 fun identityString(a: Any?): String =
     (a as IObj).overdubH().let { it.c.qn + "@" + it.idHash().toString(16) }
 
-fun identityEquals(a: Any?, b: Any?): Boolean = a === b
+@OverdubCompilerApi fun identityEquals(a: Any?, b: Any?): Boolean = a === b
 
+@OverdubCompilerApi
 fun ieeeEq(a: Any?, b: Any?): Boolean =
     if (a is Double && b is Double) a == b
     else if (a is Float && b is Float) a == b
     else if (a is Double && b is Float) a == b.toDouble()
     else if (a is Float && b is Double) a.toDouble() == b else a == b
 
-fun mkUInt(v: Int): UInt = v.toUInt()
+@OverdubCompilerApi fun mkUInt(v: Int): UInt = v.toUInt()
 
-fun mkULong(v: Long): ULong = v.toULong()
+@OverdubCompilerApi fun mkULong(v: Long): ULong = v.toULong()
 
-fun mkUByte(v: Long): UByte = v.toUByte()
+@OverdubCompilerApi fun mkUByte(v: Long): UByte = v.toUByte()
 
-fun mkUShort(v: Long): UShort = v.toUShort()
+@OverdubCompilerApi fun mkUShort(v: Long): UShort = v.toUShort()
 
+@OverdubCompilerApi
 fun arrString(a: Any?): String =
     if (a is Array<*>) a.contentToString()
     else if (a == null) "null"
@@ -661,6 +688,7 @@ fun arrString(a: Any?): String =
         }
     }
 
+@OverdubCompilerApi
 fun arrHash(a: Any?): Int =
     if (a is Array<*>) a.contentHashCode()
     else if (a == null) 0

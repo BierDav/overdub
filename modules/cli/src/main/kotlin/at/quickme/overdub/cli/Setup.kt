@@ -206,11 +206,9 @@ internal class Init : CliktCommand(name = "init") {
             stop("Setup failed and restored $file. ${e.message}")
         }
         echo(
-            "Configured $file. Run overdub release for the build you ship, then commit the manifests."
+            "Configured $file. Before you ship, run overdub keygen, set publicKeys and server in overdub { }, and call OverdubApp.start and OverdubApp.UpdateEffect in your app. An app in the store keeps what it was built with."
         )
-        echo(
-            "To download signed updates, configure OverdubApp.start and OverdubApp.UpdateEffect in your app."
-        )
+        echo("Then run overdub release for the build you ship, and commit the manifests.")
     }
 }
 

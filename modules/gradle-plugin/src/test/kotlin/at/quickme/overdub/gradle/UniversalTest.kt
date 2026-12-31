@@ -48,9 +48,9 @@ class UniversalTest {
         app.run("overdubUpdateDesktop", "-Poverdub.mode=patch")
         val file = "build/overdub/patch/desktop/update.ovd"
         assertEquals("OVU2", File(app.dir, file).readBytes().decodeToString(0, 4))
-        val key = app.output(cli, "keygen", "sign.key").lines().last()
+        val key = app.keygen(cli, "sign.key")
         assertContains(
-            app.output(cli, "publish", file, "--universal", "--key", "sign.key", "--to", "site"),
+            app.output(cli, "publish", file, "--preview", "--key", "sign.key", "--to", "site"),
             "is now",
         )
         val directory = site.listFiles()!!.single()
@@ -91,7 +91,7 @@ class UniversalTest {
                     cli,
                     "publish",
                     file,
-                    "--universal",
+                    "--preview",
                     "--key",
                     "sign.key",
                     "--to",
@@ -156,7 +156,7 @@ class UniversalTest {
         assertTrue(a.length() < archive.length())
         assertEquals("OVD1", a.readBytes().decodeToString(0, 4))
         assertEquals("OVD1", b.readBytes().decodeToString(0, 4))
-        val key = app.output(cli, "keygen", "sign.key").lines().last()
+        val key = app.keygen(cli, "sign.key")
         assertContains(
             app.output(cli, "publish", a.path, b.path, "--key", "sign.key", "--to", "site"),
             "is now",
@@ -194,13 +194,13 @@ class UniversalTest {
             )
         withHelper("A", "b")
         app.run("overdubUpdateDesktop", "-Poverdub.mode=patch")
-        val key = app.output(cli, "keygen", "sign.key").lines().last()
+        val key = app.keygen(cli, "sign.key")
         assertContains(
             app.output(
                 cli,
                 "publish",
                 "build/overdub/patch/desktop/update.ovd",
-                "--universal",
+                "--preview",
                 "--key",
                 "sign.key",
                 "--to",
@@ -358,13 +358,17 @@ class UniversalTest {
         app.write(
             "src/desktopMain/kotlin/Main.kt",
             """
+            import at.quickme.overdub.UpdateEvent
             import at.quickme.overdub.Updates
             import at.quickme.overdub.app.OverdubApp
+            @OptIn(at.quickme.overdub.OverdubInternalApi::class)
             fun main(args: Array<String>) {
-                Updates.start(args[0], args[1], OverdubApp)
+                OverdubApp.start(args[0], listOf(args[1]), args.getOrNull(2), checkNow = false) {
+                    if (it.kind == UpdateEvent.Kind.WENT_BACK) println(it.message)
+                }
                 println(first() + second())
-                if (!java.lang.Boolean.getBoolean("hang")) Updates.worked()
-                if (args.size == 3) println(Updates.download(args[2]))
+                if (!java.lang.Boolean.getBoolean("hang")) Updates.confirm()
+                if (args.size == 3) println(Updates.checkBlocking().kind == UpdateEvent.Kind.READY)
             }
         """,
         )

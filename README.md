@@ -56,6 +56,8 @@ plugins { id("at.quickme.overdub") version "0.1.0-beta.9" }
 overdub { release = "1.4.0" } // the version in the store
 ```
 
+The keys and calls below are newer than beta.9. Until the next version is out, follow [the README of beta.9](https://github.com/BierDav/overdub/blob/v0.1.0-beta.9/README.md#use-it-in-an-app).
+
 For beta.9, download [the Maven repository](https://github.com/BierDav/overdub/releases/download/v0.1.0-beta.9/overdub-maven-0.1.0-beta.9.zip) from [GitHub Releases](https://github.com/BierDav/overdub/releases) and unzip it into `overdub-maven/` next to `settings.gradle.kts`. Add that folder to both lists of repositories in `settings.gradle.kts`. Keep your other repositories for dependencies.
 
 ```kotlin
@@ -96,6 +98,22 @@ unzip "$file" -d overdub-maven
 Use `overdub-cli-$version.zip` for the CLI. The [deployment server](server/README.md) has its own runnable image at `ghcr.io/bierdav/overdub-server:0.1.0-beta.9`.
 
 </details>
+
+An app takes only updates that are signed with one of its keys. Make them once, with the [command line tool](#bring-it-to-the-app), and set where the updates will be:
+
+```sh
+overdub keygen
+```
+
+```kotlin
+overdub {
+    release = "1.4.0"
+    publicKeys = listOf("BDq…", "BKx…")          // the line that `overdub keygen` printed
+    server = "https://updates.example.com/shop"   // a domain that you will keep
+}
+```
+
+Read [the two keys](#the-two-keys) before the first store release, because nobody can change them in an app that people already have. Then [start the updates in the app](#start-the-updates).
 
 Every normal build can now take updates. For the one that goes to the store, run this and commit the folder `overdub/1.4.0` that it writes. No update of this release is possible without it:
 
@@ -168,7 +186,7 @@ The check sees the modules with the plugin, with their Java sources and resource
 Every [release](https://github.com/BierDav/overdub/releases) has the command line tool as `overdub-cli-<version>.zip`. Unzip it and start `overdub-cli-<version>/bin/overdub`. It needs Java 17 or newer.
 
 ```sh
-overdub keygen                                                # once; prints the public key
+overdub keygen                                                # once, see below
 overdub update                                                # builds the updates
 overdub publish --key overdub.key --to public/                 # signs them
 overdub inspect update.ovd                                    # what is in it?
@@ -177,25 +195,89 @@ overdub withdraw <build> --key overdub.key --from public/     # back to the ship
 
 `publish` uses the files that the last successful `overdub update` wrote. It checks their contents again before signing. A new run clears the list, even if it fails or uses `--check`. Check the table for targets your computer could not build. To combine results from different machines or pick individual builds, pass the files explicitly, for example `overdub publish desktop.ovd iosArm64.ovd --key overdub.key --to public/`. Use `--project path` on `release`, `update` and `publish` if the Gradle project is elsewhere.
 
-Serve `public/` with any web server. The plugin generates `OverdubApp` in the module that declares `release`.
+Serve `public/` with any web server, at the address that `server` in the build file has.
+
+### Start the updates
+
+The plugin generates `OverdubApp` in the module with `release`. The app needs one call at the start and one in the UI:
 
 ```kotlin
 import at.quickme.overdub.app.OverdubApp
 
-// At the beginning of Application.onCreate() on Android
-OverdubApp.start(filesDir.path, PUBLIC_KEY, "https://example.com/updates", withUi = false)
+// Before anything else, such as at the beginning of Application.onCreate() on Android
+OverdubApp.start(noBackupFilesDir.path)
 
-// In the root of your Compose UI
-OverdubApp.UpdateEffect()
+@Composable
+fun Root() {
+    OverdubApp.UpdateEffect() // first, so that it also notices a UI that hangs
+    App()
+}
 ```
 
-`start` installs the stored update synchronously and checks the server in the background, once per process. Pass a persistent directory, such as Application Support on iOS. Omit `withUi = false` for apps that always start with a UI. The effect calls `Updates.opened()` and confirms startup with `Updates.worked()` after five seconds in composition. Leaving earlier cancels confirmation. For a different health check, call these functions yourself instead of using the effect.
+`start` installs the stored update and asks the server for the next one in the background, once per process. On Android, the manifest of the **release** build needs `<uses-permission android:name="android.permission.INTERNET" />`, and no update can add it later. All processes of an app can call it, for example one for push messages. If your desktop app hands links to a window that is already open, do that before `start`: a process that ends without `confirm()` counts as a start that did not work, and after two or three of them the update is gone. The new update is used from the next start on. Pass a folder that stays: `noBackupFilesDir` on Android, Application Support on iOS. On iOS, Overdub leaves its files out of the backup.
 
-If this code is in another module than your shared code, such as `androidApp`, that module needs the runtime, too: `implementation("at.quickme.overdub:overdub-runtime:0.1.0-beta.9")`.
+`UpdateEffect` says that the app works after five seconds. For a health check of your own, call `Updates.uiStarted()` when the UI appears and `Updates.confirm()` when the app works. This also works without Compose. Starts without a UI, for example for a push message, need nothing.
 
-A downloaded update is used from the next start on. An app takes only updates that are signed with your key, made for exactly this build, and newer than all it had before.
+An app takes only updates that are signed with one of its keys, made for exactly this build, and newer than all it had before. An update can have up to 64 MB. The address has to be `https`, except on this computer. A wrong key or address in the build file stops the build. A wrong key that you pass to `start` throws an `IllegalArgumentException`.
 
-To schedule checks yourself, use `Updates.start(directory, publicKey, OverdubApp)` from `at.quickme.overdub.Updates` and call `Updates.download(server)` on a background thread. This also works without Compose. `download` returns `true` if an update waits for the next start. An app that runs for weeks, such as a kiosk, can use that: `if (Updates.download(server)) restartWhenIdle()`.
+**What happened** goes to `onEvent`, for your logs. By default it is printed.
+
+```kotlin
+OverdubApp.start(directory, onEvent = { log.info("${it.kind}: ${it.message}") })
+crashReporter.setTag("update", "${Updates.running}") // the number that `overdub publish` shows
+```
+
+**Crash reports** need one more thing. An update runs in an interpreter, so the normal stack trace does not name its functions. `Updates.describeCrash` does, with file and line, and without messages. With Sentry on Android, for example:
+
+```kotlin
+options.setBeforeSend { event, _ ->
+    event.throwable?.let { event.setExtra("overdub", Updates.describeCrash(it)) }
+    event
+}
+```
+
+It has to run in the process that crashed. On iOS, call it where your app gets the Kotlin exception, such as `setUnhandledExceptionHook`: a report that is written after the next start does not have it any more. Set such a hook before `start`, or call the one that it returns, or Overdub does not notice the crash and cannot go back. The release is the same for all of its updates, so send the number of the update as a tag.
+
+The last event of a check is also its result. Worth a report are `REFUSED`, `WENT_BACK`, `STORAGE` and `WARNING`. If your crash reporter starts later than the updates, let the events wait: `val events = Channel<UpdateEvent>(Channel.UNLIMITED)` and `onEvent = { events.trySend(it) }`.
+
+**When to ask** is up to you. An app that stays open for days should ask again. To ask only on Wi-Fi, pass `checkNow = false` and do it yourself:
+
+```kotlin
+// in a coroutine, on any thread
+if (Updates.check().kind == UpdateEvent.Kind.READY) restartWhenIdle()
+```
+
+`Updates.accept(bytes)` takes an update that the app has fetched in its own way.
+
+**Builds without keys,** such as those on a developer's computer, start as usual and take no updates. The same goes for `-Poverdub.mode=off`. If the keys or the address are only known at the start, pass them: `OverdubApp.start(directory, publicKeys, server)`. They take the place of those in the build file, so pass the backup key as well. `overdub publish` can only check its key against the build file, so prefer that for the store.
+
+**From Swift,** default arguments do not exist. Put a function into your shared code and call that:
+
+```kotlin
+fun startUpdates(directory: String) = OverdubApp.start(directory)
+```
+
+#### The two keys
+
+The app in the store trusts exactly the keys that it was built with. Nobody can change that later, so do this before the first store release.
+
+- **`overdub.key` signs every update.** Keep it secret, for example as a secret of your CI.
+- **`overdub.backup.key` is for the day when the first one is lost or stolen.** Move it to a safe place without a network at once.
+
+If that day comes, do this for **every release that people still use**:
+
+```sh
+overdub update
+overdub publish --key overdub.backup.key --retire-earlier-keys --to public/
+# for a release without changes, or if its update is refused: ends the key, and the app runs as it was shipped
+overdub withdraw <build> --key overdub.backup.key --retire-earlier-keys --from public/
+```
+
+The build is in the first line of `overdub/<release>/<target>.manifest`. Every app that takes such an update never takes one of the first key again, not even with a higher number, and does not go back to an earlier one. Then make a new backup key with `overdub keygen --one next.backup.key`, and build the next store release with `publicKeys = listOf(<the backup key>, <the new one>)`. The new one goes into the safe.
+
+An app that has not yet seen an update of the backup key still trusts the first one. So whoever has the stolen key **and** can write to your server can still reach new installations of that release. Only a store release without the stolen key ends that.
+
+`overdub release` keeps the public keys with the manifests, and `publish` and `withdraw` refuse a key that the release does not trust.
 
 ### One compilation for several installed builds
 
@@ -209,14 +291,12 @@ With the current Gradle plugin, regular updates start as a universal archive. Re
 
 ```sh
 overdub update --release 1.4.0
-overdub publish --preview --key overdub.key --to public/pr-42/
+overdub publish --preview --key preview.key --to public/pr-42/   # from `overdub keygen --one preview.key`
 # For another build without an embedded inventory, add its inventory at any time
 overdub inventory shared/overdub/1.5.0/desktop.manifest --to public/pr-42/
 ```
 
-Serve the whole directory and point `Updates.download` at its URL. The device verifies the signed index, checks each piece by SHA-256 and keeps the files needed for offline use and rollback. `overdub withdraw` takes the family ID printed by `publish`. The rollout server uses exact files. Publishing an archive without `--preview` links for its reference build.
-
-For a custom transport use `Overdub.open(index, publicKey, OverdubApp) { digest -> … }`. When the digest matches `OverdubApp.inventoryHash`, return `<hostId>/inventory`. Otherwise return `<updateTarget>/<digest>.part`. The caller owns storage, replay protection and rollback.
+Use a key of its own for previews: every app in the store that trusts the key would take them, too. Serve the whole directory, and pass its URL and the preview key to `start` in the build that shows it. The device verifies the signed index, checks each piece by SHA-256 and keeps the files needed for offline use and rollback. `overdub withdraw` takes the family ID printed by `publish`. The rollout server uses exact files. Publishing an archive without `--preview` links for its reference build.
 
 **Compatibility.** Entry numbers can move. A missing helper can run interpreted for a direct, final call. Independent fields with literal initializers can change order. The same JVM module can change version when its sole compile and runtime JAR is byte-identical. Targets, toolchains, other installed modules, native requirements, initialization, Compose slots and bundled resources still matter. The compiler can add Kotlin code and resources under the usual patch checks. New platform permissions, entitlements and missing native APIs need another app build. See [ADR 0016](docs/decisions/0016-link-for-the-installed-build.md).
 
@@ -231,26 +311,26 @@ overdub publish --key overdub.key --server https://overdub.example.com/shop
 Two things are there for it. Without the server they do nothing:
 
 ```kotlin
-OverdubApp.start(directory, PUBLIC_KEY, server, groups = setOf("staff"))
+OverdubApp.start(directory, groups = setOf("staff"))
 Updates.signal("checkout-done") // pause if this comes less often with the update
 ```
 
 ### If an update does not work
 
-The app goes back to the last update that worked, or to what you shipped. You do not have to do anything for that, except for using `UpdateEffect()` or calling `worked()` yourself.
+The app goes back to the last update that worked, or to what you shipped. You do not have to do anything for that, except for using `UpdateEffect()` or calling `uiStarted()` and `confirm()` yourself.
 
-- **A new update** is gone after one uncaught exception, or after two starts that did not come as far as `worked()`, because the app hung or crashed outside of Kotlin.
+- **A new update** is gone after one uncaught exception, or after two starts that did not come as far as `confirm()`, because the app hung or crashed outside of Kotlin. On phones, a start that came through without a UI does not count.
 - **One that has worked before** is gone after three runs in a row that ended like this.
 
-It is not downloaded again. Publish a repair, and the apps get it like every other update. `Updates.problem` says what happened, for your logs.
+It is not downloaded again. Publish a repair, and the apps get it like every other update. `onEvent` says what happened, for your logs.
 
 Three things to know:
 
-- Without confirmation, every new update is gone after two UI starts.
-- If scheduling manually, start `download` early on a background thread. If the app crashes, the repair should arrive before that.
-- If the system can start your app without a UI, call `Updates.start(…, withUi = false)`, and `Updates.opened()` when an activity starts or a scene enters the foreground. Otherwise such starts look like some that did not work. Android does it for push messages, for example, and iOS for silent push messages and background tasks. A process of its own on Android, such as `android:process=":push"`, counts as one without a UI by itself. With a name of another kind, such as `com.example.push`, it needs `withUi = false` as well.
+- Without `UpdateEffect()` or `confirm()`, an app never knows that an update works. On the desktop it then gives up every new update after two starts. After 30 seconds, the app prints a reminder, also without an update.
+- A phone app that hangs between its start and its UI is not noticed. If much happens there, call `Updates.uiStarted()` at the beginning of `Activity.onCreate`.
+- If you pass `checkNow = false`, call `check` early. If the app crashes, the repair should arrive before that.
 
-[ADR 0009](docs/decisions/0009-updates-go-back-by-themselves.md) explains the rules. If you want to store updates in your own way, use `Overdub.open` and `Overdub.install`, which `Updates` is made of. They do not go back and do not notice an old update, and on Android they keep the fonts of an update in the cache folder.
+[ADR 0009](docs/decisions/0009-updates-go-back-by-themselves.md) explains the rules.
 
 ### Library functions in updates
 
@@ -287,7 +367,7 @@ All of this also works from one module to another, if both have the plugin: a ne
 
 Use Java 21 and the plugin and CLI from beta.9 or later. For Android with Overdub included [from a checkout](#use-a-checkout), set `export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.project.overdub.android=true"` in both terminals so Gradle builds the Android library.
 
-1. Add `at.quickme.overdub:overdub-dev-ui:0.1.0-beta.9` to the **development build only**. It includes `overdub-dev`. For an Android app use `debugImplementation` and put the wrapper below in `src/debug`. In `src/release`, define the same `Root()` calling just `App()`. For shared code, see [separate development and release sources](docs/proposals/hot-reload.md#development-only-sources).
+1. Add `at.quickme.overdub:overdub-dev-ui:0.1.0-beta.9` to the **development build only**. It includes `overdub-dev`. For an Android app use `debugImplementation` and put the wrapper below in `src/debug`. In `src/release`, define the same `Root()` with `OverdubApp.UpdateEffect()` and `App()`. For shared code, see [separate development and release sources](docs/proposals/hot-reload.md#development-only-sources).
 2. Wrap the app once at the window edge, outside your app’s own inset padding.
 
 ```kotlin
@@ -401,6 +481,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 7
 - The store build gets bigger because of the entry points for updates: a small Android app by 1.5 MB, a small iOS app by 7 MB zipped.
 - Whoever controls your web server can keep new updates away from the apps, and offer an old one to an app that has just been installed. Use HTTPS.
 - The app goes back after a crash, not after a mistake. An update that shows wrong prices stays until you publish the next one or withdraw it. The [deployment server](server/README.md) can pause it because of a signal of your app.
+- After an update, the app can run as shipped again at any start: it went back, you withdrew the update, or another process of the app held the files for too long. So the shipped version has to be able to read what an update has written, for example a migrated database.
 - An iOS app links every Objective-C class that your code names, also if it is only the type of a parameter, and those that offered functions of Kotlin libraries use. If a class is newer than the oldest iOS you support, the app may not start there.
 - An update changes only modules with the plugin. Those without it are treated like libraries: if one has changed, the update is refused, and the message names it. That also goes for a module without the plugin that contains a constant, a default value or an inline function that has changed in another one, or whose calls would now mean another function, for example because of a new parameter with `@JvmOverloads`. Java code is the same.
 - An inline function with a `reified` type that other modules call cannot be changed. The update is refused, and the message names the function.

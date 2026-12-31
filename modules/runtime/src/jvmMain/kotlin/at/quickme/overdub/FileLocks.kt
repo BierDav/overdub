@@ -62,14 +62,3 @@ internal actual class FileLocks actual constructor(private val folder: String) {
         const val PAUSE = 5L
     }
 }
-
-internal actual val IS_SIDE_PROCESS: Boolean =
-    UNCAUGHT_ENDS_APP &&
-        try {
-            isSideProcess(File("/proc/self/cmdline").readText())
-        } catch (_: IOException) {
-            false
-        }
-
-/** Android gives a process of its own the name of the app, a colon and the name in the manifest. */
-internal fun isSideProcess(commandLine: String) = ':' in commandLine.substringBefore('\u0000')

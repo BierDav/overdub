@@ -86,8 +86,8 @@ Milliseconds:
 
 | | iPhone | Pixel | macOS, native | JVM, new process |
 | --- | --- | --- | --- | --- |
-| `Updates.start` without an update | 0.9 | 0.4 to 0.5 | 0.4 | 13 |
-| `Updates.start` with an update | 2.8 to 6.6 | 1.2 to 5.6 | 1.5 | 109 |
+| `OverdubApp.start` without an update | 0.9 | 0.4 to 0.5 | 0.4 | 13 |
+| `OverdubApp.start` with an update | 2.8 to 6.6 | 1.2 to 5.6 | 1.5 | 109 |
 | check the signature, read and install | 0.4 to 0.7 | | under 1 | 47 to 66 |
 | `Updates.accept` | | 0.2 to 1.4 | | |
 | download from the same computer | | | 17 | 106 |
@@ -134,7 +134,7 @@ The JVM is the one of the mini at a load of 4 to 7. A new screen is mostly work 
 
 These are the entry points for functions of libraries that an update may want to call. The test app uses Material 3, and an app with fewer libraries gets fewer of them.
 
-**Several modules do not make the app larger.** Every entry point is there only once: the app with three screens has 23,538 of them as one module and 23,535 as three. The start takes the same time, too: `Updates.start` without an update takes 75 ms with one module and 75 to 84 with three, on the desktop of a Linux computer (medians of 80 starts, load 9 to 14).
+**Several modules do not make the app larger.** Every entry point is there only once: the app with three screens has 23,538 of them as one module and 23,535 as three. The start takes the same time, too: `OverdubApp.start` without an update takes 75 ms with one module and 75 to 84 with three, on the desktop of a Linux computer (medians of 80 starts, load 9 to 14).
 
 ## Repeat it
 

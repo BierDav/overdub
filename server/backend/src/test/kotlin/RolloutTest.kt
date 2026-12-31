@@ -124,6 +124,16 @@ internal class RolloutTest : TestServer() {
         assertEquals(emptyList(), rollout().crashes)
     }
 
+    /** Otherwise nothing could be published until that time has come. */
+    @Test
+    fun `an update from the future is refused`() = test {
+        connect()
+        val answer = publish(listOf(signed(BUILD, time + 2 * 24 * 60 * 60 * 1000)))
+        assertEquals(HttpStatusCode.BadRequest, answer.status)
+        assertContains(answer.bodyAsText(), "clock")
+        publish()
+    }
+
     @Test
     fun `a new version from the store begins again`() = test {
         connect()

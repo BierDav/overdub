@@ -13,6 +13,7 @@ import kotlin.io.encoding.Base64
  *   one than it has already seen, so nobody can offer it an old update again. The highest of its
  *   bytes is for flags, see [BACK].
  */
+@OverdubInternalApi
 class SignedUpdate(val signature: ByteArray, val number: Long, val payload: ByteArray) {
     /** It takes others back, so an app must not return to what it had before. */
     val isBack: Boolean
@@ -25,14 +26,16 @@ class SignedUpdate(val signature: ByteArray, val number: Long, val payload: Byte
     /** @param publicKey the point of the key, uncompressed, in Base64 */
     fun isFrom(publicKey: String): Boolean {
         val key =
-            try {
-                Base64.decode(publicKey)
-            } catch (e: IllegalArgumentException) {
-                throw PatchError("the public key is not Base64: $e")
-            }
-        if (key.size != KEY_SIZE || key[0].toInt() != UNCOMPRESSED)
-            throw PatchError("the public key is not one of `overdub keygen`")
+            pointOf(publicKey) ?: throw PatchError("the public key is not one of `overdub keygen`")
         return verify(listOf(bytesOf(number), payload), signature, key)
+    }
+
+    /** The place of the key that has signed it, -1 if it is none of them. */
+    fun signerIn(publicKeys: List<String>): Int {
+        // A later version may give the other bits a meaning that must not be ignored.
+        if (number and (BACK or (BACK - 1)).inv() != 0L)
+            throw PatchError("the update needs a newer version of Overdub in the app")
+        return publicKeys.indexOfFirst(::isFrom)
     }
 
     fun toByteArray(): ByteArray =
@@ -50,6 +53,19 @@ class SignedUpdate(val signature: ByteArray, val number: Long, val payload: Byte
 
         /** Added to the number of an update that takes others back. */
         const val BACK = 1L shl 56
+
+        /** Null if this is not the point of a key in Base64. */
+        internal fun pointOf(publicKey: String): ByteArray? {
+            val key =
+                try {
+                    Base64.decode(publicKey)
+                } catch (_: IllegalArgumentException) {
+                    return null
+                }
+            return key.takeIf {
+                it.size == KEY_SIZE && it[0].toInt() == UNCOMPRESSED && isOnCurve(it)
+            }
+        }
 
         /** The number without flags. */
         fun orderOf(number: Long): Long = number and (BACK - 1)

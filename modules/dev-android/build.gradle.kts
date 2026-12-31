@@ -18,6 +18,11 @@ afterEvaluate {
     publishing.publications.create<MavenPublication>("release") { from(components["release"]) }
 }
 
+kotlin.compilerOptions.optIn.addAll(
+    "at.quickme.overdub.OverdubInternalApi",
+    "at.quickme.overdub.OverdubCompilerApi",
+)
+
 dependencies {
     api(project(":overdub-apk"))
     api(project(":overdub-dev"))

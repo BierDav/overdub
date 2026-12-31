@@ -28,6 +28,8 @@ internal class UpdateFile(private val signed: SignedUpdate, file: Path? = null) 
         else signed.payload
     val universal = if (payload === signed.payload) index else UniversalUpdate.of(payload)
     val isSigned = signed.signature.isNotEmpty()
+    /** What `Updates.running` says in an app with it. */
+    val number: Long = signed.order
     val published: Instant = Instant.ofEpochMilli(signed.order)
     val module: Module = Overdub.inspect(unpacked ?: payload)
     val build: String = module.hostId
@@ -64,7 +66,7 @@ internal class Inspect : CliktCommand(name = "inspect") {
         val m = update.module
         echo("for build   ${update.build} (${m.label})")
         echo("signed      ${if (update.isSigned) "yes, `overdub verify` checks by whom" else "no"}")
-        if (update.isSigned) echo("published   ${update.published}")
+        if (update.isSigned) echo("published   ${update.published}, number ${update.number}")
         echo("size        ${update.payload.size} bytes")
         echo("replaces    ${m.entries.size / 2} functions of the app")
         echo(
