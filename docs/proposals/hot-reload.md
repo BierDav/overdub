@@ -84,14 +84,14 @@ val controls = providers.gradleProperty("controls").orNull == "true"
 kotlin.sourceSets.commonMain {
     kotlin.srcDir(if (controls) "src/controls/kotlin" else "src/plain/kotlin")
     if (controls) dependencies {
-        implementation("at.quickme.overdub:overdub-dev-ui:0.1.0-beta.9")
+        implementation("at.quickme.overdub:overdub-dev-ui:0.1.0-beta.10")
     }
 }
 ```
 
 Put the [frame wrapper](../../README.md#built-in-controls) in `src/controls/kotlin/Root.kt`. In `src/plain/kotlin/Root.kt`, use the same package and declare `@Composable fun Root() { App() }`. Call `Root()` from the platform entry points. Set `ORG_GRADLE_PROJECT_controls=true` for the development app and CLI only. Leave it unset for release builds.
 
-For a separate Android app module, use `debugImplementation("at.quickme.overdub:overdub-dev-ui:0.1.0-beta.9")` instead, with those two files under `src/debug/kotlin` and `src/release/kotlin`. The app module must be able to access the generated `OverdubApp` and your UI. The Android Gradle plugin selects the sources for each build type.
+For a separate Android app module, use `debugImplementation("at.quickme.overdub:overdub-dev-ui:0.1.0-beta.10")` instead, with those two files under `src/debug/kotlin` and `src/release/kotlin`. The app module must be able to access the generated `OverdubApp` and your UI. The Android Gradle plugin selects the sources for each build type.
 
 ### Placement and input
 
