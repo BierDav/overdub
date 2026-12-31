@@ -18,6 +18,9 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.serialization.json.Json
 
+/** How far a number may be ahead: one day, for time zones that somebody has set wrong. */
+internal const val MAX_AHEAD = 24L * 60 * 60 * 1000
+
 /** For what does not wait for others to try it first. */
 internal val AT_ONCE = Json.encodeToString(Plan(listOf(Step(Plan.EVERYBODY, hours = 0))))
 
@@ -113,7 +116,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         val rollouts = offered(app, if (isApk) null else MAIN_TRACK, build, since)
         // It has to go back before it gets anything newer: a later update may crash, and then the
         // app returns to this one, and refuses the way back because its number is too small.
-        // Asked after the others, so that nothing newer can be among them if this comes too late.
+        // One that arrives after we have asked for it comes with the next check.
         // A withdrawal goes first: who signed the way back may be the reason for it.
         if (end != null && report.running != null && report.running < end.rollout.number)
             return@use offer(listOf(end), build, report, time)
@@ -799,8 +802,6 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         private const val MOVED_ON = "The rollout has changed in the meantime. Look at it again."
 
         private const val MAX_TRACE = 6_000
-        /** One day, for time zones that somebody has set wrong. */
-        private const val MAX_AHEAD = 24L * 60 * 60 * 1000
         private const val MAX_TITLE = 120
         private const val BATCH = 500
         private const val NAME = 32

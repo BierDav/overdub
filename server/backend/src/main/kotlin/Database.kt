@@ -53,56 +53,66 @@ class Database(url: String) : AutoCloseable {
                     it.execute(if (isSqlite) table else table.replace("BLOB", "BYTEA"))
                 }
             }
-            Transaction(connection).rejectUnknownFlags()
             connection.commit()
+            // each time some of them, or a server that is stopped while it starts would never end
+            while (Transaction(connection).rejectSome() > 0) connection.commit()
         }
     }
 
     /**
-     * Updates with a flag that no app knows. An earlier server took them, and then no number was
-     * higher: whoever had stolen a key could stop its owner that way. They stay, so that the owner
-     * sees what has happened. With a negative number nobody gets them, and they block nothing.
+     * Updates that this version would not take: those with a flag that no app knows, and those with
+     * a number that is far ahead. An earlier server took them, and then no number was higher:
+     * whoever had stolen a key could stop its owner that way. They stay, so that the owner sees
+     * what has happened. With a negative number nobody gets them, and they block nothing.
      */
-    private fun Transaction.rejectUnknownFlags() {
-        do {
-            val rejected =
-                query(
-                    """SELECT id, number, app FROM rollouts WHERE number >= ?
-                    OR number < 0 AND (state <> ? OR reason IS NULL) LIMIT 1000""",
-                    SignedUpdate.BACK,
-                    State.REPLACED.name,
-                ) {
-                    Triple(it.getString(1), it.getLong(2), it.getString(3))
-                }
-            for ((id, number, app) in rejected) {
-                // an earlier server may have taken the same one again, or the negative one
-                val free =
-                    generateSequence(-number) { it + 1 }
-                        .first {
-                            count(
-                                "SELECT count(*) FROM rollouts WHERE app = ? AND number = ?",
-                                app,
-                                it,
-                            ) == 0
-                        }
-                val reason =
-                    "Rejected, nobody gets it: no app knows what its number $number means. " +
-                        "If it is not yours, somebody has your key."
-                run(
-                    "UPDATE rollouts SET number = ?, state = ?, reason = ? WHERE id = ?",
-                    if (number > 0) free else number,
-                    State.REPLACED.name,
-                    reason,
-                    id,
-                )
-                run(
-                    "INSERT INTO events (rollout, happened_at, who, what) VALUES (?, ?, NULL, ?)",
-                    id,
-                    System.currentTimeMillis(),
-                    "rejected",
-                )
+    private fun Transaction.rejectSome(): Int {
+        // while one server replaces another, two may start at once and choose the same numbers
+        if (!isSqlite) run("LOCK TABLE rollouts IN SHARE ROW EXCLUSIVE MODE")
+        val time = System.currentTimeMillis()
+        // The clock of the server may be behind now, but was right when it took the update.
+        val rejected =
+            query(
+                """SELECT id, number, app FROM rollouts WHERE number >= ?
+                OR number > ? AND number > created_at + ?
+                OR number < 0 AND (state <> ? OR reason IS NULL) LIMIT 1000""",
+                SignedUpdate.BACK,
+                time + MAX_AHEAD,
+                MAX_AHEAD,
+                State.REPLACED.name,
+            ) {
+                Triple(it.getString(1), it.getLong(2), it.getString(3))
             }
-        } while (rejected.isNotEmpty())
+        for ((id, number, app) in rejected) {
+            // Its own may be taken: an earlier server that ran in between took the same update once
+            // more. None ever took one from here to 0, so there is always room.
+            val free =
+                one(
+                    """SELECT number + 1 AS free FROM rollouts WHERE app = ? AND number BETWEEN ? AND -1
+                    ORDER BY number DESC LIMIT 1""",
+                    app,
+                    -SignedUpdate.BACK,
+                ) {
+                    it.getLong("free")
+                } ?: -SignedUpdate.BACK
+            val why =
+                if (number in 0 until SignedUpdate.BACK)
+                    "its number $number is far ahead, and nothing could follow it"
+                else "no app knows what its number $number means"
+            run(
+                "UPDATE rollouts SET number = ?, state = ?, reason = ? WHERE id = ?",
+                if (number > 0) free else number,
+                State.REPLACED.name,
+                "Rejected, nobody gets it: $why. If it is not yours, somebody has your key.",
+                id,
+            )
+            run(
+                "INSERT INTO events (rollout, happened_at, who, what) VALUES (?, ?, NULL, ?)",
+                id,
+                time,
+                "rejected",
+            )
+        }
+        return rejected.size
     }
 
     /**
@@ -233,6 +243,7 @@ class Database(url: String) : AutoCloseable {
             CREATE TABLE IF NOT EXISTS events (
                 rollout TEXT NOT NULL REFERENCES rollouts(id) ON DELETE CASCADE,
                 happened_at BIGINT NOT NULL, who TEXT, what TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS events_by_rollout ON events (rollout);
             CREATE TABLE IF NOT EXISTS releases (
                 app TEXT NOT NULL REFERENCES apps(id) ON DELETE CASCADE, build TEXT NOT NULL,
                 name TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY (app, build));

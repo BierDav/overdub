@@ -18,6 +18,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The app as it was shipped, for everybody at once, also against somebody who has stolen the key.
@@ -156,6 +159,64 @@ internal class WithdrawalTest : TestServer() {
         val details = ask<Rollout>("GET", "/rollouts/${rejected.id}")
         assertEquals(1, details.events.count { it.text == "rejected" })
         assertEquals(1, details.builds.size)
+    }
+
+    /** beta.9 did not look at the clock, and nothing could follow. */
+    @Test
+    fun `an update with a number far ahead blocks nobody`() = test {
+        connect()
+        val highest = SignedUpdate.BACK - 1
+        val update = publish()
+        db.use { run("UPDATE rollouts SET number = ? WHERE number = ?", highest, update) }
+        assertEquals(update, device(1))
+        // a second start finds everything done
+        repeat(2) { Database(url).use {} }
+        assertNull(device(2))
+        number += 10
+        withdraw()
+        assertEquals(number, device(1, "running $highest worked"))
+        assertEquals(number, device(2))
+        val rejected = ask<App>("GET", "/apps/shop").rollouts.last()
+        assertEquals(State.REPLACED, rejected.state)
+        assertContains(rejected.reason.orEmpty(), "its number $highest is far ahead")
+        assertEquals(
+            1,
+            ask<Rollout>("GET", "/rollouts/${rejected.id}").events.count { it.text == "rejected" },
+        )
+    }
+
+    /** With SQLite there is only one server for a file. */
+    @Test
+    fun `two servers may start at once with PostgreSQL`() = test {
+        if (url.startsWith("jdbc:sqlite:")) return@test
+        connect()
+        val update = publish()
+        db.use {
+            run(
+                """INSERT INTO rollouts (id, app, title, number, state, step, step_since, plan,
+                created_by, created_at) SELECT 'x' || n, app, title, ? + n, 'DONE', 0, 1, plan,
+                'x', 1 FROM rollouts, generate_series(1, 3000) n WHERE number = ?""",
+                1L shl 57,
+                update,
+            )
+        }
+        withContext(Dispatchers.IO) { repeat(3) { launch { Database(url).use {} } } }
+        assertEquals(3000, db.use { count("SELECT count(*) FROM rollouts WHERE number < 0") })
+        assertEquals(update, device(1))
+    }
+
+    /** Then every number is far ahead, but not of the time when the server took it. */
+    @Test
+    fun `a server whose clock is behind keeps its updates`() = test {
+        connect()
+        val update = publish()
+        val later = System.currentTimeMillis() + 1000.days.inWholeMilliseconds
+        db.use { run("UPDATE rollouts SET number = ?, created_at = ?", later, later - 5) }
+        Database(url).use {}
+        assertEquals(update, device(1))
+        db.use { run("UPDATE rollouts SET created_at = ?", update) }
+        Database(url).use {}
+        assertNull(device(1))
     }
 
     /** The server of before can run in between, and takes the same file once more. */
