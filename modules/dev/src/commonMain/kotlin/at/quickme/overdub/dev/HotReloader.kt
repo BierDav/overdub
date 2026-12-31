@@ -2,6 +2,7 @@ package at.quickme.overdub.dev
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ControlledComposition
+import androidx.compose.runtime.ExperimentalComposeRuntimeApi
 import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.clearCompositionErrors
@@ -10,6 +11,8 @@ import androidx.compose.runtime.invalidateGroupsWithKey
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.tooling.ComposeToolingApi
+import androidx.compose.runtime.tooling.CompositionRegistrationObserver
+import androidx.compose.runtime.tooling.ObservableComposition
 import androidx.compose.runtime.withFrameNanos
 import at.quickme.overdub.Group
 import at.quickme.overdub.Module
@@ -40,7 +43,6 @@ import kotlinx.coroutines.sync.withLock
 class HotReloader
 internal constructor(
     private val host: OverdubHost,
-    private val composition: ControlledComposition,
     private val restart: () -> Unit,
 ) {
     /** A composable function that looks different now. Null is the version in the installed app. */
@@ -105,7 +107,7 @@ internal constructor(
         }
         // Compose drops what it had to run when it crashes, and a changed group that is not on the
         // screen does not bring it back.
-        if (crashed) composition.invalidateAll()
+        if (crashed) invalidateCompositions()
         val crash = drawn()
         if (crash != null) return CrashedChange(crash, goBack(before))
         previous = before
@@ -148,7 +150,7 @@ internal constructor(
             // It worked once. A library may allow that only one time.
             return goBack(base)
         }
-        composition.invalidateAll()
+        invalidateCompositions()
         return drawn() == null || goBack(before)
     }
 
@@ -164,7 +166,7 @@ internal constructor(
                 break
             }
             clearCompositionErrors()
-            composition.invalidateAll()
+            invalidateCompositions()
             if (drawn() == null) return true
         }
         // What Compose kept may not fit any more. A restart can also hide a mistake until the next
@@ -249,7 +251,7 @@ internal constructor(
             try {
                 seen.start()
                 overdubFresh = light.flatMapTo(HashSet()) { it.freshCalls }
-                composition.invalidateAll()
+                invalidateCompositions()
                 // the first frame runs the functions again, the second one starts after that
                 drawn()
             } finally {
@@ -257,8 +259,7 @@ internal constructor(
                 overdubFresh = null
             }
         if (crash != null) return
-        // What did not run is not on the screen, or in a composition of its own like the rows of a
-        // LazyColumn, which only this reaches.
+        // What did not run is not on the screen.
         light.filterNot { it.entry in seen }.forEach { invalidateGroupsWithKey(it.key) }
     }
 
@@ -282,6 +283,27 @@ internal constructor(
         /** Compose's keys come from the source code. This is none of them. */
         const val NO_GROUP = Int.MIN_VALUE
     }
+}
+
+/**
+ * Makes everything on the screen run again and keeps its state. A popup, a dialog, a row of a
+ * LazyColumn and the content of a Scaffold are compositions of their own, which the one around them
+ * does not reach.
+ */
+@OptIn(ExperimentalComposeRuntimeApi::class)
+internal fun invalidateCompositions() {
+    val all = ArrayList<ControlledComposition>()
+    val collect =
+        object : CompositionRegistrationObserver {
+            // Compose holds a lock while it calls this, once for each composition that is alive.
+            override fun onCompositionRegistered(composition: ObservableComposition) {
+                if (composition is ControlledComposition) all += composition
+            }
+
+            override fun onCompositionUnregistered(composition: ObservableComposition) = Unit
+        }
+    for (recomposer in Recomposer.runningRecomposers.value) recomposer.observe(collect)?.dispose()
+    all.forEach { it.invalidateAll() }
 }
 
 /**
@@ -321,5 +343,5 @@ fun rememberHotReloader(host: OverdubHost, restart: () -> Unit): HotReloader {
     // for its layout inspector.
     currentComposer.collectParameterInformation()
     val composition = currentComposer.composition
-    return remember(host, composition) { HotReloader(host, composition, restart) }
+    return remember(host, composition) { HotReloader(host, restart) }
 }
