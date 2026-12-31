@@ -2,6 +2,7 @@ package at.quickme.overdub.gradle
 
 import java.io.File
 import java.lang.ref.SoftReference
+import java.lang.reflect.InvocationTargetException
 import java.net.URLClassLoader
 import java.security.MessageDigest
 import org.gradle.api.Action
@@ -114,6 +115,9 @@ abstract class DevCompare : DefaultTask() {
                     round.get().started,
                 ) as String?
             if (error != null) throw org.gradle.api.GradleException(error)
+        } catch (e: InvocationTargetException) {
+            // Gradle shows only the message, and this one has none.
+            throw org.gradle.api.GradleException("The comparison failed: ${e.targetException}", e)
         } finally {
             thread.contextClassLoader = old
         }

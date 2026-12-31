@@ -105,6 +105,7 @@ when (Updates.check().kind) {
 - Hot reload shows a change in a function whose result is remembered, as in `remember { title() }`, also through other functions, interfaces and modules. The same goes for rows of a list, drawings and `derivedStateOf`. Only that value is made again, so counters and open pages stay, also when you undo the edit. Before, the old value stayed on the screen. See the [limits](docs/proposals/hot-reload.md#limits). Real updates do not change.
 - After something killed `overdub dev`, its Gradle kept building every save. The next `overdub dev` or `overdub share --live` in that checkout now [ends it first](docs/proposals/hot-reload.md#how-it-works).
 - If a hot reload build fails because of the code, the controls show the errors of the compiler with file and line. `overdub share --live` does not send them. Update both `overdub` and the app.
+- On Windows a save now and then did not show in hot reload, because `:overdubCompareDesktop` failed with an `InvocationTargetException`. Windows does not replace the update in the moment when `overdub dev` looks for a new one, so Gradle now tries again for up to five seconds. If the comparison fails for another reason, the message now names it.
 
 ## 0.1.0-beta.9 (2026-12-30)
 

@@ -7,6 +7,7 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.File
 import java.io.PrintStream
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -29,6 +30,29 @@ object DevCompiler {
         output.mkdirs()
         cache.mkdirs()
         return Comparison(arguments, cache, verbose).run(compiled)
+    }
+}
+
+/**
+ * Puts this file in the place of [target]. Windows refuses that while somebody has the old one
+ * open, even if only to ask for its time, as `overdub dev` does every few milliseconds. That is
+ * over in a moment, so try again until [patience] milliseconds have passed.
+ */
+internal fun File.replace(target: File, patience: Long = 5_000) {
+    val end = System.nanoTime() + patience * 1_000_000
+    while (true) {
+        try {
+            Files.move(
+                toPath(),
+                target.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+            return
+        } catch (e: AccessDeniedException) {
+            if (System.nanoTime() > end) throw e
+            Thread.sleep(5)
+        }
     }
 }
 
@@ -194,12 +218,7 @@ private class Comparison(
             }
         }
         // The CLI watches the update while Gradle runs. Never expose a speculative comparison.
-        Files.move(
-            pending.toPath(),
-            output.toPath(),
-            StandardCopyOption.ATOMIC_MOVE,
-            StandardCopyOption.REPLACE_EXISTING,
-        )
+        pending.replace(output)
         return null
     }
 
