@@ -157,7 +157,10 @@ class UpdateTest {
             "could not check what changed in the Xcode project, because Git",
         )
         git("init", "--quiet")
-        assertFalse(note in run("--check").output, "the release is not in Git yet")
+        run("--check").output.let {
+            assertFalse(note in it, it)
+            assertContains(it, "because Git does not have the commit of 1")
+        }
         commit()
         assertFalse(note in run("--check").output, "nothing has changed")
         write("shared/App.kt", "b".toByteArray())
@@ -190,6 +193,7 @@ class UpdateTest {
         val head = ProcessBuilder("git", "rev-parse", "HEAD").directory(dir).start()
         write(".git/shallow", head.inputStream.readBytes())
         assertContains(run("--check").output, "set fetch-depth: 0")
+        assertContains(run("--check", "--store-file", "ios").output, "'ios' fits no file in Git")
     }
 
     @Test
@@ -226,10 +230,30 @@ class UpdateTest {
             run("--check", "--store-file", "*.properties").output,
             note + "gradle.properties, ios/App/logo.png, ios/project.yml\n",
         )
+        for (pattern in listOf("**/gradle.properties", "gradle.{properties,xml}")) assertContains(
+            run("--check", "--store-file", pattern).output,
+            note + "gradle.properties, ",
+        )
+        // A pattern with a mistake in it would never say anything.
+        for (pattern in listOf("ios", "./gradle.properties", "/ios/**", "gradel.properties")) {
+            val all = arrayOf("--check", "--fail-on-store-files", "--store-file", pattern)
+            assertContains(run(*all).output, "--store-file '$pattern' fits no file in Git")
+        }
+        assertContains(run("--store-file", "[").output, "--store-file '[' is no pattern")
+        // Not the source of an Xcode project, also if it is gone.
+        val docs = File(dir, "docs/project.yml")
+        docs.delete()
+        assertFalse("docs/project.yml" in run("--check").output)
+        write("docs/project.yml", "pages: 2\n".toByteArray())
+
         // A squash has lost the commit: then the one with the files of the release has to do.
         write("shared/overdub/1/iosArm64.commit", ("0".repeat(40) + "\n").toByteArray())
         commit()
-        assertContains(run("--check").output, note + "ios/App/logo.png\n")
+        run("--check").output.let {
+            assertContains(it, "does not have the commit of the store build of 1")
+            assertContains(it, note + "ios/App/logo.png\n")
+        }
+        assertEquals(1, run("--check", "--fail-on-store-files").statusCode)
         write("shared/overdub/1/iosArm64.commit", (git("rev-parse", "HEAD") + "\n").toByteArray())
         fun checked() = run("--check", "--fail-on-store-files")
         assertFalse(note in checked().output)

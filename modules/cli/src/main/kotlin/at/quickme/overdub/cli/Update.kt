@@ -15,6 +15,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
 import java.io.File
 import java.nio.file.Path
+import java.util.regex.PatternSyntaxException
 
 internal class Update : CliktCommand(name = "update") {
     override fun help(context: Context) =
@@ -48,6 +49,12 @@ internal class Update : CliktCommand(name = "update") {
         val root = project.toFile().canonicalFile
         val publication = Publication(root)
         publication.begin()
+        val store =
+            try {
+                Unchecked(root, storeFiles)
+            } catch (e: PatternSyntaxException) {
+                throw UsageError("--store-file '${e.pattern}' is no pattern: ${e.description}")
+            }
         val kept = keptApps(root)
         val apps = chosen(kept)
         // Only what this run says may be published, and nothing of an older one.
@@ -88,7 +95,7 @@ internal class Update : CliktCommand(name = "update") {
         echo(verdict(results))
         val back = takeBack(results)
         if (back != null) echo(back)
-        val unchecked = Unchecked(root, storeFiles).notes(apps)
+        val unchecked = store.notes(apps)
         unchecked.forEach { echo(it) }
         val text =
             listOfNotNull(verdict(results), back?.let(::escaped)) +

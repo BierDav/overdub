@@ -3,6 +3,7 @@ package at.quickme.overdub.cli
 import java.io.File
 import java.nio.file.FileSystems
 import java.nio.file.Path
+import java.nio.file.PathMatcher
 
 /**
  * What only a store build can change and Overdub does not compare: the Xcode project and the module
@@ -27,19 +28,32 @@ internal class Unchecked(private val root: File, own: List<String> = emptyList()
                     problem +
                         "this clone does not have the full history. With actions/checkout, set fetch-depth: 0."
                 )
-                .filter { files.any { path -> known.any { it.has(path) } } }
+                .filter { files.any { path -> known.any { it.has(path) } } } + unused()
         // Often a file has changed since all of the releases.
         val releases = LinkedHashMap<List<String>, LinkedHashSet<String>>()
+        val unknown = LinkedHashSet<String>()
+        val replaced = LinkedHashSet<String>()
         for ((release, targets) in apps.groupBy { it.release }) {
-            val changed = targets.flatMap(::changed).distinct().sorted()
+            val checked = targets.filter { kindsOf(it.target).isNotEmpty() }
+            if (checked.any(::hasLostCommit)) replaced += release
+            val answers = checked.map(::changed)
+            if (null in answers) unknown += release
+            val changed = answers.filterNotNull().flatten().distinct().sorted()
             if (changed.isNotEmpty()) releases.getOrPut(changed, ::LinkedHashSet).add(release)
         }
-        // Its files are from the server, and Git does not know the commit that it is from.
-        val lost = apps.filter { kindsOf(it.target).isNotEmpty() && it.isDownloaded }
-        val unknown = lost.filter { commitOf(it).isEmpty() }.map { it.release }.distinct()
-        val notes =
-            if (unknown.isEmpty()) emptyList()
-            else listOf(problem + "it does not have the commit of ${unknown.joinToString()}.")
+        val notes = buildList {
+            if (unknown.isNotEmpty())
+                add(problem + "Git does not have the commit of ${unknown.joinToString()}.")
+            val rest = replaced - unknown
+            if (rest.isNotEmpty())
+                add(
+                    "Git does not have the commit of the store build of ${rest.joinToString()}, perhaps " +
+                        "because of a squash. So Overdub compares $names with the commit that " +
+                        "brought the files of the release, and does not see a change before that. " +
+                        "Write a commit with the same code into the .commit file of the release."
+                )
+            addAll(unused(releases.keys.flatten()))
+        }
         return notes +
             releases.map { (changed, since) ->
                 val more = if (changed.size > SHOWN) " and ${changed.size - SHOWN} more" else ""
@@ -52,17 +66,18 @@ internal class Unchecked(private val root: File, own: List<String> = emptyList()
     private fun String.printable() = map { if (it.isISOControl()) '?' else it }.joinToString("")
 
     /** Each target has a manifest of its own, which can come from another computer and commit. */
-    private fun changed(app: KeptApp): List<String> {
-        val kinds =
-            kindsOf(app.target).ifEmpty {
-                return emptyList()
-            }
+    private fun changed(app: KeptApp): List<String>? {
         val since =
             commitOf(app).ifEmpty {
-                return emptyList()
+                return null
             }
-        return git.changedSince(since).filter { path -> kinds.any { it.has(path) } }
+        val kinds = kindsOf(app.target)
+        return git.changedSince(since)?.filter { path -> kinds.any { it.has(path) } }
     }
+
+    private fun builtFrom(app: KeptApp) = app.commit.takeIf { it.isFile }?.readText()?.trim()
+
+    private fun hasLostCommit(app: KeptApp) = builtFrom(app)?.let(git::knows) == false
 
     /**
      * The files of the release often come to Git later than what is in the store, so the commit of
@@ -70,21 +85,39 @@ internal class Unchecked(private val root: File, own: List<String> = emptyList()
      *
      * @return empty if a release is not in Git yet, so there is nothing to compare with
      */
-    private fun commitOf(app: KeptApp): String {
-        val built = app.commit.takeIf { it.isFile }?.readText()?.trim()
-        return built?.takeIf(git::knows) ?: git.lastChangeOf(app.manifest)
-    }
+    private fun commitOf(app: KeptApp): String =
+        builtFrom(app)?.takeIf(git::knows) ?: git.lastChangeOf(app.manifest)
 
     private class Kind(val text: String, val has: (String) -> Boolean)
 
     private val xcode = Kind("the Xcode project", ::isOfXcode)
     private val android = Kind("the module of the Android app", ::isOfAndroidApp)
 
+    private val patterns = own.associateWith { pattern ->
+        // as in a .gitignore, `**/` is also the top itself
+        listOf(pattern, pattern.removePrefix("**/")).distinct().map {
+            FileSystems.getDefault().getPathMatcher("glob:$it")
+        }
+    }
+
+    private fun List<PathMatcher>.fit(path: String) = any { it.matches(Path.of(path)) }
+
+    /** With a mistake in it, a pattern would never name anything. */
+    private fun unused(changed: List<String> = emptyList()) =
+        patterns
+            .filterValues { all -> (files + changed).none { all.fit(it) } }
+            .keys
+            .map { pattern ->
+                "--store-file '$pattern' fits no file in Git. The pattern starts at the top of the " +
+                    "repository. For all files in a folder, write 'folder/**'."
+            }
+
     private val more =
-        own.map { FileSystems.getDefault().getPathMatcher("glob:$it") }
+        patterns.values
+            .flatten()
             .takeIf { it.isNotEmpty() }
             ?.let { all ->
-                Kind("your own files") { path -> all.any { it.matches(Path.of(path)) } }
+                Kind("your own files") { all.fit(it) }
             }
 
     private fun kindsOf(target: String) =
@@ -103,7 +136,9 @@ internal class Unchecked(private val root: File, own: List<String> = emptyList()
         val file = File(top, path)
         return name == "Project.swift" ||
             (name == "project.yml" || name == "project.yaml") &&
-                (!file.isFile || file.useLines { all -> all.any { it.startsWith("targets:") } })
+                (if (file.isFile) file.readText() else git.deleted(path)).lines().any {
+                    it.startsWith("targets:")
+                }
     }
 
     /** The folders with an Xcode project, but not one that has Gradle modules in it, too. */

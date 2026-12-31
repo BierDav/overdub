@@ -76,11 +76,24 @@ abstract class KeepRelease : DefaultTask() {
             overwrite = true,
         )
         // The same build again, from a later commit, does not change what is in the store.
+        val commit = commitOf(dir)
+        val source = File(dir, "${target.get()}.commit")
         if (isNew) {
-            val commit = commitOf(dir)
-            val source = File(dir, "${target.get()}.commit")
-            if (commit == null) source.delete() else source.writeText(commit + "\n")
-        }
+            if (commit == null) {
+                source.delete()
+                logger.warn(
+                    "Overdub: something is not committed, or Git gives no answer, so " +
+                        "${release.get()} does not know the commit of this build. `overdub update` " +
+                        "can then miss a change in the Xcode project or the Android app. If this " +
+                        "build goes to the store, commit everything, delete $kept and run this " +
+                        "task again."
+                )
+            } else source.writeText(commit + "\n")
+        } else if (commit != null && source.isFile && source.readText().trim() != commit)
+            logger.lifecycle(
+                "Overdub: $source still has the commit of the first build. If this one is in the " +
+                    "store instead, write $commit into it."
+            )
         logger.lifecycle("Overdub: keep $dir in Git, updates of ${release.get()} need it")
     }
 
