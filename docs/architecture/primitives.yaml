@@ -280,6 +280,7 @@ primitives:
       - docs/proposals/rollouts.md
     adrs:
       - docs/decisions/0010-optional-deployment-server.md
+      - docs/decisions/0026-keep-the-key.md
 
   - id: release
     group: delivery
