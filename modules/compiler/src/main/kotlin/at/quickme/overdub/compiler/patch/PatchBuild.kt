@@ -387,6 +387,14 @@ internal fun OverdubExtension.patch(
                 }
                 .toSet()
         var again = false
+        // Only an init block sets it, and in a running app that has already run. Without a block it
+        // is a field of Compose that its getter fills.
+        for (p in np) if (p.backingField?.initializer == null && !p.isLateinit) {
+            val c = p.parentClassOrNull ?: continue
+            if (c.declarations.none { it is IrAnonymousInitializer }) continue
+            again = interp.add(c) || again
+            notes.add("object ${c.name} is replaced: ${p.name} has no start value of its own")
+        }
         for (c in own) if (c.kind == ClassKind.OBJECT && c !in interp)
             order[plain[c]!!]?.let { old ->
                 for ((_, w) in s0.initDiff(old, s0.seq(c.declarations)) { it.prop in np }) {

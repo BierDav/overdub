@@ -171,8 +171,19 @@ internal class Build(
     fun run(classes: File, patched: Boolean, patch: File = this.patch): String =
         Compiler.classLoader(classes).use { loader ->
             if (patched) Compiler.install(loader, patch.readBytes(), "sample.Host")
-            loader.loadClass("sample.AppKt").getMethod("result").invoke(null) as String
+            result(loader)
         }
+
+    /** Installs the patch into the app after it has already run `result()`. */
+    fun runBeforeAndAfter(): String =
+        Compiler.classLoader(host).use { loader ->
+            result(loader)
+            Compiler.install(loader, patch.readBytes(), "sample.Host")
+            result(loader)
+        }
+
+    private fun result(loader: ClassLoader) =
+        loader.loadClass("sample.AppKt").getMethod("result").invoke(null) as String
 
     private fun File.write(text: String) {
         parentFile.mkdirs()

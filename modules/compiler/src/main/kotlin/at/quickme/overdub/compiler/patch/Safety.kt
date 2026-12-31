@@ -285,7 +285,10 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             if (f is IrConstructor) ctor(f.parentAsClass, emptyList())
             else if (f.isSusp || f.parameters.any { it.name.asString() == "\$composer" })
                 return r.bad("calls ${f.name}")
-            if (f is IrSimpleFunction && f.isDefaultAccessor()) return
+            if (f is IrSimpleFunction && f.isDefaultAccessor()) {
+                if (f === p?.setter) r.bad("sets ${p.name}")
+                return
+            }
             if (f.body == null) r.bad("calls ${f.name}") else run(f.body!!)
         }
 
@@ -449,6 +452,11 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                 for (v in reach.versions[f].orEmpty()) if (seen.add(v)) entered(v)
             if (g.isApp(f)) {
                 r.calls.add(f)
+                // An object that nobody else has yet can change without an effect.
+                val receiver = f.dispatchReceiverParameter?.let { a[it.indexInParameters] }
+                if (p != null && f === p.setter && f.isDefaultAccessor())
+                    if (p.isStat() || receiver == null || isShared(receiver))
+                        r.bad("sets ${p.name}")
                 if (p != null && p.isStat()) {
                     read(p)
                     if (p.isDelegated) r.bad("reads the delegated ${p.name}")

@@ -110,6 +110,51 @@ class StartOrderTest {
         assertContains(message, "the order of count and other changed")
     }
 
+    /** An app with an object whose `count` has its value from [count] or from the init block. */
+    private fun counting(count: String, start: String, show: String = "count") =
+        """
+        var calls = 0
+        fun next() = ++calls
+        class Box { var calls = 0 }
+        val box = Box()
+        fun Box.next() = ++calls
+        ${app(count, "init { $start }", show = show)} + calls + box.calls
+        """
+
+    private val setByBlock = counting("var count: Int", "count = 7")
+
+    @Test
+    fun `a start value of an object that goes away`() {
+        val gone = counting("", "box", show = "toString().length.coerceAtMost(0)")
+        for (old in listOf("next()", "box.next()", "next().let { 5 }")) for (new in
+            listOf(setByBlock, gone)) assertPatchMatchesNative(
+            counting("var count = $old", "count += 1"),
+            new,
+            Build.DEFAULTS,
+        )
+    }
+
+    /** There, the init block of the installed object is already over. */
+    @Test
+    fun `a start value of an object that goes away while the app runs`() {
+        for (old in listOf("5", "\"ab\".length", "next()")) {
+            val build = Build(counting("var count = $old", "count += 1"))
+            build.compileHost()
+            build.compilePatch(setByBlock)
+            assertContains(build.runBeforeAndAfter(), Regex("^7"), old)
+        }
+    }
+
+    @Test
+    fun `a start value of a file that goes away`() {
+        val calls = "var calls = 0\nfun next() = ++calls\n"
+        val app = Build(calls + "val first = next()\nfun result() = \"\" + calls")
+        app.compileHost()
+        val message =
+            app.compilePatch(calls + "fun result() = \"now \" + calls", expectSuccess = false)
+        assertContains(message, "first was removed, but computing it had an effect")
+    }
+
     /** On the JVM it is there for others as soon as the constructor above it has run. */
     @Test
     fun `an object that others use while it starts`() {

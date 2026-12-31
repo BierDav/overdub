@@ -203,7 +203,9 @@ class SurfaceExtension(private val options: Options) : IrGenerationExtension {
         }
         for (entry in single) {
             val p = FqName(entry.substringBefore('/'))
-            if (p.asString() !in packages) callables(p, Name.identifier(entry.substringAfter('/')))
+            val n = Name.identifier(entry.substringAfter('/'))
+            // The loop below leaves out what asks for permission.
+            if (p.asString() !in packages || asks(p, n)) callables(p, n)
         }
         val names = LibraryNames(pluginContext)
         for (p in packages) {
