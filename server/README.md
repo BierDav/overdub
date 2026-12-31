@@ -54,7 +54,7 @@ The application at the provider needs the scope `identities` and refresh tokens,
 
 ## Use it in an app
 
-1. Connect the app in the console and paste its public key, the first of `publicKeys` in the build file. If you ever have to publish with the backup key, change it in the settings of the app first.
+1. Connect the app in the console and paste its public key, the first of `publicKeys` in the build file. If the first key is ever lost or stolen, enter that of the backup key in the settings of the app, and follow [the list for that day](../README.md#the-two-keys).
 2. Use the address that the console shows, `https://overdub.example.com/<app>`, as `server` in `overdub { }`.
 3. Publish. In GitHub Actions no token is needed, only `permissions: id-token: write`:
 
@@ -64,6 +64,8 @@ overdub publish --key overdub.key --server https://overdub.example.com/shop
 ```
 
 For one app, `publish` takes the exact files from the last successful `overdub update`. If several apps share the project or two computers build different targets, pass the files for one app explicitly, for example `overdub publish desktop.ovd iosArm64.ovd --key overdub.key --server https://overdub.example.com/shop`.
+
+`overdub withdraw <build> --key overdub.key --server …` brings the shipped app back for everybody at once, without the steps of the plan. It needs your key and takes the place of the rollout that runs, so name all of its builds.
 
 Taking a rollout back returns to the app as it was shipped, also without earlier updates. If you have published some, pass the last one with `--before old/update.ovd`, one for each build.
 

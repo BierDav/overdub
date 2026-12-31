@@ -488,6 +488,43 @@ internal class RolloutTest : TestServer() {
     }
 
     @Test
+    fun `a withdrawal reaches everybody at once, whatever the plan says`() = test {
+        connect(Plan(listOf(Step(1, approval = true), Step(100)), Stop(devices = 0)))
+        publish(BUILD, OTHER)
+        act("resume")
+        number += 10
+        val sent = publish(listOf(signed(BUILD, number)), to = "withdrawals")
+        assertEquals(HttpStatusCode.OK, sent.status, sent.bodyAsText())
+        assertTrue((1..50).all { device(it) == number })
+        assertEquals(State.DONE, rollout().state)
+        assertTrue((1..50).all { device(it, build = OTHER) != number })
+        val last = get("/shop/rollouts/last", "Authorization" to "Bearer ${token()}")
+        assertEquals("$number", last.bodyAsText())
+        assertEquals(HttpStatusCode.Unauthorized, get("/shop/rollouts/last").status)
+
+        val content = signed(BUILD, number + 10, UPDATE.hexToByteArray())
+        val refused = publish(listOf(content), to = "withdrawals")
+        assertContains(refused.bodyAsText(), "Only the app as it was shipped")
+        val back = signed(BUILD, number + 11 or SignedUpdate.BACK)
+        val both = publish(listOf(signed(BUILD, number + 10), back), to = "withdrawals")
+        assertContains(both.bodyAsText(), "Only the app as it was shipped")
+    }
+
+    /** The way back can contain anything, and the same key has signed it. */
+    @Test
+    fun `a withdrawal comes before the way back of an update that was taken back`() = test {
+        connect()
+        val update = publish()
+        device(1)
+        device(1, "running $update worked")
+        act("undo")
+        assertEquals(update + 1 or SignedUpdate.BACK, device(1, "running $update worked"))
+        number += 10
+        publish(listOf(signed(BUILD, number)), to = "withdrawals")
+        assertEquals(number, device(1, "running $update worked"))
+    }
+
+    @Test
     fun `what is no check-in changes nothing`() = test {
         connect()
         assertEquals("check-in 1", get("/shop/$BUILD/latest").bodyAsText())

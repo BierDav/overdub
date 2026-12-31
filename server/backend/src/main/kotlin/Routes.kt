@@ -7,6 +7,7 @@ import at.quickme.overdub.console.Name
 import at.quickme.overdub.console.NewToken
 import at.quickme.overdub.console.Plan
 import at.quickme.overdub.console.Problem
+import at.quickme.overdub.console.Rollout
 import at.quickme.overdub.console.Seen
 import at.quickme.overdub.console.Session
 import at.quickme.overdub.console.State
@@ -137,16 +138,30 @@ fun Application.overdub(
                 "“${rollout.title}” goes out: ${settings.address}/#/rollouts/${rollout.id}"
             )
         }
-        post("/{app}/rollouts") {
+        suspend fun RoutingContext.publish(isWithdrawal: Boolean): Rollout {
             val who = publisher()
             val title = call.request.queryParameters["title"].orEmpty()
             // each of them may take a lot of memory, so the others wait
-            val rollout = uploads.withPermit {
+            return uploads.withPermit {
                 val files =
                     withTimeoutOrNull(UPLOAD_TIME) { files(call.receiveChannel()) }
                         ?: throw Refused("The upload took too long.", 408)
-                rollouts.publish(part("app"), title, files, who)
+                rollouts.publish(part("app"), title, files, who, isWithdrawal = isWithdrawal)
             }
+        }
+        get("/{app}/rollouts/last") {
+            publisher()
+            call.respondText("${rollouts.last(part("app"))}")
+        }
+        // a path of its own, so that a server from before refuses it and does not begin with 1 %
+        post("/{app}/withdrawals") {
+            val rollout = publish(isWithdrawal = true)
+            call.respondText(
+                "“${rollout.title}” is for everybody: ${settings.address}/#/rollouts/${rollout.id}"
+            )
+        }
+        post("/{app}/rollouts") {
+            val rollout = publish(isWithdrawal = false)
             val before = rollouts.all(rollout.app).drop(1).find { it.state != State.UNDONE }
             // easy to forget, and later it is too late
             val note =

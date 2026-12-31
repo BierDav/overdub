@@ -335,6 +335,24 @@ class CliTest {
     }
 
     @Test
+    fun `a withdrawal goes to one place and only for builds that are known`() {
+        val key = File(dir, "overdub.key")
+        release("1.4.0", "host", keys(key))
+        val backup = File(dir, "overdub.backup.key").path
+        val site = File(dir, "site").apply { mkdirs() }.path
+        val server = "http://[::1]:1/x"
+        val withdraw = arrayOf("withdraw", "host", "--project", dir.path, "--key", backup)
+        val retire = "--retire-earlier-keys"
+        assertContains(run(*withdraw, retire).output, "either --from or --server")
+        val both = run(*withdraw, retire, "--from", site, "--server", server)
+        assertContains(both.output, "either --from or --server")
+        assertContains(run(*withdraw, "--server", server).output, retire)
+        val typo = run(*withdraw, "typo", retire, "--server", server)
+        assertContains(typo.output, "is build typo")
+        assertEquals(0, run(*withdraw, retire, "--from", site).statusCode)
+    }
+
+    @Test
     fun `a key is never replaced`() {
         val key = File(dir, "overdub.key")
         run("keygen", key.path)

@@ -47,9 +47,35 @@ internal class DeploymentServer(
             listOf(key.signed(number, file.payload)) +
                 if (undo) listOf(key.signed(number + 1 or SignedUpdate.BACK, back)) else emptyList()
         }
-        val query = "title=" + URLEncoder.encode(title, Charsets.UTF_8)
+        return send("rollouts", title, signed)
+    }
+
+    /** The apps of all [builds] run as they were shipped. There are no steps: everybody gets it. */
+    fun withdraw(builds: List<String>, key: SigningKey): String {
+        val number = nextNumber()
+        val signed = builds.map { key.signed(number, Overdub.nothing(it)) }
+        return send("withdrawals", "Back to the shipped app", signed)
+    }
+
+    /**
+     * The time, or more if the clock of an earlier computer was ahead. That one can belong to a
+     * thief, who must not keep the owner from publishing.
+     */
+    fun nextNumber(): Long {
         val request =
-            HttpRequest.newBuilder(URI("$address/rollouts?$query"))
+            HttpRequest.newBuilder(URI("$address/rollouts/last"))
+                .header("Authorization", "Bearer ${token()}")
+        // a server from before does not say it
+        val last = send(request, isOptional = true)?.trim()?.toLongOrNull() ?: 0
+        // the number after the last one is for taking it back
+        return maxOf(System.currentTimeMillis(), last + 2)
+    }
+
+    private fun send(what: String, title: String, signed: List<ByteArray>): String =
+        send(
+            HttpRequest.newBuilder(
+                    URI("$address/$what?title=" + URLEncoder.encode(title, Charsets.UTF_8))
+                )
                 .header("Authorization", "Bearer ${token()}")
                 .POST(
                     BodyPublishers.ofByteArrays(
@@ -57,8 +83,7 @@ internal class DeploymentServer(
                             signed.flatMap { listOf(bytesOf(it.size), it) }
                     )
                 )
-        return send(request)
-    }
+        )
 
     fun publishApk(metadata: ByteArray, file: java.nio.file.Path): String =
         send(

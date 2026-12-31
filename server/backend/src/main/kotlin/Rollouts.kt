@@ -18,6 +18,9 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.serialization.json.Json
 
+/** For what does not wait for others to try it first. */
+internal val AT_ONCE = Json.encodeToString(Plan(listOf(Step(Plan.EVERYBODY, hours = 0))))
+
 /** Something the caller did wrong, with a message for people. */
 class Refused(message: String, val status: Int = 400, cause: Throwable? = null) :
     Exception(message, cause)
@@ -35,7 +38,11 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     /** What a device has said the last time, and when its signals began to count. */
     private class Before(val number: Long, val since: Long)
 
-    private class File(val name: String, val rollout: Row)
+    /**
+     * @property isShipped the app as it was shipped, so nothing can crash and go back to an older
+     *   one
+     */
+    private class File(val name: String, val rollout: Row, val isShipped: Boolean)
 
     internal val apks = Apks(db)
     internal val releases = KeptReleases(db, now)
@@ -98,17 +105,20 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
         // It has to go back before it gets anything newer: a later update may crash, and then the
         // app returns to this one, and refuses the way back because its number is too small.
         // Asked after the others, so that nothing newer can be among them if this comes too late.
-        query(
-                "SELECT * FROM rollouts WHERE app = ? AND number = ? AND state = ?",
-                app,
-                report.running ?: 0L,
-                State.UNDONE.name,
-                row = ::Row,
-            )
-            .firstOrNull()
-            ?.let {
-                return@use back(it, build)
-            }
+        // Not after a withdrawal: who signed the way back may be the reason for it.
+        val isWithdrawn = rollouts.firstOrNull()?.run { isShipped && rollout.state == State.DONE }
+        if (isWithdrawn != true)
+            query(
+                    "SELECT * FROM rollouts WHERE app = ? AND number = ? AND state = ?",
+                    app,
+                    report.running ?: 0L,
+                    State.UNDONE.name,
+                    row = ::Row,
+                )
+                .firstOrNull()
+                ?.let {
+                    return@use back(it, build)
+                }
         if (isLong) rollouts.firstOrNull()?.let { count(it.rollout, report, before) }
         offer(rollouts, build, report, time)
     }
@@ -116,7 +126,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
     /** The newest first. */
     private fun Transaction.offered(app: String, track: String?, build: String): List<File> =
         query(
-            """SELECT r.*, f.name AS file FROM rollouts r JOIN files f ON f.rollout = r.id
+            """SELECT r.*, f.name AS file, f.label AS label FROM rollouts r JOIN files f ON f.rollout = r.id
             WHERE r.app = ? AND f.build = ? AND f.is_back = 0 AND (r.track = ? OR ? = '')
             ORDER BY r.number DESC LIMIT 20""",
             app,
@@ -124,7 +134,7 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             track.orEmpty(),
             track.orEmpty(),
         ) {
-            File(it.getString("file"), Row(it))
+            File(it.getString("file"), Row(it), it.getString("label").isEmpty())
         }
 
     private fun Transaction.offer(
@@ -311,13 +321,23 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
 
     // ---- publishing
 
-    /** One change: a signed update for every build, and the files that take them back. */
+    /** The highest number of the [app]. The next one has to be higher, whatever the time is. */
+    suspend fun last(app: String): Long = db.use {
+        query("SELECT max(number) FROM rollouts WHERE app = ?", app) { it.getLong(1) }.first()
+    }
+
+    /**
+     * One change: a signed update for every build, and the files that take them back.
+     *
+     * @param isWithdrawal everybody gets it at once, so it can only be the app as it was shipped
+     */
     suspend fun publish(
         app: String,
         title: String,
         files: List<ByteArray>,
         who: String,
         apk: java.io.File? = null,
+        isWithdrawal: Boolean = false,
     ): Rollout {
         val id = UUID.randomUUID().toString()
         val time = now()
@@ -337,6 +357,8 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
             val number =
                 updates.map { it.number }.distinct().singleOrNull()
                     ?: throw Refused("A rollout needs updates that were signed together.")
+            if (isWithdrawal && signed.any { it.isBack || it.label != "" })
+                throw Refused("Only the app as it was shipped can go to everybody at once.")
             val builds = updates.map { it.build }
             if (builds.size != builds.toSet().size)
                 throw Refused("Two updates are for the same build.")
@@ -380,14 +402,15 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
                 untell(before.id)
             }
             add(
-                New(id, app, track, feed, title, number, State.RUNNING, plan, who),
+                if (isWithdrawal) New(id, app, track, feed, title, number, State.DONE, AT_ONCE, who)
+                else New(id, app, track, feed, title, number, State.RUNNING, plan, who),
                 time,
                 signed,
             )
             if (release != null) storeApk(app, id, release, checkNotNull(apk))
             log(id, who, "published")
             // nobody gets it before that, so it is not the same as waiting for the next step
-            if (Json.decodeFromString<Plan>(plan).steps.first().approval) {
+            if (!isWithdrawal && Json.decodeFromString<Plan>(plan).steps.first().approval) {
                 val reason = "The first step needs your approval."
                 val rollout = row(id)
                 move(rollout, State.PAUSED, reason)
@@ -467,7 +490,10 @@ class Rollouts(private val db: Database, private val now: () -> Long = System::c
                 throw Refused("Enter the public key of the app first, in its settings.")
             val update = SignedUpdate.of(file)
             if (!update.isFrom(key))
-                throw Refused("The update is not signed with the key of this app.")
+                throw Refused(
+                    "The update is not signed with the key of this app. If it is your backup key, " +
+                        "first enter its public key in the settings of the app."
+                )
             // Apps take only higher numbers, so nothing could follow until that time has come.
             if (update.order > now() + MAX_AHEAD)
                 throw Refused("The clock of the computer that signed this update is ahead.")

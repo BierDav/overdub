@@ -8,9 +8,7 @@ import at.quickme.overdub.apk.ApkRelease
 import at.quickme.overdub.apk.MAIN_TRACK
 import at.quickme.overdub.apk.TrackInfo
 import at.quickme.overdub.apk.trackOf
-import at.quickme.overdub.console.Plan
 import at.quickme.overdub.console.State
-import at.quickme.overdub.console.Step
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
 import java.io.File
@@ -23,7 +21,6 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 
 /** @property hasMore than [commit]: the computer had changes that nobody else can see */
 class Change(val branch: String, val title: String, val commit: String, val hasMore: Boolean)
@@ -479,7 +476,6 @@ internal constructor(
         val ENDED = 24.hours.inWholeMilliseconds
         val FORGOTTEN = 14.days.inWholeMilliseconds
         val MAIN = TrackInfo(MAIN_TRACK, title = "Main")
-        val AT_ONCE = Json.encodeToString(Plan(listOf(Step(Plan.EVERYBODY, hours = 0))))
     }
 }
 

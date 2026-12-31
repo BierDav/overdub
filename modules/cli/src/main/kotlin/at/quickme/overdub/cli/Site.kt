@@ -180,7 +180,7 @@ internal class Publish : SigningCommand("publish") {
             onlyOneForEachBuild(earlier)
             val old = earlier.associate { it.build to it.payload }
             val shop = DeploymentServer(address)
-            val number = System.currentTimeMillis()
+            val number = shop.nextNumber()
             echo(shop.publish(title ?: lastCommit() ?: "Update", files, signing, old, undo, number))
             echo("Its number is $number.")
         }
@@ -226,17 +226,45 @@ internal class Publish : SigningCommand("publish") {
 
 internal class Withdraw : SigningCommand("withdraw") {
     override fun help(context: Context) =
-        "Takes the updates of a build back. Apps run as they were shipped from the start after their next download on."
+        "Takes the updates of builds back. Apps run as they were shipped from the start after their next download on."
 
-    private val build by argument(help = "the build, see `overdub inspect`")
+    private val builds by
+        argument(
+                "build",
+                help = "the builds, see `overdub inspect`. With --server, name all of the release",
+            )
+            .multiple(required = true)
     private val key by
         option(help = "private key of `overdub keygen`")
             .path(mustExist = true, canBeDir = false)
             .required()
-    private val from by option(help = "folder of the web server").path(mustExist = true).required()
+    private val from by option(help = "folder of the web server").path(mustExist = true)
+    private val server by
+        option(help = "address of an app on a deployment server. Everybody gets it at once")
 
     override fun run() {
-        val site = Site(from)
+        val folder = from
+        val address = server
+        if ((folder == null) == (address == null))
+            throw UsageError("pass either --from or --server")
+        val signing = SigningKey.read(key)
+        if (folder != null) for (build in builds.distinct()) withdraw(build, Site(folder), signing)
+        if (address != null) {
+            // The server does not know which builds there are, and would say that all is well.
+            builds
+                .find { retire && !keys.knows(it) }
+                ?.let {
+                    throw PrintMessage("no release in the folder `overdub` is build $it", 1, true)
+                }
+            builds
+                .mapNotNull { keys.check(it, signing, null, retire) }
+                .distinct()
+                .forEach { echo(it, err = true) }
+            echo(DeploymentServer(address).withdraw(builds.distinct(), signing))
+        }
+    }
+
+    private fun withdraw(build: String, site: Site, signing: SigningKey) {
         val current = site.current(build)
         // To end a key, there does not have to be anything to take back.
         if (current == null && !(retire && keys.knows(build)))
@@ -252,7 +280,6 @@ internal class Withdraw : SigningCommand("withdraw") {
                 true,
             )
         // An update as well, so that nobody without the key can take a repair away from the apps.
-        val signing = SigningKey.read(key)
         keys.check(build, signing, current, retire)?.let { echo(it, err = true) }
         site.publish(build, Overdub.nothing(build), signing, keys.lastOf(build, signing, current))
         echo("build $build runs as it was shipped")

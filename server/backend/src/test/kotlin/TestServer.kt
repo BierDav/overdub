@@ -288,12 +288,17 @@ internal abstract class TestServer {
             )
         }
 
-        suspend fun publish(files: List<ByteArray>, token: String? = null) =
+        suspend fun publish(
+            files: List<ByteArray>,
+            token: String? = null,
+            to: String = "rollouts",
+        ) =
             upload(
                 files
                     .map { ByteBuffer.allocate(4).putInt(it.size).array() + it }
                     .fold(ByteBuffer.allocate(4).putInt(files.size).array(), ByteArray::plus),
                 token,
+                to = to,
             )
 
         suspend fun token(): String =
@@ -305,9 +310,14 @@ internal abstract class TestServer {
                 .name
 
         /** @param body bytes, or a channel for one that takes its time */
-        suspend fun upload(body: Any, token: String? = null, encoding: String? = null) =
+        suspend fun upload(
+            body: Any,
+            token: String? = null,
+            encoding: String? = null,
+            to: String = "rollouts",
+        ) =
             post(
-                "/shop/rollouts?title=Fix",
+                "/shop/$to?title=Fix",
                 body,
                 "Authorization" to "Bearer ${token ?: token()}",
                 "Content-Encoding" to encoding,
