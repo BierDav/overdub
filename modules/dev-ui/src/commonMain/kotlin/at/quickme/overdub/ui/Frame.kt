@@ -25,6 +25,9 @@ internal expect fun PlatformFrame(
 /**
  * Put around the root of an edge-to-edge development window. This must be the only live preview for
  * this process. A link opens review, never a connection.
+ *
+ * @param connectAtStart whether the app connects to the computer that built it without a tap, once
+ *   for every start. Never to a link or another saved server. A stop lasts until the next start.
  */
 @Composable
 fun OverdubDevFrame(
@@ -35,10 +38,11 @@ fun OverdubDevFrame(
     waitTrack: DevWaitTrack = DevWaitTrack.Ticks,
     darkTheme: Boolean = isSystemInDarkTheme(),
     tvMode: DevTvMode = DevTvMode.Overlay,
+    connectAtStart: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val servers = rememberServers(host.devServer ?: host.hostId)
-    val state = remember(host, servers) { Controls(servers, host.devServer) }
+    val state = remember(host, servers) { Controls(servers, host.devServer, connectAtStart) }
     val selected = servers.active
     val visibleLink = incomingLink.takeUnless { tvMode == DevTvMode.Hidden }
     LaunchedEffect(visibleLink) {
@@ -78,8 +82,15 @@ internal enum class Page {
     Details,
 }
 
+/** The name of the server whose key the build contains. */
+internal const val BUILD_COMPUTER = "Build computer"
+
 @Stable
-internal class Controls(val servers: DevServers, val builtIn: String?) {
+internal class Controls(
+    val servers: DevServers,
+    val builtIn: String?,
+    connectAtStart: Boolean = false,
+) {
     var page by mutableStateOf(Page.Closed)
     var removing by mutableStateOf<Server?>(null)
     var invalid by mutableStateOf(false)
@@ -90,6 +101,14 @@ internal class Controls(val servers: DevServers, val builtIn: String?) {
         private set
 
     private var current by mutableStateOf(DevActivity(OFF))
+
+    init {
+        if (connectAtStart && !builtIn.isNullOrEmpty() && servers.isFirstStart()) {
+            review(builtIn, BUILD_COMPUTER)
+            servers.pending?.let(::connect)
+        }
+    }
+
     val activity
         get() = if (held) DevActivity(PAUSED) else current
 
@@ -161,8 +180,8 @@ internal class Controls(val servers: DevServers, val builtIn: String?) {
         invalid = false
     }
 
-    // Only an explicit tap in the server list can start the embedded checkout directly.
-    // Switching an active preview and opening a link always go through review.
+    // Only connectAtStart and an explicit tap in the server list start the embedded checkout
+    // directly. Switching an active preview and opening a link always go through review.
     fun choose(key: String, name: String) {
         if (page != Page.Servers) return
         review(key, name)

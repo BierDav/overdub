@@ -118,6 +118,7 @@ when (Updates.check().kind) {
 - On Windows a save now and then did not show in hot reload, because `:overdubCompareDesktop` failed with an `InvocationTargetException`. Windows does not replace the update in the moment when `overdub dev` looks for a new one, so Gradle now tries again for up to five seconds. If the comparison fails for another reason, the message now names it.
 - `overdub dev` says what really became of a save. Before, it said "on the screen" also if the app had refused the change or crashed with it. Now it gives the reason or names the functions that crashed, and [`overdub agent events`](docs/agent-tools.md#inspect-a-process) has the same for apps without pairing. Update both `overdub` and the app.
 - `overdub dev` and the controls in the app name [what a change does not do in a running app](docs/proposals/hot-reload.md#what-a-running-app-does-not-show): code that only runs at the start, start values that stay, existing view models and remembered objects, and new routes of a `NavHost`. Before, it said only "on the screen". Update `overdub`, the Gradle plugin and the app.
+- `OverdubDevFrame(OverdubApp, connectAtStart = true)` connects to the build computer when the app starts, so nobody has to tap **Use the build computer** every time. It is off by default. See [In-app controls](docs/proposals/hot-reload.md#in-app-controls).
 
 ## 0.1.0-beta.9 (2026-12-30)
 

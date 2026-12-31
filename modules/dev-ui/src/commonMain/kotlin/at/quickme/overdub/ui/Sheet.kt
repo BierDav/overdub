@@ -142,7 +142,7 @@ private fun Servers(state: Controls) {
     }
     if (!builtIn.isNullOrEmpty() && servers.saved.none { it.key == builtIn }) {
         Action("Use the build computer", if (active == null) Style.Primary else Style.Secondary) {
-            state.choose(builtIn, "Build computer")
+            state.choose(builtIn, BUILD_COMPUTER)
         }
     }
     Action(

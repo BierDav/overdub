@@ -25,6 +25,45 @@ class ControlsTest {
     }
 
     @Test
+    fun `an app connects at its start only if it asks for that`() {
+        val key = "b".repeat(64)
+        assertNull(Controls(DevServers(), key).servers.active)
+        val state = Controls(DevServers(), key, connectAtStart = true)
+        assertEquals(key, state.servers.active?.key)
+        assertEquals(CONNECTING, state.activity.phase)
+        assertEquals(Page.Closed, state.page)
+        // like after a tap on the build computer
+        val tapped = Controls(DevServers(), key)
+        tapped.open()
+        tapped.choose(key, BUILD_COMPUTER)
+        assertEquals(tapped.servers.active, state.servers.active)
+        assertEquals(tapped.servers.saved, state.servers.saved)
+    }
+
+    @Test
+    fun `the start connects to nothing but the build computer`() {
+        val saved = "${"a".repeat(64)}\tStudio\t"
+        for (none in listOf(null, "")) {
+            val without = Controls(DevServers(saved), none, connectAtStart = true)
+            assertNull(without.servers.active)
+            assertEquals(Page.Closed, without.page)
+        }
+        val state = Controls(DevServers(saved), "b".repeat(64), connectAtStart = true)
+        assertEquals("b".repeat(64), state.servers.active?.key)
+        state.review("overdub://dev/${"c".repeat(64)}", "")
+        assertEquals(Page.Trust, state.page)
+        assertEquals("b".repeat(64), state.servers.active?.key)
+    }
+
+    @Test
+    fun `a stop lasts until the next start, also in a new activity`() {
+        val servers = DevServers()
+        fun activity() = Controls(servers, "b".repeat(64), connectAtStart = true)
+        activity().stop()
+        assertNull(activity().servers.active)
+    }
+
+    @Test
     fun `a live snapshot resumes on the last preview until a new message arrives`() {
         val state = Controls(DevServers(), "b".repeat(64))
         state.review("b".repeat(64), "Laptop")

@@ -39,6 +39,8 @@ internal class DevServers(
         )
         private set
 
+    private var hasStarted = false
+
     fun review(text: String, name: String): Boolean {
         val link = text.trim()
         val key = link.removePrefix("overdub://dev/")
@@ -64,6 +66,9 @@ internal class DevServers(
     fun known(server: Server) =
         server in saved ||
             server.computer.isNotEmpty() && saved.any { it.computer == server.computer }
+
+    /** True once. Android keeps this object for a new activity, so a stop outlives that. */
+    fun isFirstStart() = !hasStarted.also { hasStarted = true }
 
     fun cancel() {
         pending = null
