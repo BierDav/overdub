@@ -4,6 +4,7 @@ import java.io.File
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -18,7 +19,7 @@ class ProcessesTest {
     private val processes = mutableListOf<App>()
 
     /** A process of the app. It does what it is told, one line at a time. */
-    private inner class App {
+    private inner class App(host: String, isPhone: Boolean) {
         private val process =
             ProcessBuilder(
                     ProcessHandle.current().info().command().get(),
@@ -26,6 +27,8 @@ class ProcessesTest {
                     System.getProperty("java.class.path"),
                     "at.quickme.overdub.ProcessesTestKt",
                     directory.path,
+                    host,
+                    "$isPhone",
                 )
                 .redirectError(ProcessBuilder.Redirect.INHERIT)
                 .start()
@@ -59,7 +62,11 @@ class ProcessesTest {
         directory.deleteRecursively()
     }
 
-    private fun start(withUi: Boolean = true) = App().also { it.ask("start $withUi") }
+    private fun start(withUi: Boolean = true, host: String = "host", isPhone: Boolean = false) =
+        App(host, isPhone).also { it.ask("start $withUi") }
+
+    private fun assertStrikes(number: Int) =
+        assertContains(folder.read("memory")!!.decodeToString(), " worked $number ")
 
     /** The app has worked with these updates. */
     private fun history(vararg numbers: Int) {
@@ -112,6 +119,39 @@ class ProcessesTest {
     }
 
     @Test
+    fun `a crash next to a UI that works is one bad run`() {
+        start().apply { ask("accept 1") }.kill()
+        val push = start(withUi = false, isPhone = true)
+        val app = start(isPhone = true)
+        val late = start(withUi = false, isPhone = true)
+        app.ask("worked")
+        push.ask("crashed")
+        assertStrikes(1)
+        app.ask("worked")
+        late.ask("crashed")
+        assertStrikes(1)
+    }
+
+    @Test
+    fun `a crash does not take back what other processes have counted`() {
+        history(1)
+        val push = start(withUi = false, isPhone = true)
+        repeat(2) { start(isPhone = true).kill() }
+        push.ask("crashed")
+        assertStrikes(2)
+    }
+
+    @Test
+    fun `an old version of the app leaves the files of the new one alone`() {
+        start().apply { ask("accept 1") }.kill()
+        val old = start()
+        start(host = "newer").ask("signals 1")
+        val files = folder.names().associateWith { folder.read(it)?.decodeToString() }
+        for (command in listOf("worked", "accept 2", "signals 1", "crashed")) old.ask(command)
+        assertEquals(files, folder.names().associateWith { folder.read(it)?.decodeToString() })
+    }
+
+    @Test
     fun `an app that hangs with the lock does not stop another start`() {
         history(1)
         val locks = FileLocks(directory.path)
@@ -130,7 +170,9 @@ class ProcessesTest {
 
 /** One process of the app. */
 fun main(arguments: Array<String>) {
-    val store = UpdateStore(Folder(arguments.single()), Signed.KEY, TestHost())
+    val (directory, host, isPhone) = arguments
+    if (isPhone.toBoolean()) System.setProperty("java.vm.name", "Dalvik")
+    val store = UpdateStore(Folder(directory), Signed.KEY, TestHost(host))
     for (line in generateSequence(::readlnOrNull)) {
         val argument = line.substringAfter(' ', "")
         val result: Any =

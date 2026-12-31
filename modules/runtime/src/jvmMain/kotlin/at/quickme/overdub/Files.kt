@@ -25,7 +25,6 @@ internal actual class Folder actual constructor(path: String) {
             // Windows does not replace a file
             new.renameTo(file) || file.delete() && new.renameTo(file)
         } catch (_: IOException) {
-            new.delete() // a full disk has better uses for the part that was written
             false
         }
     }

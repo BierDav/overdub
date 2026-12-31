@@ -164,6 +164,19 @@ class CheckInTest {
     }
 
     @Test
+    fun `a crash during the check-in is told the next time`() {
+        val reports = Reports(Folder(directory.path))
+        reports.crash(1, IllegalStateException())
+        val sent = checkNotNull(reports.checkIn(null, emptySet()))
+        reports.crash(2, IllegalStateException())
+        reports.arrived(sent)
+        val next = checkNotNull(reports.checkIn(null, emptySet()))
+        assertContains(next.text, "crash 2")
+        reports.arrived(next)
+        assertFalse("crash" in checkNotNull(reports.checkIn(null, emptySet())).text)
+    }
+
+    @Test
     fun `a login page is no receipt for what the app has told`() {
         val app = start()
         app.signal("checkout-done")

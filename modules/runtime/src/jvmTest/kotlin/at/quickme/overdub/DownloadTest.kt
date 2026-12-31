@@ -132,6 +132,7 @@ class DownloadTest {
 
     @Test
     fun `other answers are no update, and the app says so`() {
+        directory.delete()
         val app = start()
         for (answer in listOf("<html>Log in</html>", "../../secret", "no-hash.ovd", "")) {
             files["/updates/host/latest"] = answer.toByteArray()
@@ -150,17 +151,18 @@ class DownloadTest {
         server.stop(0)
         assertFalse(app.download(address), "no server")
         assertContains(app.problem.orEmpty(), "no answer from the server")
+        assertFalse(directory.exists(), "an app without updates has no files")
     }
 
     @Test
     fun `an update does not run if a crash could not be noted`() {
         start().accept(Signed.update(1))
         // a folder in the place of the new file, because root may write everywhere
-        assertTrue(File(directory, "memory.new/full").mkdirs())
+        assertTrue(File(directory, "memory.new").mkdir())
         val app = start()
         assertNull(Overdub.active)
         assertContains(app.problem.orEmpty(), "cannot write")
-        File(directory, "memory.new").deleteRecursively()
+        File(directory, "memory.new").delete()
         app.worked()
         start().crashed(crash)
         assertEquals("1.4.1", Overdub.active?.label)

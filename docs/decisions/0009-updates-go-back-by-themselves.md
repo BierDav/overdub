@@ -36,10 +36,10 @@ One exception is enough for a new update, because its users should not see a sec
 **Several processes may share the folder.** Android runs a service in a process of its own if the manifest says so, and somebody can open a desktop app twice. They all call `start`. A file with three locks keeps them apart. The system takes a lock back when its process ends, however that happens.
 
 - *Change:* whoever changes the files holds it for a moment and reads them again first. Nobody waits longer than a second. A process that the system has frozen must not stop the app, so after that it goes on without.
-- *Trial:* a start holds it until `worked()`. As long as it is taken, the last start in the memory is not a failed one, because it may still work.
+- *Trial:* a start holds it until `worked()`. As long as it is taken, the last start in the memory is not a failed one, because it may still work. This holds for one start only: if a third one begins within the same few seconds, the first two can count as failed.
 - *Alive:* every process shares it until its end. The files of older updates are only deleted by a start that is alone, because Android reads a font when it is drawn.
 
-What a process says about its update counts only while that is still the current one. A new process does not wait for the old ones: it takes the next update at once, so two versions can run next to each other for a while. A service that runs for weeks would otherwise keep a repair away.
+What a process says about its update counts only while that is still the current one. A new process does not wait for the old ones: it takes the next update at once, so two versions can run next to each other for a while. A service that runs for weeks would otherwise keep a repair away. If the files belong to a newer version of the app by now, an old process leaves them alone.
 
 On Android, a process with a colon in its name is not the one with the UI, so its starts do not count, even without `withUi = false`. iOS has one process for each app and gets none of this: the system ends an app that is suspended while it holds a lock in a shared folder.
 
