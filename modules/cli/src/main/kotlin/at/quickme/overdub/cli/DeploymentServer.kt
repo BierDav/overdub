@@ -297,7 +297,7 @@ internal class DeploymentServer(
 
     /** Somebody may have taken the server over, and could write over what this command has said. */
     private fun printable(text: ByteArray) =
-        text.decodeToString().filterNot { it != '\n' && it.category in INVISIBLE }
+        text.decodeToString().filterNot { it != '\n' && it.category == CharCategory.CONTROL }
 
     /**
      * For people. Somebody who has taken the server over could ask for the recovery codes, right
@@ -326,9 +326,24 @@ internal class DeploymentServer(
                     )
             }
         } catch (e: IOException) {
-            // it can quote what the server has sent
-            throw PrintMessage(said(printable("does not answer: $e".toByteArray())), 1, true)
+            throw noAnswer(e)
+        } catch (e: IllegalArgumentException) {
+            // Java, about a header that makes no sense
+            throw noAnswer(e)
         }
+
+    /** Only what kind of problem it is: Java also quotes what the server has sent. */
+    private fun noAnswer(e: Exception) =
+        PrintMessage(
+            "$address gives no proper answer: " +
+                generateSequence<Throwable>(e) { it.cause }
+                    .take(3)
+                    .map { it.javaClass.simpleName }
+                    .distinct()
+                    .joinToString(),
+            1,
+            true,
+        )
 
     /** The time limit of a request ends when the first bytes are there. Here it is for all. */
     private fun answer(request: HttpRequest): HttpResponse<ByteArray> {
@@ -403,14 +418,9 @@ internal class DeploymentServer(
         val CLAIMS = Regex("(app|copy)( [A-Za-z0-9+/]{87}=)* ?")
         /** More than the longest list of builds that a withdrawal leaves out. */
         const val MAX_SAID = 20_000
-        val SPACES = Regex("\\s+")
-        val INVISIBLE =
-            setOf(
-                CharCategory.CONTROL,
-                CharCategory.FORMAT,
-                CharCategory.LINE_SEPARATOR,
-                CharCategory.PARAGRAPH_SEPARATOR,
-            )
+        /** Everything that leaves a gap, also what Unicode calls a letter or a symbol. */
+        val SPACES =
+            Regex("(?:[^\\p{L}\\p{M}\\p{N}\\p{P}\\p{S}]|[\u115F\u1160\u2800\u3164\uFFA0])+")
         /** A server takes one day, and the clock of this computer may be behind. */
         const val MAX_AHEAD = 2L * 24 * 60 * 60 * 1000
     }

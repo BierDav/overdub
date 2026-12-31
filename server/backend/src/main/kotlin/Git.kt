@@ -50,6 +50,7 @@ class Git(
     private class Known<T>(val value: T, val until: Long)
 
     private val access = ConcurrentHashMap<String, Known<Boolean>>()
+    private val pushable = ConcurrentHashMap<String, Known<Pushable>>()
     private val manifests = ConcurrentHashMap<String, Known<List<Manifest>>>()
 
     private class Found(val repository: Repository, val changed: Instant)
@@ -67,6 +68,40 @@ class Git(
                 .map { it.repository },
             accounts.mapNotNull { it.second },
         )
+    }
+
+    /**
+     * @property names in lower case, because GitHub does not care
+     * @property problem if one of the accounts gave no list at all
+     */
+    class Pushable(val names: Set<String>, val problem: String?)
+
+    /** The same as [repositories], but without a look into them. */
+    suspend fun pushable(user: User, cookie: String?): Pushable = coroutineScope {
+        pushable[user.id]
+            ?.takeIf { it.until > now() }
+            ?.let {
+                return@coroutineScope it.value
+            }
+        val lists =
+            user.accounts
+                .map { account ->
+                    async {
+                        val host = URI(account.host).host
+                        val token = auth.gitToken(cookie, account)
+                        val (items, problem) =
+                            if (token == null) emptyList<JsonObject>() to refusedBy(host)
+                            else listed(host, token)
+                        val names =
+                            items.filter(::canPush).map {
+                                "$host/${it.text("full_name")}".lowercase()
+                            }
+                        names to problem.takeIf { items.isEmpty() }
+                    }
+                }
+                .awaitAll()
+        Pushable(lists.flatMap { it.first }.toSet(), lists.firstNotNullOfOrNull { it.second })
+            .also { if (it.problem == null) pushable[user.id] = known(it) }
     }
 
     /** @return the repositories of one account, and what went wrong */
@@ -291,6 +326,8 @@ class Git(
 
     companion object {
         const val GITHUB = "github.com"
+        /** Without anything that makes one repository look like many. */
+        val NAME = Regex("[A-Za-z0-9.:-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
         private const val UNAVAILABLE = 503
         val BUILD = Regex("[0-9a-f]{16}")
         private val MANIFEST = Regex("(?:^|/)overdub/([^/]+)/([^/]+)\\.manifest$")

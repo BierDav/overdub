@@ -181,10 +181,16 @@ internal class KeyCopiesTest : TestServer() {
         }
         junk("own", 6_000, "NULL", "'mallory' || (i % 1500)")
         junk("other", 1_500, "'github.com/a/' || i", "'mallory'")
+        val before = asked
         assertEquals(listOf(left), ask<List<RemovedKeys>>("GET", "/removed-keys"))
+        assertTrue(asked - before < 10, "GitHub was asked ${asked - before} times")
         junk("same", 1_100, "repository", "owner")
         assertContains(ask<List<RemovedKeys>>("GET", "/removed-keys"), left)
         assertContains(send("GET", "/removed-keys/${left.id}").bodyAsText(), "FIRST")
+        // for GitHub this is the same repository
+        val again = AppSettings("Shop", publicKey, repository = "github.com/jane/shop?1")
+        val refused = send("POST", "/apps", Json.encodeToString(again))
+        assertEquals(HttpStatusCode.BadRequest, refused.status)
         for (id in listOf("own1", "other1")) assertEquals(
             HttpStatusCode.NotFound,
             send("GET", "/removed-keys/$id").status,

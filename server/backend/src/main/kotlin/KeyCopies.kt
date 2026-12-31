@@ -102,44 +102,15 @@ class KeyCopies internal constructor(private val db: Database, private val now: 
         val by: String,
     )
 
-    /** Who may restore: whoever can push to the [repository], or the [owner] if there is none. */
-    internal data class Place(val repository: String?, val owner: String)
-
     /**
-     * All of them, and not only the first: whoever may sign in can connect and disconnect as many
-     * apps as they like, and must not hide those of others with them.
+     * All of them, the oldest app first. Whoever may sign in can connect and disconnect as many as
+     * they like, but only later ones, and far fewer than this in the 30 days that they stay.
      */
-    internal suspend fun places(): List<Place> {
-        val places = mutableListOf<Place>()
-        do {
-            val last = places.lastOrNull()
-            val more = db.use {
-                query(
-                    """SELECT DISTINCT coalesce(repository, '') AS repository, $OWNER AS owner FROM key_copies
-                    WHERE app IS NULL AND (coalesce(repository, ''), $OWNER) > (?, ?) ORDER BY 1, 2 LIMIT $PAGE""",
-                    last?.repository.orEmpty(),
-                    last?.owner.orEmpty(),
-                ) {
-                    Place(it.getString(1).ifEmpty { null }, it.getString(2))
-                }
-            }
-            places += more
-        } while (more.size == PAGE)
-        return places
-    }
-
-    /**
-     * The oldest apps first. So whoever can push there, too, does not hide one behind others that
-     * they connect afterwards.
-     */
-    internal suspend fun removed(place: Place): List<Removed> = db.use {
+    internal suspend fun removed(): List<Removed> = db.use {
         query(
             """SELECT min(id) AS id, max(app_name) AS app_name, max(repository) AS repository,
             max(owner) AS owner, max(removed_at) AS removed_at, max(removed_by) AS removed_by
-            FROM key_copies WHERE app IS NULL AND coalesce(repository, '') = ? AND $OWNER = ?
-            GROUP BY app_id, app_since ORDER BY app_since, 1 LIMIT $PAGE""",
-            place.repository.orEmpty(),
-            place.owner,
+            FROM key_copies WHERE app IS NULL GROUP BY app_id, app_since ORDER BY app_since, 1 LIMIT 100000""",
             row = ::removed,
         )
     }
@@ -220,9 +191,6 @@ class KeyCopies internal constructor(private val db: Database, private val now: 
 
     internal companion object {
         const val MAX_COPIES = 20
-        private const val PAGE = 1_000
-        /** It says something only if there is no repository. */
-        private const val OWNER = "CASE WHEN repository IS NULL THEN owner ELSE '' END"
         /** Two keys need about 1 KB. */
         const val MAX_SIZE = 16 * 1024
         private val KEPT = 30.days

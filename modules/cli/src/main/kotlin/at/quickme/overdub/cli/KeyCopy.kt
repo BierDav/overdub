@@ -53,22 +53,18 @@ internal fun keep(
     val typed = codes.mapValues { (place, code) -> typed(place, code, shown, terminal) }
     writePrivately(file, sealed)
     var isDone = false
-    var isOnServer = false
     try {
         prove(typed, file.readText(), "$file")
         if (server != null) {
             server.keepKeys(sealed)
-            isOnServer = true
             prove(typed, server.keys(), "The copy on the server")
         }
         isDone = true
     } catch (e: PrintMessage) {
         val advice =
-            if (isOnServer)
-                "The server has taken the file, but it did not come back as it should. Do not rely on it, but keep these codes until this works: they may open what is there."
-            else if (server != null)
-                "Nothing was kept, so these codes open nothing. Throw them away. If the server takes no more copies, do it without --server and add the file in the console."
-            else "Nothing was kept, so these codes open nothing. Throw them away."
+            if (server == null) "Nothing was kept, so these codes open nothing. Throw them away."
+            else
+                "Your keys are not safe yet. The server may have the file all the same, so keep these codes until this has worked once. If the server takes no more copies, do it without --server and add the file in the console."
         fail("${e.message}\n$advice")
     } finally {
         if (!isDone) file.deleteIfExists()
@@ -157,9 +153,9 @@ private class Trusted(project: File) {
             .find { release -> keys.all { it.publicKey in release } }
             ?.let { release -> keys.sortedBy { release.indexOf(it.publicKey) } }
 
-    /** Whether the apps, or the next ones, trust a second key next to this one. */
+    /** Whether the apps, or the next ones, trust a key after this one, which can end it. */
     fun hasBackupFor(key: SigningKey) =
-        (releases + listOf(buildFile)).any { key.publicKey in it && it.size > 1 }
+        (releases + listOf(buildFile)).any { key.publicKey in it.dropLast(1) }
 
     private fun placeIn(keys: List<String>, key: String) =
         if (keys.indexOf(key) == 0) KeyFile.FIRST else KeyFile.BACKUP

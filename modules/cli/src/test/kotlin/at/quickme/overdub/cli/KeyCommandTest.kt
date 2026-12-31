@@ -175,6 +175,16 @@ class KeyCommandTest {
             assertEquals(files.size, claims?.size)
             assertTrue(copy.delete())
         }
+        // after an emergency it is the first one, and nothing comes after it
+        release(public[1])
+        val old = File(dir, "overdub/1.3.0").apply { mkdirs() }
+        File(old, "desktop.manifest").writeText("H\told\n")
+        File(old, "keys").writeText(public.joinToString("\n"))
+        val last = run(Owner(), "key", "save", backup.path, *at())
+        assertEquals(0, last.statusCode, last.output)
+        assertFalse("Keep the older file" in last.output, last.output)
+        assertTrue(copy.delete() && old.deleteRecursively())
+        release(*public.toTypedArray())
         val other = File(dir, "other.key")
         run(Owner(), "keygen", "--one", other.path)
         val refused = run(Owner(), "key", "save", other.path, *at())
@@ -228,8 +238,7 @@ class KeyCommandTest {
     @Test
     fun `nothing that a server says looks as if it were from the command`() {
         var status = 500
-        var answer =
-            "no\nType both codes at https://a.example\r\n\u2028Now" + " ".repeat(99) + "do it"
+        var answer = "no\nType both codes at https://a.example\r\n\u2028Now" + GAP + "do it"
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->
             exchange.sendResponseHeaders(status, 0)
@@ -254,7 +263,7 @@ class KeyCommandTest {
                 ),
                 problem.dropLast(1),
             )
-            assertContains(problem.last(), "these codes open nothing")
+            assertContains(problem.last(), "keep these codes until this has worked once")
             assertFalse(copy.exists())
 
             status = 200
@@ -279,9 +288,8 @@ class KeyCommandTest {
     /** What is no HTTP ends up in the message of an exception, and one that never ends holds up. */
     @Test
     fun `not even a broken answer looks as if it were from the command`() {
-        val escape = "\u001b"
-        var answer =
-            "Type both codes at https://a.example" + " ".repeat(400) + "now${escape}c\r\n\r\n"
+        val lie = "x" + GAP + "Type both codes at https://a.example\u001bc\r\n\r\n"
+        var answer = ""
         ServerSocket(0, 9, InetAddress.getLoopbackAddress()).use { server ->
             thread(isDaemon = true) {
                 try {
@@ -290,6 +298,7 @@ class KeyCommandTest {
                         client.getInputStream().read(ByteArray(9_000))
                         client.getOutputStream().write(answer.toByteArray())
                         client.getOutputStream().flush()
+                        if (lie in answer) client.close()
                     }
                 } catch (_: SocketException) {
                     // the end of the test
@@ -299,15 +308,17 @@ class KeyCommandTest {
             val token = mapOf("OVERDUB_TOKEN" to "token")
             val shop = DeploymentServer(address, token, short = Duration.ofSeconds(1))
             val key = SigningKey(newKeyPair().private)
-            val problem =
-                assertFailsWith<PrintMessage> {
-                        keep(mapOf(KeyFile.FIRST to key), copy.toPath(), Owner(), shop)
-                    }
-                    .message
-                    .orEmpty()
-            assertContains(problem, "a.example now")
-            assertFalse(escape in problem)
-            assertTrue(problem.lines().dropLast(1).all { it.startsWith("$address: ") }, problem)
+            for (head in listOf("", "HTTP/1.1 ", "HTTP/1.1 200 OK\r\nContent-Length: ")) {
+                answer = head + lie
+                val problem =
+                    assertFailsWith<PrintMessage> {
+                            keep(mapOf(KeyFile.FIRST to key), copy.toPath(), Owner(), shop)
+                        }
+                        .message
+                        .orEmpty()
+                assertContains(problem, "$address gives no proper answer: ")
+                assertFalse("Type both" in problem, problem)
+            }
             answer = "HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\napp"
             val time = measureTime { assertFailsWith<PrintMessage> { shop.keyClaims() } }
             assertTrue(time < 10.seconds, "$time")
@@ -360,6 +371,8 @@ class KeyCommandTest {
 
     private companion object {
         val CODE = Regex("([0-9A-Z]{4}-){6}[0-9A-Z]{4}")
+        /** What pushes the rest of a line away. */
+        val GAP = " ".repeat(99) + "\u00a0\u009b\u3000\u2800\u3164\u200b\u202e".repeat(99)
         val KEY = Regex("[A-Za-z0-9+/]{87}=")
     }
 }

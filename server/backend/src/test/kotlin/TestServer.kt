@@ -119,6 +119,8 @@ internal abstract class TestServer {
     val messages = messages()
 
     var pusher = "jane"
+    /** How often the server has asked others. */
+    @Volatile var asked = 0
     var isDown = false
 
     /** The accounts that everybody has linked. */
@@ -161,6 +163,7 @@ internal abstract class TestServer {
     private val outside =
         HttpClient(
             MockEngine { request ->
+                asked++
                 page(request.url)?.let {
                     return@MockEngine it
                 }

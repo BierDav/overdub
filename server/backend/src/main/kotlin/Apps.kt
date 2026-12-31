@@ -69,19 +69,17 @@ class Apps(
         }
 
     /** If GitHub does not answer, the apps on Gitea are still there. */
-    private suspend fun visible(user: User, cookie: String?): List<Row> =
-        rows().visible { may(user, cookie, it) }
-
-    private suspend fun <T> List<T>.visible(may: suspend (T) -> Boolean): List<T> {
+    private suspend fun visible(user: User, cookie: String?): List<Row> {
         var problem: Refused? = null
-        val found = filter {
-            try {
-                may(it)
-            } catch (e: Refused) {
-                problem = e
-                false
+        val found =
+            rows().filter {
+                try {
+                    may(user, cookie, it)
+                } catch (e: Refused) {
+                    problem = e
+                    false
+                }
             }
-        }
         problem?.let { if (found.isEmpty()) throw it }
         return found
     }
@@ -167,6 +165,8 @@ class Apps(
     suspend fun connect(user: User, cookie: String?, settings: AppSettings): App {
         check(settings)
         val repository = settings.repository
+        if (repository != null && !Git.NAME.matches(repository))
+            throw Refused("$repository is not the name of a repository.")
         if (repository != null && !user.isAdmin && !git.canPush(user, cookie, repository))
             throw Refused("You cannot push to $repository.", FORBIDDEN)
         val hook = hook(settings, "")
@@ -257,14 +257,38 @@ class Apps(
         }
     }
 
-    /** Of apps that are gone, for those who could still manage them. */
-    suspend fun removedKeys(user: User, cookie: String?): List<RemovedKeys> =
-        keys
-            .places()
-            .visible { may(user, cookie, it.repository, it.owner) }
-            .flatMap { keys.removed(it) }
-            .sortedByDescending { it.at }
-            .map { keys.shown(it) }
+    /**
+     * Of apps that are gone, for those who could still manage them.
+     *
+     * It asks what the user can push to, and not for each repository whether they can: others have
+     * chosen those, and can have connected thousands.
+     */
+    suspend fun removedKeys(user: User, cookie: String?): List<RemovedKeys> {
+        val all = keys.removed()
+        if (user.isAdmin) return all.map { keys.shown(it) }
+        val own = all.filter { it.owner == user.id }
+        val pushable = mutableSetOf<String>()
+        var problem: String? = null
+        if (all.any { it.repository != null }) {
+            val listed = git.pushable(user, cookie)
+            pushable += listed.names
+            problem = listed.problem
+            // these may be missing in a very long list
+            for (name in own.mapNotNull { it.repository }.distinct().take(MAX_ASKED)) {
+                if (name.lowercase() in pushable) continue
+                try {
+                    if (git.canPush(user, cookie, name)) pushable += name.lowercase()
+                } catch (e: Refused) {
+                    problem = e.message
+                }
+            }
+        }
+        val visible =
+            own.filter { it.repository == null } +
+                all.filter { it.repository?.lowercase() in pushable }.take(MAX_SHOWN)
+        if (visible.isEmpty()) problem?.let { throw Refused(it, status = 503) }
+        return visible.sortedByDescending { it.at }.map { keys.shown(it) }
+    }
 
     suspend fun removedKeys(user: User, cookie: String?, id: String): String =
         keys
@@ -374,6 +398,8 @@ class Apps(
         const val MAX_NAME = 80
         /** Anybody can make up devices, and somebody with a token more tokens. */
         const val MAX_SHOWN = 200
+        /** Each costs a request to GitHub or Gitea. */
+        const val MAX_ASKED = 50
         const val MAX_ID = 40
         const val KEY_SIZE = 65
         const val UNCOMPRESSED = 4
