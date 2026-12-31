@@ -346,7 +346,9 @@ class SeveralModulesTest {
         project("macosArm64 { binaries.executable { entryPoint = \"main\" } }")
         for (module in listOf("core", "design", "feature/home")) {
             val file = File(app.dir, "$module/build.gradle.kts")
-            file.writeText(file.readText().replace(Regex(" \\{ binaries.*"), "()"))
+            // The JVM code of a module would fit, too, and nobody would notice.
+            val targets = "(); jvm(\"server\")"
+            file.writeText(file.readText().replace(Regex(" \\{ binaries.*"), targets))
         }
         app.write("app/src/macosMain/kotlin/Main.kt", NATIVE_MAIN)
         write(old = true)
@@ -396,6 +398,13 @@ class SeveralModulesTest {
             val targets = "jvm(); wasmJs { browser() }; macosArm64(); iosArm64();"
             file.writeText(file.readText().replace("iosArm64();", targets))
         }
+        // A module without Overdub offers its Compose resources for each target, too.
+        val compose = "id(\"org.jetbrains.compose\")"
+        val root = File(app.dir, "build.gradle.kts")
+        val all = "plugins {\n$compose version \"1.13.0\" apply false"
+        root.writeText(root.readText().replace("plugins {", all))
+        val design = File(app.dir, "design/build.gradle.kts")
+        design.writeText(design.readText().replace("plugins {", "plugins {\n$compose"))
         write(old = true)
         for (target in listOf("KotlinIosArm64", "KotlinIosSimulatorArm64") + more) {
             val update = "overdubUpdate" + target.removePrefix("Kotlin").removeSuffix("Main")

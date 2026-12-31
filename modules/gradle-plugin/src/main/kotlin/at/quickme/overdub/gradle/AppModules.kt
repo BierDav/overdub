@@ -11,8 +11,6 @@ import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedArtifactResult
 import org.gradle.api.artifacts.result.ResolvedComponentResult
 import org.gradle.api.artifacts.result.ResolvedDependencyResult
-import org.gradle.api.attributes.Attribute
-import org.gradle.api.attributes.AttributeContainer
 import org.gradle.api.attributes.Usage
 import org.gradle.api.file.Directory
 import org.gradle.api.file.RegularFile
@@ -115,10 +113,6 @@ internal class AppModules(private val project: Project) {
         }
     }
 
-    private fun <T : Any> AttributeContainer.copy(key: Attribute<T>, from: AttributeContainer) {
-        from.getAttribute(key)?.let { attribute(key, it) }
-    }
-
     /** What the modules behind [compilation] offer, by path. */
     fun usedBy(compilation: KotlinCompilation<*>): Provider<Map<String, File>> =
         offered(runtimeOf(compilation)).map(::byPath)
@@ -141,10 +135,7 @@ internal class AppModules(private val project: Project) {
                 .artifactView {
                     withVariantReselection()
                     componentFilter(isWanted)
-                    // Gradle forgets what the app asked for. A module can have more targets.
-                    val wanted = it.attributes
-                    for (key in wanted.keySet()) attributes.copy(key, wanted)
-                    attributes.attribute(Usage.USAGE_ATTRIBUTE, usage)
+                    attributes.askFor(usage, like = it)
                 }
                 .artifacts
                 .resolvedArtifacts
