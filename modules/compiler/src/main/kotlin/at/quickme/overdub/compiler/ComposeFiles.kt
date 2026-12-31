@@ -44,6 +44,7 @@ internal class ComposeFiles(directories: String?, m: IrModuleFragment) {
             .map(::File)
             .flatMap { d ->
                 d.walk()
+                    .onFail { _, e -> throw e }
                     .filter { it.isFile }
                     .map { root + it.relativeTo(d).invariantSeparatorsPath to it }
             }

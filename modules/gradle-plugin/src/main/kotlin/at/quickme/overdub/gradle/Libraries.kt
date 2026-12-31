@@ -132,6 +132,7 @@ internal fun packagesOf(library: File): Set<String> {
         library.isDirectory ->
             library
                 .walkTopDown()
+                .onFail { _, e -> throw e }
                 .mapNotNull { name(it.relativeTo(library).invariantSeparatorsPath) }
                 .toSet()
         library.isFile && library.extension in setOf("jar", "aar") ->
@@ -221,6 +222,7 @@ internal fun digestOf(library: File, folders: SourceFolders = SourceFolders()): 
                 library.isDirectory ->
                     library
                         .walkTopDown()
+                        .onFail { _, e -> throw e }
                         .filter { it.isFile }
                         .map { it.relativeTo(library).invariantSeparatorsPath to it }
                         .filter { (path, _) -> counts(path) }

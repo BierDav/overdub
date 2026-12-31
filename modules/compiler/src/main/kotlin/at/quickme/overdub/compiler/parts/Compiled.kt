@@ -18,7 +18,8 @@ internal class Compiled(val name: String, private val classes: File) {
     private val used: Set<String> by lazy {
         val all = HashSet<String>()
         if (classes.isDirectory)
-            for (file in classes.walk()) if (file.extension == "class") read(file.readBytes(), all)
+            for (file in classes.walk().onFail { _, e -> throw e }) if (file.extension == "class")
+                read(file.readBytes(), all)
         if (classes.isFile && classes.extension == "jar")
             ZipFile(classes).use { jar ->
                 for (entry in jar.entries()) if (entry.name.endsWith(".class"))
