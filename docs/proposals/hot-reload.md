@@ -244,6 +244,8 @@ Two things about glass that have nothing to do with hot reload:
   - An effect such as `LaunchedEffect(Unit)`. If it still runs, it calls the new function.
   - The default of a `staticCompositionLocalOf`, and a native view whose `factory` calls the function.
   - A composable function in one module if only a class in a module above it changed, which it knows through an interface.
+  - Content in a `val` of a library module that other modules can read, such as `val content: @Composable () -> Unit = { … }`.
+- **A changed route** of the open page brings `NavHost` back to its start page, also if a function behind the route changed. Other edits keep the open pages.
 - **It can also start anew** if you go back to exactly what the installed app has.
 - **Changing how an argument is passed** can start the calling function anew. This includes switching between a constant and a computed value, passing on a parameter and using a default argument.
 - **Top-level values.** In development, Overdub recomputes a top-level `val` when it calls a changed function and its initializer is safe to repeat. It refreshes dependencies first, including across source files and modules. Values with side effects can require a new process.

@@ -104,6 +104,56 @@ class HotReloadRefreshTest {
     fun `a list builder that Compose does not keep`() =
         check("Rows(@DontMemoize { row(word()) })", ROWS)
 
+    @Test
+    fun `the rows of a list`() =
+        check(
+            "Lazy { item { Text(word()) }; item { Text(remember { word() }) } }",
+            LAZY,
+            { "$it $it" },
+        )
+
+    @Test
+    fun `the rows of a list that capture something`() =
+        check(
+            "val n = taps / 100; Lazy { item { Text(word() + n + remember { mutableStateOf(taps) }.value) } }",
+            LAZY,
+            show = { it + "00" },
+        )
+
+    @Test fun `content of a later layout`() = check("Late { Text(word()) }")
+
+    @Test
+    fun `a list in content that a val keeps`() =
+        check(
+            "content(); Page.content()",
+            """
+            $ROWS
+            val content: @Composable () -> Unit = { Rows { row(word()) } }
+            object Page { val content: @Composable () -> Unit = { Rows { row(word()) } } }
+            """,
+            show = { "$it $it" },
+        )
+
+    @Test
+    fun `a value that comes from a default argument`() =
+        check(
+            "Text(remember { Theme() }.title + remember { label() })",
+            "@Immutable class Theme(val title: String = word())\nfun label(text: String = word()) = text",
+            show = { it + it },
+        )
+
+    @Test
+    fun `a value that belongs to the group of the caller`() =
+        check(
+            "Text(rememberMore()); Lazy { item { Text(rememberWord()) } }",
+            """
+            $LAZY
+            @Composable fun rememberWord() = remember { word() }
+            @Composable fun rememberMore() = rememberWord() + "."
+            """,
+            show = { "$it. $it" },
+        )
+
     @Test fun `a drawing`() = check("Box(draw { word() })", DRAWING)
 
     @Test
@@ -143,6 +193,8 @@ class HotReloadRefreshTest {
             ${HotReloadTest.NODES}
             var tap: () -> Unit = {}
             fun word() = "$word"
+            fun label(text: String = word()) = text
+            @Composable fun rememberLabel() = remember { label() }
             interface Say { fun say(): String }
             @Composable fun Frame(content: @Composable () -> Unit) { content() }
             @Composable fun Said(s: Say) { Text(remember { s.say() }) }
@@ -154,9 +206,11 @@ class HotReloadRefreshTest {
                 var taps by remember { mutableStateOf(0) }
                 tap = { taps++ }
                 Text(remember { deep() })
+                Text(remember { label() })
                 Rows { row(word()) }
                 Frame { Text(remember { word() }) }
                 Said(Real)
+                Text(rememberLabel())
                 Text("${'$'}taps")
             }
             ${HotReloadTest.SESSION}
@@ -172,7 +226,7 @@ class HotReloadRefreshTest {
             }
         // The module core does not know who implements its interface, so its value stays old.
         assertEquals(
-            steps("a,a,a,x", "b,b,b,x", "c,c,c,x", "a,a,a,x", "d,d,d,x"),
+            steps("a,a,a,a,x,a", "b,b,b,b,x,b", "c,c,c,c,x,c", "a,a,a,a,x,a", "d,d,d,d,x,d"),
             HotReloadTest().screens(installed.loader(installed.host), updates).map {
                 it.substringBeforeLast(',') + " " + it.substringAfterLast(',')
             },
@@ -191,6 +245,7 @@ class HotReloadRefreshTest {
         val more =
             """
             class Holder(val text: String) { var n by mutableStateOf(0) }
+            class Named(val own: String) { fun say() = own }
             fun counted(): () -> String { val own = word(); var n = 0; return { own + n++ / 100 } }
             """
         val body =
@@ -199,11 +254,78 @@ class HotReloadRefreshTest {
             val holder = remember { Holder(word()) }
             val made = remember { counted() }
             val inside = remember { val own = word(); { own } }
-            Text(list[0].value + holder.text + made() + inside())
+            val derived by remember { val own = word(); derivedStateOf { own } }
+            val say: () -> String = remember { Named(word())::say }
+            Text(list[0].value + holder.text + made() + inside() + derived + say())
             """
         assertEquals(
-            steps("aaa0a", "aaa0a", "aaa0a", "aaa0a"),
+            steps("aaa0aaa", "aaa0aaa", "aaa0aaa", "aaa0aaa"),
             screens(body, more, "a", "b", "c", "a"),
+        )
+    }
+
+    @Test
+    fun `content that cannot get a new value at the start of a file stays old`() =
+        assertEquals(
+            steps("a a", "a b", "a c", "a a"),
+            screens(
+                "content(); Text(word())",
+                """
+                $ROWS
+                fun isThere() = (content as Any?) != null
+                val early = isThere()
+                val content: @Composable () -> Unit = { Rows { row(word()) } }
+                """,
+                "a",
+                "b",
+                "c",
+                "a",
+            ),
+        )
+
+    @Test
+    fun `a composable function with a result, next to a changed one`() {
+        val app = { word: String, label: String ->
+            """
+            fun word() = "$word"
+            @Composable fun drawn(draw: () -> String) = remember(draw) { draw() }
+            @Composable fun words() = remember { word() } + drawn { word() }
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Text("$label " + words() + " " + taps)
+            }
+            """
+        }
+        assertEquals(
+            listOf(
+                "taps aa 0",
+                "taps aa 1",
+                "clicks bb 1",
+                "clicks bb 2",
+                "taps aa 2",
+                "taps aa 3",
+            ),
+            HotReloadTest().screens(app("a", "taps"), app("b", "clicks"), app("a", "taps")),
+        )
+    }
+
+    @Test
+    fun `an added call with a constant can go away again`() {
+        val app = { header: String ->
+            """
+            @Composable fun Header(title: String) { Text(title) }
+            @Composable fun App() {
+                var taps by remember { mutableStateOf(0) }
+                tap = { taps++ }
+                Text("${'$'}taps")
+                $header
+            }
+            """
+        }
+        assertEquals(
+            listOf("0", "1", "1,Hi", "2,Hi", "2", "3"),
+            HotReloadTest().screens(app(""), app("Header(\"Hi\")"), app("")),
         )
     }
 
@@ -319,7 +441,10 @@ class HotReloadRefreshTest {
             ${HotReloadTest.NODES}
             fun word() = "$word"
             // MODULE: hidden(core)
-            @Composable fun Hidden() { Text(remember { word() }) }
+            val content: @Composable () -> Unit = { Text(remember { word() }) }
+            fun tabs() = listOf(content)
+            @Composable fun rememberWord() = remember { word() }
+            @Composable fun Hidden() { Text(remember { word() }); content(); Text(rememberWord()) }
             // PLAIN: between(hidden)
             fun between() = 1
             // MODULE: twin(core)
@@ -395,6 +520,18 @@ class HotReloadRefreshTest {
                 val latest by rememberUpdatedState(content)
                 val rows by remember { derivedStateOf(referentialEqualityPolicy()) { Rows().apply(latest).all.joinToString("+") } }
                 Text(rows)
+            }
+            """
+
+        const val LAZY =
+            """
+            class Lazy { val all = ArrayList<@Composable () -> Unit>(); fun item(row: @Composable () -> Unit) { all += row } }
+            // Like LazyColumn: the rows have a composition of their own.
+            @Composable fun Lazy(content: Lazy.() -> Unit) {
+                val latest by rememberUpdatedState(content)
+                val rows by remember { derivedStateOf(referentialEqualityPolicy()) { Lazy().apply(latest).all } }
+                val now = rows
+                Late { now.forEach { it() } }
             }
             """
 

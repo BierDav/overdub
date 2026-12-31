@@ -128,12 +128,11 @@ internal class Part(
      * be the reason that an update is refused.
      */
     fun leaveStale() {
-        val some = reload.filter { it.isOnlyRefreshed }
-        if (some.isEmpty()) return
-        val ids = some.mapTo(HashSet()) { it.group!!.entry }
+        val ids = reload.mapTo(HashSet()) { it.refreshed } - -1
+        if (ids.isEmpty()) return
         entries.removeAll { it.id in ids }
         reload = reload.map {
-            if (it.isOnlyRefreshed) ReloadItem(it.names, it.uses, null, it.group) else it
+            if (it.refreshed >= 0) ReloadItem(it.names, it.uses, null, it.group) else it
         }
     }
 

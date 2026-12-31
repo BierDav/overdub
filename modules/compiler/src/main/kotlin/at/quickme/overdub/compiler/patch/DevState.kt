@@ -80,7 +80,7 @@ private constructor(
         part.names = names
         val state = old?.merge(target, part, this) ?: if (partial) return false else this
         // The function around it can be in a file that this comparison did not see.
-        if (partial && missesSite(target.reload, ext.others.parts)) return false
+        if (partial && missesSite(target, ext.others.parts)) return false
         val patched = state.rows.filter { it.id >= 0 }.associateBy { it.id }
         val keys = target.entries.mapTo(linkedSetOf()) { patched.getValue(it.id).key }
         val direct = target.exports.functions.filterValues { it.sig == Gen.PATCH_ONLY }.keys
@@ -249,8 +249,13 @@ private constructor(
             return uses
         }
 
-        private fun missesSite(items: List<ReloadItem>, others: List<Part>): Boolean {
-            val reached = ReloadItem.reached(others.flatMap { it.reload } + items)
+        private fun missesSite(target: Part, others: List<Part>): Boolean {
+            val items = target.reload
+            val all = others.flatMap { it.reload } + items
+            val ids = target.entries.mapTo(HashSet()) { it.id }
+            val callers = ReloadItem.callers(all).intersect(items.toSet())
+            if (callers.any { it.group!!.entry >= 0 && it.group.entry !in ids }) return true
+            val reached = ReloadItem.reached(all)
             return items.unprepared().any { site -> site.uses.any { it in reached } }
         }
 

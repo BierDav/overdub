@@ -73,6 +73,13 @@ internal fun slots(
     f: IrFunction,
     installed: Map<Int, Int> = emptyMap(),
     text: (IrElement) -> String,
+): Slots? = slotsWithin(f, installed, text)?.takeIf { it.keys.isNotEmpty() }
+
+/** The same also without a group, then with no [Slots.keys]. Null if [f] is not composable. */
+internal fun slotsWithin(
+    f: IrFunction,
+    installed: Map<Int, Int>,
+    text: (IrElement) -> String,
 ): Slots? {
     if (!f.isComposable()) return null
     val keys = ArrayList<IrConst>()
@@ -168,7 +175,7 @@ internal fun slots(
             }
         }
     )
-    return if (keys.isEmpty()) null else Slots(keys, sha(shape.toString()), calls, foldedFlags)
+    return Slots(keys, sha(shape.toString()), calls, foldedFlags)
 }
 
 /** What Compose makes of `remember` and of a lambda that captures something. */
@@ -290,7 +297,10 @@ internal class SiteUse(val name: Int, val isPrepared: Boolean, val uses: Set<Str
  * @param reason its hash if it is another one than in the installed app
  * @param group set for a composable function that Compose can run again on its own; its
  *   [DirtyGroup.code] is still empty
- * @param sites what the [group] keeps, without [SiteUse.uses] if it can never be made again
+ * @param sites what the [group], or that of its callers, keeps from it, without [SiteUse.uses] if
+ *   it can never be made again
+ * @param refreshed its number in the installed app if it is in the update only because of sites, or
+ *   -1
  */
 internal class ReloadItem(
     val names: Set<String>,
@@ -298,15 +308,21 @@ internal class ReloadItem(
     val reason: String?,
     val group: DirtyGroup?,
     val sites: List<SiteUse> = emptyList(),
+    val refreshed: Int = -1,
 ) {
-    /** The function is in the update only to make some of its [sites] again. */
-    val isOnlyRefreshed
-        get() = reason == null && sites.any { it.isPrepared }
+    private val keepsForCallers
+        get() = group == null && sites.any { it.isPrepared }
 
     fun write(o: DataOutputStream) {
         o.many(names) { o.text(it) }
         o.many(uses) { o.text(it) }
         o.text(reason.orEmpty())
+        o.many(sites) { s ->
+            o.writeInt(s.name)
+            o.writeBoolean(s.isPrepared)
+            o.many(s.uses) { o.text(it) }
+        }
+        o.writeInt(refreshed)
         o.writeBoolean(group != null)
         if (group == null) return
         o.writeInt(group.key)
@@ -317,11 +333,6 @@ internal class ReloadItem(
             o.writeInt(k)
             o.writeInt(v)
         }
-        o.many(sites) { s ->
-            o.writeInt(s.name)
-            o.writeBoolean(s.isPrepared)
-            o.many(s.uses) { o.text(it) }
-        }
     }
 
     companion object {
@@ -329,17 +340,18 @@ internal class ReloadItem(
             val names = i.many { i.text() }.toSet()
             val uses = i.many { i.text() }.toSet()
             val reason = i.text().ifEmpty { null }
-            if (!i.readBoolean()) return ReloadItem(names, uses, reason, null)
+            val sites = i.many {
+                SiteUse(i.readInt(), i.readBoolean(), i.many { i.text() }.toSet())
+            }
+            val refreshed = i.readInt()
+            if (!i.readBoolean()) return ReloadItem(names, uses, reason, null, sites, refreshed)
             val key = i.readInt()
             val entry = i.readInt()
             val shape = i.text()
             val installedShape = i.text().ifEmpty { null }
             val (calls, installedCalls) = List(2) { i.many { i.readInt() to i.readInt() }.toMap() }
             val group = DirtyGroup(key, entry, "", shape, installedShape, calls, installedCalls)
-            val sites = i.many {
-                SiteUse(i.readInt(), i.readBoolean(), i.many { i.text() }.toSet())
-            }
-            return ReloadItem(names, uses, reason, group, sites)
+            return ReloadItem(names, uses, reason, group, sites, refreshed)
         }
 
         /** An unchanged helper in a dependency can still call an edited function. */
@@ -378,6 +390,23 @@ internal class ReloadItem(
             return reached
         }
 
+        /** Those with a group that keeps a prepared value of a function without one. */
+        fun callers(items: List<ReloadItem>): Set<ReloadItem> {
+            val open = items.filter { it.keepsForCallers }.flatMapTo(ArrayDeque()) { it.names }
+            val found = LinkedHashSet<ReloadItem>()
+            if (open.isEmpty()) return found
+            val users = HashMap<String, MutableList<ReloadItem>>()
+            for (i in items) for (n in i.uses) users.getOrPut(n) { ArrayList() }.add(i)
+            val seen = HashSet<String>()
+            while (open.isNotEmpty()) {
+                val name = open.removeFirst()
+                if (seen.add(name))
+                    for (i in users[name].orEmpty()) if (i.group == null) open.addAll(i.names)
+                    else found.add(i)
+            }
+            return found
+        }
+
         fun byName(items: List<ReloadItem>): Map<String, List<ReloadItem>> {
             val all = HashMap<String, ArrayList<ReloadItem>>()
             for (i in items) for (n in i.names) all.getOrPut(n) { ArrayList() }.add(i)
@@ -404,19 +433,28 @@ internal class ReloadItem(
          */
         fun dirty(parts: List<Part>): List<DirtyGroup> {
             val byName = byName(parts.flatMap { it.reload })
-            return parts.flatMap { p -> p.reload.mapNotNull { dirty(it, byName, p) } }
+            return parts.flatMap { p ->
+                val ids = p.entries.mapTo(HashSet()) { it.id }
+                p.reload.mapNotNull { i ->
+                    val entry = i.group?.entry ?: return@mapNotNull null
+                    dirty(i, byName, p, isInUpdate = entry < 0 || entry in ids)
+                }
+            }
         }
 
         private fun dirty(
             item: ReloadItem,
             byName: Map<String, List<ReloadItem>>,
             part: Part,
+            isInUpdate: Boolean,
         ): DirtyGroup? {
             val own = item.group ?: return null
             // another composable function with a group runs again on its own
             val behind = behind(item.uses, byName) + item
+            // The runtime asks the function with the group, so the others need it in the update.
+            val more = if (isInUpdate) behind.filter { it.keepsForCallers } else emptyList()
             val sites =
-                item.sites.associate { site ->
+                (item.sites + more.flatMap { it.sites }).associate { site ->
                     val code = if (site.isPrepared) behind(site.uses, byName) else emptySet()
                     site.name to code.mapNotNull { it.reason }.sorted()
                 }
@@ -436,7 +474,8 @@ internal class ReloadItem(
                     own.shape,
                     own.installedShape,
                     calls,
-                    sites.mapValues { 0 } + own.installedCalls,
+                    // the installed app knows nothing of a new argument
+                    (sites.keys - own.calls.keys).associateWith { 0 } + own.installedCalls,
                 )
         }
     }
@@ -494,13 +533,14 @@ internal class HotReload(
                 uses(i.g).forAll(),
                 if (i in different) i.key + "=" + i.hash else null,
                 group,
-                if (group == null) emptyList()
+                if (i.fn == null) emptyList()
                 else
                     refresh.slotsOf(i).second.map { s ->
-                        if (refresh.canPrepare(i))
+                        if (refresh.canPrepare(i, s))
                             SiteUse(s.name, refresh.isPrepared(s), s.uses.forAll())
                         else SiteUse(s.name, false, emptySet())
                     },
+                if (refresh.isOnlyRefreshed(i)) i.id else -1,
             )
         } + more.map { (name, f) -> ReloadItem(setOf(name).forAll(), uses(f).forAll(), null, null) }
     }

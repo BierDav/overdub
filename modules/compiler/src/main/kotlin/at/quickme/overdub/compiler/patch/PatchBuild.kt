@@ -242,6 +242,32 @@ internal fun OverdubExtension.patch(
     // Hot reload: the running app has kept the old ones, so the update needs fields of its own. The
     // functions that use them come into the update, too, and can tell others about the new ones.
     val movedLambdas = HashSet<IrProperty>()
+    /**
+     * Whether [some] can get a new value without a refusal: other modules do not see them, and
+     * nothing in the order of start values stands against it.
+     */
+    fun fits(some: Set<IrProperty>) =
+        some.none {
+            others.name.isNotEmpty() &&
+                it.parentClassOrNull?.holdsMovedLambdas() != true &&
+                it.isForOthers()
+        } &&
+            some
+                .mapTo(HashSet()) { it.parent }
+                .all { owner ->
+                    val (old, now) =
+                        when (owner) {
+                            is IrFile -> order[Keys.touch(owner)] to owner.declarations
+                            is IrClass ->
+                                if (owner in interp || owner.holdsMovedLambdas()) return@all true
+                                else order[Keys.cls(owner)] to owner.declarations
+                            else -> return@all false
+                        }
+                    val seq = s0.seq(now)
+                    fun problems(late: Set<IrProperty>) =
+                        s0.initDiff(old.orEmpty(), seq) { it.prop in late }.size
+                    problems(np) == problems(np + some)
+                }
     val refresh = Refresh(o["refreshed"]?.let(::File), installed, pluginContext) { s0.text(it) }
     fun ofResource(i: Item): Boolean {
         var d: IrDeclaration = i.owner
@@ -453,7 +479,7 @@ internal fun OverdubExtension.patch(
             ?.let { r ->
                 val different = (changed + fresh).toSet()
                 again =
-                    refresh.prepare(its, different) {
+                    refresh.prepare(its, different, ::fits) {
                         others.parts.flatMap { it.reload } + r.items(different, { -1 }, emptyMap())
                     }
                 movedLambdas += refresh.moved

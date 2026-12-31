@@ -21,9 +21,10 @@ Hot reload is an update like any other, made and delivered faster:
 When a function changes, Compose still has what it made with the old one: a remembered value, the lambda of a list or a drawing, an argument that it takes for constant. Hot reload makes just that again:
 
 - It follows the calls from the changed function to the composable functions that keep something of it. Those come into the update as well, also unchanged. The condition of a `remember` in them gets one more flag, and the runtime sets it once while it shows the update.
+- A composable function that returns a value, such as `fun rememberTheme() = remember { Theme() }`, can have no group of its own. What it keeps then belongs to the functions that call it. They come into the update with it, because only they can run again.
 - It never starts a function anew for that. State below it, such as a counter on a screen under a remembered theme, is worth more than a fresh value.
 - It only makes again what cannot hold state: numbers, texts, enums, value classes, lists, sets and maps of them, types with `@Immutable`, `derivedStateOf` and lambdas. In doubt the old value stays.
-- It never refuses an update for that. A function that cannot be translated keeps its old value.
+- It never refuses an update for that. A function that cannot be translated keeps its old value. So does content in a `val` that cannot get another value, because the start of its file or another module has read it already.
 - What was made again once stays in every update until the next normal build, listed in `build/overdub/refreshed`. Otherwise undoing an edit would bring back the installed function, which cannot refresh anything, and the state would be lost.
 
 Updates for users do not contain any of this: they take over at a start, when nothing is remembered.

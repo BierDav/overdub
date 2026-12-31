@@ -4,6 +4,7 @@ package at.quickme.overdub.compiler.patch
 
 import at.quickme.overdub.compiler.Item
 import at.quickme.overdub.compiler.codegen.Keys
+import at.quickme.overdub.compiler.codegen.allOverridden
 import at.quickme.overdub.compiler.codegen.isInsideCode
 import at.quickme.overdub.compiler.parts.Manifest
 import java.io.File
@@ -28,26 +29,31 @@ import org.jetbrains.kotlin.ir.visitors.*
  *   keeps its [Slots.shape].
  * @property cache Compose's call that keeps the value. Null if it is enough to run the function
  *   again from the update.
- * @property moved the property with the lambda around it, see [movedLambda]
+ * @property call the call with the argument, null for another kind of site
+ * @property moved the properties with the lambda around it and those in it, see [movedLambda]
  * @property uses the functions and values of the app behind it, except composable functions
  */
 internal class Site(
     val name: Int,
     val cache: IrCall?,
-    val moved: IrProperty?,
+    val call: ComposableCall?,
+    val moved: Set<IrProperty>,
     val uses: Set<String>,
 )
 
-/** The [Site]s of a composable function with the groups and calls in [own]. */
-internal fun sites(f: IrFunction, own: Slots): List<Site> {
+/**
+ * The [Site]s of a composable function with these [calls]. If it has no group of its own, as in
+ * `fun rememberTheme() = remember { Theme() }`, what it keeps belongs to its callers.
+ */
+internal fun sites(f: IrFunction, calls: List<ComposableCall>): List<Site> {
     val self = Keys.forAll(Keys.fn(f))
     val sites = ArrayList<Site>()
     val constants = IdentityHashMap<IrCall, ArrayList<ComposableCall>>()
-    for (c in own.calls) constants.getOrPut(c.call) { ArrayList() }.add(c)
+    for (c in calls) constants.getOrPut(c.call) { ArrayList() }.add(c)
     val moved = HashSet<IrElement>()
     // inlined, or part of a value that Compose keeps
     val kept = HashSet<IrElement>()
-    var within: IrProperty? = null
+    var within = emptySet<IrProperty>()
     var caches = 0
     var lambdas = 0
     f.acceptChildrenVoid(
@@ -57,7 +63,7 @@ internal fun sites(f: IrFunction, own: Slots): List<Site> {
             override fun visitFunctionExpression(expression: IrFunctionExpression) {
                 // Kotlin/Native has one object for all calls, and Compose does not keep it
                 if (!expression.function.isComposable() && expression !in kept)
-                    add("lambda ${lambdas++}", null, listOf(expression))
+                    add(nameOf("lambda ${lambdas++}"), listOf(expression))
                 super.visitFunctionExpression(expression)
             }
 
@@ -66,29 +72,37 @@ internal fun sites(f: IrFunction, own: Slots): List<Site> {
                 if (t.isInline)
                     expression.arguments.filterIsInstance<IrFunctionExpression>().forEach(kept::add)
                 for (call in constants[expression].orEmpty()) for ((name, values) in
-                    call.constants) sites += Site(name, null, within, usesOf(values))
+                    call.constants) add(name, values, call = call)
                 if (t.isCache()) {
                     val n = caches++
                     kept += lambdasIn(expression.arguments.last())
                     if (expression.keepsOnlyValue())
                         add(
-                            "cache $n",
-                            expression,
+                            nameOf("cache $n"),
                             listOfNotNull(expression.arguments.last()) +
                                 expression.usedByCalculation(),
+                            cache = expression,
                         )
                 } else
                     t.movedLambda()?.takeIf(moved::add)?.let {
                         val before = within
-                        within = t.correspondingPropertySymbol!!.owner
+                        within = t.movedProperties()
                         it.acceptVoid(this)
                         within = before
                     }
                 super.visitCall(expression)
             }
 
-            private fun add(name: String, cache: IrCall?, code: List<IrElement>) {
-                sites += Site("$self $name".hashCode(), cache, within, usesOf(code))
+            private fun nameOf(site: String) = "$self $site".hashCode()
+
+            private fun add(
+                name: Int,
+                code: List<IrElement>,
+                cache: IrCall? = null,
+                call: ComposableCall? = null,
+            ) {
+                val uses = usesOf(code)
+                sites += Site(name, cache, call, within + uses.moved, uses.names)
             }
         }
     )
@@ -116,17 +130,23 @@ private fun IrCall.keepsOnlyValue(): Boolean {
     val body = (arguments.last() as? IrFunctionExpression)?.function?.body ?: return false
     val code = body.statements
     val made = code.lastOrNull().let { if (it is IrReturn) it.value else it as? IrExpression }
+    // more code around it can hold state for it
+    val isAlone = code.size == 1
     return when {
         made == null -> false
         type.isFunction() || type.isSuspendFunction() ->
-            // more code around the lambda can hold state for it
-            code.size == 1 && (made is IrFunctionExpression || made is IrFunctionReference)
+            isAlone && (made is IrFunctionExpression || (made as? IrFunctionReference).isPlain())
         type.classOrNull?.owner?.kotlinFqName?.asString() == "androidx.compose.runtime.State" ->
-            (made as? IrCall)?.symbol?.owner?.kotlinFqName?.asString() ==
-                "androidx.compose.runtime.derivedStateOf"
+            isAlone &&
+                (made as? IrCall)?.symbol?.owner?.kotlinFqName?.asString() ==
+                    "androidx.compose.runtime.derivedStateOf"
         else -> type.isValue() && made.type.isValue()
     }
 }
+
+/** `Counter()::next` has an object of its own. */
+private fun IrFunctionReference?.isPlain() =
+    this != null && arguments.all { it == null || it is IrGetValue }
 
 private val COLLECTIONS = listOf("List", "Set", "Map").map { "kotlin.collections.$it" }
 
@@ -146,25 +166,38 @@ private fun IrType.isValue(): Boolean {
 private fun IrConstructorCall.isImmutable() =
     symbol.owner.parentAsClass.kotlinFqName.asString() == "androidx.compose.runtime.Immutable"
 
-/** What the code in [roots] uses of the app, also through local functions, classes and lambdas. */
-private fun usesOf(roots: List<IrElement>): Set<String> {
+/** The functions and values of the app behind some code, and the moved lambdas in it. */
+private class Uses {
     val names = LinkedHashSet<String>()
-    val seen = HashSet(roots)
-    val open = ArrayDeque(roots)
+    val moved = LinkedHashSet<IrProperty>()
+}
+
+/** What the code in [roots] uses, also through local functions, classes and lambdas. */
+private fun usesOf(roots: List<IrElement>): Uses {
+    val uses = Uses()
+    val seen = HashSet<Pair<IrElement, Boolean>>()
+    val open = ArrayDeque<Pair<IrElement, Boolean>>()
+    /**
+     * Composable code runs again on its own. But the rows of a list have a composition of their
+     * own, and only another builder, the plain lambda around them, brings new ones.
+     */
+    var isInLambda = false
     fun more(e: IrElement) {
-        if (seen.add(e)) open.add(e)
+        if (seen.add(e to isInLambda)) open.add(e to isInLambda)
     }
     val visitor =
         object : IrVisitorVoid() {
             override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
 
             override fun visitFunctionExpression(expression: IrFunctionExpression) {
-                // it runs again on its own
-                if (!expression.function.isComposable()) super.visitFunctionExpression(expression)
+                val before = isInLambda
+                if (!expression.function.isComposable()) isInLambda = true
+                if (isInLambda) super.visitFunctionExpression(expression)
+                isInLambda = before
             }
 
             override fun visitGetField(expression: IrGetField) {
-                names.add("init:" + Keys.fld(expression.symbol.owner))
+                uses.names.add("init:" + Keys.fld(expression.symbol.owner))
                 super.visitGetField(expression)
             }
 
@@ -172,19 +205,51 @@ private fun usesOf(roots: List<IrElement>): Set<String> {
                 when (val owner = expression.symbol.owner) {
                     is IrSimpleFunction ->
                         if (owner.isLocal) more(owner)
-                        else if (!owner.isComposable()) {
-                            owner.movedLambda()?.let(::more)
-                            names.add("fn:" + Keys.fn(owner))
+                        else {
+                            owner.movedLambda()?.let {
+                                if (isInLambda) uses.moved += owner.movedProperties()
+                                more(it)
+                            }
+                            // one with a group of its own counts for nothing, see reached
+                            if (isInLambda || !owner.isComposable())
+                                uses.names.add("fn:" + Keys.fn(owner))
                         }
                     is IrConstructor ->
                         if (owner.parentAsClass.isInsideCode()) more(owner.parentAsClass)
-                        else names.add("fn:" + Keys.fn(owner))
+                        else uses.names.add("fn:" + Keys.fn(owner))
                 }
+                if (expression is IrFunctionAccessExpression) defaults(expression)
                 super.visitMemberAccess(expression)
             }
+
+            /** Default values of arguments that a call leaves out. They belong to the caller. */
+            private fun defaults(call: IrFunctionAccessExpression) {
+                val f = call.symbol.owner
+                if (f.isComposable()) return
+                val all = listOf(f) + (f as? IrSimpleFunction)?.allOverridden().orEmpty()
+                for (n in f.parameters.indices) if (call.arguments.getOrNull(n) == null) {
+                    val owner = all.firstOrNull { it.parameters.getOrNull(n)?.defaultValue != null }
+                    owner?.parameters[n]?.defaultValue?.expression?.let(::more)
+                    // in another module
+                    if (owner != null) uses.names.add("default:${Keys.fn(owner)}#$n")
+                }
+            }
         }
-    while (open.isNotEmpty()) open.removeFirst().acceptVoid(visitor)
-    return names
+    roots.forEach(::more)
+    while (open.isNotEmpty()) {
+        val (e, inLambda) = open.removeFirst()
+        isInLambda = inLambda
+        e.acceptVoid(visitor)
+    }
+    return uses
+}
+
+/** The property with a [movedLambda], and the one in the source that keeps it. */
+private fun IrSimpleFunction.movedProperties(): Set<IrProperty> {
+    val own = correspondingPropertySymbol!!.owner
+    val getter = (own.backingField?.initializer?.expression as? IrCall)?.symbol?.owner
+    val inner = getter?.takeIf { it.parentClassOrNull?.holdsMovedLambdas() == true }
+    return setOfNotNull(own, inner?.correspondingPropertySymbol?.owner)
 }
 
 /**
@@ -203,15 +268,24 @@ internal class Refresh(
     private val slots = IdentityHashMap<IrFunction, Pair<Slots?, List<Site>>>()
     private val conditions = IdentityHashMap<IrCall, IrExpression>()
 
-    /** The constant in the condition of a prepared value, and its name for `overdubFlags`. */
+    /**
+     * The constants that tell of a prepared site: in the condition of a value, or the flags of a
+     * call. With their names for `overdubFlags`.
+     */
     val flags = IdentityHashMap<IrConst, Int>()
 
     /** Properties whose lambda has to come from the update. */
     val moved = HashSet<IrProperty>()
     private val prepared = HashSet<Int>()
 
+    /** They would need a property that cannot get a new value. */
+    private val stuckSites = HashSet<Int>()
+
     /** Functions that have to run from the update. */
     private val needed = HashSet<String>()
+
+    /** Functions that are in the update only for that. */
+    private var added = emptySet<Item>()
 
     /** The linker would not find everything that these use. */
     private val stuck = HashSet<String>()
@@ -222,11 +296,14 @@ internal class Refresh(
     /** The first look at the code counts: [prepare] changes it. */
     fun slotsOf(i: Item): Pair<Slots?, List<Site>> =
         slots.getOrPut(i.fn!!) {
-            val own = slots(i.fn, installed.slots[i.key]?.calls.orEmpty(), text)
-            own to if (own == null || i.fn.isInline) emptyList() else sites(i.fn, own)
+            val all = slotsWithin(i.fn, installed.slots[i.key]?.calls.orEmpty(), text)
+            val sites = if (all == null || i.fn.isInline) emptyList() else sites(i.fn, all.calls)
+            all?.takeIf { it.keys.isNotEmpty() } to sites
         }
 
     fun isPrepared(s: Site) = s.name in prepared
+
+    fun canPrepare(i: Item, s: Site) = s.name !in stuckSites && canPrepare(i)
 
     /** Whether the update can contain the function around a site. */
     fun canPrepare(i: Item) =
@@ -236,30 +313,43 @@ internal class Refresh(
             !anon(i.fn!!.returnType)
 
     /**
-     * Prepares what [others] and the changes in [items] reach, once for every build.
+     * Prepares what the changes in the [graph] reach, once for every build.
      *
+     * @param fits whether these properties can get a new value without a refusal
      * @return whether that changed any code, so that it has to be translated again
      */
     fun prepare(
         items: List<Item>,
         changed: Set<Item>,
+        fits: (Set<IrProperty>) -> Boolean,
         graph: () -> List<ReloadItem>,
     ): Boolean {
         if (same != null) return false
         same = items.filter { it !in changed }.mapTo(HashSet()) { it.key }
         val sites =
             items.filter { it.fn != null }.flatMap { i -> slotsOf(i).second.map { i to it } }
-        if (sites.isEmpty()) return false
         val before = read()
-        val reached = ReloadItem.reached(graph())
-        if (before.isEmpty() && reached.isEmpty()) return false
+        val all = graph()
+        val reached = ReloadItem.reached(all)
         for ((i, s) in sites) if (
             (s.name in before || s.uses.any { Keys.forAll(it) in reached }) && canPrepare(i)
         ) {
+            if (s.moved.isNotEmpty() && !fits(s.moved)) {
+                stuckSites += s.name
+                continue
+            }
             prepared += s.name
-            if (s.moved != null) moved += s.moved else needed += i.key
+            needed += i.key
+            moved += s.moved
             s.cache?.let { watch(i.fn!!, it) }
+            s.call?.let { call -> call.flags?.let { flags[it] = call.name } }
         }
+        val callers = ReloadItem.callers(if (prepared.isEmpty()) all else graph())
+        val names = callers.flatMapTo(HashSet()) { it.names }
+        for (i in items) if (
+            i.fn != null && Keys.forAll("fn:" + Keys.fn(i.fn)) in names && canPrepare(i)
+        )
+            needed += i.key
         // A partial comparison does not see the others.
         if (!before.containsAll(prepared)) write(before + prepared)
         return prepared.isNotEmpty()
@@ -283,7 +373,8 @@ internal class Refresh(
             either.arguments[1] = isFresh
             cache.arguments[1] = either
         }
-        conditions[cache] = condition
+        // two functions can show the same content
+        conditions.putIfAbsent(cache, condition)
     }
 
     private fun nameOf(cache: IrCall, f: IrFunction) =
@@ -296,17 +387,19 @@ internal class Refresh(
     fun finish(items: List<Item>, changed: MutableList<Item>): List<Item> {
         for ((cache, condition) in conditions) cache.arguments[1] = condition
         val same = same.orEmpty()
-        val different = changed.filter { it.key in same }
-        changed.removeAll(different.toSet())
-        return (different + items.filter { it.key in needed && it.key in same }).distinct().filter {
-            it.fn != null && canPrepare(it)
-        }
+        changed.removeAll { it.key in same }
+        val some = items.filter { it.key in needed && it.key in same }
+        added = some.toSet()
+        return some
     }
 
     /** The update does not contain [i] because of its sites, so they keep what they have. */
     fun leaveStale(i: Item) {
         stuck += i.key
+        added -= i
     }
+
+    fun isOnlyRefreshed(i: Item) = i in added
 
     /**
      * The hash that the code has without what this class added, for [items] that did not change.
