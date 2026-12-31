@@ -394,7 +394,7 @@ You need JDK 17 or newer. Building the runtime for iOS also needs a Mac with Xco
 ./gradlew spotlessApply detekt               # format and check
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 7,735 programs, almost all of them Kotlin's own tests, give the same result in the interpreter. 54 do not yet, and each of those is [listed with its reason](modules/compiler/src/conformanceTest/known-failures.txt).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 7,731 programs, almost all of them Kotlin's own tests, give the same result in the interpreter. In four more, the main function cannot be in an update and stays native. 54 do not work yet, and each of those is [listed with its reason](modules/compiler/src/conformanceTest/known-failures.txt).
 
 ## Known limits
 
@@ -419,7 +419,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/testing.md](docs/testing.md). 7
 - Installing into a running app (`live = true`) can lose the entries of a changed top-level list. If an image gets another variant, such as its first one for the dark theme, an object that already holds the image keeps the old variants, for example an entry of an enum. Prefer the next start.
 - A class that an update replaces cannot be a type argument of a library function such as Koin's `single<T>()`. Such an update is refused.
 - On the JVM and Android, a constructor may have at most 64 KiB of code. In a class with very many fields, such as a data class with 100 properties or a generated one with a thousand fields, Overdub leaves out its checks for the start values. An update that changes one of them is refused.
-- A class that exists only in an update, or that an update replaces, has no `java.lang.Class`. An update that asks for it with `X::class.java` or `javaClass`, for example for an `EnumMap`, is refused. `x::class.java` of an object whose type the build does not know throws a `ClassCastException` there.
+- A class that exists only in an update, or that an update replaces, has no `java.lang.Class`. An update that asks for it with `X::class.java` or `javaClass`, for example for an `EnumMap`, is refused. `x::class.java` of an object whose type the build does not know throws a `ClassCastException` there. Code that the update does not change gets a class of Overdub if it asks such an object with `a.javaClass`: a log then names it `IO`, and the build does not say so.
 - If two start values change places and one reads the other only through a function that is kept in a variable, the update keeps the old order, and the build does not say so.
 - Reflection sees the annotations of the installed app. An update does not change them, and the build does not say so.
 - Code outside the module, such as Swift, can still call a constructor that an update changed. Such an object lacks the new fields, and reading one throws an exception that says so.

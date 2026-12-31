@@ -415,6 +415,15 @@ internal fun FnGen.write(fl: IrField, o: Int, i: Int, v: Int) {
     } else emit(if (k == 0) Op.SFO else Op.SFP, o, i, v)
 }
 
+/** Writes the object in [r] into the property [p] of a file or an object. */
+internal fun FnGen.setStatic(p: IrProperty, r: Int) {
+    if (p.backingField!!.isVolatile()) {
+        val c = tmp()
+        emit2(Op.GST, c, 'V', g.propStatic(p))
+        emit(Op.CSO, c, r)
+    } else fix1(Op.SST, 'V', g.propStatic(p), r)
+}
+
 private fun FnGen.fieldOwner(fl: IrField): IrClass? = fl.parent as? IrClass
 
 internal fun FnGen.getField(e: IrGetField, w: Int): Int {
@@ -525,11 +534,7 @@ internal fun FnGen.setField(e: IrSetField) {
         e.receiver?.let { effect(it) }
         val t = tmp()
         evTo(e.value, t, 0)
-        if (fl.isVolatile()) {
-            val c = tmp()
-            emit2(Op.GST, c, 'V', g.propStatic(p))
-            emit(Op.CSO, c, t)
-        } else fix1(Op.SST, 'V', g.propStatic(p), t)
+        setStatic(p, t)
     } else if (g.added(fl) != null) {
         val o = tmp()
         evTo(e.receiver!!, o, 0)

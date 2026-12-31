@@ -123,6 +123,17 @@ class FnGen(
         return generate().also { f.line = before }
     }
 
+    /**
+     * For code of another function, maybe of another file: a crash in there is one in the line with
+     * the call.
+     */
+    internal inline fun fromElsewhere(generate: () -> Unit) {
+        val file = source
+        source = null
+        generate()
+        source = file
+    }
+
     fun mark(l: Label) {
         l.pos = f.n
     }

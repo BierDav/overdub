@@ -71,4 +71,87 @@ class UpdateFormatTest {
         assertContains(lines[2], "    at sample.AppKt.total(App.kt:")
         assertFalse(lines.any { "Interp" in it }, lines.joinToString("\n"))
     }
+
+    /** Its place in the other file says nothing about this one. */
+    @Test
+    fun `a default value from another file fails in the line with the call`() {
+        for (inline in listOf("", "inline")) {
+            val app = { start: String ->
+                """
+                fun total(n: Int): Int =
+                    $start +
+                        share(n)
+                fun result(): String =
+                    try {
+                        "" + total(0)
+                    } catch (e: ArithmeticException) {
+                        at.quickme.overdub.Overdub.describeFailure(e)
+                    }
+                // FILE: Shares.kt
+                ${"\n".repeat(40)}
+                $inline fun share(n: Int, part: Int = 100 / n): Int = part
+                """
+            }
+            val build = Build(app("0"))
+            build.compileHost()
+            build.compilePatch(app("1"))
+            val line = Build.HEADER.count { it == '\n' } + 3
+            assertContains(
+                build.run(build.host, patched = true),
+                "    in sample/total (App.kt:$line)\n",
+            )
+        }
+    }
+
+    /** In a normal update that is refused, because the file has already started. */
+    @Test
+    fun `a full update reads a volatile property before its start value`() {
+        val app = { mark: String ->
+            """
+            fun compute(): String = "<" + state + ">"
+            $mark var state: String? = compute()
+            fun result(): String = "$mark" + state
+            """
+        }
+        val build = Build(app(""))
+        build.compileHost()
+        build.compilePatch(app("@Volatile"), full = true)
+        assertEquals("@Volatile<null>", build.run(build.host, patched = true))
+    }
+
+    /** The app would run its old start as well, with the functions of the update. */
+    @Test
+    fun `a full update of an app whose start has an effect is refused`() {
+        val app = { text: String, next: String ->
+            """
+            object Calls { var n = 0; fun next(): Int = $next }
+            val first = Calls.next()
+            fun result(): String = "$text" + first + Calls.n
+            """
+        }
+        for (old in listOf("++n", "1")) for (new in listOf("++n", "1")) {
+            val build = Build(app("a", old))
+            build.compileHost()
+            val harmless = old == "1" && new == "1"
+            val message = build.compilePatch(app("b", new), full = true, expectSuccess = harmless)
+            if (harmless) assertEquals("b10", build.run(build.host, patched = true))
+            else assertContains(message, "the start value of first has an effect")
+        }
+    }
+
+    /** The app has an empty function in its place then. */
+    @Test
+    fun `a full update replaces the init block of an object`() {
+        val app = { text: String ->
+            """
+            object Calls { var n = 0 }
+            object Start { init { Calls.n++ }; fun text() = "$text" }
+            fun result(): String = Start.text() + Calls.n
+            """
+        }
+        val build = Build(app("a"))
+        build.compileHost()
+        build.compilePatch(app("b"), full = true)
+        assertEquals("b1", build.run(build.host, patched = true))
+    }
 }

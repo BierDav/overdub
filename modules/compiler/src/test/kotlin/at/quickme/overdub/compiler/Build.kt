@@ -99,10 +99,12 @@ internal class Build(
         changed: String,
         expectSuccess: Boolean = true,
         mode: String = "patch",
+        full: Boolean = false,
     ): String =
         compile(
             File(dir, "ignored"),
             "mode" to mode,
+            "full" to if (full) "1" else "0",
             "manifest" to manifest.path,
             "out" to patch.path,
             "report" to report.path,

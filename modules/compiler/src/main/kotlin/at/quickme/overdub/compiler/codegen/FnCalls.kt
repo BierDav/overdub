@@ -640,7 +640,10 @@ internal fun FnGen.args(fn: IrFunction, b: Int, arg: (Int, Int, Int) -> Boolean)
             val m = top
             if (owner != null && g.isOther(owner)) defaultOfOther(owner, i, ps, b, mask)
             else if (owner != null)
-                evTo(owner.parameters[i].defaultValue!!.expression, b + i, kindOf(ps[i].type))
+                fromElsewhere {
+                    val value = owner.parameters[i].defaultValue!!.expression
+                    evTo(value, b + i, kindOf(ps[i].type))
+                }
             else if (unsignedArray(ps[i].type) >= 0)
                 emit(Op.MOVO, b + i, unsigned(unsignedArray(ps[i].type), emptyList()))
             else if (ps[i].varargElementType != null) {
@@ -1074,7 +1077,7 @@ private fun FnGen.inline(t: IrSimpleFunction, e: IrFunctionAccessExpression, w: 
                 )
                 continue
             }
-            evTo(p.defaultValue!!.expression, r, k)
+            fromElsewhere { evTo(p.defaultValue!!.expression, r, k) }
         } else if (p.varargElementType != null) {
             val z = tmp()
             emit(Op.LDI, z, 0)
@@ -1102,16 +1105,14 @@ private fun FnGen.inline(t: IrSimpleFunction, e: IrFunctionAccessExpression, w: 
     val old = targets[t.symbol]
     targets[t.symbol] = Target(if (e.type.isUnit()) -1 else res, rk, end, tries.size, true)
     tokenIf(t)
-    // a crash in here is one in the line with the call
-    val file = source
-    source = null
-    when (val b = t.body!!) {
-        is IrBlockBody -> for (s in b.statements) stmt(s)
-        is IrExpressionBody ->
-            if (e.type.isUnit()) effect(b.expression) else evTo(b.expression, res, rk)
-        else -> no("inline body")
+    fromElsewhere {
+        when (val b = t.body!!) {
+            is IrBlockBody -> for (s in b.statements) stmt(s)
+            is IrExpressionBody ->
+                if (e.type.isUnit()) effect(b.expression) else evTo(b.expression, res, rk)
+            else -> no("inline body")
+        }
     }
-    source = file
     mark(end)
     if (old == null) targets.remove(t.symbol) else targets[t.symbol] = old
     vars = saved

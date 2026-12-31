@@ -1013,10 +1013,15 @@ internal constructor(
             gen(g) {
                 val x = FnGen(this, g, g, null, null)
                 val r = x.tmp()
+                // The start values can already read and write all of them.
+                for (p in ps) if (p.backingField!!.isVolatile()) {
+                    x.emit(Op.NUL, r)
+                    x.newCell(r)
+                    x.fix1(Op.SST, 'V', propStatic(p), r)
+                }
                 for ((p, i) in inits) {
                     x.op(Op.CALI, 'I', i, r)
-                    if (p.backingField!!.isVolatile()) x.newCell(r)
-                    x.fix1(Op.SST, 'V', propStatic(p), r)
+                    x.setStatic(p, r)
                 }
                 x.emit(Op.NUL, r)
                 x.emit(Op.RTO, r)

@@ -23,7 +23,7 @@ We also thought of clearing registers in the interpreter after each instruction,
 
 **A `@Volatile` property of an update is in a cell of its own.** The class lists these fields, a new object gets a cell for each, and four instructions read and write what is inside. Kotlin's own `@Volatile` is on the two fields of the cell, so the meaning is exactly that of the platform. Other fields cost nothing. If an update adds or removes the annotation on a field of the app, the field moves to the update like one whose type has changed.
 
-**Each function has its lines, each update the files.** A function lists where the line changes, as pairs of small differences. The files and the first lines are in a section of their own behind the content, so a universal update stays the same for functions that only moved. An update without names (`names=false`) and hot reload leave all of it out. `Overdub.describeFailure` and the crash reports of the [deployment server](0010-optional-deployment-server.md) show `total (Cart.kt:12)`. The code of an inline function counts as the line of its call, because it may come from another file.
+**Each function has its lines, each update the files.** A function lists where the line changes, as pairs of small differences. The files and the first lines are in a section of their own behind the content, so a universal update stays the same for functions that only moved. An update without names (`names=false`) and hot reload leave all of it out. `Overdub.describeFailure` and the crash reports of the [deployment server](0010-optional-deployment-server.md) show `shop/total (Cart.kt:12)`. The code of an inline function counts as the line of its call, because it may come from another file.
 
 ## Consequences
 
