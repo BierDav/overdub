@@ -160,10 +160,16 @@ class KeyboardTest : NucleusApp() {
         }
 
         // At the lower edge the controls stay, but macOS moves them along with the app.
-        val bottom = screen().bottom
-        for (y in listOf(bottom - 200.dp, bottom - 160.dp)) {
+        for (room in listOf(200.dp, 160.dp)) {
+            var bottom = screen().bottom
+            val y = bottom - room
             state.position = WindowPosition(700.dp, y)
-            beside("at the lower edge") { app.top == y && it.bottom <= bottom && it.bottom > y }
+            beside("at the lower edge") {
+                // A window that another test minimises changes the Dock, also only for a moment.
+                // The controls follow the app, not the Dock.
+                bottom = maxOf(bottom, screen().bottom)
+                app.top == y && it.bottom <= bottom && it.bottom > y
+            }
         }
 
         QuietMac.escape(bubble())
