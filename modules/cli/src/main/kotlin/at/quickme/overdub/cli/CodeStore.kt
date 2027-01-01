@@ -149,7 +149,7 @@ internal class CodeStores :
                 .toMap()
         if (storeCode.isSame(storeBackupCode) || readCode.isSame(readBackupCode))
             throw UsageError(
-                "Both codes would go to the same place, and one of them would be lost. Use two stores, or at least two names."
+                "Both codes would go to the same place, and one of them would be lost. Use two stores, and at least one that you can open without this computer."
             )
         (stores.keys - places).firstOrNull()?.let {
             throw UsageError(

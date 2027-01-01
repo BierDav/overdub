@@ -17,7 +17,7 @@ Without its private key, an app in the store never gets an update again. `overdu
 
 **Nobody depends on Overdub for restoring.** The file has a standard format that `openssl` opens. An HMAC with a key from the code protects it against changes, and the command line compares with the public keys that the app was built with.
 
-**A key counts as safe only after it was restored once.** `keygen` asks for the codes again and opens the file from the server with them, before it prints the public keys for the app. `key check` repeats that at any time.
+**A key counts as safe only after it was restored once.** `keygen` asks for the codes again and opens the file from the server with them, before it prints the public keys for the app. `key check` repeats that at any time. It also compares the keys with those in the build file, because a store release with other keys can never be corrected.
 
 **Codes are typed only into the `overdub` command,** never into the console, which comes from the server.
 

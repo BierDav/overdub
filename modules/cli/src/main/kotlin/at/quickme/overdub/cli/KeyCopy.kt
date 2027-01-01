@@ -172,7 +172,10 @@ internal fun whereKept(
     val risk =
         "Whoever controls this computer while both stores are open can get both codes, and with them both keys."
             .takeIf { stores.size > 1 }
-    return (listOf(copy) + stores.map(::isIn) + listOfNotNull(risk, ifLost(places.size)))
+    val proof =
+        "A store that is only on this computer is gone with it. So open $file once on another computer before the store release, with `overdub key check`" +
+            (if (places.size > 1) " and `overdub key check --backup-key`." else ".")
+    return (listOf(copy) + stores.map(::isIn) + listOfNotNull(risk, proof, ifLost(places.size)))
         .joinToString("\n")
 }
 
@@ -239,8 +242,11 @@ private fun fail(text: String): Nothing = throw PrintMessage(text, 1, true)
 
 /** Which keys the apps trust, as far as this project knows. */
 private class Trusted(project: File) {
-    private val releases = ReleaseKeys(project).trusted
-    private val buildFile by lazy { keysInBuildFile(project) }
+    private val kept = ReleaseKeys(project)
+    private val releases = kept.trusted
+    private val buildFiles = BuildFileKeys(project)
+    private val buildFile
+        get() = buildFiles.any
 
     /** @property note what the user should know about where this comes from */
     class Place(val place: Int, val note: String?)
@@ -277,14 +283,50 @@ private class Trusted(project: File) {
 
     /** Whether it is known that these apps do not take it. */
     fun isWrong(key: String) =
-        releases.isNotEmpty() && releases.none { key in it } && key !in buildFile
+        releases.isNotEmpty() && releases.none { key in it } && key !in buildFile || isOutdated(key)
+
+    /** Only if the build files name no keys, since those are newer than every release. */
+    private fun isOutdated(key: String) =
+        buildFile.isEmpty() && kept.newest.isNotEmpty() && kept.newest.none { key in it }
+
+    /** The releases that take nothing of [keys]. Maybe a trial of long ago, maybe a mistake. */
+    fun releasesWithout(keys: List<String>): List<String> =
+        kept.byName.filter { (_, trusted) -> keys.none { it in trusted } }.map { it.first }
+
+    /**
+     * Compares with what the next store release will trust. Nobody can change that later.
+     *
+     * @param isRight whether a list in a build file is what it should be
+     */
+    fun next(isRight: (List<String>) -> Boolean): Next {
+        val found = buildFiles.found
+        val others = found.filter { file -> file.lists.any { !isRight(it) } }
+        val good = found.filter { file -> file.lists.any(isRight) }
+        return when {
+            good.isNotEmpty() -> Next.Same(good.map { it.path }, others.map { it.path })
+            others.isEmpty() || found.any { !it.isComplete } -> Next.Unknown
+            else -> Next.Other(others)
+        }
+    }
+
+    sealed interface Next {
+        class Same(val files: List<String>, val others: List<String>) : Next
+
+        class Other(val files: List<BuildFileKeys.Found>) : Next
+
+        /** No build file says it in a way that can be read here. */
+        data object Unknown : Next
+    }
 
     /** For a key that a file has. A wrong one is better found today. */
     fun say(key: String): String =
         when {
+            isOutdated(key) && releases.any { key in it } ->
+                "Only an older release in overdub/ trusts it, the newest one does not."
             releases.any { key in it } -> "A release in overdub/ trusts it."
             isWrong(key) -> "No release in overdub/ trusts it, so it is not the key of these apps."
             key in buildFile -> NOT_CHECKED
+            buildFile.isNotEmpty() -> "It is not in the build file, and there is no release here."
             else ->
                 "Nothing here says whether the installed apps trust it. Run this in the project."
         }
@@ -293,29 +335,6 @@ private class Trusted(project: File) {
         const val NOT_CHECKED =
             "It is in the build file. That was not checked against the installed app."
         const val NOT_IN_RELEASE = "It is in the build file, but in no release yet."
-
-        fun keysInBuildFile(project: File): List<String> =
-            project
-                .walkTopDown()
-                .onEnter { it == project || !it.name.startsWith(".") && it.name !in SKIPPED }
-                .maxDepth(4)
-                .filter { it.name == "build.gradle.kts" || it.name == "build.gradle" }
-                .map { file ->
-                    // those of `overdubApk { }` are for something else
-                    val text =
-                        file
-                            .readText()
-                            .substringAfter("publicKeys", "")
-                            .substringBefore("overdubApk")
-                    Regex("[\"']([A-Za-z0-9+/]{87}=)[\"']")
-                        .findAll(text)
-                        .map { it.groupValues[1] }
-                        .toList()
-                }
-                .firstOrNull { it.isNotEmpty() }
-                .orEmpty()
-
-        val SKIPPED = setOf("build", "node_modules", "src")
     }
 }
 
@@ -498,9 +517,67 @@ private class CheckKey(terminal: () -> Terminal) : OpeningCommand("check", termi
                     else "Do that with --backup-key, or look whether you still have the paper."
             )
         val hasBackup = backup || !opened.isOtherIntact || hasBackup(opened)
+        // A key without its backup key is no advice for the build file.
+        val isNext = (!hasBackup && opened.backup == null) || isForNextRelease(opened)
+        val isGood = opened.isOtherIntact && hasBackup && isNext
         // so that a test of the backups that runs by itself notices it
-        if (!opened.isOtherIntact || !hasBackup || trusted.isWrong(opened.key.publicKey))
-            throw ProgramResult(1)
+        if (!isGood || trusted.isWrong(opened.key.publicKey)) throw ProgramResult(1)
+    }
+
+    /** Whether the apps that are built now would take what this copy signs, as far as is known. */
+    private fun isForNextRelease(opened: KeyFile.Opened): Boolean {
+        val own = opened.key.publicKey
+        // what somebody has changed says nothing about the backup key
+        val keys = listOfNotNull(own, opened.backup.takeIf { opened.isOtherIntact })
+        val older = trusted.releasesWithout(keys)
+        if (older.isNotEmpty() && !trusted.isWrong(own))
+            echo(
+                "Release ${older.joinToString()} trusts none of the keys in this copy. If that is " +
+                    "not an old one, build it again before it goes to the store.",
+                err = true,
+            )
+        if (!opened.isOtherIntact) return true
+        when (val next = trusted.next { if (backup) own in it else it == keys }) {
+            is Trusted.Next.Same -> {
+                echo(
+                    "The next store release trusts ${if (backup) "it" else "the same keys"}, says ${next.files.joinToString()}."
+                )
+                if (next.others.isNotEmpty())
+                    echo(
+                        "But ${next.others.joinToString()} has other keys. If that is for the " +
+                            "same app, correct it before you build.",
+                        err = true,
+                    )
+            }
+            is Trusted.Next.Other -> {
+                echo(whatDiffers(keys, next.files), err = true)
+                return false
+            }
+            Trusted.Next.Unknown ->
+                echo(
+                    "No build file here says in plain text which keys the next store release " +
+                        "trusts. Compare its `publicKeys` with the `public` lines in this copy."
+                )
+        }
+        return true
+    }
+
+    private fun whatDiffers(keys: List<String>, files: List<BuildFileKeys.Found>) = buildString {
+        appendLine(
+            if (backup) "The next store release would not trust this key."
+            else "The next store release would trust other keys, or these in another order."
+        )
+        for (file in files) for (list in file.lists) {
+            appendLine("In ${file.path}:")
+            list.forEach { appendLine("    $it") }
+        }
+        appendLine(if (backup) "This key:" else "In this copy:")
+        keys.forEach { appendLine("    $it") }
+        appendLine("Nobody can correct that in an app that is out.")
+        append(
+            "If this copy is for the next release, put its keys into the build file, in this " +
+                "order. If it is only for older apps, keep it, and check the newer one before you build."
+        )
     }
 
     /** Whether the key that could end this one is here as well. That needs no code of its own. */

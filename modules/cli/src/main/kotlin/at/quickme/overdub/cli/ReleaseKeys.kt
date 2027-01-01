@@ -9,6 +9,7 @@ import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
 import java.io.File
+import java.math.BigInteger
 import java.nio.file.Path
 
 /**
@@ -18,11 +19,20 @@ import java.nio.file.Path
 internal class ReleaseKeys(private val project: File) {
     /** @property family for previews, which have keys of their own */
     private class Kept(
-        val release: String,
+        val folder: File,
         val build: String,
         val family: String,
         val keys: List<String>,
-    )
+    ) {
+        val release: String
+            get() = folder.name
+
+        /** Without `-beta.1` and the like, which says too little about what came first. */
+        val version =
+            NUMBER.findAll(release.substringBefore('-').substringBefore('+')).toList().map {
+                it.value.toBigInteger()
+            }
+    }
 
     private val releases by lazy {
         manifestsIn(project)
@@ -33,7 +43,7 @@ internal class ReleaseKeys(private val project: File) {
                 val trusted = keys?.readLines().orEmpty().filter { it.isNotBlank() }
                 // Without any, the app may get them at its start.
                 if (trusted.isEmpty() || target == null) null
-                else Kept(manifest.parentFile.name, target.first, target.second, trusted)
+                else Kept(manifest.parentFile, target.first, target.second, trusted)
             }
             .toList()
     }
@@ -45,6 +55,22 @@ internal class ReleaseKeys(private val project: File) {
     /** The keys of every kept release, in its order. */
     val trusted: List<List<String>>
         get() = releases.map { it.keys }.distinct()
+
+    /** The name of every kept release, with its keys. */
+    val byName: List<Pair<String, List<String>>>
+        get() = releases.map { it.release to it.keys }.distinct()
+
+    /** The keys of the release with the highest version, or of each that could be it, per app. */
+    val newest: List<List<String>>
+        get() =
+            releases
+                .groupBy { it.folder.parentFile }
+                .values
+                .flatMap { app ->
+                    val highest = app.map { it.version }.maxWith(::compareVersions)
+                    app.filter { compareVersions(it.version, highest) == 0 || it.version.isEmpty() }
+                }
+                .map { it.keys }
 
     fun knows(build: String): Boolean = releases.any { it.build == build }
 
@@ -128,7 +154,20 @@ internal class ReleaseKeys(private val project: File) {
             null
         }
 
+    private fun compareVersions(a: List<BigInteger>, b: List<BigInteger>): Int {
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val order = (a.getOrNull(i) ?: ZERO).compareTo(b.getOrNull(i) ?: ZERO)
+            if (order != 0) return order
+        }
+        return 0
+    }
+
     private fun fail(text: String): Nothing = throw PrintMessage(text, 1, true)
+
+    private companion object {
+        val NUMBER = Regex("[0-9]+")
+        val ZERO: BigInteger = BigInteger.ZERO
+    }
 }
 
 /** For commands that sign. */
