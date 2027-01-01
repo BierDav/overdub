@@ -427,6 +427,16 @@ internal class Modules(
             loader.loadClass("sample.AppKt").getMethod("result").invoke(null) as String
         }
 
+    /** As if the store build were from a version that could not save entries of enums yet. */
+    fun forgetSavedEntries() {
+        for (m in modules.filter { it.hasPlugin }) File(manifest(m)).let { file ->
+            file.writeText(file.readLines().filter { it != "T\tsavedEntries" }.joinToString("\n"))
+        }
+    }
+
+    /** What the last update says about itself. */
+    fun flags(): Int = loader(host).use { Compiler.install(it, update.readBytes(), "sample.Host") }
+
     /** @param classes the directory with the classes of all modules */
     fun loader(classes: File): URLClassLoader {
         val all = modules.map { File(classes, it.name) }

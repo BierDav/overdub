@@ -10,17 +10,24 @@ import org.jetbrains.kotlin.ir.util.*
 import org.jetbrains.kotlin.ir.visitors.*
 
 /**
- * Android keeps what the UI saves in a `Bundle`. An entry of an enum in an update is no
- * `Serializable`, so `rememberSaveable` throws at once. An object of a class that is one goes in,
- * and the app crashes when Android writes the `Bundle`, because the object belongs to the
- * interpreter.
+ * Android keeps what the UI saves in a `Bundle`. In an app of beta.10 or before, an entry of an
+ * enum in an update is no `Serializable`, so `rememberSaveable` throws at once. An object of a
+ * class that is one goes in, and the app crashes when Android writes the `Bundle`, because the
+ * object belongs to the interpreter.
+ *
+ * @param savesEntries whether the runtime in the app can save an entry
  */
-internal class SavedState(private val g: Gen, private val isHotReload: Boolean) {
+internal class SavedState(
+    private val g: Gen,
+    private val savesEntries: Boolean,
+    private val isHotReload: Boolean,
+) {
     /** A class whose objects cannot be saved, among what is in a value of the [type]. */
     fun lost(type: IrType, seen: MutableSet<IrClass> = HashSet()): IrClass? {
         if (type.isFunctionOrKFunction()) return null
         val c = type.classOrNull?.owner ?: return null
-        if (type.enumOfUpdate(g) != null) return c
+        if (type.enumOfUpdate(g) != null)
+            return c.takeUnless { savesEntries && g.isSerializable(it) }
         // That only happens in the background, and hot reload is for what one sees at once.
         if (!isHotReload && seen.add(c) && c.isStored()) {
             if (g.isInterp(c) || g.extended[c]?.added?.isNotEmpty() == true) return c
@@ -36,14 +43,13 @@ internal class SavedState(private val g: Gen, private val isHotReload: Boolean) 
             a.typeOrNull?.let { lost(it, seen) }
         }
     }
-
-    private fun IrClass.isStored() =
-        getAllSuperclasses().any { it.kotlinFqName.asString() in STORED }
-
-    private companion object {
-        val STORED = setOf("java.io.Serializable", "android.os.Parcelable")
-    }
 }
+
+/** Whether Android can keep its objects, as long as an update does not change it. */
+internal fun IrClass.isStored() = getAllSuperclasses().any { it.kotlinFqName.asString() in STORED }
+
+/** Whether this is so for the entries of the enum [c], which is in the update. */
+internal fun Gen.isSerializable(c: IrClass) = isEntryAs(c, setOf("java.io.Serializable"))
 
 /** Before the native [fn] gets its arguments. */
 internal fun FnGen.noLostState(
@@ -248,6 +254,10 @@ private fun IrFunction.values(): List<IrExpression> {
 
 private fun IrCall.putsTogether() = symbol.owner.kotlinFqName.asString() in PUTS_TOGETHER
 
+/** What a store build says if its runtime can save an entry of an enum in an update. */
+internal const val SAVED_ENTRIES = "savedEntries"
+
+private val STORED = setOf("java.io.Serializable", "android.os.Parcelable")
 private const val SAVEABLE = "androidx.compose.runtime.saveable"
 private val SAVERS = setOf("Saver", "listSaver", "mapSaver").map { "$SAVEABLE.$it" }
 private val REMEMBERS =

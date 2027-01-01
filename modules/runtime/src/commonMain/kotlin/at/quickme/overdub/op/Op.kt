@@ -164,4 +164,7 @@ object Op {
 
     /** The app consists of several modules: at the end is a list of all but the first one. */
     const val HAS_PARTS = 4
+
+    /** What Android has saved of a class can be of no use for another version, or the other way. */
+    const val SAVES = 8
 }

@@ -566,6 +566,9 @@ class OverdubExtension(internal val options: Options, internal val log: MessageC
     internal fun isAndroid(ctx: IrPluginContext) =
         ctx.referenceClass(ClassId.fromString("android/os/Bundle")) != null
 
+    internal fun serializable(ctx: IrPluginContext): IrClass? =
+        ctx.referenceClass(ClassId.fromString("java/io/Serializable"))?.owner
+
     internal fun findGlued(m: IrModuleFragment, host: IrClass) {
         glued.clear()
         glueUses(m, host) { _, d ->

@@ -93,6 +93,10 @@ internal class Build(
 
     fun manifestLines(): List<String> = manifest.readLines()
 
+    /** As if the store build were from a version that could not save entries of enums yet. */
+    fun forgetSavedEntries() =
+        manifest.writeText(manifestLines().filter { it != "T\tsavedEntries" }.joinToString("\n"))
+
     /** Of what the two plugins say about the new source. */
     val described = File(dir, "described")
     private var describedSource: Any? = null

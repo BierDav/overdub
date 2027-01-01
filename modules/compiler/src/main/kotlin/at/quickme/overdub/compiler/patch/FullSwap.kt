@@ -45,6 +45,7 @@ internal class FullSwap(
     jvm: Boolean,
     ctx: IrPluginContext,
     have: ((String) -> Boolean)?,
+    savesEntries: Boolean = false,
 ) {
     val own =
         classes
@@ -66,9 +67,10 @@ internal class FullSwap(
         Gen(jvm, m, own, np, templates, rt, ctx.irBuiltIns, ext.others.asReplaced(), ext.clr)
             .also { x ->
                 x.refs = ext.refs(ctx)
+                x.serializable = ext.serializable(ctx)
                 x.have = have
                 if (have != null && ext.isAndroid(ctx))
-                    x.savedState = SavedState(x, isHotReload = false)
+                    x.savedState = SavedState(x, savesEntries, isHotReload = false)
                 x.moved = { d -> !ext.kept(d) }
                 x.wholeFile = { f ->
                     f.declarations

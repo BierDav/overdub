@@ -166,6 +166,9 @@ class GCls(val name: String, val ir: IrClass?) {
     val bridge = LinkedHashMap<String, GFn>()
     var id = -1
     var nativeBridge: String? = null
+
+    /** What [nativeBridge] would be if the app had all of them. For an enum with an interface. */
+    var bridgeInNewApp: String? = null
     var nativeRootArgs = false
 
     /**

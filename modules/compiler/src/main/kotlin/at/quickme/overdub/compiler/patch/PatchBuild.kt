@@ -17,6 +17,7 @@ import at.quickme.overdub.compiler.codegen.Extended
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
+import at.quickme.overdub.compiler.codegen.SAVED_ENTRIES
 import at.quickme.overdub.compiler.codegen.SavedState
 import at.quickme.overdub.compiler.codegen.UNORDERED
 import at.quickme.overdub.compiler.codegen.allOverridden
@@ -29,6 +30,8 @@ import at.quickme.overdub.compiler.codegen.isAny
 import at.quickme.overdub.compiler.codegen.isDefaultAccessor
 import at.quickme.overdub.compiler.codegen.isInsideCode
 import at.quickme.overdub.compiler.codegen.isOrdered
+import at.quickme.overdub.compiler.codegen.isSerializable
+import at.quickme.overdub.compiler.codegen.isStored
 import at.quickme.overdub.compiler.codegen.loc
 import at.quickme.overdub.compiler.codegen.missingEnums
 import at.quickme.overdub.compiler.codegen.outerFile
@@ -109,11 +112,13 @@ internal fun OverdubExtension.patch(
     fun refuse(reasons: Collection<String>) = refuse(installed, reasons)
     val tm = HashMap<String, IrSimpleFunction>()
     val isAndroid = isAndroid(pluginContext)
+    val savesEntries = SAVED_ENTRIES in installed.resources.takes
     fun gen(a: Set<IrClass>, b: Set<IrProperty>) =
         Gen(jvm, m, a, b, tm, rt, pluginContext.irBuiltIns, others, clr).also {
             it.refs = refs(pluginContext)
+            it.serializable = serializable(pluginContext)
             it.typeTokens = options.typeTokens
-            if (isAndroid) it.savedState = SavedState(it, isHotReload = o["mode"] == "dev")
+            if (isAndroid) it.savedState = SavedState(it, savesEntries, o["mode"] == "dev")
         }
     gen(emptySet(), emptySet()).let { x -> for (t in templates) tm[x.tkey(t)] = t }
     val full = o["full"] == "1"
@@ -145,7 +150,19 @@ internal fun OverdubExtension.patch(
         notes += all.notes()
     }
     if (full) {
-        val x = FullSwap(this, m, classes, host, tm, rt, jvm, pluginContext) { it in ids }
+        val x =
+            FullSwap(
+                this,
+                m,
+                classes,
+                host,
+                tm,
+                rt,
+                jvm,
+                pluginContext,
+                { it in ids },
+                savesEntries,
+            )
         val en = x.entries(fns.mapValues { it.value.first })
         val errs = LinkedHashSet(x.errs)
         val byId = en.map { it.first }.toSet()
@@ -193,6 +210,7 @@ internal fun OverdubExtension.patch(
         val part = Part(installed, Exports("", ""))
         part.isPatched = { _, f -> f != null && !kept(f) }
         part.replaces = true
+        part.saves = true
         part.texts = brought.patchTexts
         part.files = brought.patchFiles
         val lc = java.util.IdentityHashMap<GFn, String>()
@@ -763,7 +781,9 @@ internal fun OverdubExtension.patch(
             Content(installed.content[it], state[it])
         }
     part.looks = looks
-    part.replaces = replaced.isNotEmpty() || extended.values.any { it.added.isNotEmpty() }
+    val withMore = extended.values.filter { it.added.isNotEmpty() }.map { it.c }
+    part.replaces = replaced.isNotEmpty() || withMore.isNotEmpty()
+    part.saves = interp.any { it.isEnumClass } || (replaced + withMore).any { it.isStored() }
     part.texts = brought.patchTexts
     part.files = brought.patchFiles
     part.resources = filesForAll
@@ -879,7 +899,7 @@ internal fun OverdubExtension.patch(
     )
     if (jvm && !clr && reload == null)
         notes +=
-            NotInUpdate(interp, extended, savesEntries = !isAndroid)
+            NotInUpdate(interp, extended, isAndroid) { savesEntries && g.isSerializable(it) }
                 .notes(own, m.sources().filterNot(::skipFile))
     val (warnings, minor) =
         if (reload != null) emptyList<String>() to emptyList()

@@ -213,7 +213,7 @@ class Module(
     val isEmpty: Boolean
         get() = entries.isEmpty() && texts.isEmpty() && files.isEmpty()
 
-    /** [Op.REPLACES], [Op.HAS_OWN] and [Op.HAS_PARTS]. */
+    /** [Op.REPLACES], [Op.HAS_OWN], [Op.HAS_PARTS] and [Op.SAVES]. */
     var live = 0
 
     fun link() {
@@ -413,7 +413,7 @@ open class IO(@kotlin.jvm.JvmField val c: ICls, @kotlin.jvm.JvmField val m: Modu
 }
 
 /** Enum entries and other Comparable patch classes without native supertypes. */
-internal class IOC(c: ICls, m: Module) : IO(c, m), Comparable<Any?> {
+internal open class IOC(c: ICls, m: Module) : IO(c, m), Comparable<Any?> {
     override fun compareTo(other: Any?): Int {
         val fn = c.vt[m.kCmp]
         return if (fn != null) Interp.invoke(fn, this, other) as Int

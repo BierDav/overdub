@@ -286,7 +286,8 @@ internal object Interp {
 
     fun alloc(m: Module, i: Int): IO {
         val c = m.classes[i]
-        return if (c.flags and 1 != 0) IOC(c, m) else IO(c, m)
+        return if (c.flags and 2 != 0) newEntry(c, m)
+        else if (c.flags and 1 != 0) IOC(c, m) else IO(c, m)
     }
 
     fun cce(v: Any?, n: String): Nothing =

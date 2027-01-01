@@ -396,7 +396,8 @@ internal class Link(
                 }
         return (if (parts.any { it.replaces }) Op.REPLACES else 0) or
             (if (hasOwn) Op.HAS_OWN else 0) or
-            (if (own.installed.uses.isNotEmpty()) Op.HAS_PARTS else 0)
+            (if (own.installed.uses.isNotEmpty()) Op.HAS_PARTS else 0) or
+            (if (parts.any { it.saves }) Op.SAVES else 0)
     }
 
     fun write(label: String): ByteArray {
@@ -675,7 +676,7 @@ class Hash(val g: Gen, val constKey: (IrFunction) -> String) {
                     c.methods.map { it.key + of(it.value) } +
                     // native code only finds these members by the names of what they override
                     c.bridge.keys.sorted() +
-                    c.nativeBridge +
+                    (c.bridgeInNewApp ?: c.nativeBridge) +
                     c.cells.joinToString("") { "V$it" }
             )
         open.remove(c)

@@ -153,6 +153,11 @@ internal class Part(
     /** It replaces classes of the app, so it can only take over at a start. */
     var replaces = false
 
+    /**
+     * Whether a class of the update, or the one it replaces, can be in the saved state of Android.
+     */
+    var saves = false
+
     /** Modules of the app without the plugin that use this one. */
     var users: List<String> = emptyList()
 

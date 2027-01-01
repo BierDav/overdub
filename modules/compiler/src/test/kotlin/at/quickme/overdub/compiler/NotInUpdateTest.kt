@@ -5,11 +5,16 @@ import kotlin.test.assertEquals
 
 /** Notes about what the JVM cannot do with classes that are in an update. */
 class NotInUpdateTest {
-    /** The header of each program has five lines. */
-    private fun notes(program: String): List<String> {
+    /**
+     * The header of each program has five lines.
+     *
+     * @param isOld whether the store build could not save entries of enums yet
+     */
+    private fun notes(program: String, isOld: Boolean = false): List<String> {
         val (old, new) = versions(program.trimIndent())
         val app = Build(old)
         app.compileHost()
+        if (isOld) app.forgetSavedEntries()
         // the report names each of them twice
         val report = app.compilePatch(new).lines().map { it.trim() }.distinct()
         return report
@@ -27,28 +32,28 @@ class NotInUpdateTest {
 
     @Test
     fun `Java serialization`() {
-        assertEquals(
+        val program =
+            """
+            enum class Mode { A<<|, B>> }
+            class User(val name: String<<|, val age: Int = 7>>) : java.io.Serializable
+            class Screen(val modes: List<Mode?>) : java.io.Serializable
+            class Other(val name: String) : java.io.Serializable
+            class Plain(val name: String<<|, val age: Int = 7>>)
+            class Bad(val code: Int<<|, val more: Int = 1>>) : Exception()
+            <<|object Added : java.io.Serializable>>
+            object Changed : java.io.Serializable { val x: Int; <<init { x = 1 }|val y: Int; init { x = 1; y = 2 }>> }
+            object Same : java.io.Serializable
+            fun result() = "" + Changed + Same + User("a").name + Screen(listOf(Mode.A)).modes + Other("b").name + Plain("c").name + Bad(1).code
+            """
+        val all =
             listOf(
                 "App.kt:7: User is Serializable",
                 "App.kt:8: Screen is Serializable and holds entries of Mode, which the update changes",
                 "App.kt:12: Added is Serializable",
                 "App.kt:13: Changed is Serializable",
-            ),
-            notes(
-                """
-                enum class Mode { A<<|, B>> }
-                class User(val name: String<<|, val age: Int = 7>>) : java.io.Serializable
-                class Screen(val modes: List<Mode?>) : java.io.Serializable
-                class Other(val name: String) : java.io.Serializable
-                class Plain(val name: String<<|, val age: Int = 7>>)
-                class Bad(val code: Int<<|, val more: Int = 1>>) : Exception()
-                <<|object Added : java.io.Serializable>>
-                object Changed : java.io.Serializable { val x: Int; <<init { x = 1 }|val y: Int; init { x = 1; y = 2 }>> }
-                object Same : java.io.Serializable
-                fun result() = "" + Changed + Same + User("a").name + Screen(listOf(Mode.A)).modes + Other("b").name + Plain("c").name + Bad(1).code
-                """
-            ),
-        )
+            )
+        assertEquals(all - all[1], notes(program))
+        assertEquals(all, notes(program, isOld = true))
     }
 
     @Test

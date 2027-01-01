@@ -121,6 +121,10 @@ public final class at/quickme/overdub/ResourceFile {
 	public final fun read ()[B
 }
 
+public final class at/quickme/overdub/SavedStateKt {
+	public static final fun overdubSaved (Lat/quickme/overdub/IO;)Ljava/lang/Object;
+}
+
 public final class at/quickme/overdub/UpdateEvent {
 	public final fun getKind ()Lat/quickme/overdub/UpdateEvent$Kind;
 	public final fun getMessage ()Ljava/lang/String;

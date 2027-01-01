@@ -150,8 +150,12 @@ internal object Compiler {
             ClassLoader.getPlatformClassLoader(),
         )
 
-    /** Loads and installs an update inside of the app that [loader] has loaded. */
-    fun install(loader: ClassLoader, patch: ByteArray, hostName: String) {
+    /**
+     * Loads and installs an update inside of the app that [loader] has loaded.
+     *
+     * @return what the update says about itself, see [at.quickme.overdub.op.Op]
+     */
+    fun install(loader: ClassLoader, patch: ByteArray, hostName: String): Int {
         val host = loader.loadClass(hostName).getField("INSTANCE").get(null)
         val type = loader.loadClass("at.quickme.overdub.Overdub")
         val overdub = type.getField("INSTANCE").get(null)
@@ -163,5 +167,6 @@ internal object Compiler {
             )
         val module = parse.invoke(overdub, patch, host)
         type.getMethod("install", module.javaClass).invoke(overdub, module)
+        return module.javaClass.getMethod("getLive").invoke(module) as Int
     }
 }
