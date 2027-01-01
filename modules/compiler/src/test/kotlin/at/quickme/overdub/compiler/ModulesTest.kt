@@ -451,6 +451,26 @@ class ModulesTest {
     }
 
     @Test
+    fun `an override leaves out a changed default value of another module`() {
+        val a =
+            """
+            // MODULE: core
+            open class Price(val cents: Int)
+            class Tax(net: Int) : Price(net * 2)
+            interface Policy { fun tax(tax: Tax = Tax(5), more: Int = 10): Int }
+            // MODULE: ui(api core)
+            object Local : Policy { override fun tax(tax: Tax, more: Int) = tax.cents + more }
+            enum class Kind(val n: Int) { A(Local.tax()), B(Local.tax(Tax(1))) }
+            class Row(val n: Int) : Price(Local.tax()) { constructor() : this(Local.tax()) }
+            // MODULE: app(ui)
+            val start = Local.tax()
+            fun result() = "${'$'}{Kind.A.n} ${'$'}{Kind.B.n} ${'$'}{Row().n} ${'$'}{Row(1).cents} ${'$'}start"
+            """
+        assertUpdateMatchesNative(a, a.replace("net * 2", "net * 3"))
+        assertUpdateMatchesNative(a, a.replace("more: Int = 10", "more: Int = 20"))
+    }
+
+    @Test
     fun `a module without the plugin in between`() {
         val a =
             """

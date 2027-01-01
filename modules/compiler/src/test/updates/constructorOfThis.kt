@@ -20,5 +20,8 @@ open class Page(val k: K = K(6))
 class Home : Page()
 class Late(val f: () -> K) { constructor() : this({ K(7) }) }
 class Q { companion object : Holder(K(8)) }
-fun uses() = listOf(Kind.A.k, Kind.B.k, Holder().k, One.k, Row().k, Page().k, Home().k, Late().f(), Q.k).map { it.n }
+// Compose has a function of this name that only takes notes.
+fun sourceInformation(k: K) = k
+enum class Noted(val k: K) { A(sourceInformation(K(9))) }
+fun uses() = listOf(Kind.A.k, Kind.B.k, Holder().k, One.k, Row().k, Page().k, Home().k, Late().f(), Q.k, Noted.A.k).map { it.n }
 fun result() = constructors() + uses()

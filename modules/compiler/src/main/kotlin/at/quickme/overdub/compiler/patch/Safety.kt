@@ -127,7 +127,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
 
                 override fun visitFunctionAccess(expression: IrFunctionAccessExpression) {
                     val f = expression.symbol.owner.let { (it as? IrSimpleFunction)?.real() ?: it }
-                    if (f.name.asString() in noiseCalls) {
+                    if (f.kotlinFqName.asString() in noiseCalls) {
                         expression.acceptVoid(
                             object : IrVisitorVoid() {
                                 override fun visitElement(element: IrElement) {
@@ -153,13 +153,16 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                             if (g.isOutOfReach(p)) ref.add("new " + Keys.prop(p))
                         }
                         if (f.isInline && f.body != null && seen.add(f)) more.add(f.body!!)
-                        for (i in f.parameters.indices) if (
-                            expression.arguments.getOrNull(i) == null
-                        )
-                            g.defaultOf(f, i)?.let { if (seen.add(it)) more.add(it) }
                     }
                     home(f)
-                    if (g.isOther(f)) ref.addAll(ofOther(f, expression))
+                    if (g.isOther(f)) ref.addAll(ofOther(f))
+                    for (i in f.parameters.indices) if (expression.arguments.getOrNull(i) == null) {
+                        // an override takes the value from above it, also from another module
+                        val owner = g.defaultOwner(f, i) ?: continue
+                        if (g.isOther(owner)) ref.add(defaultOfOther(owner, i))
+                        else if (g.isApp(f))
+                            g.defaultOf(owner, i)?.let { if (seen.add(it)) more.add(it) }
+                    }
                     super.visitFunctionAccess(expression)
                 }
 
@@ -191,7 +194,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
     }
 
     /** What the native code of a call of [f] contains of its module or relies on. */
-    private fun ofOther(f: IrFunction, call: IrFunctionAccessExpression): List<String> = buildList {
+    private fun ofOther(f: IrFunction): List<String> = buildList {
         f.parentClassOrNull?.let { add(Keys.cls(it)) }
         val known = g.others.find(f)
         if (known == null) add(g.others.around(f))
@@ -199,15 +202,17 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             add(known.sig)
             if (f.isInline) add("inline " + Keys.fn(f) + known.content)
         }
-        for (i in f.parameters.indices) if (call.arguments.getOrNull(i) == null) {
-            val owner = g.defaultOwner(f, i) ?: continue
-            if (g.isOther(owner))
-                add("default $i " + (g.others.default(owner, i)?.content ?: g.others.around(owner)))
-        }
     }
 
+    private fun defaultOfOther(f: IrFunction, i: Int) =
+        "default $i " + (g.others.default(f, i)?.content ?: g.others.around(f))
+
     private val noiseCalls =
-        setOf("sourceInformation", "sourceInformationMarkerStart", "traceEventStart")
+        listOf("sourceInformation", "sourceInformationMarkerStart", "traceEventStart").mapTo(
+            HashSet()
+        ) {
+            "androidx.compose.runtime.$it"
+        }
 
     // ---- initializers
     /**
@@ -376,12 +381,17 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             if (p != null && f === p.setter && receiver != null && !isNew(receiver))
                 r.bad("sets ${p.name}")
             other(f.name, g.others.find(f))
+            defaults(f, arguments)
+        }
+
+        /** The values of [f] that a call leaves out. */
+        private fun defaults(f: IrFunction, arguments: List<IrExpression?>) {
             for (i in f.parameters.indices) if (arguments.getOrNull(i) == null) {
                 val owner = g.defaultOwner(f, i) ?: continue
                 if (g.isOther(owner)) {
                     r.defaultsOfOthers.add("default:${Keys.fn(owner)}#$i")
                     other(f.name, g.others.default(owner, i))
-                }
+                } else if (g.isApp(f)) g.defaultOf(owner, i)?.acceptVoid(this)
             }
         }
 
@@ -695,8 +705,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             if (g.isApp(k)) {
                 r.calls.add(k)
                 give(k) { listOf(e.arguments[it]) }
-                for (i in k.parameters.indices) if (e.arguments.getOrNull(i) == null)
-                    k.parameters[i].defaultValue?.expression?.acceptVoid(this)
+                defaults(k, e.arguments)
                 once(k, { e.arguments[it] ?: g.defaultOf(k, it) }) {
                     for (d in c.declarations) if (d is IrProperty) {
                         val start = d.backingField?.initializer?.expression ?: continue
@@ -778,8 +787,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                 val b = f.body ?: return r.bad("calls ${f.name}")
                 if (f.isSuspend || f.parameters.any { it.name.asString() == "\$composer" })
                     return r.bad("calls ${f.name}")
-                for (i in f.parameters.indices) if (a.getOrNull(i) == null)
-                    g.defaultOf(f, i)?.acceptVoid(this)
+                defaults(f, a)
                 give(f) { listOf(a.getOrNull(it)) }
                 once(f, { a.getOrNull(it) ?: g.defaultOf(f, it) }) { b.acceptVoid(this) }
                 return
