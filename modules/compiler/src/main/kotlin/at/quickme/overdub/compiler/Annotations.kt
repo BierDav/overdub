@@ -287,6 +287,9 @@ internal class Annotations(files: List<IrFile>, private val host: IrClass) {
         private fun IrConstructorCall.isForJvm() =
             symbol.owner.parentAsClass.packageFqName?.asString() == "kotlin.jvm"
 
+        /** One of the [Seen.flags]. */
+        const val TRANSIENT = "Transient"
+
         /** In front of the key of a file in [seen]. */
         const val FILE = "file "
 
@@ -390,7 +393,7 @@ internal fun Annotations.changesSeen(
         val flag =
             ((old.flags - now.flags) + (now.flags - old.flags)).firstOrNull { it in LOOKED_AT }
         when {
-            flag == "Transient" ->
+            flag == Annotations.TRANSIENT ->
                 errors.add(
                     "$name got or lost @Transient, and serialization would still go by the " +
                         "installed app. Undo that or ship a new store build"
@@ -410,7 +413,7 @@ internal fun Annotations.changesSeen(
     return errors to notes
 }
 
-private val LOOKED_AT = listOf("Transient", "JvmField", "JvmStatic", "JvmOverloads")
+private val LOOKED_AT = listOf(Annotations.TRANSIENT, "JvmField", "JvmStatic", "JvmOverloads")
 
 /** `shop.Cart` for `fun shop.Cart.add(kotlin.Int):kotlin.Unit` */
 private fun classOf(key: String) =

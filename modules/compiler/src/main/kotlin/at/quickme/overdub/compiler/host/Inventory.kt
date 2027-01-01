@@ -1,5 +1,6 @@
 package at.quickme.overdub.compiler.host
 
+import at.quickme.overdub.compiler.Annotations
 import at.quickme.overdub.compiler.Item
 import at.quickme.overdub.compiler.OverdubExtension
 import at.quickme.overdub.compiler.codegen.sha
@@ -32,6 +33,8 @@ internal fun OverdubExtension.inventory(
                     problems[checkNotNull(it.g)] == null
             }
             .associateBy { it.id }
+    val annotated =
+        lines.filter { it.startsWith("b\t") }.mapTo(HashSet()) { it.substringAfterLast('\t') }
     val shape = lines.mapNotNull { line ->
         // k aggregates bodies, d maps call numbers to dispatchers. Both vary across builds.
         when (line.substringBefore('\t')) {
@@ -44,8 +47,15 @@ internal fun OverdubExtension.inventory(
                 val key = line.substringAfterLast('\t')
                 shapes[key]?.let { "C\t$it\t$key" } ?: line
             }
-            // nothing compares the last column
-            "g" -> line.substringBeforeLast('\t')
+            // Only where a change is refused. Otherwise one more function would be another family.
+            "g" -> {
+                val p = line.split('\t')
+                val isRead =
+                    if (p[3].startsWith(Annotations.FILE)) p[2] != "" else p[3] in annotated
+                line.substringBeforeLast('\t').takeIf {
+                    isRead || Annotations.TRANSIENT in p[1].split(' ')
+                }
+            }
             "O" -> line.takeUnless { it.endsWith('\t') }
             "F" -> {
                 val p = line.split('\t')
