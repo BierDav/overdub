@@ -17,6 +17,7 @@ import at.quickme.overdub.compiler.codegen.Extended
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
+import at.quickme.overdub.compiler.codegen.SavedState
 import at.quickme.overdub.compiler.codegen.UNORDERED
 import at.quickme.overdub.compiler.codegen.allOverridden
 import at.quickme.overdub.compiler.codegen.constant
@@ -107,10 +108,12 @@ internal fun OverdubExtension.patch(
     val offered = others.parts.flatMapTo(HashSet(ids.keys)) { it.offered }
     fun refuse(reasons: Collection<String>) = refuse(installed, reasons)
     val tm = HashMap<String, IrSimpleFunction>()
+    val isAndroid = isAndroid(pluginContext)
     fun gen(a: Set<IrClass>, b: Set<IrProperty>) =
         Gen(jvm, m, a, b, tm, rt, pluginContext.irBuiltIns, others, clr).also {
             it.refs = refs(pluginContext)
             it.typeTokens = options.typeTokens
+            if (isAndroid) it.savedState = SavedState(it, isHotReload = o["mode"] == "dev")
         }
     gen(emptySet(), emptySet()).let { x -> for (t in templates) tm[x.tkey(t)] = t }
     val full = o["full"] == "1"
@@ -875,7 +878,9 @@ internal fun OverdubExtension.patch(
         if (x.isRemoved) "  - file ${x.label}\n" else "  file ${x.label}, ${x.content.size} bytes\n"
     )
     if (jvm && !clr && reload == null)
-        notes += NotInUpdate(interp, extended).notes(own, m.sources().filterNot(::skipFile))
+        notes +=
+            NotInUpdate(interp, extended, savesEntries = !isAndroid)
+                .notes(own, m.sources().filterNot(::skipFile))
     val (warnings, minor) =
         if (reload != null) emptyList<String>() to emptyList()
         else {

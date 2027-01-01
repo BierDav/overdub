@@ -11,6 +11,7 @@ import at.quickme.overdub.compiler.OverdubExtension
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
+import at.quickme.overdub.compiler.codegen.SavedState
 import at.quickme.overdub.compiler.codegen.isInsideCode
 import at.quickme.overdub.compiler.codegen.loc
 import org.jetbrains.kotlin.backend.common.extensions.*
@@ -66,6 +67,8 @@ internal class FullSwap(
             .also { x ->
                 x.refs = ext.refs(ctx)
                 x.have = have
+                if (have != null && ext.isAndroid(ctx))
+                    x.savedState = SavedState(x, isHotReload = false)
                 x.moved = { d -> !ext.kept(d) }
                 x.wholeFile = { f ->
                     f.declarations

@@ -93,7 +93,7 @@ private fun IrSimpleType.seenAs(other: IrSimpleType): IrSimpleType? {
         ?: takeIf { (isFunctionOrKFunction() || isKProperty()) && other.isFunctionOrKFunction() }
 }
 
-private fun IrSimpleType.asSuper(c: IrClass): IrSimpleType? {
+internal fun IrSimpleType.asSuper(c: IrClass): IrSimpleType? {
     val own = classOrNull?.owner ?: return null
     if (own.symbol == c.symbol) return this
     val given =
@@ -194,6 +194,7 @@ internal fun FnGen.noRealEnum(
         }
         ?.let { refuse(nameOf(fn), it) }
     noRealEnumGiven(fn, targs, peek)
+    noLostState(fn, targs, peek)
 }
 
 /** The same for the arguments alone. */
@@ -309,7 +310,7 @@ private fun IrExpression.canBe(type: IrType): Boolean {
  * `if (dark) Mode.A else Other.B` has the type `Enum`, but its branches say more. So does what a
  * cast, `!!` or a `val` had before.
  */
-private fun IrExpression.results(
+internal fun IrExpression.results(
     known: MutableMap<IrVariable, List<IrExpression>> = HashMap()
 ): List<IrExpression> =
     when (this) {
@@ -387,7 +388,7 @@ internal fun IrFunction.isOfKotlin(): Boolean {
     return KOTLIN.any { name.startsWith(it) }
 }
 
-private val CASTS =
+internal val CASTS =
     setOf(IrTypeOperator.IMPLICIT_CAST, IrTypeOperator.CAST, IrTypeOperator.SAFE_CAST)
 internal val ONLY_REAL_ENUMS = setOf("kotlin.Enum", "java.lang.Enum", "java.io.Serializable")
 internal val ORDERED = setOf("kotlin.Comparable", "java.lang.Comparable")
