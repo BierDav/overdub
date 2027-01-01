@@ -11,7 +11,7 @@ fun local(): String { class P(val a: Int); val x = arrayOf(P(1), P(<<2|3>>)); va
 class Page(val n: Int) : Named, java.io.Serializable { override fun label() = "p" + n }
 fun put(x: java.io.Serializable) = "put" + (x as Page).n
 fun open(b: Boolean): String { val to = if (b) Mode.A else Page(1); return when (to) { is Page -> put(to); else -> "m" } }
-fun text(x: Any) = (x as? Array<String>)?.size ?: 0
+fun text(x: Any) = (x as Array<String>).size
 class Store { val all = HashMap<String, Any>(); fun save(a: Array<Named>) { all["n"] = a }; fun load() = (all["n"] as Array<Named>).toList() }
 fun stored() = Store().run { save(arrayOf(Other())); load().size }
 fun refs(): Int { val all: Array<out Named> = Mode.values(); val get = all::get; return get(0).label().length + text(arrayOf("a")) }
