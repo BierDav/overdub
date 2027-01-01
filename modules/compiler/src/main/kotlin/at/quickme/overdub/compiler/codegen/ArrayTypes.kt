@@ -179,6 +179,7 @@ internal fun FnGen.noArrayCheck(type: IrType, value: IrType) {
 internal class ArraysInCode(private val module: IrModuleFragment) : IrVisitorVoid() {
     private val found = LinkedHashMap<ArrayShape, String>()
     private val seen = HashSet<IrType>()
+    private val arraysOf = ReifiedArrays()
     private lateinit var file: IrFile
 
     fun find(): Map<ArrayShape, String> {
@@ -226,9 +227,9 @@ internal class ArraysInCode(private val module: IrModuleFragment) : IrVisitorVoi
                 for ((i, t) in e.typeArguments.withIndex()) {
                     add(t, e)
                     // `x as Array<T>` and `all.isArrayOf<Shape>()`
-                    val isReified = fn.typeParameters.getOrNull(i)?.isReified == true
+                    val p = fn.typeParameters.getOrNull(i)?.takeIf { it.isReified }
                     val c = (t?.classifierOrNull as? IrClassSymbol)?.owner
-                    if (isReified && c != null && !c.isAny())
+                    if (p != null && c != null && !c.isAny() && arraysOf.canBe(p))
                         add(
                             t.arrayShape()?.let { it.copy(depth = it.depth + 1) }
                                 ?: ArrayShape(1, c),
@@ -238,5 +239,51 @@ internal class ArraysInCode(private val module: IrModuleFragment) : IrVisitorVoi
                 if (!fn.isOfKotlin()) for (p in fn.parameters) add(p.type, e)
             }
         }
+    }
+}
+
+/** Which functions look at an array of their `reified T`. `x is T` alone is none. */
+private class ReifiedArrays {
+    private val known = HashMap<IrTypeParameter, Boolean>()
+
+    /** Also true if the code of the function is not there, as for one of a library. */
+    fun canBe(p: IrTypeParameter): Boolean =
+        known.getOrPut(p) { (p.parent as IrFunction).body?.let { isIn(it, p) } ?: true }
+
+    private fun isIn(body: IrBody, p: IrTypeParameter): Boolean {
+        var found = false
+        fun look(t: IrType?) {
+            if (t !is IrSimpleType || found) return
+            if (t.isAnyArray() && t.arguments.single().typeOrNull?.classifierOrNull == p.symbol)
+                found = true
+            for (a in t.arguments) look(a.typeOrNull)
+        }
+        body.acceptVoid(
+            object : IrVisitorVoid() {
+                override fun visitElement(element: IrElement) {
+                    when (element) {
+                        is IrExpression -> look(element)
+                        is IrValueDeclaration -> look(element.type)
+                        is IrFunction -> look(element.returnType)
+                        is IrClass -> element.superTypes.forEach(::look)
+                    }
+                    if (!found) element.acceptChildrenVoid(this)
+                }
+
+                private fun look(e: IrExpression) {
+                    look(e.type)
+                    if (e is IrTypeOperatorCall) look(e.typeOperand)
+                    if (e is IrClassReference) look(e.classType)
+                    if (e !is IrFunctionAccessExpression) return
+                    val own = e.symbol.owner.typeParameters
+                    for ((i, t) in e.typeArguments.withIndex()) {
+                        look(t)
+                        val to = own.getOrNull(i)?.takeIf { it.isReified } ?: continue
+                        if (t?.classifierOrNull == p.symbol && canBe(to)) found = true
+                    }
+                }
+            }
+        )
+        return found
     }
 }
