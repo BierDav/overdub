@@ -97,7 +97,9 @@ class FrozenAppTest {
         val source =
             "interface Named { val title: String }\nenum class Mode(override val title: String) : Named { A(\"a\") }\nfun result() = Mode.A.title"
         describe(source, File(described, "enum.manifest"), File(dir, "ignored"), Compiler.PLUGIN)
-        assertContains(File(described, "enum.manifest").readText(), "Mode")
+        // what it could not make, such as the class for an entry
+        val failed = File(described, "enum.manifest").readLines().filter { it.startsWith("Y\t") }
+        assertEquals(emptyList(), failed)
     }
 
     /** The top-level functions of a runtime, with the types of their parameters. */
