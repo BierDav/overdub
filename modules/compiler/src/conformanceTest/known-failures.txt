@@ -32,7 +32,6 @@ binaryOp/eqNullableToPrimitiveWithSideEffects.kt
 boxInline/anonymousObject/capturedLocalFunReflection.kt
 boxInline/anonymousObject/kt16193.kt
 boxInline/enclosingInfo/kt52417.kt
-callableReference/funInterfaceConstructor/funInterfaceConstructorEquality.kt
 callableReference/function/local/localFunctionName.kt
 contextParameters/callableReferences/contextual/boundContextArguments.kt
 coroutines/functionReference_eqeq_name.kt

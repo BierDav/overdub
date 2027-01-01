@@ -29,6 +29,16 @@ class EarlierKotlinTest {
             fun number(f: (String) -> Int): Any = f
             fun here() = listOf(unit(::saved), suspending(::saved), string(::text), number(::all), "$label")
             fun there() = listOf(unit(::saved), suspending(::saved), string(::text), number(::all), "$label")
+            class Many(vararg val s: String)
+            fun given(vararg s: String = arrayOf("a")) {}
+            fun each(f: (String) -> Unit): Any = f
+            fun whole(f: (Array<String>) -> Unit): Any = f
+            fun eachLater(f: suspend (String) -> Unit): Any = f
+            fun wholeLater(f: suspend (Array<String>) -> Unit): Any = f
+            fun interface Handler { fun on() }
+            fun make(f: (() -> Unit) -> Handler): Any = f
+            fun one() = listOf(each(::Many), eachLater(::given), each(::all), make(::Handler), "$label")
+            fun two() = listOf(whole(::Many), wholeLater(::given), whole(::all), make(::Handler), "$label")
             fun start() { bus.add(unit(::saved)); listOf("a").forEach { names.add(it) } }
             fun stop(): String { bus.remove(unit(::saved)); return "$label" }
             val once = Runnable(::saved).also { bus.add(it); bus.clear() }
@@ -44,6 +54,7 @@ class EarlierKotlinTest {
             fun main(arguments: Array<String>) {
                 arguments.firstOrNull()?.let { Overdub.install(Overdub.parse(File(it).readBytes(), OverdubApp)) }
                 println("${'$'}{here() == there()} ${'$'}{here().toSet().size}")
+                println(one().zip(two()) { a, b -> a == b })
                 start()
                 println(stop() + bus.size)
                 fill()
@@ -55,12 +66,14 @@ class EarlierKotlinTest {
         build()
         app.write("src/desktopMain/kotlin/Main.kt", code("old"))
         app.run("overdubRelease", "classpath")
-        assertEquals("true 5\nold0\nold0\nold0false", start())
+        // Kotlin 2.4 finds the first two equal, other than Kotlin 2.5
+        val same = "[true, true, false, true, true]"
+        assertEquals("true 5\n$same\nold0\nold0\nold0false", start())
         app.write("src/desktopMain/kotlin/Main.kt", code("new"))
         val output = app.run("overdubUpdateDesktop", "-Poverdub.mode=patch").output
         // the library can make a reference to `HashSet.add` as well, so `open` has to stay
         assertEquals(
-            "true 5\nnew0\nnew0\nnew1false",
+            "true 5\n$same\nnew0\nnew0\nnew1false",
             start("build/overdub/patch/desktop/update.ovd"),
         )
         assertContains(output, "the reference to stop is not equal to the one at Main.kt:")

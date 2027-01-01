@@ -758,15 +758,16 @@ internal fun FnGen.richFn(e: IrRichFunctionReference, w: Int): Int {
         fn,
         br,
         d,
-        e.reflectionTargetSymbol?.let {
-            adaptedKey(
-                it.owner as IrFunction,
-                fn.parameters.size,
-                e.hasUnitConversion,
-                e.hasSuspendConversion,
-                e.hasVarargConversion,
-            )
-        },
+        constructorKey(e.origin, fn)
+            ?: e.reflectionTargetSymbol?.let {
+                adaptedKey(
+                    it.owner as IrFunction,
+                    fn.parameters.size,
+                    e.hasUnitConversion,
+                    e.hasSuspendConversion,
+                    e.hasVarargConversion,
+                )
+            },
     )
     if (sam == null) return d
     if (g.isInterp(sam)) return samObj(sam, d)
@@ -911,10 +912,20 @@ internal fun FnGen.fnRef(e: IrFunctionReference, w: Int): Int {
         br,
         d,
         (0 until e.typeArguments.size).map { e.typeArguments[it]?.let { t -> subst(t) } },
-        adaptedKey(e, fn) ?: Keys.fn(fn),
+        constructorKey(e.origin, fn) ?: adaptedKey(e, fn) ?: Keys.fn(fn),
     )
     return d
 }
+
+/**
+ * For `::Handler` if that is a fun interface. The compiler makes the function behind each such
+ * reference itself. Two of them are equal wherever they are, also if their types differ.
+ */
+internal fun constructorKey(origin: IrStatementOrigin?, made: IrFunction): String? =
+    made.returnType.classOrNull
+        ?.owner
+        ?.takeIf { origin == IrStatementOrigin.FUN_INTERFACE_CONSTRUCTOR_REFERENCE }
+        ?.let { Keys.cls(it) + ".<init>~sam" }
 
 /**
  * `::Array` with a start value for each element. The bridge for it would need the type of the
@@ -935,7 +946,7 @@ private fun noArrayWithInit(fn: IrFunction) {
  * although its function does not. Kotlin 2.4 puts a local function around it, so two of them in
  * different functions would not be equal. The key has the same form as the one in [richFn].
  */
-private fun FnGen.adaptedKey(e: IrFunctionReference, adapter: IrFunction): String? {
+private fun adaptedKey(e: IrFunctionReference, adapter: IrFunction): String? {
     if (e.origin != IrStatementOrigin.ADAPTED_FUNCTION_REFERENCE) return null
     val target = e.reflectionTarget?.owner ?: return null
     return adaptedKey(
@@ -962,13 +973,16 @@ private fun adaptedKey(
         (if (hasVararg) "v" else "")
 
 /**
- * Whether [adapter] calls [target] with single values for its `vararg`, and not with an array.
- * Without any value the argument is missing, as it is if the `vararg` has a default value.
+ * Whether [adapter] calls [target] with single values or none for its `vararg`, and not with an
+ * array. Kotlin 2.4 does not look at this for a constructor or if the `vararg` has a default value
+ * itself, so two references are equal there that are not with Kotlin 2.5.
  */
-private fun FnGen.passesElements(adapter: IrFunction, target: IrFunction): Boolean {
-    fun isSingle(i: Int, p: IrValueParameter, a: IrExpression?) =
-        if (a == null) p.varargElementType != null && g.defaultOwner(target, i) == null
-        else a is IrVararg && a.elements.any { it !is IrSpreadElement }
+private fun passesElements(adapter: IrFunction, target: IrFunction): Boolean {
+    if (target !is IrSimpleFunction) return false
+    fun isSingle(p: IrValueParameter, a: IrExpression?) =
+        p.varargElementType != null &&
+            p.defaultValue == null &&
+            (a == null || a is IrVararg && a.elements.any { it !is IrSpreadElement })
     var found = false
     adapter.body?.acceptVoid(
         object : IrVisitorVoid() {
@@ -978,7 +992,7 @@ private fun FnGen.passesElements(adapter: IrFunction, target: IrFunction): Boole
                 if (expression.symbol == target.symbol)
                     found =
                         target.parameters.withIndex().any { (i, p) ->
-                            isSingle(i, p, expression.arguments[i])
+                            isSingle(p, expression.arguments[i])
                         }
                 super.visitFunctionAccess(expression)
             }

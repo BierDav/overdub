@@ -3,6 +3,7 @@ package at.quickme.overdub.compiler.patch
 import at.quickme.overdub.compiler.Item
 import at.quickme.overdub.compiler.codegen.Extended
 import at.quickme.overdub.compiler.codegen.Keys
+import at.quickme.overdub.compiler.codegen.constructorKey
 import at.quickme.overdub.compiler.codegen.isInsideCode
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.declarations.*
@@ -202,10 +203,26 @@ internal class References(
                 }
             val name =
                 if (d is IrConstructor) d.parentAsClass.name else (d as IrDeclarationWithName).name
+            add(x, key, name.asString(), isOwn(d))
+        }
+
+        private fun add(x: IrElement, key: String, name: String, isOwn: Boolean) {
             val line =
                 if (x.startOffset < 0) "" else ":${file.fileEntry.getLineNumber(x.startOffset) + 1}"
             val place = file.fileEntry.name.substringAfterLast('/') + line
-            found += Reference(key, name.asString(), place, isCompared, isOwn(d))
+            found += Reference(key, name, place, isCompared, isOwn)
+        }
+
+        /** @return whether it is the constructor of a fun interface, see [constructorKey] */
+        private fun addConstructor(
+            x: IrElement,
+            origin: IrStatementOrigin?,
+            made: IrFunction,
+        ): Boolean {
+            val key = constructorKey(origin, made) ?: return false
+            val type = checkNotNull(made.returnType.classOrNull).owner
+            add(x, key, type.name.asString(), isOwn(type))
+            return true
         }
 
         private inline fun with(compared: Boolean, block: () -> Unit) {
@@ -238,7 +255,11 @@ internal class References(
 
         override fun visitCallableReference(expression: IrCallableReference<*>) {
             // `by` has one, too, but only the delegate gets it
-            if (expression.origin != IrStatementOrigin.PROPERTY_REFERENCE_FOR_DELEGATE) {
+            val made = (expression as? IrFunctionReference)?.symbol?.owner
+            if (
+                expression.origin != IrStatementOrigin.PROPERTY_REFERENCE_FOR_DELEGATE &&
+                    (made == null || !addConstructor(expression, expression.origin, made))
+            ) {
                 // Kotlin 2.4 puts a local function around an adapted one
                 val target = (expression as? IrFunctionReference)?.reflectionTarget
                 add(expression, (target ?: expression.symbol).owner as? IrDeclaration)
@@ -258,8 +279,9 @@ internal class References(
             block.statements.dropLast(1).forEach { it.acceptVoid(this) }
 
         override fun visitRichFunctionReference(expression: IrRichFunctionReference) {
+            val isMade = addConstructor(expression, expression.origin, expression.invokeFunction)
             val target = expression.reflectionTargetSymbol?.owner as? IrDeclaration
-            if (target == null) return with(compared = false) { visitElement(expression) }
+            if (isMade || target == null) return with(compared = false) { visitElement(expression) }
             if (!expression.type.isJava()) add(expression, target)
             expression.boundValues.forEach { it.acceptVoid(this) }
             // the default values that `::Screen` fills in as a `() -> Screen`
