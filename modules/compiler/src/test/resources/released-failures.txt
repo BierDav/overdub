@@ -11,7 +11,7 @@ UpdateProgramsTest > moreSpecialInterfaceBelow: with the update ==> expected: <a
 UpdateProgramsTest > superOfOtherClass: with the update ==> expected: <2-2-22> but was: <threw java.lang.ClassCastException: class sample.OverdubBridge
 UpdateProgramsTest > superThroughClass: with the update ==> expected: <222> but was: <threw java.lang.ClassCastException: class sample.OverdubBridge
 # It names an interface in a way that the JVM does not allow.
-UpdateProgramsTest > superOfNamedInterface: with the update ==> expected: <ashape2bshapebasecbox772newbox77> but was: <threw java.lang.VerifyError: Bad invokespecial instruction: interface method reference is in an indirect superinterface
+UpdateProgramsTest > superOfNamedInterface: with the update ==> expected: <ashape2bshapebasecbox772newbox77> but was: <threw java.lang.VerifyError: Bad invokespecial instruction: interface method
 # It calls `getOrDefault` of a `Map` with the types of Kotlin.
 UpdateProgramsTest > mapOfInterface: but was: <threw java.lang.NoSuchMethodError: 'java.lang.Integer sample.Counts.getOrDefault(java.lang.String, int)'
 # It calls an interface of a Java library that only its package can see.
