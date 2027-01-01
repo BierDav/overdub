@@ -439,9 +439,9 @@ internal class Modules(
         loader(host).use { Compiler.install(it, update.readBytes(), "sample.Host") }
 
     /** @param classes the directory with the classes of all modules */
-    fun loader(classes: File): URLClassLoader {
+    fun loader(classes: File, libraries: List<File> = Compiler.LIBRARIES): URLClassLoader {
         val all = modules.map { File(classes, it.name) }
-        return Compiler.classLoader(all.last(), all.dropLast(1) + Compiler.LIBRARIES)
+        return Compiler.classLoader(all.last(), all.dropLast(1) + libraries)
     }
 
     companion object {
