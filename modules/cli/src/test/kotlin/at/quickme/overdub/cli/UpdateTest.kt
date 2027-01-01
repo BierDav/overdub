@@ -277,6 +277,24 @@ class UpdateTest {
     }
 
     @Test
+    fun `release shows the public keys kept by this build in order`() {
+        val keys = List(2) { SigningKey(newKeyPair().private).publicKey }
+        val folder = File(dir, "shared/overdub/1.4.0")
+        write("shared/overdub/1.4.0/desktop.manifest", "H\thost\n".toByteArray())
+        write("shared/overdub/1.4.0/keys", keys.joinToString("\n").toByteArray())
+        val wrapper = File(dir, "gradlew")
+        val line = "Overdub: keep ${folder.canonicalPath} in Git, updates of 1.4.0 need it"
+        wrapper.writeText("#!/bin/sh\necho '$line'\necho '$line'\n")
+        fun invoke() = overdub().test(listOf("release", "--project", dir.path))
+        val result = invoke()
+        assertEquals(0, result.statusCode, result.output)
+        assertContains(result.output, keys.joinToString(", "))
+        assertEquals(1, result.output.split("overdub key check").size - 1)
+        wrapper.appendText("exit 1\n")
+        assertFalse("overdub key check" in invoke().output)
+    }
+
+    @Test
     fun `release uses the project wrapper and reports a failed build`() {
         val wrapper = File(dir, "gradlew")
         fun invoke() = overdub().test(listOf("release", "--project", dir.path))

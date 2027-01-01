@@ -18,12 +18,24 @@ internal class Release : CliktCommand(name = "release") {
             .default(Path.of("."))
 
     override fun run() {
-        val gradle =
-            startGradle(project.toFile().canonicalFile, listOf("overdubRelease", "--console=plain"))
+        val root = project.toFile().canonicalFile
+        val gradle = startGradle(root, listOf("overdubRelease", "--console=plain"))
         gradle.outputStream.close()
+        val kept = mutableSetOf<String>()
         // Include warnings for every target this computer could not build.
-        gradle.inputStream.bufferedReader().forEachLine { echo(it) }
+        gradle.inputStream.bufferedReader().forEachLine {
+            echo(it)
+            if (it.startsWith("Overdub: keep ")) kept += it
+        }
         val exit = gradle.waitFor()
         if (exit != 0) throw ProgramResult(exit)
+        // KeepRelease names the folders it wrote. Never guess from an older release.
+        if (kept.isEmpty()) return
+        for ((dir, keys) in ReleaseKeys(root).recorded) {
+            if ("Overdub: keep $dir in Git, updates of ${dir.name} need it" in kept)
+                echo(
+                    "${dir.relativeTo(root)} trusts ${keys.joinToString()}. Run `overdub key check` before uploading."
+                )
+        }
     }
 }

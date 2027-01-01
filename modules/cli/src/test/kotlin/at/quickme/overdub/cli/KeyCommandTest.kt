@@ -336,17 +336,26 @@ class KeyCommandTest {
             release(first, second)
         }
 
-        // built before the build file was corrected, or a trial of long ago
+        // A corrected build file cannot change a release that was already built.
         val wrong = File(dir, "overdub/1.5.0").apply { mkdirs() }
         File(wrong, "desktop.manifest").writeText("H\tnew\n")
-        File(wrong, "keys").writeText("$trial\n$other")
-        val warned = check()
-        assertEquals(0, warned.statusCode, warned.output)
-        assertContains(warned.output, "Release 1.5.0 trusts none of the keys in this copy")
-        assertFalse("1.4.0" in warned.output, warned.output)
+        val saved = File(wrong, "keys")
+        for (different in
+            listOf(
+                listOf(trial, other),
+                listOf(second, first),
+                listOf(first, trial),
+                listOf(first),
+            )) {
+            saved.writeText(different.joinToString("\n"))
+            val checked = check()
+            assertEquals(1, checked.statusCode, checked.output)
+            assertContains(checked.output, "overdub/1.5.0/keys")
+            for (key in different + listOf(first, second)) assertContains(checked.output, key)
+        }
     }
 
-    /** What the newest release trusts counts only if the build files say nothing. */
+    /** A property can hide a mismatch until the keys of the release are recorded. */
     @Test
     fun `a check without keys in the build file looks at the newest release`() {
         val owner = Owner()
@@ -362,7 +371,15 @@ class KeyCommandTest {
         release("1.10.0", keys = arrayOf(trial))
         val wrong = check()
         assertEquals(1, wrong.statusCode, wrong.output)
-        assertContains(wrong.output, "the newest one does not")
+        assertContains(wrong.output, "overdub/1.10.0/keys")
+        File(dir, "build.gradle.kts").writeText("publicKeys = keysOfTheShop")
+        for (different in
+            listOf(keys.reversed(), listOf(keys.first()), listOf(keys.first(), trial))) {
+            release("1.10.0", keys = different.toTypedArray())
+            val result = check()
+            assertEquals(1, result.statusCode, result.output)
+            assertContains(result.output, "overdub/1.10.0/keys")
+        }
         // the other way round it was a trial, and another app has versions of its own
         release("1.10.0", keys = keys.toTypedArray())
         release("1.9.0", keys = arrayOf(trial))
@@ -436,9 +453,26 @@ class KeyCommandTest {
         val older = run(Owner(old.codes[0]), "key", "check", *at())
         assertEquals(1, older.statusCode, older.output)
         assertContains(older.output, "If it is only for older apps, keep it")
-        // new keys instead of those of a trial
-        release(SigningKey(newKeyPair().private).publicKey)
+        // A promoted backup key is also a valid first key after an emergency.
+        release(SigningKey(newKeyPair().private).publicKey, keys[0])
         assertEquals(0, check().statusCode, check().output)
+    }
+
+    @Test
+    fun `a property can add to a literal list but reading it does not change it`() {
+        val owner = Owner()
+        val (first, second) = publicKeys(run(owner, "keygen", key.path).output)
+        val build = File(dir, "build.gradle.kts")
+        val list = "publicKeys = listOf(\"$first\", \"$second\")"
+        fun check() = run(Owner(owner.codes[0]), "key", "check", *at())
+        build.writeText("$list\npublicKeys.add(providers.gradleProperty(\"extra\"))")
+        val partial = check()
+        assertEquals(0, partial.statusCode, partial.output)
+        assertContains(partial.output, "No build file here says in plain text")
+        build.writeText("publicKeys = listOf(\"$second\")\nprintln(publicKeys.get())")
+        assertEquals(1, check().statusCode)
+        build.writeText("publicKeys = emptyList()")
+        assertEquals(1, check().statusCode)
     }
 
     @Test

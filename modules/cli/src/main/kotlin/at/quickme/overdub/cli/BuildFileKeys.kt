@@ -7,10 +7,7 @@ import java.io.File
  * are read without Gradle, so this has to know when it cannot read them.
  */
 internal class BuildFileKeys(private val project: File) {
-    /**
-     * @property isComplete false if some of its keys come from somewhere else, such as a property
-     */
-    class Found(val path: String, val lists: List<List<String>>, val isComplete: Boolean)
+    class Found(val path: String, val lists: List<List<String>>)
 
     private val texts by lazy {
         project
@@ -38,9 +35,11 @@ internal class BuildFileKeys(private val project: File) {
 
     val found: List<Found> by lazy {
         texts.mapNotNull { (path, text) ->
-            val mentioned = Regex("""\bpublicKeys\b""").findAll(text).count()
-            if (mentioned == 0) return@mapNotNull null
+            val assignments = ASSIGNMENT.findAll(text).count()
+            if (assignments == 0) return@mapNotNull null
             val matches = LIST.findAll(text).toList()
+            // A property may supply part of a list, even after a literal assignment.
+            if (matches.size != assignments) return@mapNotNull null
             val lists = matches.map { match ->
                 KEY.findAll(match.value).map { it.groupValues[1] }.toList()
             }
@@ -48,20 +47,22 @@ internal class BuildFileKeys(private val project: File) {
                 it.groupValues[1].run { startsWith(".add") || this == "+=" }
             }
             val whole = if (isAdded) listOf(lists.flatten()) else lists
-            Found(path, whole.filter { it.isNotEmpty() }, matches.size == mentioned)
+            Found(path, whole)
         }
     }
 
     private companion object {
         const val PLAIN = """["'][A-Za-z0-9+/]{87}=["']"""
         val KEY = Regex("""["']([A-Za-z0-9+/]{87}=)["']""")
+        val ASSIGNMENT = Regex("""\bpublicKeys\s*(=(?!=)|\+=|\.(?:set|add|addAll|convention)\b)""")
 
         /**
          * A list of nothing but keys. What is added to it, or called on it, makes it another one.
          */
         val LIST =
             Regex(
-                """\bpublicKeys\s*(=|\+=|\.\w+)\s*\(?\s*""" +
+                ASSIGNMENT.pattern +
+                    """\s*\(?\s*""" +
                     """(?:(?:listOf|mutableListOf|arrayOf|setOf|emptyList)\s*(?:<\s*String\s*>)?\s*\(|\[)?\s*""" +
                     """(?:$PLAIN\s*,?\s*)*[)\]][)\]\s]*+(?![.+])"""
             )

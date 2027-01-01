@@ -56,12 +56,12 @@ internal class ReleaseKeys(private val project: File) {
     val trusted: List<List<String>>
         get() = releases.map { it.keys }.distinct()
 
-    /** The name of every kept release, with its keys. */
-    val byName: List<Pair<String, List<String>>>
-        get() = releases.map { it.release to it.keys }.distinct()
+    /** One entry per release even when there are manifests for several platforms. */
+    val recorded: Map<File, List<String>>
+        get() = releases.associate { it.folder to it.keys }
 
     /** The keys of the release with the highest version, or of each that could be it, per app. */
-    val newest: List<List<String>>
+    val newest: Map<File, List<String>>
         get() =
             releases
                 .groupBy { it.folder.parentFile }
@@ -70,7 +70,7 @@ internal class ReleaseKeys(private val project: File) {
                     val highest = app.map { it.version }.maxWith(::compareVersions)
                     app.filter { compareVersions(it.version, highest) == 0 || it.version.isEmpty() }
                 }
-                .map { it.keys }
+                .associate { it.folder to it.keys }
 
     fun knows(build: String): Boolean = releases.any { it.build == build }
 
