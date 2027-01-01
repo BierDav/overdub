@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 
 /**
  * Code of the installed app that an update does not bring itself, such as an argument of `super(…)`
@@ -240,11 +241,104 @@ class NativeCodeTest {
             problem,
             "call:sample/'core'/typeOf():kotlin.String<kotlin.collections.List<",
         )
+    }
+
+    @Test
+    fun `an object of an update has no type for a type token`() {
         assertContains(refusal(tokens(), tokens(word = "a")), "Token looks for the type in its <…>")
     }
 
     @Test
     fun `code with a type token goes on next to an update`() {
         assertUpdateMatchesNative(tokens(), tokens(other = "new", more = " + 1"))
+    }
+
+    @Test
+    fun `the report says what reflection still sees`() {
+        fun version(type: String, annotation: String) =
+            """
+            // MODULE: app
+            data class Model(val items: List<$type>) { $annotation val n = 1 }
+            fun result() = "$type" + Model(emptyList()).n
+            """
+        val report = assertUpdateMatchesNative(version("String", ""), version("Int", "@JvmField"))
+        assertContains(report, "items had the type kotlin.collections.List< kotlin.String>")
+        assertContains(report, "n got or lost @JvmField")
+    }
+
+    @Test
+    fun `reflection looks at a class inside of a function`() {
+        fun version(annotation: String, field: String, type: String) =
+            """
+            // MODULE: app
+            annotation class Label(val name: String)
+            fun label(x: Any) = x.javaClass.getAnnotation(Label::class.java).name
+            fun isTransient(x: Any) =
+                java.lang.reflect.Modifier.isTransient(x.javaClass.getDeclaredField("n").modifiers)
+            fun labelled(): Any { @Label("$annotation") class Item; return Item() }
+            fun other(): Any { class Item { $field val n = 1 }; return Item() }
+            fun generic(): Any { class Item { fun all(): List<$type> = emptyList() }; return Item() }
+            fun result() = label(labelled()) + isTransient(other()) +
+                generic().javaClass.getMethod("all").genericReturnType
+            """
+        val a = version("a", "", "String")
+        assertContains(refusal(a, version("b", "", "String")), "Item has annotations")
+        // an object of the update has no such field and method at all, as the README says
+        for (b in listOf(version("a", "@Transient", "String"), version("a", "", "Int"))) {
+            val app = Modules(a)
+            app.compileHost()
+            assertContains(app.compileUpdate(b), "changed 1,")
+        }
+    }
+
+    @Test
+    fun `the store build writes down what nothing compares yet`() {
+        fun manifest(box: String, parameter: String): String {
+            val app =
+                Modules(
+                    """
+                    // MODULE: app
+                    class Box<$box T>
+                    class Foo { fun take($parameter) {} }
+                    fun result() = ""
+                    """
+                )
+            app.compileHost()
+            return app.manifests().toString()
+        }
+        val a = manifest("", "x: IntArray")
+        assertNotEquals(a, manifest("out", "x: IntArray"))
+        assertNotEquals(a, manifest("", "vararg x: Int"))
+        assertEquals(a, manifest("", "x: IntArray"))
+    }
+
+    @Test
+    fun `a superclass that asks for the superclass of another class`() {
+        fun version(word: String) =
+            """
+            // PLAIN: library
+            open class Far<T> { fun other() = "" + String::class.java.genericSuperclass + javaClass }
+            // MODULE: app(library)
+            open class Base<T> { fun other() = "" + String::class.java.genericSuperclass + this::class }
+            fun result() = object : Base<String>() {}.let { "$word" } + object : Far<String>() {}.let { 1 }
+            """
+        assertUpdateMatchesNative(version("a"), version("b"))
+    }
+
+    @Test
+    fun `an empty array of arrays`() {
+        fun version(type: String, word: String = "") =
+            """
+            // MODULE: app
+            fun empty(): Any = emptyArray<Array<$type>>()
+            fun none(): Any = arrayOf<Array<$type>>()
+            fun same() = "$word" + emptyArray<Array<Int>>().javaClass.name
+            fun result() = empty().javaClass.name + none().javaClass.name + same()
+            """
+        assertUpdateMatchesNative(version("Int"), version("Int", "new"))
+        assertContains(
+            refusal(version("Int"), version("String")),
+            "emptyArray():kotlin.Array<kotlin.Array<kotlin.String>>",
+        )
     }
 }

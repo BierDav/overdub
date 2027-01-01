@@ -171,11 +171,8 @@ class GCls(val name: String, val ir: IrClass?) {
     /** Not an anonymous object or a class inside of a function. */
     var isDeclared = ir?.isInsideCode() == false
 
-    /**
-     * For a class inside of code: what reflection sees in the `<…>` of its superclass and fields,
-     * see [GFn.types].
-     */
-    var types = ""
+    /** For a class inside of code: what reflection sees of it, see `Annotations.inside`. */
+    var seen = ""
 
     /**
      * Set if the app can read annotations of this object while it runs: what to say, because the

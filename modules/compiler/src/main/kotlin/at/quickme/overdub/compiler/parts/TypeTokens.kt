@@ -8,10 +8,11 @@ import java.util.zip.ZipFile
 import org.jetbrains.kotlin.descriptors.ClassKind
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.declarations.*
-import org.jetbrains.kotlin.ir.expressions.IrCall
+import org.jetbrains.kotlin.ir.expressions.*
 import org.jetbrains.kotlin.ir.types.classOrNull
 import org.jetbrains.kotlin.ir.util.*
 import org.jetbrains.kotlin.ir.visitors.*
+import org.jetbrains.org.objectweb.asm.*
 
 /**
  * Finds classes that ask the class of an object what stands in the `<…>` of its superclass, such as
@@ -41,43 +42,99 @@ internal class TypeTokens(private val classpath: List<File>) {
 
     private fun asks(c: IrClass): Boolean {
         val name = c.classId?.asString()?.replace('.', '$') ?: return asksInSource(c)
-        return known.getOrPut(name) { asksInSource(c) || code(name)?.contains(QUESTION) == true }
+        return known.getOrPut(name) { asksInSource(c) || code(name)?.let(::asksInCode) == true }
     }
 
+    /**
+     * Both are necessary: the class of an object, and its superclass but not that of `X::class`.
+     */
     private fun asksInSource(c: IrClass): Boolean {
-        var asks = false
+        var hasClass = false
+        var hasSuperclass = false
         val visitor =
             object : IrVisitorVoid() {
                 override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
 
+                override fun visitGetClass(expression: IrGetClass) {
+                    hasClass = true
+                    super.visitGetClass(expression)
+                }
+
                 override fun visitCall(expression: IrCall) {
-                    if (expression.symbol.owner.name.asString() == QUESTION) asks = true
+                    when (expression.symbol.owner.name.asString()) {
+                        "<get-javaClass>",
+                        "getClass" -> hasClass = true
+                        SUPERCLASS ->
+                            if (expression.arguments.firstOrNull()?.isNamedClass() != true)
+                                hasSuperclass = true
+                    }
                     super.visitCall(expression)
                 }
             }
         c.acceptChildrenVoid(visitor)
-        return asks
+        return hasClass && hasSuperclass
     }
 
-    /** The names of everything that a class calls are in its file as they are. */
-    private fun code(name: String): String? =
-        classpath
-            .firstNotNullOfOrNull { root ->
-                val path = "$name.class"
-                when {
-                    root.isDirectory -> File(root, path).takeIf { it.isFile }?.readBytes()
-                    root.isFile ->
-                        ZipFile(root).use { jar ->
-                            jar.getEntry(path)?.let { e ->
-                                jar.getInputStream(e).use { it.readBytes() }
-                            }
-                        }
-                    else -> null
+    /** `String::class.java` */
+    private fun IrExpression.isNamedClass(): Boolean =
+        this is IrClassReference || this is IrCall && arguments.any { it?.isNamedClass() == true }
+
+    private fun asksInCode(code: ByteArray): Boolean {
+        // most classes do not even have the name
+        if (SUPERCLASS !in code.toString(Charsets.ISO_8859_1)) return false
+        var hasClass = false
+        var hasSuperclass = false
+        val method =
+            object : MethodVisitor(Opcodes.ASM9) {
+                private var isNamed = false
+
+                override fun visitLdcInsn(value: Any) {
+                    isNamed = value is Type
+                }
+
+                override fun visitMethodInsn(
+                    opcode: Int,
+                    owner: String,
+                    name: String,
+                    descriptor: String,
+                    isInterface: Boolean,
+                ) {
+                    if (name == "getClass") hasClass = true
+                    if (name == SUPERCLASS && !isNamed) hasSuperclass = true
+                    isNamed = false
+                }
+
+                override fun visitVarInsn(opcode: Int, index: Int) {
+                    isNamed = false
                 }
             }
-            ?.toString(Charsets.ISO_8859_1)
+        val visitor =
+            object : ClassVisitor(Opcodes.ASM9) {
+                override fun visitMethod(
+                    access: Int,
+                    name: String,
+                    descriptor: String,
+                    signature: String?,
+                    exceptions: Array<String>?,
+                ) = method
+            }
+        ClassReader(code).accept(visitor, ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
+        return hasClass && hasSuperclass
+    }
+
+    private fun code(name: String): ByteArray? = classpath.firstNotNullOfOrNull { root ->
+        val path = "$name.class"
+        when {
+            root.isDirectory -> File(root, path).takeIf { it.isFile }?.readBytes()
+            root.isFile ->
+                ZipFile(root).use { jar ->
+                    jar.getEntry(path)?.let { e -> jar.getInputStream(e).use { it.readBytes() } }
+                }
+            else -> null
+        }
+    }
 
     private companion object {
-        const val QUESTION = "getGenericSuperclass"
+        const val SUPERCLASS = "getGenericSuperclass"
     }
 }

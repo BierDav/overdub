@@ -661,7 +661,7 @@ class Hash(val g: Gen, val constKey: (IrFunction) -> String) {
             sha(
                 c.name +
                     c.nf +
-                    c.types +
+                    c.seen +
                     c.flags +
                     c.sup?.let { cls(it) } +
                     c.ifaces.map { cls(it) } +

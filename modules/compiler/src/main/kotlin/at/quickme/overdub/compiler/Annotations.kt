@@ -78,11 +78,6 @@ internal class Annotations(files: List<IrFile>, private val host: IrClass) {
 
     private fun seenOf(d: IrDeclaration): Seen {
         val field = (d as? IrProperty)?.backingField
-        val flags =
-            listOfNotNull(d, field)
-                .flatMap { it.annotations }
-                .filter { it.isForJvm() }
-                .mapTo(sortedSetOf()) { it.symbol.owner.parentAsClass.name.asString() }
         val type =
             when (d) {
                 is IrClass -> d.superTypes.joinToString("&", transform = ::full)
@@ -102,20 +97,23 @@ internal class Annotations(files: List<IrFile>, private val host: IrClass) {
                 "value".takeIf { d is IrClass && d.isValue },
                 "fun".takeIf { d is IrClass && d.isFun },
                 "suspend".takeIf { d is IrFunction && d.isSuspend },
+                "infix".takeIf { d is IrSimpleFunction && d.isInfix },
+                "operator".takeIf { d is IrSimpleFunction && d.isOperator },
+                "inline".takeIf { d is IrFunction && d.isInline },
             ) +
                 parameters.map { p ->
                     val own =
                         p.annotations
                             .filter { it.isVisible() }
                             .joinToString("", transform = ::oneLine)
-                    "<$own${p.name}:${p.superTypes.joinToString("&", transform = ::full)}>"
+                    "<$own${p.variance.label} ${p.name}:${p.superTypes.joinToString("&", transform = ::full)}>"
                 } +
                 (d as? IrFunction)?.parameters.orEmpty().map { p ->
-                    "(${p.name}:${full(p.type)}${if (p.defaultValue != null) "=" else ""})"
+                    "(${if (p.varargElementType != null) "vararg " else ""}${p.name}:${full(p.type)}${if (p.defaultValue != null) "=" else ""})"
                 } +
                 // such as the classes of `@Throws`
                 d.annotations.filter { it.isForJvm() && it.arguments.isNotEmpty() }.map(::oneLine)
-        return Seen(flags, type, more.joinToString(" "))
+        return Seen(flags(d), type, more.joinToString(" "))
     }
 
     private fun keyOf(d: IrDeclaration): String? =
@@ -127,19 +125,6 @@ internal class Annotations(files: List<IrFile>, private val host: IrClass) {
             else -> null
         }
 
-    private fun visible(d: IrDeclaration): String =
-        when (d) {
-            is IrFunction ->
-                (listOf(text(d)) + d.parameters.map(::text)).let { all ->
-                    if (all.all { it == "" }) "" else all.joinToString("|")
-                }
-            is IrProperty -> {
-                val ofField = d.backingField?.let(::text).orEmpty()
-                text(d) + if (ofField == "") "" else "field $ofField"
-            }
-            else -> text(d)
-        }
-
     /** `annotation class Get(val path: String = "/")`: each `@Get` without a path has this one. */
     private fun defaults(c: IrClass): String =
         if (c.kind != ClassKind.ANNOTATION_CLASS || !c.isVisible()) ""
@@ -148,23 +133,56 @@ internal class Annotations(files: List<IrFile>, private val host: IrClass) {
                 p.defaultValue?.let { "${p.name}=${it.expression.dump()}" }.orEmpty()
             }
 
-    private fun text(x: IrAnnotationContainer) =
-        x.annotations
-            .filter { it.isVisible() }
-            .map { it.symbol.owner.parentAsClass.kotlinFqName.asString() to it.dump() }
-            // the order only counts for several of one class
-            .sortedBy { (name, _) -> name }
-            .joinToString("") { (_, all) -> all }
-
     companion object {
-        /** What reflection sees in the `<…>` of the superclass and the fields of [c]. */
-        fun typesIn(c: IrClass, real: (IrType) -> IrType): String =
-            (c.superTypes +
-                    c.declarations.mapNotNull { d ->
-                        ((d as? IrProperty)?.backingField ?: d as? IrField)?.type
-                    })
-                .filter { (it as? IrSimpleType)?.arguments?.isNotEmpty() == true }
-                .joinToString(";") { full(real(it)) }
+        /**
+         * What reflection sees of [c], a class inside of code, and its code does not say. Such a
+         * class has no line of its own in the manifest: this belongs to the function around it.
+         *
+         * @param real puts in the types that an inline function has here
+         */
+        fun inside(c: IrClass, real: (IrType) -> IrType): String {
+            fun text(types: List<IrType>) = types.joinToString(";") { full(real(it)) }
+            return (listOf(c) + c.declarations.filterNot { it.isFakeOverride }).joinToString("") { d
+                ->
+                val types =
+                    when (d) {
+                        is IrClass -> if (d === c) text(d.superTypes) else ""
+                        is IrProperty -> text(listOfNotNull(d.backingField?.type))
+                        is IrField -> text(listOf(d.type))
+                        is IrFunction -> text(d.parameters.map { it.type } + d.returnType)
+                        else -> ""
+                    }
+                val all = flags(d).joinToString(" ") + types + visible(d)
+                if (all == "") "" else "${(d as? IrDeclarationWithName)?.name} $all\n"
+            }
+        }
+
+        private fun flags(d: IrDeclaration): Set<String> =
+            listOfNotNull(d, (d as? IrProperty)?.backingField)
+                .flatMap { it.annotations }
+                .filter { it.isForJvm() }
+                .mapTo(sortedSetOf()) { it.symbol.owner.parentAsClass.name.asString() }
+
+        private fun visible(d: IrDeclaration): String =
+            when (d) {
+                is IrFunction ->
+                    (listOf(text(d)) + d.parameters.map(::text)).let { all ->
+                        if (all.all { it == "" }) "" else all.joinToString("|")
+                    }
+                is IrProperty -> {
+                    val ofField = d.backingField?.let(::text).orEmpty()
+                    text(d) + if (ofField == "") "" else "field $ofField"
+                }
+                else -> text(d)
+            }
+
+        private fun text(x: IrAnnotationContainer) =
+            x.annotations
+                .filter { it.isVisible() }
+                .map { it.symbol.owner.parentAsClass.kotlinFqName.asString() to it.dump() }
+                // the order only counts for several of one class
+                .sortedBy { (name, _) -> name }
+                .joinToString("") { (_, all) -> all }
 
         /** With everything that the signature for Java depends on. */
         private fun full(t: IrType): String {

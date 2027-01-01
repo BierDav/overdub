@@ -658,7 +658,7 @@ internal constructor(
         if (jvm && !clr) {
             if (c.isInsideCode()) {
                 g.annotated = Annotations.of(c)?.let(::objectMessage)
-                g.types = Annotations.typesIn(c) { if (ts.isEmpty()) it else it.substitute(ts) }
+                g.seen = Annotations.inside(c) { if (ts.isEmpty()) it else it.substitute(ts) }
             }
             g.annotated = g.annotated ?: typeTokens?.problem(c)
         }
