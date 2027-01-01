@@ -177,6 +177,8 @@ primitives:
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/UpdateEvent.kt
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/TrustedKeys.kt
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/UpdateStore.kt
+      - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/SavedState.kt
+      - modules/runtime/src/jvmMain/kotlin/at/quickme/overdub/SavedState.kt
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/UpdateSource.kt
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/Files.kt
       - modules/runtime/src/commonMain/kotlin/at/quickme/overdub/Fetch.kt
