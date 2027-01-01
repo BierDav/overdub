@@ -319,7 +319,7 @@ This works on a Mac and on Linux.
 **The computer is gone together with the first code,** for example because that code was only in its Keychain? Then the backup key takes over, and the installed apps go on getting updates:
 
 1. On another computer, take the project with its folder `overdub/` and get the copy of `overdub.keys`: with a sign-in to the console, or from your second place.
-2. Follow [the list below](#when-a-key-is-stolen) with the second code. If somebody else may have the computer, do all of it, because the first key was on its disk. If nobody can, leave out step 3.
+2. Follow [the list below](#when-a-key-is-stolen) with the second code. If somebody else may have the computer, do all of it, because the first key was on its disk. If nobody can, leave out step 3, and take the first key out of your CI only after step 2 has worked: it may be the last copy.
 3. **Make a store release soon,** with the `publicKeys` that step 5 prints: the backup key is the first one there, and a new one is the second. Until then nothing can end the key that signs now, and a new installation trusts the old first key until it sees an update.
 
 #### When a key is stolen

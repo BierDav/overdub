@@ -511,9 +511,12 @@ private class CheckKey(terminal: () -> Terminal) : OpeningCommand("check", termi
         if (opened.backup in wanted) {
             val whose = trusted.say(opened.backup.orEmpty())
             echo("The backup key is in it as well, unchanged. $whose")
-            if (!claimed.containsAll(wanted))
+            if (wanted.size > 1)
                 echo(
-                    "Another release has another backup key, which is not here. Keep the file that has that one, and its code.",
+                    "Another release, or the next one in your build file, has another backup key. " +
+                        if (claimed.containsAll(wanted))
+                            "Another copy here says that it has that one. Only --backup-key and its own code can prove that."
+                        else "It is not here. Keep the file that has that one, and its code.",
                     err = true,
                 )
             return true

@@ -280,10 +280,20 @@ class KeyCommandTest {
         assertFalse("Another release" in check().output)
         val older = File(dir, "overdub/1.3.0").apply { mkdirs() }
         File(older, "desktop.manifest").writeText("H\told\n")
-        File(older, "keys").writeText("${keys[0]}\n${SigningKey(newKeyPair().private).publicKey}")
+        val second = SigningKey(newKeyPair().private)
+        File(older, "keys").writeText("${keys[0]}\n${second.publicKey}")
         val two = check()
         assertEquals(0, two.statusCode, two.output)
-        assertContains(two.output, "Another release has another backup key, which is not here")
+        assertContains(two.output, "has another backup key. It is not here")
+        // as a server has them, or somebody who only knows the public key
+        val copies = mapOf(KeyFile.BACKUP to (second to RecoveryCode.make()))
+        copy.appendText("\n${KeyFile.seal(copies)}")
+        val claimed = check()
+        assertEquals(0, claimed.statusCode, claimed.output)
+        assertContains(
+            claimed.output,
+            "Another copy here says that it has that one. Only --backup-key",
+        )
     }
 
     /** The key for APKs is the same one, and another one signs for tracks. */
