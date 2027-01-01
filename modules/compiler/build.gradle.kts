@@ -130,8 +130,7 @@ tasks.test {
     inputs.dir("src/test/frozen").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("overdub.frozen", file("src/test/frozen").path)
     // Keep an unfiltered local run and put any new test classes in the last CI group. Several
-    // groups
-    // can run together, such as `files,moduleFiles`.
+    // groups can run together, such as `files,moduleFiles`.
     providers.gradleProperty("overdub.compilerTests").orNull?.split(',')?.let { chosen ->
         val groups =
             mapOf(
@@ -157,12 +156,6 @@ tasks.test {
             else chosen.flatMap(groups::getValue).forEach { includeTestsMatching(it) }
         }
     }
-    // Such as `0/3` for the first third of the programs in `src/test/updates`.
-    systemProperty(
-        "overdub.programs",
-        providers.gradleProperty("overdub.programs").getOrElse("0/1"),
-    )
-
     // For `ReleasedFailures`.
     systemProperty("junit.jupiter.extensions.autodetection.enabled", "true")
 

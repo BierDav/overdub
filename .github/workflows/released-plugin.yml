@@ -1,0 +1,44 @@
+# All tests of the compiler plugin, with a version of it that is out for the store builds (ADR 0024).
+# They take too long for every pull request, which has a part of them in `ci.yml`. Somebody has to
+# look here before a release, see CONTRIBUTING.md. For a branch:
+# gh workflow run released-plugin.yml --ref my-branch
+name: Released plugin
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  # Only the newest commit of a branch matters, but a run that has begun says what broke.
+  group: released-plugin-${{ github.ref }}
+jobs:
+  compiler:
+    name: Released plugin ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # What cannot work is in `released-failures.txt`. Hot reload needs the same plugin on both sides.
+        include:
+          - { name: changes, tests: 'changes,moduleFiles' }
+          - { name: modules, tests: 'modules,classes' }
+          - { name: files, tests: files }
+          - { name: programs, tests: programs }
+          - { name: patches, tests: patches }
+          - { name: other, tests: other }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/gradle
+        with: { cache: linux }
+      - name: Test
+        run: >-
+          ./gradlew :overdub-compiler:test -Poverdub.otherPlugin=released -Poverdub.compilerTests=${{ matrix.tests }}
+          --continue --console=plain
+      - name: Keep the reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reports of ${{ matrix.name }}
+          path: '**/build/reports/'
