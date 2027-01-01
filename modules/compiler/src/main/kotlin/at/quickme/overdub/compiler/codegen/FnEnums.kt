@@ -93,12 +93,9 @@ internal fun FnGen.noRealEnum(
     targs: List<IrType?>,
     peek: ((Int) -> IrExpression?)?,
 ) {
-    val types = (fn as? IrConstructor)?.parentAsClass?.typeParameters.orEmpty() + fn.typeParameters
-    val given =
-        types.zip(targs).mapNotNull { (p, t) -> t?.let { p.symbol to subst(it) } }.toMap() +
-            ofReceiver(fn, peek)
+    val given = given(fn, targs, peek)
     val c =
-        types.firstNotNullOfOrNull { p ->
+        typesOf(fn).firstNotNullOfOrNull { p ->
             given[p.symbol]?.let { g.lostEnum(it, p.defaultType) ?: ofSorted(fn, it) }
         }
             ?: fn.parameters.indices.firstNotNullOfOrNull { i ->
@@ -111,6 +108,20 @@ internal fun FnGen.noRealEnum(
     refuse(nameOf(fn), c)
 }
 
+private fun typesOf(fn: IrFunction) =
+    (fn as? IrConstructor)?.parentAsClass?.typeParameters.orEmpty() + fn.typeParameters
+
+/** What the type parameters of [fn] and its class are in a call. */
+internal fun FnGen.given(
+    fn: IrFunction,
+    targs: List<IrType?>,
+    peek: ((Int) -> IrExpression?)?,
+): Map<IrTypeParameterSymbol, IrType> {
+    val own = typesOf(fn).zip(targs).mapNotNull { (p, t) -> t?.let { p.symbol to subst(it) } }
+    val receiver = if (fn.dispatchReceiverParameter == null) null else peek?.invoke(0)
+    return own.toMap() + ofReceiver(fn, receiver?.type?.let(::subst))
+}
+
 /** Its elements have to be comparable, although its type does not say so. */
 private fun FnGen.ofSorted(fn: IrFunction, element: IrType): IrClass? =
     element.enumOfUpdate(g)?.takeIf {
@@ -120,14 +131,10 @@ private fun FnGen.ofSorted(fn: IrFunction, element: IrType): IrClass? =
     }
 
 /** What the type parameters of its class are, as in `list.add(Mode.A)`. */
-private fun FnGen.ofReceiver(
-    fn: IrFunction,
-    peek: ((Int) -> IrExpression?)?,
-): Map<IrTypeParameterSymbol, IrType> {
+internal fun ofReceiver(fn: IrFunction, receiver: IrType?): Map<IrTypeParameterSymbol, IrType> {
     if (fn.dispatchReceiverParameter == null) return emptyMap()
     val c = fn.parentAsClass
-    val type = (peek?.invoke(0)?.type?.let(::subst) as? IrSimpleType)?.asSuper(c)
-    if (type == null) return emptyMap()
+    val type = (receiver as? IrSimpleType)?.asSuper(c) ?: return emptyMap()
     return c.typeParameters
         .zip(type.arguments) { p, a -> a.typeOrNull?.let { p.symbol to it } }
         .filterNotNull()
