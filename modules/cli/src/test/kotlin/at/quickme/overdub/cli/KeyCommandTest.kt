@@ -21,11 +21,11 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 
-class KeyCommandTest {
-    private val dir = kotlin.io.path.createTempDirectory("overdub-keys").toFile()
-    private val key = File(dir, "overdub.key")
-    private val backup = File(dir, "overdub.backup.key")
-    private val copy = File(dir, "overdub.keys")
+internal abstract class KeyProject {
+    protected val dir = kotlin.io.path.createTempDirectory("overdub-keys").toFile()
+    protected val key = File(dir, "overdub.key")
+    protected val backup = File(dir, "overdub.backup.key")
+    protected val copy = File(dir, "overdub.keys")
 
     @AfterTest
     fun clean() {
@@ -33,7 +33,7 @@ class KeyCommandTest {
     }
 
     /** Somebody who keeps the codes that they see, and types [answers] before those. */
-    private inner class Owner(vararg answers: String?) : Terminal {
+    protected inner class Owner(vararg answers: String?) : Terminal {
         val codes = mutableListOf<String>()
         val questions = mutableListOf<String>()
         var shown = ""
@@ -52,21 +52,33 @@ class KeyCommandTest {
         }
     }
 
-    private fun run(owner: Terminal, vararg arguments: String) = overdub {
+    protected fun run(owner: Terminal, vararg arguments: String) = overdub {
         owner
     }
         .test(arguments.toList())
 
-    private fun publicKeys(output: String) = KEY.findAll(output).map { it.value }.toList()
+    protected fun publicKeys(output: String) = KEY.findAll(output).map { it.value }.toList()
 
-    private fun release(vararg keys: String) {
-        val folder = File(dir, "overdub/1.4.0").apply { mkdirs() }
+    protected fun release(vararg keys: String) {
+        kept("1.4.0", keys.toList())
+    }
+
+    protected fun kept(name: String, keys: List<String>, module: File = dir) {
+        val folder = File(module, "overdub/$name").apply { mkdirs() }
         File(folder, "desktop.manifest").writeText("H\thost\n")
         File(folder, "keys").writeText(keys.joinToString("\n"))
     }
 
-    private fun at(vararg more: String) = arrayOf("--file", copy.path, "--project", dir.path, *more)
+    protected fun at(vararg more: String) =
+        arrayOf("--file", copy.path, "--project", dir.path, *more)
 
+    private companion object {
+        val CODE = Regex("([0-9A-Z]{4}-){6}[0-9A-Z]{4}")
+        val KEY = Regex("[A-Za-z0-9+/]{87}=")
+    }
+}
+
+internal class KeyCommandTest : KeyProject() {
     @Test
     fun `keygen makes keys that come back with the file and a code alone`() {
         val owner = Owner()
@@ -463,11 +475,9 @@ class KeyCommandTest {
     }
 
     private companion object {
-        val CODE = Regex("([0-9A-Z]{4}-){6}[0-9A-Z]{4}")
         /** What pushes the rest of a line away. */
         val GAP =
             " ".repeat(99) +
                 "\u00a0\u009b\u3000\u2800\u3164\u200b\u202e\ud834\udd59\ud80d\udc41".repeat(99)
-        val KEY = Regex("[A-Za-z0-9+/]{87}=")
     }
 }

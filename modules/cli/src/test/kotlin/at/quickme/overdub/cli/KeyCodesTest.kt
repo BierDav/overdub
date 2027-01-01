@@ -45,6 +45,27 @@ class KeyCodesTest {
     private fun at(vararg more: String) = arrayOf("--file", copy.path, "--project", dir.path, *more)
 
     @Test
+    fun `the reminder for a backup key alone names its own check`() {
+        val advice =
+            whereKept(
+                copy.toPath(),
+                null,
+                setOf(KeyFile.BACKUP),
+                mapOf(
+                    KeyFile.BACKUP to
+                        CodeStore(
+                            "--store-backup-code",
+                            storing(second),
+                            CodeSource("", "cat '$second'"),
+                        )
+                ),
+            )
+        assertContains(advice, "another computer")
+        assertContains(advice, "`overdub key check --backup-key`")
+        assertFalse("`overdub key check`" in advice)
+    }
+
+    @Test
     fun `two stores keep the codes without a terminal`() {
         val made = run("keygen", key.path, *code(first), *backup(second))
         assertEquals(0, made.statusCode, made.output)

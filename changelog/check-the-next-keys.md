@@ -1,0 +1,4 @@
+- **`overdub key check` compares the public keys in order** with the build file and the newest kept release. It used to pass when the build file still held trial keys. It now shows the difference and fails. It ignores comments and asks you to check values supplied by Gradle properties yourself. After `key next`, a new backup key can differ from the last release. See [the two keys](../README.md#the-two-keys).
+  *Migration:* Check the copy for the release you are building. Keep older copies for existing installations, even when they fail the check against the new build file.
+- `overdub release` shows the public keys the build kept and reminds you to check them before uploading.
+- With `--store-code`, Overdub reminds you to try the codes on another computer. A store that exists only on one computer is lost with it.

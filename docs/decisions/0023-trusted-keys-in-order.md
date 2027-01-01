@@ -33,7 +33,7 @@ This has to be right before the first store release, because nothing can add it 
 
 ## Consequences
 
-- An app learns that a key has ended only from an update. A new installation of the same release trusts the first key until then. A thief who also controls the server can use that. Only a store release without the key ends it.
+- An app learns that a key has ended only from an update. A new installation of the same release trusts the first key until then. If the device loses its local update history, for example because the `memory` file is missing or damaged, it trusts the keys as a new installation would. A thief who also controls the server can use that. Only a store release without the key ends it.
 - Code of a thief that has already run in the app can do what the app can, and also change what it remembers.
 - After the backup key was used, it is the key for every day of this release. The next store release needs a new second one.
 - Two releases with exactly the same code have the same build ID and get the same update. So `overdub publish` wants a key that both of them trust. If only the keys are different, remove the folder of the older release when nobody uses it any more.
