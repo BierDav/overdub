@@ -303,7 +303,7 @@ The code of the backup key goes the same way, with `--store-backup-code` and `--
 
 This works on a Mac and on Linux.
 
-**The computer is broken or gone, and nobody else can have read its disk?** Then nothing is lost:
+**The computer is broken or gone, you have the first code, and nobody else can have read the disk?** Then nothing is lost:
 
 1. Is the server gone, too, restore it from its backup. An old backup brings back tokens that you had revoked, so press "Revoke all tokens" in the console. It also brings back the public key that the app had then. After an emergency that is the stolen one. The right one is in `overdub/<release>/keys`: the second line, if you have ended the first key. Then that backup may also still have the rollout of the stolen key, so do [step 3 of that day](#when-a-key-is-stolen) again.
 2. Run `overdub key restore --server …` with the first code and a new token. If you have ended the first key and this copy is from before, it is `--backup-key` and the second code. Without a token, download `overdub.keys` in the console and run it without `--server`.
@@ -315,6 +315,12 @@ This works on a Mac and on Linux.
 
 - **The first code, and you still have `overdub.key`:** run `overdub key save overdub.key --file first.keys --server …`. That gives this key a new code. **Keep the old `overdub.keys` and the second code as well.** The backup key is only in that file.
 - **The second code:** the backup key is lost with it. The first one goes on signing, but nothing can end it if it is stolen. So give the next store release a new backup key, with `overdub key next overdub.key --file next.keys --server …`.
+
+**The computer is gone together with the first code,** for example because that code was only in its Keychain? Then the backup key takes over, and the installed apps go on getting updates:
+
+1. On another computer, take the project with its folder `overdub/` and get the copy of `overdub.keys`: with a sign-in to the console, or from your second place.
+2. Follow [the list below](#when-a-key-is-stolen) with the second code. If somebody else may have the computer, do all of it, because the first key was on its disk. If nobody can, leave out step 3.
+3. **Make a store release soon,** with the `publicKeys` that step 5 prints: the backup key is the first one there, and a new one is the second. Until then nothing can end the key that signs now, and a new installation trusts the old first key until it sees an update.
 
 #### When a key is stolen
 
