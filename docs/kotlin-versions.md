@@ -24,6 +24,17 @@ update build checks them. A newer version of Overdub can update the app if it
 release, run `overdubRelease` and ship a new store build. Keep the old build
 settings with the old manifest for any further updates to that release.
 
+## Array constructor references with 2.4.21
+
+With Kotlin 2.4.21, an update is refused with file and line if it changes a
+function with a reference to an array constructor that takes a start value for
+each element, such as `make(::Array)` or `make(::IntArray)`. Write a lambda
+instead: `make { size, init -> Array(size, init) }`. Functions that the update
+does not change can keep the reference. So can every function with Kotlin 2.5.0.
+
+The [known limits](../README.md#known-limits) of references to functions apply to
+both versions.
+
 ## Building the plugins and runtime
 
 Build the shared runtime and hot reload libraries with the oldest supported
@@ -41,11 +52,13 @@ to the builds and the [Gradle plugin](../modules/gradle-plugin/src/main/resource
 Run the published plugin tests from the repository root.
 
 ```sh
-./gradlew :overdub-gradle-plugin:test --tests '*OverdubPluginTest*' --tests '*PublishedFilesTest*' --tests '*NativeAppTest*'
+./gradlew :overdub-gradle-plugin:test --tests '*OverdubPluginTest*' --tests '*EarlierKotlinTest*' --tests '*PublishedFilesTest*' --tests '*NativeAppTest*'
 ```
 
 The JVM fixtures compile a Compose app, keep its release, build an update and
-run the original app with the update installed. The tests also check that the
+run the original app with the update installed. One of them compares references
+to functions with Kotlin 2.4.21, because the conformance suite only runs with
+2.5.0. The tests also check that the
 release repository includes both compiler plugins and that an unsupported
 compiler fails the build. On a Mac the tests also link and update an Apple
 silicon executable with each compiler.
