@@ -5,15 +5,15 @@
 
 # The app crashes, and the build does not say so: the class of the installed app that calls `super`
 # of an interface for an object of the update does that for one list of interfaces only (#104).
-BridgeClassesTest > an interface that only its package can name does not break other classes: ClassCastException
-UpdateProgramsTest > moreInterfacesBelow: ClassCastException
-UpdateProgramsTest > moreSpecialInterfaceBelow: ClassCastException
-UpdateProgramsTest > superOfOtherClass: ClassCastException
-UpdateProgramsTest > superThroughClass: ClassCastException
+BridgeClassesTest > an interface that only its package can name does not break other classes: java.lang.ClassCastException: class sample.OverdubBridge
+UpdateProgramsTest > moreInterfacesBelow: with the update ==> expected: <334> but was: <threw java.lang.ClassCastException: class sample.OverdubBridge
+UpdateProgramsTest > moreSpecialInterfaceBelow: with the update ==> expected: <ashape2ashape2roundknownround> but was: <threw java.lang.ClassCastException: class sample.OverdubBridge
+UpdateProgramsTest > superOfOtherClass: with the update ==> expected: <2-2-22> but was: <threw java.lang.ClassCastException: class sample.OverdubBridge
+UpdateProgramsTest > superThroughClass: with the update ==> expected: <222> but was: <threw java.lang.ClassCastException: class sample.OverdubBridge
 # It names an interface in a way that the JVM does not allow.
-UpdateProgramsTest > superOfNamedInterface: VerifyError
+UpdateProgramsTest > superOfNamedInterface: with the update ==> expected: <ashape2bshapebasecbox772newbox77> but was: <threw java.lang.VerifyError: Bad invokespecial instruction: interface method reference is in an indirect superinterface
 # It calls `getOrDefault` of a `Map` with the types of Kotlin.
-UpdateProgramsTest > mapOfInterface: NoSuchMethodError
+UpdateProgramsTest > mapOfInterface: but was: <threw java.lang.NoSuchMethodError: 'java.lang.Integer sample.Counts.getOrDefault(java.lang.String, int)'
 # It calls an interface of a Java library that only its package can see.
 BridgeClassesTest > a class with an interface that only its package can name is refused: the update should have been refused
 
@@ -39,7 +39,7 @@ NativeCodeTest > an update cannot change the type in a type token: ==> expected:
 NativeCodeTest > annotations of a file with the same names and other spaces: expected: <5> but was: <1>
 NativeCodeTest > the store build writes down what nothing compares yet: expected: not equal
 # The report has no note about it.
-NativeCodeTest > the report says what reflection still sees: Expected the char sequence to contain the substring
+NativeCodeTest > the report says what reflection still sees: substring <items had the type kotlin.collections.List< kotlin.String>>
 
 # The update is refused with file and line: the app has nothing to make or check such an array with.
 NativeCodeTest > an array of in String can hold anything: the installed app has no check for kotlin.Array<kotlin.String>
