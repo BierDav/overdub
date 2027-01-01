@@ -149,18 +149,38 @@ private class SavedState(private val version: String) {
     private fun fragments(manager: Any) {
         for (key in keysOf(manager)) when {
             key.startsWith("result_") -> remove(manager, key)
-            key.startsWith("fragment_") ->
-                nested(manager, key) { fragment ->
-                    for (part in keysOf(fragment)) when (part) {
-                        "childFragmentManager" -> nested(fragment, part, ::fragments)
-                        "savedInstanceState",
-                        "registryState",
-                        "viewRegistryState",
-                        "viewState" -> remove(fragment, part)
-                        "arguments" -> nested(fragment, part, ::arguments)
-                    }
-                }
+            key.startsWith("fragment_") -> nested(manager, key, ::fragment)
         }
+    }
+
+    private fun fragment(state: Any) {
+        val parts = keysOf(state)
+        if ("registryState" in parts) cleanRegistry(state)
+        for (part in parts) when (part) {
+            "childFragmentManager" -> nested(state, part, ::fragments)
+            "savedInstanceState",
+            "viewRegistryState",
+            "viewState" -> remove(state, part)
+            "arguments" -> nested(state, part, ::arguments)
+        }
+    }
+
+    // NavHostFragment will not inflate its XML graph again on restore. Keep the graph id
+    // and restart at its first destination. The old children belong to the old controller.
+    private fun cleanRegistry(fragment: Any) {
+        var keepGraph = false
+        nested(fragment, "registryState") { state ->
+            nested(state, REGISTRY) { providers ->
+                val names = keysOf(providers)
+                keepGraph = GRAPH in names
+                if (keepGraph || CONTROLLER in names) remove(fragment, "childFragmentManager")
+                if (keepGraph) {
+                    for (name in names) if (name != GRAPH) remove(providers, name)
+                    for (key in keysOf(state)) if (key != REGISTRY) remove(state, key)
+                }
+            }
+        }
+        if (!keepGraph) remove(fragment, "registryState")
     }
 
     // A fragment can require an id to open. Keep primitive arguments and strings, but
@@ -202,6 +222,8 @@ private class SavedState(private val version: String) {
     private fun keysOf(state: Any) = read { (keys(state) as Set<*>).filterIsInstance<String>() }
 
     private companion object {
+        const val GRAPH = "android-support-nav:fragment:graphId"
+        const val CONTROLLER = "android-support-nav:fragment:navControllerState"
         const val FRAGMENTS = "android:support:fragments"
         const val KEY = "at.quickme.overdub.version"
 

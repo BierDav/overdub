@@ -135,6 +135,39 @@ class SavedStateTest {
         assertEquals(ofAndroid, left("", ""))
     }
 
+    @Test
+    fun `a navigation host restarts its graph without the old destinations`() {
+        val registryKey = "androidx.lifecycle.BundlableSavedStateRegistry.key"
+        val graphKey = "android-support-nav:fragment:graphId"
+        val controllerKey = "android-support-nav:fragment:navControllerState"
+        val graph = Bundle()
+        val fragments = Bundle()
+        registry.putBundle("android:support:fragments", fragments)
+        fun host(key: String, xml: Boolean): Bundle {
+            val host = Bundle()
+            fragments.putBundle(key, host)
+            host.putBundle("childFragmentManager", Bundle())
+            val saved = Bundle()
+            host.putBundle("registryState", saved)
+            val providers = Bundle()
+            saved.putBundle(registryKey, providers)
+            if (xml) providers.putBundle(graphKey, graph)
+            providers.putBundle(controllerKey, Bundle())
+            providers.putString("form", "old")
+            return host
+        }
+        val xml = host("fragment_a", true)
+        val code = host("fragment_b", false)
+        left("7", "7")
+        assertEquals(setOf("registryState", "childFragmentManager"), xml.keySet())
+        left("7", "8")
+        assertEquals(setOf("registryState"), xml.keySet())
+        val providers = xml.getBundle("registryState")!!.getBundle(registryKey)!!
+        assertEquals(setOf(graphKey), providers.keySet())
+        assertEquals(graph, providers.getBundle(graphKey))
+        assertEquals(emptySet(), code.keySet())
+    }
+
     private companion object {
         const val MARK = "at.quickme.overdub.version"
     }
