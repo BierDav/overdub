@@ -219,6 +219,7 @@ fun FnGen.create(c: IrConstructor) {
     withNlr {
         val s = c.delegation() ?: no("${k.name} has a constructor without a super call")
         val t = s.symbol.owner
+        noRealEnum(t, s.typeArguments.toList()) { s.arguments[it] }
         val arg = { i: Int, dst: Int, kk: Int ->
             s.arguments[i]?.let { evTo(it, dst, kk) } != null
         }
@@ -260,8 +261,11 @@ private fun FnGen.delegating(s: IrFunctionAccessExpression, k: IrClass) {
     val gc = g.cls(k, curT, curInst)
     if (tc.isAny() || tc.kotlinFqName.asString() == "kotlin.Enum") {
         // nothing to call
-    } else if (g.isInterp(tc)) callCtorOn(thisReg, t) { s.arguments.getOrNull(it) }
-    else {
+    } else if (g.isInterp(tc)) {
+        // its type parameters can stand for any class: the code is in the update as well
+        noRealEnumGiven(t, s.typeArguments.toList()) { s.arguments.getOrNull(it) }
+        callCtorOn(thisReg, t) { s.arguments.getOrNull(it) }
+    } else {
         val ps = t.parameters
         noRealEnum(t, s.typeArguments.toList()) { s.arguments[it] }
         val b = alloc(ps.size + 1)

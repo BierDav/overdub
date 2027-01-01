@@ -92,6 +92,12 @@ class GFn(val name: String, val pk: List<Int>, val ret: Int, val suspend: Boolea
     var capsList: List<Any> = emptyList()
     var bad: String? = null
 
+    /**
+     * Why the installed app cannot run it, although another one could. Unlike [bad], this is not in
+     * the fingerprint: a function without a change stays one, and nobody asks.
+     */
+    var lacks: String? = null
+
     /** Set for a function of another module; the linker puts that one here. */
     var ext: Ext? = null
 
@@ -430,13 +436,33 @@ object Keys {
         return if (isInterp(c)) "$b'" else b
     }
 
+    /**
+     * Whether [t] is an array of a class that exists only in the update. Native code has `Mode[]`
+     * where the interpreter has `Object[]`, so such an array is not the one of the installed app.
+     *
+     * @param inCode also classes inside of a function: the interpreter makes them, but they do not
+     *   count for names, which have to be the same in a store build
+     */
+    fun isOfUpdate(t: IrType, inCode: Boolean = false): Boolean {
+        if (!t.isArray() && !t.isNullableArray()) return false
+        fun isMade(e: IrType?): Boolean =
+            when (val c = e?.classifierOrNull) {
+                is IrClassSymbol ->
+                    isInterp(c.owner) && (inCode || !c.owner.isInsideCode()) ||
+                        isOfUpdate(e, inCode)
+                is IrTypeParameterSymbol -> c.owner.superTypes.any(::isMade)
+                else -> false
+            }
+        return isMade((t as IrSimpleType).arguments.singleOrNull()?.typeOrNull)
+    }
+
     fun ty(t: IrType): String =
         when (t) {
             is IrSimpleType -> {
                 val c = t.classifier
                 val s =
                     when (c) {
-                        is IrClassSymbol -> cls(c.owner)
+                        is IrClassSymbol -> cls(c.owner) + if (isOfUpdate(t)) "'" else ""
                         is IrTypeParameterSymbol ->
                             // functions can differ in one of several bounds only
                             "T:" +

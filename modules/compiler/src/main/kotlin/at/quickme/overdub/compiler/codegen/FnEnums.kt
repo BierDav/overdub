@@ -1,5 +1,6 @@
 package at.quickme.overdub.compiler.codegen
 
+import at.quickme.overdub.compiler.TEMPLATES
 import at.quickme.overdub.compiler.parts.Look
 import at.quickme.overdub.compiler.parts.superNames
 import org.jetbrains.kotlin.descriptors.ClassKind
@@ -13,8 +14,29 @@ import org.jetbrains.kotlin.types.Variance
 
 /*
  * The entries of an enum in an update are objects of the interpreter, not of `java.lang.Enum`. They
- * cannot go where native code takes only those, as in `EnumMap` or `putSerializable`.
+ * cannot go where native code takes only those, as in `EnumMap` or `putSerializable`. An array of
+ * them is no `Enum[]` and no `Comparable[]` either, see `ArrayTypes.kt`.
  */
+
+/**
+ * What native code cannot take.
+ *
+ * @param c the class in the update
+ * @param array what the installed app expects instead of an array of [c], null if [c] is an enum
+ */
+internal class Lost(private val c: IrClass, private val array: ArrayShape? = null) {
+    /** Which array the update makes depends on the installed app and on the rest of the module. */
+    val dependsOnApp = array != null
+
+    fun where(what: Any): String {
+        val only = "${c.described()} exists only in the update or is replaced by it"
+        if (array == null) return "$what needs a real enum, and $only"
+        return "$what needs an $array, and $only, so the installed app cannot take an array of " +
+            "it there. ${array.instead()}"
+    }
+}
+
+internal fun IrClass.described() = if (name.isSpecial) "an anonymous object" else "$name"
 
 /** The class if the values of this type are entries that the interpreter has made. */
 internal fun IrType?.enumOfUpdate(g: Gen): IrClass? =
@@ -28,11 +50,26 @@ private fun IrType?.isOnly(names: Set<String>): Boolean {
     else (c.owner as? IrClass)?.kotlinFqName?.asString() in names
 }
 
-/** @return the enum whose entries get from a value of the type [from] to where [to] is expected */
-internal fun Gen.lostEnum(from: IrType, to: IrType): IrClass? {
+/** The same for an array as [lostEnum]. */
+private fun Gen.lostArray(from: IrType, to: IrType): Lost? {
+    if (!jvm && !clr) return null
+    if (!Keys.isOfUpdate(from, inCode = true) || Keys.isOfUpdate(to, inCode = true)) return null
+    val static = from.arrayShape()!!
+    val needed = to.arrayShape() ?: return null
+    return if (madeFor(static).fits(needed)) null else Lost(static.element!!, needed)
+}
+
+/** @return what gets lost from a value of the type [from] to where [to] is expected */
+internal fun Gen.lostEnum(from: IrType, to: IrType): Lost? {
     from.enumOfUpdate(this)?.let {
-        return if (to.isOnly(ONLY_REAL_ENUMS) || to.isOnly(ORDERED) && !isOrdered(it)) it else null
+        return if (to.isOnly(ONLY_REAL_ENUMS) || to.isOnly(ORDERED) && !isOrdered(it)) Lost(it)
+        else null
     }
+    return lostInside(from, to) ?: lostArray(from, to)
+}
+
+/** The same for type arguments, as in `List<Mode>`. */
+private fun Gen.lostInside(from: IrType, to: IrType): Lost? {
     val expected = (to as? IrSimpleType)?.arguments ?: return null
     val given = (from as? IrSimpleType)?.seenAs(to)?.arguments ?: return null
     if (given.size != expected.size) return null
@@ -79,13 +116,70 @@ internal fun Gen.isOrdered(c: IrClass): Boolean {
     return bridgeInfo[bridge]!!.second.any { it.kotlinFqName.asString() in ORDERED }
 }
 
-private fun FnGen.lost(to: IrType, value: IrExpression?): IrClass? =
-    value?.results().orEmpty().firstNotNullOfOrNull { g.lostEnum(subst(it.type), subst(to)) }
+/** A function of Kotlin such as `joinToString`: nobody gets the array out of it again. */
+private fun IrFunction.onlyReadsArrays(): Boolean {
+    fun hasArray(t: IrType): Boolean =
+        t.isArray() ||
+            t.isNullableArray() ||
+            (t as? IrSimpleType)?.arguments.orEmpty().any { it.typeOrNull?.let(::hasArray) == true }
+    return this is IrSimpleFunction && isOfKotlin() && !hasArray(returnType)
+}
 
-private fun FnGen.refuse(what: Any, c: IrClass): Nothing = no(needsRealEnum(what, c))
+private fun IrExpression?.lose(how: (IrType) -> Lost?): Lost? =
+    this?.results().orEmpty().firstNotNullOfOrNull { how(it.type) }
 
-internal fun needsRealEnum(what: Any, c: IrClass) =
-    "$what needs a real enum, and ${c.name} exists only in the update or is replaced by it"
+private fun FnGen.lost(to: IrType, value: IrExpression?): Lost? = value.lose {
+    g.lostEnum(subst(it), subst(to))
+}
+
+/** What the parameter [p] of [fn] loses, which has the type [to] in this call. */
+private fun FnGen.lostIn(fn: IrFunction, p: IrValueParameter, to: IrType, value: IrExpression?) =
+    if (fn.onlyReadsArrays() && (p.type.isArray() || p.type.isNullableArray()))
+        value.lose { g.lostInside(subst(it), subst(to)) }
+    else lost(to, value)
+
+private fun FnGen.lostAt(fn: IrFunction, p: IrValueParameter, to: IrType, value: IrExpression?) =
+    when {
+        // `vararg` looks at each of its elements
+        p.varargElementType != null -> null
+        else -> lostIn(fn, p, to, value) ?: ofList(p.type, value)
+    }
+        // `sort()` takes a `Comparable[]` and `joinToString()` an `Object[]`, whatever the type
+        // argument is
+        ?: value.lose { g.lostArray(subst(it), p.type) }
+
+/** What a reference such as `all::total` already has. */
+internal fun FnGen.noRealEnumBound(target: IrDeclaration?, p: IrValueParameter, e: IrExpression?) {
+    val fn = (target as? IrProperty)?.getter ?: target as? IrFunction
+    val lost = if (fn == null) lost(p.type, e) else lostIn(fn, p, p.type, e)
+    lost?.let { refuse("a reference", it) }
+}
+
+/** The elements of [spread], which go into an array of [element]. */
+internal fun FnGen.noRealEnumSpread(element: IrType, spread: IrExpression) {
+    val lost = spread.lose {
+        val given = (subst(it) as? IrSimpleType)?.arguments?.singleOrNull()?.typeOrNull
+        given?.let { e -> g.lostEnum(e, subst(element)) }
+    }
+    lost?.let { refuse("an array", it) }
+}
+
+/** Before the code of [fn] is copied to here. */
+internal fun FnGen.noRealEnumInlined(
+    fn: IrFunction,
+    p: IrValueParameter,
+    to: IrType,
+    value: IrExpression?,
+) {
+    lostIn(fn, p, to, value)?.let { refuse(nameOf(fn), it) }
+}
+
+private fun FnGen.refuse(what: Any, lost: Lost) = f.refuse(lost, what)
+
+internal fun GFn.refuse(lost: Lost, what: Any) {
+    val why = lost.where(what)
+    if (lost.dependsOnApp) lacks = lacks ?: why else no(why)
+}
 
 /** Before the native [fn] gets its arguments. */
 internal fun FnGen.noRealEnum(
@@ -94,18 +188,25 @@ internal fun FnGen.noRealEnum(
     peek: ((Int) -> IrExpression?)?,
 ) {
     val given = given(fn, targs, peek)
-    val c =
-        typesOf(fn).firstNotNullOfOrNull { p ->
+    typesOf(fn)
+        .firstNotNullOfOrNull { p ->
             given[p.symbol]?.let { g.lostEnum(it, p.defaultType) ?: ofSorted(fn, it) }
         }
-            ?: fn.parameters.indices.firstNotNullOfOrNull { i ->
-                // `vararg` looks at each of its elements
-                val p = fn.parameters[i].takeIf { it.varargElementType == null }
-                val value = peek?.invoke(i) ?: p?.defaultValue?.expression
-                p?.let { lost(it.type.substitute(given), value) ?: ofList(it.type, value) }
-            }
-            ?: return
-    refuse(nameOf(fn), c)
+        ?.let { refuse(nameOf(fn), it) }
+    noRealEnumGiven(fn, targs, peek)
+}
+
+/** The same for the arguments alone. */
+internal fun FnGen.noRealEnumGiven(
+    fn: IrFunction,
+    targs: List<IrType?>,
+    peek: ((Int) -> IrExpression?)?,
+) {
+    val given = given(fn, targs, peek)
+    for ((i, p) in fn.parameters.withIndex()) {
+        val value = peek?.invoke(i) ?: p.defaultValue?.expression
+        lostAt(fn, p, p.type.substitute(given), value)?.let { refuse(nameOf(fn), it) }
+    }
 }
 
 private fun typesOf(fn: IrFunction) =
@@ -123,12 +224,15 @@ internal fun FnGen.given(
 }
 
 /** Its elements have to be comparable, although its type does not say so. */
-private fun FnGen.ofSorted(fn: IrFunction, element: IrType): IrClass? =
-    element.enumOfUpdate(g)?.takeIf {
-        fn is IrConstructor &&
-            fn.parentAsClass.kotlinFqName.asString() in SORTED &&
-            !g.isOrdered(it)
-    }
+private fun FnGen.ofSorted(fn: IrFunction, element: IrType): Lost? =
+    element
+        .enumOfUpdate(g)
+        ?.takeIf {
+            fn is IrConstructor &&
+                fn.parentAsClass.kotlinFqName.asString() in SORTED &&
+                !g.isOrdered(it)
+        }
+        ?.let { Lost(it) }
 
 /** What the type parameters of its class are, as in `list.add(Mode.A)`. */
 internal fun ofReceiver(fn: IrFunction, receiver: IrType?): Map<IrTypeParameterSymbol, IrType> {
@@ -142,10 +246,10 @@ internal fun ofReceiver(fn: IrFunction, receiver: IrType?): Map<IrTypeParameterS
 }
 
 /** `Mode.entries` is another class in an update. */
-private fun FnGen.ofList(to: IrType, value: IrExpression?): IrClass? {
+private fun FnGen.ofList(to: IrType, value: IrExpression?): Lost? {
     if (to.classFqName?.asString() != ENUM_ENTRIES) return null
     val of = (value?.type?.let(::subst) as? IrSimpleType)?.arguments.orEmpty()
-    return of.firstNotNullOfOrNull { it.typeOrNull.enumOfUpdate(g) }
+    return of.firstNotNullOfOrNull { it.typeOrNull.enumOfUpdate(g)?.let { c -> Lost(c) } }
 }
 
 internal fun nameOf(fn: IrFunction): Any =
@@ -171,14 +275,59 @@ internal fun FnGen.noRealEnum(name: Any, type: IrType, value: IrExpression?) {
 internal fun FnGen.noRealEnumIn(fl: IrField, value: IrExpression?) =
     noRealEnum(fl.correspondingPropertySymbol?.owner?.name ?: fl.name, fl.type, value)
 
-/** `if (dark) Mode.A else Other.B` has the type `Enum`, but its branches say more. */
-private fun IrExpression.results(): List<IrExpression> =
+/**
+ * Whether [results] finds what is in [v], wherever its value goes. An array that never leaves the
+ * update can then have any type.
+ */
+internal fun isSeenThrough(v: IrVariable): Boolean {
+    if (v.isVar || v.initializer == null || !v.type.isArray() && !v.type.isNullableArray())
+        return false
+    // What comes out of the array has the type of its elements, and nobody looks at it again. In a
+    // `List<Enum<*>>` there can be an entry.
+    val element = (v.type as IrSimpleType).arguments.single().typeOrNull as? IrSimpleType
+    val c = v.type.arrayShape()?.element ?: return true
+    return element?.arguments.isNullOrEmpty() &&
+        c.kotlinFqName.asString() !in ONLY_REAL_ENUMS + ORDERED
+}
+
+/** After `if (x is Page)`, an entry of an enum or an array that `x` started with is not in it. */
+private fun IrExpression.canBe(type: IrType): Boolean {
+    val from = this.type.classOrNull?.owner ?: return true
+    val to = type.classOrNull?.owner ?: return true
+    val isFinal =
+        from.kind == ClassKind.ENUM_CLASS ||
+            from.kind == ClassKind.ENUM_ENTRY ||
+            this.type.isArray() ||
+            this.type.isNullableArray()
+    return !isFinal ||
+        to.kotlinFqName.asString() in ONLY_REAL_ENUMS + ORDERED + "java.lang.Object" ||
+        from.isSubclassOf(to) ||
+        to.isSubclassOf(from)
+}
+
+/**
+ * `if (dark) Mode.A else Other.B` has the type `Enum`, but its branches say more. So does what a
+ * cast, `!!` or a `val` had before.
+ */
+private fun IrExpression.results(
+    known: MutableMap<IrVariable, List<IrExpression>> = HashMap()
+): List<IrExpression> =
     when (this) {
-        is IrWhen -> branches.flatMap { it.result.results() }
-        is IrContainerExpression -> (statements.lastOrNull() as? IrExpression)?.results().orEmpty()
-        is IrTry -> tryResult.results() + catches.flatMap { it.result.results() }
-        is IrTypeOperatorCall if operator == IrTypeOperator.IMPLICIT_CAST ->
-            argument.results() + this
+        is IrWhen -> branches.flatMap { it.result.results(known) }.distinct()
+        is IrContainerExpression ->
+            (statements.lastOrNull() as? IrExpression)?.results(known).orEmpty()
+        is IrTry ->
+            (tryResult.results(known) + catches.flatMap { it.result.results(known) }).distinct()
+        is IrTypeOperatorCall if operator in CASTS ->
+            argument.results(known).filter { it.canBe(typeOperand) } + this
+        is IrCall if symbol.owner.name.asString() == "CHECK_NOT_NULL" ->
+            arguments[0]!!.results(known) + this
+        is IrGetValue -> {
+            val v = (symbol.owner as? IrVariable)?.takeIf { !it.isVar }
+            // every use starts with all of it: only the one behind `is Page` cannot be an entry
+            v?.let { known.getOrPut(it) { it.initializer?.results(known).orEmpty() } }.orEmpty() +
+                this
+        }
         else -> listOf(this)
     }
 
@@ -192,7 +341,7 @@ internal fun FnGen.noEnumCheck(c: IrClass, value: IrType) {
     if (name in ORDERED)
         g.ownEnums
             .firstOrNull { !g.isOrdered(it) && subst(value).canHold(superNames(it)) }
-            ?.let { refuse("a check for ${c.name}", it) }
+            ?.let { refuse("a check for ${c.name}", Lost(it)) }
 }
 
 /** @param supers the names of a class and of all above it */
@@ -230,8 +379,18 @@ internal fun IrType.missingEnums(value: IrType): String? {
     return kind + Look.AND + of
 }
 
-private val ONLY_REAL_ENUMS = setOf("kotlin.Enum", "java.lang.Enum", "java.io.Serializable")
-private val ORDERED = setOf("kotlin.Comparable", "java.lang.Comparable")
+/** Overdub has its own version of some of them. */
+private val KOTLIN = listOf("kotlin.", "$TEMPLATES.")
+
+internal fun IrFunction.isOfKotlin(): Boolean {
+    val name = kotlinFqName.asString()
+    return KOTLIN.any { name.startsWith(it) }
+}
+
+private val CASTS =
+    setOf(IrTypeOperator.IMPLICIT_CAST, IrTypeOperator.CAST, IrTypeOperator.SAFE_CAST)
+internal val ONLY_REAL_ENUMS = setOf("kotlin.Enum", "java.lang.Enum", "java.io.Serializable")
+internal val ORDERED = setOf("kotlin.Comparable", "java.lang.Comparable")
 private val SORTED =
     listOf(
             "TreeSet",

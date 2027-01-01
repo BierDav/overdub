@@ -208,6 +208,7 @@ private fun FnGen.call0(e: IrCall, w: Int): Pair<Int, Int> {
         if (n == "valueOf") {
             evTo(a[0]!!, b + 1, 0)
         }
+        if (n == "values") noOtherArray(ArrayShape(1, rc))
         emit2(Op.GST, b, 'V', g.enumStatic(rc))
         native(
             rtn(
@@ -1106,7 +1107,7 @@ private fun FnGen.inline(t: IrSimpleFunction, e: IrFunctionAccessExpression, w: 
     for ((i, p) in
         t.parameters.withIndex().sortedBy { if (e.arguments[it.index] != null) 0 else 1 }) {
         val a = e.arguments[i] // defaults run after all given arguments
-        noRealEnum(nameOf(t), p.type.substitute(nt), a)
+        noRealEnumInlined(t, p, p.type.substitute(nt), a)
         if (g.inlinableParam(t, i)) {
             if (a is IrFunctionExpression) {
                 binds.add(p.symbol to LamArg(a, saved, sT, source))

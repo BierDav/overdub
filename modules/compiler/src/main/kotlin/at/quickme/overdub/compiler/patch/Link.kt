@@ -299,7 +299,7 @@ internal class Link(
     private fun link(f: GFn) {
         f.id = fns.size
         fns.add(f)
-        f.bad?.let { why ->
+        (f.bad ?: f.lacks)?.let { why ->
             errors.add(if (f in places) changedCodeProblem(where(f), why) else "${where(f)}: $why")
             return
         }
