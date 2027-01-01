@@ -369,6 +369,66 @@ class ModulesTest {
         assertUpdateMatchesNative(app("A, B"), app("A, B, C"))
     }
 
+    @Test
+    fun `an array of an enum with a new entry in another module`() {
+        fun app(entries: String) =
+            """
+            // MODULE: core
+            enum class Mode { $entries }
+            class Page(val all: Array<Mode>)
+            fun count(all: Array<Mode>) = all.size
+            // MODULE: app(core)
+            class Pages(val all: Array<Mode>, val pages: Array<Page>)
+            fun show(p: Pages) = "" + p.all.size + p.pages[0].all.size + count(p.all)
+            fun result() = show(Pages(Mode.values(), arrayOf(Page(arrayOf(Mode.A)))))
+            """
+        assertUpdateMatchesNative(app("A, B"), app("A, B, C"))
+    }
+
+    @Test
+    fun `an array of a new class as one of its interface in another module`() {
+        fun app(line: String, make: String) =
+            """
+            // MODULE: core
+            interface Shape { fun area(): Int }
+            class Square(val a: Int) : Shape { override fun area() = a * a }
+            class Box<T>(val x: T) { fun raw(): Any? = x }
+            fun open(x: Any?) = (x as Array<Shape>).sumOf { it.area() }
+            // MODULE: app(core)
+            $line
+            fun own(x: Any?) = (x as Array<Shape>).size
+            fun result() = "" + open($make) + open(Box($make).raw()) + own(Box($make).raw())
+            """
+        val line = "class Line(val a: Int) : Shape { override fun area() = a * 3 }"
+        for (isUniversal in listOf(false, true)) assertUpdateMatchesNative(
+            app("", "arrayOf(Square(2))"),
+            app(line, "arrayOf(Line(2))"),
+            isUniversal,
+        )
+    }
+
+    @Test
+    fun `an array of a local class in code that does not change`() {
+        fun app(end: String) =
+            """
+            // MODULE: core
+            interface Shape { fun area(): Int }
+            fun sum(all: Array<out Shape>) = all.sumOf { it.area() }
+            fun three(): Int { val o = object : Shape { override fun area() = 3 }; return sum(arrayOf(o)) }
+            // MODULE: app(core)
+            fun two(): Int {
+                class Dot : Shape { override fun area() = 1 }
+                return sum(arrayOf(Dot(), Dot()))
+            }
+            fun result() = "" + two() + three() + "$end"
+            """
+        for (isUniversal in listOf(false, true)) assertUpdateMatchesNative(
+            app("old"),
+            app("new"),
+            isUniversal,
+        )
+    }
+
     /** Each module of the update has its own class for the listeners that it makes. */
     @Test
     fun `a listener that two modules make is equal`() {
@@ -497,6 +557,34 @@ class ModulesTest {
                 direct() + nested() + loop() + kotlinx.coroutines.runBlocking { waits() } + changed()
             """
         val report = assertUpdateMatchesNative(version("old"), version("new"))
+        assertContains(report, "functions in patch 1,")
+    }
+
+    /** Which array the update would make there depends on the app and on the rest of the module. */
+    @Test
+    fun `an array of a class inside of a function stays as it is if nothing changes there`() {
+        fun version(body: String) =
+            """
+            // MODULE: app
+            interface Shape { fun area() = 2 }
+            interface Named
+            fun total(all: Array<out Shape>) = all.sumOf { it.area() }
+            fun both(): Int {
+                class Both : Shape, Named
+                val all = arrayOf(Both(), Both())
+                return total(all)
+            }
+            fun nested(): String {
+                class Both : Named, Shape
+                var s = ""
+                for (i in 1..2) s += arrayOf(arrayOf(Both())).size
+                return s + arrayOf(object : Shape {}).javaClass.componentType.isInterface
+            }
+            fun names(): Int { $body }
+            fun result() = both().toString() + nested() + names()
+            """
+        val other = "val all: Array<out Named>? = null; return if (all == null) 1 else 2"
+        val report = assertUpdateMatchesNative(version("return 0"), version(other))
         assertContains(report, "functions in patch 1,")
     }
 

@@ -229,10 +229,22 @@ class RefusedPatchTest {
             fun kind(x: Any?) = if (x is Enum<*>) "enum" else "other"
             fun show(x: Enum<*>) = x.name
             val some: Enum<*> = Mode.A
+            fun inArray(): String { val all: Array<out List<Enum<*>>> = arrayOf(listOf(Mode.A)); return show(all[0][0]) }
+            enum class Row(val e: Enum<*>) { X(Mode.A) }
+            class Page(val n: Int) : java.io.Serializable
+            fun put(x: java.io.Serializable) = "" + x
+            fun twoWays(b: Boolean): String { val to = if (b) Mode.A else Page(1); return put(if (to is Page) to else to) }
+            fun all(vararg x: Enum<*>) = x.size
+            fun spread() = all(*Mode.values())
+            class Made(val e: Enum<*>) { constructor(n: Int) : this(Mode.values()[n]) }
+            fun Enum<*>.title() = name
+            fun reference(): String { val f = Mode.A::title; return f() }
+            fun written(): Int { val l = arrayOfNulls<Enum<*>>(1); l[0] = Mode.B; return l.size }
+            fun more() = twoWays(true) + spread() + Made(0).e + reference() + written() + Row.X.e
             data class Pick(val mode: Mode, val any: Enum<*>)
             fun pick() = Pick(Mode.A, Mode.A).any.name
             fun current(): Enum<*> = Mode.A
-            fun result() = kind(Mode.A) + Mode.entries.map(::show) + some + current() + pick()
+            fun result() = kind(Mode.A) + Mode.entries.map(::show) + some + current() + pick() + inArray() + more()
             """
         val app = Build(app("A, B"), Build.DEFAULTS)
         app.compileHost()
@@ -243,6 +255,81 @@ class RefusedPatchTest {
         assertContains(messages, "current needs a real enum, and Mode $onlyInUpdate")
         assertContains(messages, "Pick needs a real enum, and Mode $onlyInUpdate")
         assertContains(messages, "some needs a real enum, and Mode $onlyInUpdate")
+        for (f in
+            listOf(
+                "inArray",
+                "twoWays",
+                "spread",
+                "Made'.<init>",
+                "reference",
+                "written",
+                "Row",
+            )) assertContains(messages, f)
+    }
+
+    /** An array is only one thing for the JVM: a `Shape[]` is no `Named[]` and no `Enum[]`. */
+    @Test
+    fun `an array of a class of the update that cannot be what the app needs`() {
+        fun app(entry: String, more: String, use: String) =
+            """
+            interface Shape { fun area(): Int }
+            interface Named { val name: String }
+            open class Both : Shape, Named { override fun area() = 1; override val name = "both" }
+            enum class Mode { A, B$entry }
+            fun sum(all: Array<out Shape>) = all.sumOf { it.area() }
+            fun names(x: Any?) = (x as Array<Named>).size
+            fun grid(x: Any?) = (x as Array<Array<Shape>>).size
+            fun anyEnum(x: Array<out Enum<*>>) = x.size
+            inline fun <reified T> Any.isA() = this is T
+            $more
+            fun result() = "" + $use
+            """
+        val app = Build(app("", "", "1"), Build.DEFAULTS)
+        app.compileHost()
+        fun refused(use: String) =
+            app.compilePatch(
+                app(
+                    ", C",
+                    """
+                    class Line : Shape, Named { override fun area() = 2; override val name = "line" }
+                    class Dot : Shape { override fun area() = 3 }
+                    """,
+                    use,
+                ),
+                expectSuccess = false,
+            )
+        val line =
+            "Line exists only in the update or is replaced by it, so the installed app cannot"
+        assertContains(
+            refused("sum(arrayOf(Line()))"),
+            Regex(
+                "$line take an array of it as an Array<Named>, which App.kt:\\d+ has. " +
+                    "Use a list or arrayOf<Named>\\(…\\)"
+            ),
+        )
+        assertContains(
+            refused("grid(arrayOf(arrayOf(Dot())))"),
+            Regex("cannot take an array of it as an Array<Array<Shape>>, which App.kt:\\d+ has"),
+        )
+        for ((use, name) in
+            listOf(
+                "anyEnum(Mode.values())" to "anyEnum needs a real enum",
+                "maxOf(Mode.A, Mode.B, Mode.A, Mode.B)" to "maxOf needs an Array<Comparable>",
+                "Mode.values().also { it.sort() }.size" to "sort needs an Array<Comparable>",
+            )) assertContains(refused(use), "$name, and Mode exists only in the update")
+        for (check in
+            listOf(
+                "as? Array<Mode>)?.size",
+                "as? Array<Array<Mode>>)",
+                "as Any).isA<Array<Mode>>()",
+            )) assertContains(
+            refused("((arrayOf(1) as Any) $check"),
+            Regex("a check for an Array<.*Mode>+ cannot tell it from other arrays, because Mode"),
+        )
+        assertContains(
+            refused("(Array<Dot>::class == Array<Dot>::class)"),
+            "the class of an array of something that exists only in the update",
+        )
     }
 
     @Test
