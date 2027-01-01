@@ -975,7 +975,7 @@ private fun adaptedKey(
 /**
  * Whether [adapter] calls [target] with single values or none for its `vararg`, and not with an
  * array. Kotlin 2.4 does not look at this for a constructor or if the `vararg` has a default value
- * itself, so two references are equal there that are not with Kotlin 2.5.
+ * itself, so two adapted references are equal there that are not with Kotlin 2.5.
  */
 private fun passesElements(adapter: IrFunction, target: IrFunction): Boolean {
     if (target !is IrSimpleFunction) return false

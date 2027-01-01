@@ -46,4 +46,25 @@ class ConstructorReferencesTest {
         val report = update(app("a", "b", init), app("c", "b", init), "cb1")
         assertContains(report, "the reference to Handler is not equal to the one at App.kt:")
     }
+
+    /** `leave` makes an equal one. If `start` came along, its `::Handler` would not equal it. */
+    @Test
+    fun `a function with one that another module can make stays`() {
+        val (a, b) =
+            versions(
+                """
+                // MODULE: core
+                val all = ArrayList<Any>()
+                fun interface Handler { fun on() }
+                fun make(f: (() -> Unit) -> Handler): Any = f
+                private fun on() {}
+                fun start(more: Boolean) { if (more) all.add(::on); all.add(make(::Handler)) }
+                fun stop(): String { all.remove(::on); return "<<b|c>>" + all.size }
+                // MODULE: app(core)
+                fun leave() { all.remove(make(::Handler)) }
+                fun result(): String { start(false); leave(); return stop() }
+                """
+            )
+        assertContains(assertUpdateMatchesNative(a, b), "warning: Core.kt:")
+    }
 }
