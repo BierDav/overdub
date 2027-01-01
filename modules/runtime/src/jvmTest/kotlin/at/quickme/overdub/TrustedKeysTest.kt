@@ -214,6 +214,9 @@ class TrustedKeysTest {
             val next = start()
             assertRuns(null)
             assertFalse(next.takes(update(daily, 2, payload = 2)), "it has ended")
+            val isKeyOver = end.contentEquals(ends.last())
+            val kind = if (isKeyOver) UpdateEvent.Kind.REFUSED else UpdateEvent.Kind.UP_TO_DATE
+            assertEquals(kind, next.accept(update(daily, 2, payload = 2)).kind)
             assertTrue(next.takes(end))
             directory.listFiles().orEmpty().filter { it.name != "lock" }.forEach { it.delete() }
         }

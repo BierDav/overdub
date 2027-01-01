@@ -21,7 +21,7 @@ This has to be right before the first store release, because nothing can add it 
 
 **The format of updates stays the same.** The app finds out which key fits. The place of the key is in the upper byte of the number that the app remembers, and never leaves the device. The place means nothing with other keys, so what the app remembers belongs to the build and its list of keys. After a store release with a new list, the app starts from the shipped version, as after every new build.
 
-**The keys are in the build file.** There the build checks that they are keys, `overdub release` keeps them with the manifest, and `overdub publish` refuses a key that the release does not trust. An app says nothing when it refuses an update, so a wrong key has to be found before. An app with [tracks](0019-tracks-for-branches.md) can still pass others at the start.
+**The keys are in the build file.** There the build checks that they are keys, `overdub release` keeps them with the manifest, and `overdub publish` refuses a key that the release does not trust. The server does not hear when an app refuses an update, so a wrong key has to be found before. An app with [tracks](0019-tracks-for-branches.md) can still pass others at the start.
 
 **`overdub keygen` makes two keys,** unless somebody asks for one more with `--one`. [ADR 0026](0026-keep-the-key.md) says how they are kept. Publishing with a later key needs `--retire-earlier-keys`, because nobody can undo it. The number of the update before is only counted on from if the same key has signed it, as far as the keys of the release are recorded. Otherwise a thief could use up the numbers of the backup key, too.
 
