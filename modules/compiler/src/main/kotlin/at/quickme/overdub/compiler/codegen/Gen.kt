@@ -758,6 +758,9 @@ internal constructor(
     /** Set where an update is made. */
     internal var typeTokens: TypeTokens? = null
 
+    /** Set where an update for Android is made. */
+    internal var savedState: SavedState? = null
+
     var refs: (String, String) -> List<IrSimpleFunction> = { _, _ -> emptyList() }
 
     fun samCls(c: IrClass): GCls =

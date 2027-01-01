@@ -194,6 +194,7 @@ internal fun FnGen.noRealEnum(
         }
         ?.let { refuse(nameOf(fn), it) }
     noRealEnumGiven(fn, targs, peek)
+    noLostState(fn, targs, peek)
 }
 
 /** The same for the arguments alone. */
