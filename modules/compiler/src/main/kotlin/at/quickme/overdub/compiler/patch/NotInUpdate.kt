@@ -43,23 +43,25 @@ internal class NotInUpdate(
 
     /** Exceptions and entries of enums always have the interface, and hardly anybody uses it. */
     private fun serialization(c: IrClass): String? {
-        val isStored =
-            (c.kind == ClassKind.CLASS || c.kind == ClassKind.OBJECT) &&
-                !c.isThrowable() &&
-                c.isBelow("java.io.Serializable")
-        if (!isStored) return null
+        val isObject = c.kind == ClassKind.CLASS || c.kind == ClassKind.OBJECT
+        if (!isObject || c.isThrowable()) return null
+        val isParcelable = c.isBelow("android.os.Parcelable")
+        if (!isParcelable && !c.isBelow("java.io.Serializable")) return null
         val name = c.name.asString()
+        val kind = if (isParcelable) "Parcelable" else "Serializable"
         val end =
-            "Java serialization of it, for example in a Bundle, throws a NotSerializableException"
+            if (isParcelable) "Android cannot keep it in a Bundle, and the app would crash"
+            else
+                "Java serialization of it, for example in a Bundle, throws a NotSerializableException"
         if (c in ofUpdate || extended[c]?.added?.isNotEmpty() == true)
-            return "${loc(c)}: $name is Serializable, and the update adds or changes it. $end"
+            return "${loc(c)}: $name is $kind, and the update adds or changes it. $end"
         val enum =
             c.properties
                 .mapNotNull { it.backingField?.type }
                 .firstNotNullOfOrNull { t ->
                     t.classes().firstOrNull { it.isEnumClass && it in ofUpdate }
                 } ?: return null
-        return "${loc(c)}: $name is Serializable and holds entries of ${enum.name}, which the update changes. $end"
+        return "${loc(c)}: $name is $kind and holds entries of ${enum.name}, which the update changes. $end"
     }
 
     private fun IrClass.isBelow(name: String) =

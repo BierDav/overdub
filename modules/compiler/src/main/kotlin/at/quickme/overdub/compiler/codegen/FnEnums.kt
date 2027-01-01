@@ -93,7 +93,7 @@ private fun IrSimpleType.seenAs(other: IrSimpleType): IrSimpleType? {
         ?: takeIf { (isFunctionOrKFunction() || isKProperty()) && other.isFunctionOrKFunction() }
 }
 
-private fun IrSimpleType.asSuper(c: IrClass): IrSimpleType? {
+internal fun IrSimpleType.asSuper(c: IrClass): IrSimpleType? {
     val own = classOrNull?.owner ?: return null
     if (own.symbol == c.symbol) return this
     val given =
@@ -310,7 +310,7 @@ private fun IrExpression.canBe(type: IrType): Boolean {
  * `if (dark) Mode.A else Other.B` has the type `Enum`, but its branches say more. So does what a
  * cast, `!!` or a `val` had before.
  */
-private fun IrExpression.results(
+internal fun IrExpression.results(
     known: MutableMap<IrVariable, List<IrExpression>> = HashMap()
 ): List<IrExpression> =
     when (this) {

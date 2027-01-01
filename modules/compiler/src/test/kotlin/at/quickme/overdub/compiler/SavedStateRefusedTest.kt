@@ -3,6 +3,7 @@ package at.quickme.overdub.compiler
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 
 /** What an update cannot put into a `Bundle` of Android. */
 class SavedStateRefusedTest {
@@ -38,15 +39,22 @@ class SavedStateRefusedTest {
         // FILE: Handle.kt
         package androidx.lifecycle
         class SavedStateHandle(val values: Map<String, Any?> = emptyMap()) {
+            operator fun <T> get(key: String): T? = null
             operator fun <T> set(key: String, value: T?) = Unit
             fun <T> getStateFlow(key: String, initialValue: T): T = initialValue
         }
+        // FILE: Compose.kt
+        package androidx.lifecycle.viewmodel.compose
+        import androidx.compose.runtime.saveable.*
+        import androidx.lifecycle.SavedStateHandle
+        fun <T : Any> SavedStateHandle.saveable(key: String, saver: Saver<T, out Any> = autoSaver(), init: () -> T): T = init()
         // FILE: Core.kt
         package androidx.core.os
         fun bundleOf(vararg pairs: Pair<String, Any?>) = pairs.size
         // MODULE: app(android)
         import androidx.compose.runtime.saveable.*
         import androidx.lifecycle.SavedStateHandle
+        import androidx.lifecycle.viewmodel.compose.saveable
         import androidx.core.os.bundleOf
         enum class Mode { A, B<<|, C>> }
         enum class Same { A, B }
@@ -61,7 +69,9 @@ class SavedStateRefusedTest {
 
     private fun refused(code: String): String {
         val (old, new) = versions(app(code))
-        return refusal(old, new)
+        val app = Modules(old)
+        app.compileHost()
+        return app.tryUpdate(new).also { assertNotEquals("", it, "not refused: $code") }
     }
 
     private fun assertRefused(what: String, code: String) {
@@ -78,14 +88,40 @@ class SavedStateRefusedTest {
         )
     }
 
+    /** These pass on the value as it is, or a part of it. */
+    @Test
+    fun `an entry with a saver of one's own`() {
+        for (saver in listOf("auto", "autoSaver<Mode>()", "Modes")) assertRefused(
+            "rememberSaveable saves a value of Mode",
+            """
+            val auto = autoSaver<Mode>()
+            object Modes : Saver<Mode, List<Mode>> {
+                override fun SaverScope.save(value: Mode) = listOf(value)
+                override fun restore(value: List<Mode>) = value[0]
+            }
+            @Composable fun Screen() { val now = <<1|2>>; rememberSaveable(saver = $saver) { Mode.A } }
+            """,
+        )
+    }
+
     @Test
     fun `an entry that a saver passes on`() {
         for (saver in
             listOf(
                 "Saver<Form, Mode>({ it.mode }, { Form(it, \"\") })",
                 "listSaver<Form, Any>({ listOf(it.mode, it.text) }, { Form(it[0] as Mode, it[1] as String) })",
+                "mapSaver<Form>({ if (it.text == \"\") mapOf(\"mode\" to it.mode) else emptyMap() }, { null })",
+                "mapSaver<Form>({ if (it.text == \"\") return@mapSaver mapOf(\"mode\" to it.mode); emptyMap() }, { null })",
+                "mapSaver<Form>({ val all = mapOf(\"mode\" to it.mode); all }, { null })",
+                "mapSaver<Form>(SaverScope::modeOf, { null })",
                 "mapSaver<Form>({ mapOf(\"mode\" to it.mode, \"text\" to it.text) }, { Form(it[\"mode\"] as Mode, \"\") })",
-            )) assertRefused("aver saves a value of Mode", "fun saver() = $saver")
+            )) assertRefused(
+            "aver saves a value of Mode",
+            """
+                fun SaverScope.modeOf(form: Form): Map<String, Any?> = mapOf("mode" to form.mode)
+                fun saver(): Any { val now = <<1|2>>; return $saver }
+                """,
+        )
     }
 
     @Test
@@ -93,6 +129,7 @@ class SavedStateRefusedTest {
         for (call in
             listOf(
                 "SavedStateHandle()[\"mode\"] = Mode.A",
+                "SavedStateHandle().saveable(\"mode\") { Mode.A }",
                 "SavedStateHandle().getStateFlow(\"mode\", Mode.A)",
                 "SavedStateHandle(mapOf(\"mode\" to Mode.A, \"text\" to \"\"))",
                 "bundleOf(\"text\" to \"\", \"mode\" to Mode.A)",
@@ -119,12 +156,18 @@ class SavedStateRefusedTest {
     private val harmless =
         """
         fun text(mode: Mode) = mode.name
+        object Names : Saver<Mode, String> {
+            override fun SaverScope.save(value: Mode) = value.name
+            override fun restore(value: String) = Mode.valueOf(value)
+        }
+        fun read(from: SavedStateHandle) = from.get<Mode>("mode")?.name
         val names = Saver<Mode, String>({ it.name }, { Mode.valueOf(it) })
         fun form() = listSaver<Form, Any>({ listOf(it.mode.name, it.text) }, { Form(Mode.valueOf(it[0] as String), it[1] as String) })
         @Composable fun Screen(mode: Mode, plain: Plain) {
             rememberSaveable(mode) { mutableStateOf(text(mode)) }
             rememberSaveable(stateSaver = names) { mutableStateOf(mode) }
             rememberSaveable(saver = form()) { Form(mode, plain.text) }
+            rememberSaveable(stateSaver = Names) { mutableStateOf(mode) }
             rememberSaveable { mutableStateOf(Same.B) }
             rememberSaveable { Kept("a") }
         }
@@ -135,7 +178,7 @@ class SavedStateRefusedTest {
     fun `other values`() {
         val (old, new) = versions(app(harmless))
         val report = assertUpdateMatchesNative(old, new)
-        assertContains(report, "note: App.kt:9: Android cannot keep an entry of Mode")
+        assertContains(report, "note: App.kt:10: Android cannot keep an entry of Mode")
     }
 
     /** Compose saves there what it gets, and only for the same process. */
@@ -149,6 +192,18 @@ class SavedStateRefusedTest {
                 )
             )
         assertFalse("Android cannot" in assertUpdateMatchesNative(old, new))
+    }
+
+    @Test
+    fun `a note for an object that is Parcelable`() {
+        val (old, new) =
+            versions(
+                app(
+                    "class Parcel(val text: String<<|, val more: Int = 1>>) : android.os.Parcelable"
+                )
+            )
+        val report = assertUpdateMatchesNative(old, new)
+        assertContains(report, "Parcel is Parcelable, and the update adds or changes it")
     }
 
     /** A full update replaces every class. */

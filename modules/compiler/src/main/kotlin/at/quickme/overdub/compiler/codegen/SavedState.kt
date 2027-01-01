@@ -1,10 +1,12 @@
 package at.quickme.overdub.compiler.codegen
 
 import org.jetbrains.kotlin.descriptors.ClassKind
+import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.expressions.*
 import org.jetbrains.kotlin.ir.types.*
 import org.jetbrains.kotlin.ir.util.*
+import org.jetbrains.kotlin.ir.visitors.*
 
 /**
  * Android keeps what the UI saves in a `Bundle`. An entry of an enum in an update is no
@@ -49,17 +51,15 @@ internal fun FnGen.noLostState(
     peek: ((Int) -> IrExpression?)?,
 ) {
     val state = g.savedState ?: return
-    val name = fn.kotlinFqName.asString().replace(".<init>", "")
+    val name = fn.kotlinFqName.asString()
     val types = targs.filterNotNull()
     val given = fn.parameters.indices.mapNotNull { peek?.invoke(it) }
     val saved =
         when {
-            name == "$SAVEABLE.rememberSaveable" ->
-                // with a saver of its own, only what that makes of the value counts
-                if (given.any { it.isSaver() }) return else types
-            name in SAVERS ->
-                types.drop(1) + given.firstOrNull()?.returned().orEmpty().map { it.type }
-            SAVING.any { name.startsWith(it) } ->
+            // with a saver of its own, only what that makes of the value counts
+            name in REMEMBERS -> given.firstNotNullOfOrNull { it.savedBySaver() } ?: types
+            name in SAVERS -> types.drop(1) + given.firstOrNull()?.returned().orEmpty()
+            name in SAVING || PUTTING.any { name.startsWith(it) } ->
                 types + given.flatMap { e -> e.elements().map { it.type } }
             else -> return
         }
@@ -75,18 +75,72 @@ internal fun FnGen.noLostState(
                 "cannot keep it, and the app would crash. $instead")
 }
 
-/** Not the one that `rememberSaveable` has without an argument. */
-private fun IrExpression.isSaver(): Boolean {
-    if (type.classFqName?.asString() != "$SAVEABLE.Saver" || this is IrConst) return false
-    return this !is IrComposite &&
-        (this as? IrCall)?.symbol?.owner?.kotlinFqName?.asString() != "$SAVEABLE.autoSaver"
+/**
+ * What a saver makes of a value. Null if this is none, or the one that `rememberSaveable` has
+ * without an argument: that saves the value as it is.
+ */
+private fun IrExpression.savedBySaver(): List<IrType>? {
+    if (this is IrConst || this is IrComposite) return null
+    val all = results().map { it.start() }
+    if (all.any { it.isAutoSaver() }) return null
+    return all.firstNotNullOfOrNull { e ->
+        val type = e.type as? IrSimpleType ?: return@firstNotNullOfOrNull null
+        val saver = type.saver() ?: return@firstNotNullOfOrNull null
+        listOfNotNull(saver.arguments.getOrNull(1)?.typeOrNull)
+    }
 }
 
-/** What comes out of the first lambda of a saver, such as `{ listOf(it.mode, it.text) }`. */
-private fun IrExpression.returned(): List<IrExpression> {
-    val lambda = (this as? IrFunctionExpression)?.function ?: return emptyList()
-    val last = lambda.body?.statements?.lastOrNull()
-    return ((last as? IrReturn)?.value ?: last as? IrExpression)?.elements().orEmpty()
+private fun IrExpression.isAutoSaver() =
+    (this as? IrCall)?.symbol?.owner?.kotlinFqName?.asString() == "$SAVEABLE.autoSaver"
+
+/** The type `Saver<…>` of an object that is one. */
+private fun IrSimpleType.saver(): IrSimpleType? {
+    val c = classOrNull?.owner ?: return null
+    val saver =
+        (sequenceOf(c) + c.getAllSuperclasses()).firstOrNull {
+            it.kotlinFqName.asString() == "$SAVEABLE.Saver"
+        } ?: return null
+    return asSuper(saver)
+}
+
+/** What is in a `val` of the app. */
+private fun IrExpression.start(): IrExpression {
+    val p = (this as? IrCall)?.symbol?.owner?.correspondingPropertySymbol?.owner ?: return this
+    if (p.isVar || p.getter?.isDefaultAccessor() != true) return this
+    return p.backingField?.initializer?.expression ?: this
+}
+
+/** What comes out of the first function of a saver, such as `{ listOf(it.mode, it.text) }`. */
+private fun IrExpression.returned(): List<IrType> {
+    val fn =
+        when (this) {
+            is IrFunctionExpression -> function
+            is IrFunctionReference -> symbol.owner
+            is IrRichFunctionReference -> invokeFunction
+            else ->
+                return listOfNotNull((type as? IrSimpleType)?.arguments?.lastOrNull()?.typeOrNull)
+        }
+    return fn.returned(HashSet())
+}
+
+/** @param seen also those that this one calls for its result */
+private fun IrFunction.returned(seen: MutableSet<IrFunction>): List<IrType> {
+    if (!seen.add(this)) return emptyList()
+    val values = ArrayList<IrExpression>()
+    body?.acceptChildrenVoid(
+        object : IrVisitorVoid() {
+            override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
+
+            override fun visitReturn(expression: IrReturn) {
+                super.visitReturn(expression)
+                if (expression.returnTargetSymbol == symbol) values += expression.value
+            }
+        }
+    )
+    return values
+        .flatMap { it.elements() }
+        .flatMap { e -> (e as? IrCall)?.symbol?.owner?.returned(seen).orEmpty() + e.type } +
+        returnType
 }
 
 /** `mapOf("mode" to mode)` can have the type `Map<String, Any>`, but its parts say more. */
@@ -96,23 +150,31 @@ private fun IrExpression.elements(): List<IrExpression> =
             elements.flatMap {
                 (if (it is IrSpreadElement) it.expression else it as IrExpression).elements()
             }
-        is IrCall if symbol.owner.kotlinFqName.asString() in PUTS_TOGETHER ->
-            arguments.filterNotNull().flatMap { it.elements() } + this
-        is IrTypeOperatorCall -> argument.elements() + this
-        else -> listOf(this)
+        is IrCall if putsTogether() -> arguments.filterNotNull().flatMap { it.elements() } + this
+        else ->
+            results().flatMap {
+                if (it !== this && (it as? IrCall)?.putsTogether() == true) it.elements()
+                else listOf(it)
+            }
     }
 
+private fun IrCall.putsTogether() = symbol.owner.kotlinFqName.asString() in PUTS_TOGETHER
+
 private const val SAVEABLE = "androidx.compose.runtime.saveable"
-private val SAVERS = listOf("Saver", "listSaver", "mapSaver").map { "$SAVEABLE.$it" }
+private val SAVERS = setOf("Saver", "listSaver", "mapSaver").map { "$SAVEABLE.$it" }
+private val REMEMBERS =
+    setOf("$SAVEABLE.rememberSaveable", "androidx.lifecycle.viewmodel.compose.saveable")
 private val SAVING =
+    setOf("<init>", "set", "getStateFlow", "getMutableStateFlow", "getLiveData").map {
+        "androidx.lifecycle.SavedStateHandle.$it"
+    } + "androidx.core.os.bundleOf"
+private val PUTTING =
     listOf(
-        "androidx.lifecycle.SavedStateHandle",
-        "androidx.core.os.bundleOf",
         "androidx.savedstate.SavedStateWriter.put",
         "android.os.Bundle.put",
         "android.content.Intent.put",
     )
 private val PUTS_TOGETHER =
-    listOf("listOf", "listOfNotNull", "arrayListOf", "mutableListOf", "mapOf", "mutableMapOf").map {
+    setOf("listOf", "listOfNotNull", "arrayListOf", "mutableListOf", "mapOf", "mutableMapOf").map {
         "kotlin.collections.$it"
     } + "kotlin.to"
