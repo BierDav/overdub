@@ -42,6 +42,7 @@ class SavedStateRefusedTest {
             operator fun <T> get(key: String): T? = null
             operator fun <T> set(key: String, value: T?) = Unit
             fun <T> getStateFlow(key: String, initialValue: T): T = initialValue
+            fun <T> getLiveData(key: String): List<T> = emptyList()
         }
         // FILE: Compose.kt
         package androidx.lifecycle.viewmodel.compose
@@ -91,10 +92,25 @@ class SavedStateRefusedTest {
     /** These pass on the value as it is, or a part of it. */
     @Test
     fun `an entry with a saver of one's own`() {
-        for (saver in listOf("auto", "autoSaver<Mode>()", "Modes")) assertRefused(
+        for (saver in
+            listOf(
+                "auto",
+                "autoSaver<Mode>()",
+                "Modes",
+                "other",
+                "computed",
+                "chosen",
+                "made()",
+                "if (now == 1) auto else names",
+            )) assertRefused(
             "rememberSaveable saves a value of Mode",
             """
             val auto = autoSaver<Mode>()
+            val other = auto
+            val computed get() = auto
+            val chosen = if (Same.A.ordinal == 0) autoSaver<Mode>() else auto
+            fun made() = other
+            val names = Saver<Mode, String>({ it.name }, { Mode.valueOf(it) })
             object Modes : Saver<Mode, List<Mode>> {
                 override fun SaverScope.save(value: Mode) = listOf(value)
                 override fun restore(value: List<Mode>) = value[0]
@@ -114,12 +130,20 @@ class SavedStateRefusedTest {
                 "mapSaver<Form>({ if (it.text == \"\") return@mapSaver mapOf(\"mode\" to it.mode); emptyMap() }, { null })",
                 "mapSaver<Form>({ val all = mapOf(\"mode\" to it.mode); all }, { null })",
                 "mapSaver<Form>(SaverScope::modeOf, { null })",
+                "mapSaver<Form>(local, { null })",
+                "mapSaver<Form>(kept, { null })",
+                "mapSaver<Form>({ mapOf<String, Any?>() + (\"mode\" to it.mode) }, { null })",
                 "mapSaver<Form>({ mapOf(\"mode\" to it.mode, \"text\" to it.text) }, { Form(it[\"mode\"] as Mode, \"\") })",
             )) assertRefused(
             "aver saves a value of Mode",
             """
                 fun SaverScope.modeOf(form: Form): Map<String, Any?> = mapOf("mode" to form.mode)
-                fun saver(): Any { val now = <<1|2>>; return $saver }
+                val kept: SaverScope.(Form) -> Map<String, Any?> = { mapOf("mode" to it.mode) }
+                fun saver(): Any {
+                    val now = <<1|2>>
+                    val local: SaverScope.(Form) -> Map<String, Any?> = { mapOf("mode" to it.mode) }
+                    return $saver
+                }
                 """,
         )
     }
@@ -131,9 +155,11 @@ class SavedStateRefusedTest {
                 "SavedStateHandle()[\"mode\"] = Mode.A",
                 "SavedStateHandle().saveable(\"mode\") { Mode.A }",
                 "SavedStateHandle().getStateFlow(\"mode\", Mode.A)",
+                // it saves what one sets there later
+                "SavedStateHandle().getLiveData<Mode>(\"mode\")",
                 "SavedStateHandle(mapOf(\"mode\" to Mode.A, \"text\" to \"\"))",
                 "bundleOf(\"text\" to \"\", \"mode\" to Mode.A)",
-            )) assertRefused("saves a value of Mode", "fun save() { $call }")
+            )) assertRefused("saves a value of Mode", "fun save() { val now = <<1|2>>; $call }")
     }
 
     @Test
@@ -179,6 +205,20 @@ class SavedStateRefusedTest {
         val (old, new) = versions(app(harmless))
         val report = assertUpdateMatchesNative(old, new)
         assertContains(report, "note: App.kt:10: Android cannot keep an entry of Mode")
+    }
+
+    /** Each list has the one before twice. Without a memory, the last one would take for ever. */
+    @Test
+    fun `lists of lists`() {
+        val lists = (1..40).joinToString("; ") { "val l$it = listOf<Any>(l${it - 1}, l${it - 1})" }
+        val (old, new) =
+            versions(
+                app(
+                    """val l0 = listOf<Any>("x"); $lists
+                    fun save(to: SavedStateHandle) { val now = <<1|2>>; to["all"] = l40 }"""
+                )
+            )
+        assertUpdateMatchesNative(old, new)
     }
 
     /** Compose saves there what it gets, and only for the same process. */

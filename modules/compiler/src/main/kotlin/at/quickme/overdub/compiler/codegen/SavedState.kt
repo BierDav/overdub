@@ -60,7 +60,10 @@ internal fun FnGen.noLostState(
             name in REMEMBERS -> given.firstNotNullOfOrNull { it.savedBySaver() } ?: types
             name in SAVERS -> types.drop(1) + given.firstOrNull()?.returned().orEmpty()
             name in SAVING || PUTTING.any { name.startsWith(it) } ->
-                types + given.flatMap { e -> e.elements().map { it.type } }
+                types +
+                    HashSet<IrElement>()
+                        .let { seen -> given.flatMap { it.elements(seen) } }
+                        .map { it.type }
             else -> return
         }
     val lost = saved.firstNotNullOfOrNull { state.lost(subst(it)) } ?: return
@@ -81,7 +84,7 @@ internal fun FnGen.noLostState(
  */
 private fun IrExpression.savedBySaver(): List<IrType>? {
     if (this is IrConst || this is IrComposite) return null
-    val all = results().map { it.start() }
+    val all = origins(HashSet())
     if (all.any { it.isAutoSaver() }) return null
     return all.firstNotNullOfOrNull { e ->
         val type = e.type as? IrSimpleType ?: return@firstNotNullOfOrNull null
@@ -103,29 +106,28 @@ private fun IrSimpleType.saver(): IrSimpleType? {
     return asSuper(saver)
 }
 
-/** What is in a `val` of the app. */
-private fun IrExpression.start(): IrExpression {
-    val p = (this as? IrCall)?.symbol?.owner?.correspondingPropertySymbol?.owner ?: return this
-    if (p.isVar || p.getter?.isDefaultAccessor() != true) return this
-    return p.backingField?.initializer?.expression ?: this
-}
+/**
+ * This expression and all that its value can come from: through a `val`, a getter, a branch or a
+ * function of the app. A type further back says more, because `mapOf("mode" to mode)` can be a
+ * `Map<String, Any>` at the end.
+ *
+ * @param seen also keeps this short if many lists use the same one
+ */
+private fun IrExpression.origins(seen: MutableSet<IrElement>): List<IrExpression> =
+    results().flatMap { e ->
+        if (seen.add(e)) e.before().flatMap { it.origins(seen) } + e else emptyList()
+    }
 
-/** What comes out of the first function of a saver, such as `{ listOf(it.mode, it.text) }`. */
-private fun IrExpression.returned(): List<IrType> {
-    val fn =
-        when (this) {
-            is IrFunctionExpression -> function
-            is IrFunctionReference -> symbol.owner
-            is IrRichFunctionReference -> invokeFunction
-            else ->
-                return listOfNotNull((type as? IrSimpleType)?.arguments?.lastOrNull()?.typeOrNull)
-        }
-    return fn.returned(HashSet())
-}
+private fun IrExpression.before(): List<IrExpression> =
+    when (this) {
+        is IrGetValue -> listOfNotNull((symbol.owner as? IrVariable)?.initializer)
+        is IrGetField -> listOfNotNull(symbol.owner.initializer?.expression)
+        is IrCall -> symbol.owner.values()
+        else -> emptyList()
+    }
 
-/** @param seen also those that this one calls for its result */
-private fun IrFunction.returned(seen: MutableSet<IrFunction>): List<IrType> {
-    if (!seen.add(this)) return emptyList()
+/** What a function returns. */
+private fun IrFunction.values(): List<IrExpression> {
     val values = ArrayList<IrExpression>()
     body?.acceptChildrenVoid(
         object : IrVisitorVoid() {
@@ -138,23 +140,38 @@ private fun IrFunction.returned(seen: MutableSet<IrFunction>): List<IrType> {
         }
     )
     return values
-        .flatMap { it.elements() }
-        .flatMap { e -> (e as? IrCall)?.symbol?.owner?.returned(seen).orEmpty() + e.type } +
-        returnType
 }
 
-/** `mapOf("mode" to mode)` can have the type `Map<String, Any>`, but its parts say more. */
-private fun IrExpression.elements(): List<IrExpression> =
+/** What comes out of the first function of a saver, such as `{ listOf(it.mode, it.text) }`. */
+private fun IrExpression.returned(): List<IrType> {
+    val seen = HashSet<IrElement>()
+    return origins(seen).flatMap { e ->
+        val fn =
+            when (e) {
+                is IrFunctionExpression -> e.function
+                is IrFunctionReference -> e.symbol.owner
+                is IrRichFunctionReference -> e.invokeFunction
+                else -> null
+            }
+        fn?.values().orEmpty().flatMap { it.elements(seen) }.map { it.type } +
+            listOfNotNull(
+                fn?.returnType ?: (e.type as? IrSimpleType)?.arguments?.lastOrNull()?.typeOrNull
+            )
+    }
+}
+
+/** What is in a value, with the parts of a list or map that the app puts together. */
+private fun IrExpression.elements(seen: MutableSet<IrElement>): List<IrExpression> =
     when (this) {
         is IrVararg ->
             elements.flatMap {
-                (if (it is IrSpreadElement) it.expression else it as IrExpression).elements()
+                (if (it is IrSpreadElement) it.expression else it as IrExpression).elements(seen)
             }
-        is IrCall if putsTogether() -> arguments.filterNotNull().flatMap { it.elements() } + this
         else ->
-            results().flatMap {
-                if (it !== this && (it as? IrCall)?.putsTogether() == true) it.elements()
-                else listOf(it)
+            origins(seen).flatMap { e ->
+                if (e is IrCall && e.putsTogether())
+                    e.arguments.filterNotNull().flatMap { it.elements(seen) } + e
+                else listOf(e)
             }
     }
 
@@ -164,6 +181,7 @@ private const val SAVEABLE = "androidx.compose.runtime.saveable"
 private val SAVERS = setOf("Saver", "listSaver", "mapSaver").map { "$SAVEABLE.$it" }
 private val REMEMBERS =
     setOf("$SAVEABLE.rememberSaveable", "androidx.lifecycle.viewmodel.compose.saveable")
+/** With `getLiveData("mode")` too: the handle saves what one sets there later. */
 private val SAVING =
     setOf("<init>", "set", "getStateFlow", "getMutableStateFlow", "getLiveData").map {
         "androidx.lifecycle.SavedStateHandle.$it"
@@ -175,6 +193,18 @@ private val PUTTING =
         "android.content.Intent.put",
     )
 private val PUTS_TOGETHER =
-    setOf("listOf", "listOfNotNull", "arrayListOf", "mutableListOf", "mapOf", "mutableMapOf").map {
-        "kotlin.collections.$it"
-    } + "kotlin.to"
+    setOf(
+            "listOf",
+            "listOfNotNull",
+            "arrayListOf",
+            "mutableListOf",
+            "setOf",
+            "mapOf",
+            "mutableMapOf",
+            "hashMapOf",
+            "linkedMapOf",
+            "plus",
+            "toMap",
+            "toList",
+        )
+        .map { "kotlin.collections.$it" } + listOf("kotlin.to", "kotlin.arrayOf")
