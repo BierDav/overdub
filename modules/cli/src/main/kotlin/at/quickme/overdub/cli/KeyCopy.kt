@@ -227,6 +227,14 @@ internal fun publicKeysLine(keys: Map<Int, SigningKey>) =
         "\"${it.publicKey}\""
     }
 
+/** Nothing is lost if this does not work: the key can be made or opened again. */
+internal fun writeOrFail(file: Path, text: String) =
+    try {
+        writePrivately(file, text)
+    } catch (_: IOException) {
+        fail("$file cannot be written. Does its folder exist?")
+    }
+
 private fun fail(text: String): Nothing = throw PrintMessage(text, 1, true)
 
 /** Which keys the apps trust, as far as this project knows. */
@@ -293,7 +301,12 @@ private class Trusted(project: File) {
                 .maxDepth(4)
                 .filter { it.name == "build.gradle.kts" || it.name == "build.gradle" }
                 .map { file ->
-                    val text = file.readText().substringAfter("publicKeys", "")
+                    // those of `overdubApk { }` are for something else
+                    val text =
+                        file
+                            .readText()
+                            .substringAfter("publicKeys", "")
+                            .substringBefore("overdubApk")
                     Regex("[\"']([A-Za-z0-9+/]{87}=)[\"']")
                         .findAll(text)
                         .map { it.groupValues[1] }
@@ -494,23 +507,25 @@ private class CheckKey(terminal: () -> Terminal) : OpeningCommand("check", termi
     private fun hasBackup(opened: KeyFile.Opened): Boolean {
         val wanted = trusted.backupsOf(opened.key)
         if (wanted.isEmpty()) return true
+        val claimed = copies.mapNotNull { it.claims[KeyFile.BACKUP] }.toSet()
         if (opened.backup in wanted) {
-            echo(
-                "The backup key is in it as well, unchanged. ${trusted.say(opened.backup.orEmpty())}"
-            )
+            val whose = trusted.say(opened.backup.orEmpty())
+            echo("The backup key is in it as well, unchanged. $whose")
+            if (!claimed.containsAll(wanted))
+                echo(
+                    "Another release has another backup key, which is not here. Keep the file that has that one, and its code.",
+                    err = true,
+                )
             return true
         }
         val what = if (opened.backup == null) "no backup key" else "a backup key of something else"
-        val isElsewhere = copies.any { it.claims[KeyFile.BACKUP] in wanted }
-        echo(
-            "This copy has $what. " +
-                if (isElsewhere)
-                    "Another one in $where says that it has that of these apps. Try it with --backup-key and its own code."
-                else
-                    "Look for the file that has that of these apps, and try it with --backup-key. Without it, nothing can end this key if it is stolen.",
-            err = true,
-        )
-        return isElsewhere
+        val advice =
+            if (claimed.any { it in wanted })
+                "Another copy here says that it has that of these apps. Only --backup-key and its own code can prove that."
+            else
+                "If you have just made a new one, put it into the build file first. Otherwise look for the file that has that of these apps, and try it with --backup-key. Without it, nothing can end this key if it is stolen."
+        echo("This copy has $what. $advice", err = true)
+        return false
     }
 }
 
@@ -524,7 +539,7 @@ private class RestoreKey(terminal: () -> Terminal) : OpeningCommand("restore", t
         val to = to ?: Path.of(if (backup) "overdub.backup.key" else "overdub.key")
         mustBeNew(to, "--to")
         val key = open().key
-        writePrivately(to, key.pem)
+        writeOrFail(to, key.pem)
         echo("$to is ${nameOf(place)}. Keep it secret, and do not commit it.")
         echo(trusted.say(key.publicKey))
     }

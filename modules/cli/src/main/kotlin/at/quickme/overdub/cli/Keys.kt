@@ -65,7 +65,7 @@ internal class Keygen(private val terminal: () -> Terminal) : CliktCommand(name 
         if (shop != null) mustHaveNoKey(shop)
         val first = SigningKey(newKeyPair().private)
         if (one) {
-            writePrivately(file, first.pem)
+            writeOrFail(file, first.pem)
             echo("The private key is in $file. Keep it secret, and do not commit it.")
             echo()
             echo("To add to publicKeys in overdub { }. A later key ends those before it:")

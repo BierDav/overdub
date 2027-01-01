@@ -263,12 +263,58 @@ class KeyCommandTest {
         owner.codes[0] = alone.codes[0]
         val none = check()
         assertEquals(1, none.statusCode)
-        assertContains(none.output, "This copy has no backup key. Look for the file")
+        assertContains(none.output, "This copy has no backup key. If you have just made")
         // as a server has them
         copy.appendText("\n$both")
         val elsewhere = check()
-        assertEquals(0, elsewhere.statusCode, elsewhere.output)
-        assertContains(elsewhere.output, "Another one in")
+        assertContains(elsewhere.output, "Another copy here says that it has that of these apps")
+        assertEquals(1, elsewhere.statusCode, "anybody can claim to have a public key")
+    }
+
+    @Test
+    fun `a check tells the backup keys of two releases apart`() {
+        val owner = Owner()
+        val keys = publicKeys(run(owner, "keygen", key.path).output)
+        fun check() = run(Owner(owner.codes[0]), "key", "check", *at())
+        release(*keys.toTypedArray())
+        assertFalse("Another release" in check().output)
+        val older = File(dir, "overdub/1.3.0").apply { mkdirs() }
+        File(older, "desktop.manifest").writeText("H\told\n")
+        File(older, "keys").writeText("${keys[0]}\n${SigningKey(newKeyPair().private).publicKey}")
+        val two = check()
+        assertEquals(0, two.statusCode, two.output)
+        assertContains(two.output, "Another release has another backup key, which is not here")
+    }
+
+    /** The key for APKs is the same one, and another one signs for tracks. */
+    @Test
+    fun `the keys for APKs are no backup keys`() {
+        val public = publicKeys(run(Owner(), "keygen", "--one", key.path).output).single()
+        val track = SigningKey(newKeyPair().private).publicKey
+        File(dir, "build.gradle.kts")
+            .writeText(
+                """
+                overdub { publicKeys = listOf("$public") }
+                overdubApk { publicKey = "$public"; trackKey = "$track" }
+                """
+            )
+        val owner = Owner()
+        val kept = run(owner, "key", "save", key.path, *at())
+        assertContains(kept.output, "This app has no backup key")
+        val checked = run(Owner(owner.codes[0]), "key", "check", *at())
+        assertEquals(0, checked.statusCode, checked.output)
+    }
+
+    @Test
+    fun `a folder that does not exist is no stack trace`() {
+        val owner = Owner()
+        run(owner, "keygen", key.path)
+        val nowhere = File(dir, "none/a.key").path
+        val restored = run(Owner(owner.codes[0]), "key", "restore", *at("--to", nowhere))
+        for (result in listOf(restored, run(Owner(), "keygen", "--one", nowhere))) {
+            assertEquals(1, result.statusCode)
+            assertContains(result.output, "cannot be written. Does its folder exist?")
+        }
     }
 
     /** Somebody has taken it over, and the owner has just typed the codes. */
