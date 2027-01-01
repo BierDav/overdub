@@ -270,6 +270,13 @@ internal fun FnGen.prim(pcn: String, n: String, e: IrCall, w: Int): Pair<Int, In
                     return r to k
                 }
                 "set" -> {
+                    (subst(a[0]!!.type) as? IrSimpleType)
+                        ?.arguments
+                        ?.singleOrNull()
+                        ?.typeOrNull
+                        ?.let {
+                            noRealEnum("an array", it, a[2])
+                        }
                     val x = tmp()
                     evTo(a[0]!!, x, 0)
                     val i = tmp()

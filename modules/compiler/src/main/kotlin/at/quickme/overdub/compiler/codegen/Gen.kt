@@ -121,6 +121,10 @@ internal constructor(
             others.parts.flatMap { p -> p.classes.values.filter { "kotlin.Enum" in it } }
     }
 
+    /** The arrays that the code of this module has anywhere. */
+    internal val arraysInCode by lazy { ArraysInCode(appModule).find() }
+    internal val arrayElements = HashMap<IrClass, List<IrClass>>()
+
     /** Whether there is code to call, also if only another module has it. */
     fun hasBody(f: IrSimpleFunction): Boolean =
         if (isOther(f)) f.modality != Modality.ABSTRACT
@@ -895,7 +899,8 @@ internal constructor(
                 else {
                     g.bridge["bm:" + Keys.fn(o)] = m
                     lostEnum(r.returnType, o.returnType)?.let {
-                        m.bad = needsRealEnum(nameOf(r), it)
+                        if (it.dependsOnApp) m.lacks = it.where(nameOf(r))
+                        else m.bad = it.where(nameOf(r))
                     }
                     if (
                         jvm &&
@@ -1032,7 +1037,7 @@ internal constructor(
                 val arr = x.tmp()
                 val n = x.tmp()
                 x.emit(Op.LDI, n, es.size)
-                x.emit(Op.NAR, arr, n, 0)
+                x.newArrayOfUpdate(arr, n, builtIns.arrayClass.typeWith(c.defaultType))
                 x.fix1(Op.SST, 'V', s, arr)
                 for ((i, e) in es.withIndex()) {
                     val ec = e.correspondingClass ?: c
@@ -1061,6 +1066,7 @@ internal constructor(
                             e.correspondingClass!!.constructors.first()
                         else ctor
                     val args = if (tgt === ctor) ce else null
+                    x.noRealEnum(ctor, emptyList()) { ce.arguments[it] }
                     x.callCtorOn(b, tgt) { args?.arguments?.getOrNull(it) }
                 }
                 x.emit(Op.RTO, arr)

@@ -99,7 +99,7 @@ internal fun linkProblems(
     fun p(f: GFn): String? {
         if (f in prob) return prob[f]
         prob[f] = null
-        f.bad?.let {
+        (f.bad ?: f.lacks)?.let {
             prob[f] = it
             return it
         }

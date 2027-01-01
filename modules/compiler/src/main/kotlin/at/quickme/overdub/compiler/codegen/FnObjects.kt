@@ -120,6 +120,7 @@ internal fun FnGen.typeOp(e: IrTypeOperatorCall, w: Int): Int {
         }
         IrTypeOperator.INSTANCEOF,
         IrTypeOperator.NOT_INSTANCEOF -> {
+            noArrayCheck(opType(e.typeOperand), a.type)
             val t = tmp()
             evTo(a, t, 0)
             val r = tmp()
@@ -161,6 +162,7 @@ internal fun FnGen.typeOp(e: IrTypeOperatorCall, w: Int): Int {
             return r
         }
         IrTypeOperator.SAFE_CAST -> {
+            noArrayCheck(opType(e.typeOperand), a.type)
             val t = tmp()
             evTo(a, t, 0)
             val b = tmp()
@@ -334,10 +336,13 @@ internal fun FnGen.vararg(e: IrVararg, w: Int): Int {
     val isMixed =
         e.varargElementType.classFqName?.asString() == "java.io.Serializable" &&
             e.elements.any { x -> (x as? IrExpression)?.type.enumOfUpdate(g) != null }
-    for (x in e.elements) noRealEnum("vararg", e.varargElementType, x as? IrExpression)
+    for (x in e.elements) if (x is IrSpreadElement)
+        noRealEnumSpread(e.varargElementType, x.expression)
+    else noRealEnum("an array", e.varargElementType, x as IrExpression)
     val of = if (isMixed) g.builtIns.anyNType else subst(e.varargElementType)
     val isOpen = g.jvm && of.classifierOrNull is IrTypeParameterSymbol
-    val bound = taken?.takeIf { isOpen }?.let(::elementOf)
+    val isMade = of.classOrNull?.owner?.let(g::isInterp) == true
+    val bound = taken?.takeIf { isOpen || isMade }?.let(::elementOf)?.takeIf { isOpen }
     val et = bound ?: of
     // the interpreter takes any array
     val instead = taken?.takeIf { bound != null && isInUpdate(it) }?.let { g.builtIns.anyNType }
@@ -396,6 +401,11 @@ internal fun IrType.isPrimArray() =
  *   do that either, or without it, the update is refused.
  */
 internal fun FnGen.newArr(d: Int, n: Int, k: Int, et: IrType, instead: IrType? = null) {
+    val static = g.builtIns.arrayClass.typeWith(et)
+    if (k == 0 && Keys.isOfUpdate(static, inCode = true)) {
+        noOtherArray(static.arrayShape()!!)
+        return newArrayOfUpdate(d, n, static)
+    }
     // CLR varargs of reference types such as Pair need a typed array. Boxed
     // primitives in erased generic calls still travel in an object array.
     fun needsTypedArray() = g.jvm || (g.clr && kindOf(et.makeNotNull()) == 0)
@@ -417,19 +427,26 @@ internal fun FnGen.newArr(d: Int, n: Int, k: Int, et: IrType, instead: IrType? =
             f.fixes.last().means = exact.key
             emit(Op.MOVO, d, b)
         } else {
-            val start = f.n
-            val made = listOfNotNull(exact, other).find(g::offers) ?: other
-            if (made != null) {
-                emit(Op.MOVP, d, n)
-                native(made, d)
-            } else {
-                // just as long, so that all jumps stay the same
-                emit(Op.NAR, d, n, 0)
-                repeat(2) { emit(Op.NOP) }
-            }
-            f.same[start] = f.n to "${exact.key} $d $n"
+            newArrayBy(d, n, listOfNotNull(exact, other).find(g::offers) ?: other, exact.key)
         }
     } else emit(Op.NAR, d, n, k)
+}
+
+/**
+ * Makes an array in [d] with [maker], or an `Object[]` without one. Which one it is depends on the
+ * installed app, so the code is as long in every app and counts as [meaning].
+ */
+internal fun FnGen.newArrayBy(d: Int, n: Int, maker: Native?, meaning: String) {
+    val start = f.n
+    if (maker != null) {
+        emit(Op.MOVP, d, n)
+        native(maker, d)
+    } else {
+        // just as long, so that all jumps stay the same
+        emit(Op.NAR, d, n, 0)
+        repeat(2) { emit(Op.NOP) }
+    }
+    f.same[start] = f.n to "$meaning $d $n"
 }
 
 private fun FnGen.arrayOf(t: IrType) =
@@ -482,9 +499,11 @@ internal fun FnGen.emptyVararg(
     val actual = subst(declared.substitute(types))
     val c = actual.classOrNull?.owner
     val any = g.builtIns.anyNType
-    if (c == null || g.isInterp(c))
-        newArr(d, n, 0, elementOf(p) ?: any, any.takeIf { isInUpdate(p) })
-    else {
+    if (c == null) newArr(d, n, 0, elementOf(p) ?: any, any.takeIf { isInUpdate(p) })
+    else if (g.isInterp(c)) {
+        elementOf(p)
+        newArr(d, n, 0, actual)
+    } else {
         val isMissing = !c.isAny() && g.jvm && !g.offers(arrayOf(actual))
         // what the function takes at least
         val instead = if (!isMissing || isInUpdate(p)) any else elementOf(p) ?: any
@@ -715,9 +734,14 @@ private fun FnGen.richClosure(
     top = maxOf(m, d + 1)
 }
 
-private fun FnGen.bounds(l: List<IrExpression>, fn: IrSimpleFunction) = l.mapIndexed { i, e ->
+private fun FnGen.bounds(
+    l: List<IrExpression>,
+    fn: IrSimpleFunction,
+    target: IrDeclaration?,
+) = l.mapIndexed { i, e ->
     val t = tmp()
     val k = kindOf(fn.parameters[i].type)
+    noRealEnumBound(target, fn.parameters[i], e)
     evTo(e, t, k)
     t to k
 }
@@ -725,7 +749,7 @@ private fun FnGen.bounds(l: List<IrExpression>, fn: IrSimpleFunction) = l.mapInd
 internal fun FnGen.richFn(e: IrRichFunctionReference, w: Int): Int {
     val fn = e.invokeFunction
     val d = d(w)
-    val br = bounds(e.boundValues, fn)
+    val br = bounds(e.boundValues, fn, e.reflectionTargetSymbol?.owner as? IrDeclaration)
     val sam =
         e.type.classOrNull?.owner?.takeIf {
             !isFn(it) && !it.isAny() && it.kotlinFqName.asString() != "kotlin.Function"
@@ -753,7 +777,7 @@ internal fun FnGen.richFn(e: IrRichFunctionReference, w: Int): Int {
 
 internal fun FnGen.richProp(e: IrRichPropertyReference, w: Int): Int {
     val gf = e.getterFunction
-    val br = bounds(e.boundValues, gf)
+    val br = bounds(e.boundValues, gf, e.reflectionTargetSymbol?.owner as? IrDeclaration)
     val b = alloc(2)
     val pk = (e.reflectionTargetSymbol?.owner as? IrProperty)?.let { "prop " + Keys.prop(it) }
     if (gf.body != null) richClosure(gf, br, b, pk) else emit(Op.NUL, b)
@@ -870,6 +894,7 @@ internal fun FnGen.fnRef(e: IrFunctionReference, w: Int): Int {
     val br = bound.map { i ->
         val t = tmp()
         val k = kindOf(fn.parameters[i].type)
+        noRealEnumBound(fn, fn.parameters[i], e.arguments[i])
         evTo(e.arguments[i]!!, t, k)
         t to k
     }
@@ -945,6 +970,7 @@ internal fun FnGen.propRef(e: IrPropertyReference, w: Int): Int {
     val bound = (0 until n).filter { e.arguments[it] != null }
     val br = bound.map { i ->
         val t = tmp()
+        gt?.let { noRealEnumBound(it, it.parameters[i], e.arguments[i]) }
         evTo(e.arguments[i]!!, t, 0)
         t to 0
     }

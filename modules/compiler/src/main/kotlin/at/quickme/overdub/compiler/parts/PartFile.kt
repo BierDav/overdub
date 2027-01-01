@@ -282,6 +282,7 @@ internal object PartFile {
             ext(f.ext)
             textOrNull(f.bad ?: if (f.n == 0 && f.ext == null) "not compiled" else null)
             if (f.ext != null || f.bad != null || f.n == 0) return
+            textOrNull(f.lacks)
             writeBoolean(f.sync)
             writeInt(f.nregs)
             many(f.code.asList()) { writeInt(it) }
@@ -380,6 +381,7 @@ internal object PartFile {
             f.ext = ext()
             f.bad = i.textOrNull()
             if (f.ext != null || f.bad != null) return f
+            f.lacks = i.textOrNull()
             f.sync = i.readBoolean()
             f.nregs = i.readInt()
             f.code = i.many { i.readInt() }.toIntArray()
