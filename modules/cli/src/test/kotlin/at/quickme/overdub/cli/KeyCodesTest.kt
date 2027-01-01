@@ -144,6 +144,7 @@ class KeyCodesTest {
         process.toHandle().destroy()
         val output = process.inputStream.readBytes().decodeToString()
         assertContains(output, "may be where --store-code puts it")
+        assertContains(output, "Keep the codes if the file")
         assertFalse(first.readText().trim() in output)
         assertFalse(copy.exists())
     }
@@ -172,7 +173,8 @@ class KeyCodesTest {
             val got = File(dir, "got")
             val spied =
                 arguments.copyOf().also {
-                    for (store in listOf(1, 5)) it[store] = "tee -a '$got' | { ${it[store]}; }"
+                    for (store in listOf(1, 5)) it[store] =
+                        "trap '' PIPE; tee -a '$got' | { ${it[store]}; }"
                 }
             val made = run("keygen", key.path, *spied)
             assertEquals(1, made.statusCode, made.output)
@@ -205,16 +207,27 @@ class KeyCodesTest {
     /** The token is in the message of Java, and the code was in the store already. */
     @Test
     fun `an address or a token that cannot work is found before anything is stored`() {
+        newKey()
+        val other = File(dir, "other.key").path
         for (address in listOf("overdub.example.com/shop", "https://overdub.example.com/my shop")) {
-            val kept = run("key", "save", newKey(), *at("--server", address), *code(first))
-            assertEquals(1, kept.statusCode, kept.output)
-            assertContains(kept.output, "is no address of an app")
-            assertFalse(first.exists() || copy.exists())
+            for (command in
+                listOf(
+                    arrayOf("key", "save", key.path, *at("--server", address), *code(first)),
+                    arrayOf("keygen", other, "--server", address, *code(first), *backup(second)),
+                    arrayOf("key", "check", "--server", address, "--read-code", "cat '$first'"),
+                )) {
+                val kept = run(*command)
+                assertEquals(1, kept.statusCode, kept.output)
+                assertContains(kept.output, "is no address of an app")
+                assertFalse(first.exists() || second.exists() || copy.exists())
+            }
         }
         val shop = DeploymentServer("https://a.example/shop", mapOf("OVERDUB_TOKEN" to "secret\n"))
-        val message = assertFailsWith<PrintMessage> { shop.check() }.message.orEmpty()
-        assertContains(message, "OVERDUB_TOKEN has something in it")
-        assertFalse("secret" in message)
+        for (ask in listOf(shop::keys, shop::keyClaims, shop::nextNumber)) {
+            val message = assertFailsWith<PrintMessage> { ask() }.message.orEmpty()
+            assertContains(message, "has something in it that no token has")
+            assertFalse("secret" in message)
+        }
     }
 
     @Test
@@ -231,8 +244,13 @@ class KeyCodesTest {
         server.start()
         try {
             val address = "http://127.0.0.1:${server.address.port}/shop"
-            val token = mutableMapOf("OVERDUB_TOKEN" to "token")
-            val shop = DeploymentServer(address, token)
+            var isBroken = false
+            val token = mapOf("OVERDUB_TOKEN" to "token")
+            val environment =
+                object : Map<String, String> by token {
+                    override fun get(key: String) = if (isBroken) error("secret") else token[key]
+                }
+            val shop = DeploymentServer(address, environment)
             val both = mapOf(1 to first, 2 to second)
             val keys = both.mapValues { SigningKey(newKeyPair().private) }
             val others = keys.mapValues { (_, key) -> key to RecoveryCode.make() }
@@ -245,11 +263,11 @@ class KeyCodesTest {
             assertFalse(first.exists(), "no code is stored for nothing")
             status = 200
             val did = "The copy on the server did not open"
-            // the last one is no answer at all: Java throws something of its own about the token
+            // the last one is a problem that nobody has thought of
             val cases =
                 listOf("taken" to did, "${KeyFile.seal(others)}" to did, null to "went wrong")
             for ((junk, message) in cases) {
-                answer = junk ?: "".also { afterwards = { token["OVERDUB_TOKEN"] = "secret\n" } }
+                answer = junk ?: "".also { afterwards = { isBroken = true } }
                 val stores = both.mapValues { (place, file) ->
                     CodeStore("--store-$place", storing(file), CodeSource("--read", "cat '$file'"))
                 }

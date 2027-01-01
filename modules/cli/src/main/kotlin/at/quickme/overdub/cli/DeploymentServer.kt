@@ -36,6 +36,24 @@ internal class DeploymentServer(
     private val address = address.trimEnd('/')
     private val client = HttpClient.newHttpClient()
 
+    init {
+        val isAddress =
+            try {
+                HttpRequest.newBuilder(URI(this.address))
+                true
+            } catch (_: URISyntaxException) {
+                false
+            } catch (_: IllegalArgumentException) {
+                false
+            }
+        if (!isAddress)
+            throw PrintMessage(
+                "$address is no address of an app, such as https://overdub.example.com/shop.",
+                1,
+                true,
+            )
+    }
+
     /**
      * Sends one rollout: the number of files, then each with its size.
      *
@@ -56,39 +74,6 @@ internal class DeploymentServer(
                 if (undo) listOf(key.signed(number + 1 or SignedUpdate.BACK, back)) else emptyList()
         }
         return said(send("rollouts", title, signed))
-    }
-
-    /**
-     * Stops if nothing could ever be sent, before somebody relies on it. Java puts the token into
-     * its message, so that is not shown.
-     */
-    fun check() {
-        val request = HttpRequest.newBuilder()
-        val isAddress =
-            try {
-                request.uri(URI(address))
-                true
-            } catch (_: URISyntaxException) {
-                false
-            } catch (_: IllegalArgumentException) {
-                false
-            }
-        if (!isAddress)
-            throw PrintMessage(
-                "$address is no address of an app, such as https://overdub.example.com/shop.",
-                1,
-                true,
-            )
-        val token = token()
-        try {
-            request.header("Authorization", "Bearer $token")
-        } catch (_: IllegalArgumentException) {
-            throw PrintMessage(
-                "OVERDUB_TOKEN has something in it that no token has, such as a line break.",
-                1,
-                true,
-            )
-        }
     }
 
     /**
@@ -396,6 +381,21 @@ internal class DeploymentServer(
 
     /** A token of the app, or in GitHub Actions the identity of the job, which needs no secret. */
     private fun token(): String {
+        val token = anyToken()
+        try {
+            HttpRequest.newBuilder().header("Authorization", "Bearer $token")
+        } catch (_: IllegalArgumentException) {
+            // Java says the whole token, and the output may end up in a log.
+            throw PrintMessage(
+                "The token for $address has something in it that no token has, such as a line break.",
+                1,
+                true,
+            )
+        }
+        return token
+    }
+
+    private fun anyToken(): String {
         environment["OVERDUB_TOKEN"]
             ?.takeIf { it.isNotBlank() }
             ?.let {

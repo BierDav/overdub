@@ -51,7 +51,6 @@ internal fun keep(
     server: DeploymentServer? = null,
     stores: Map<Int, CodeStore> = emptyMap(),
 ) {
-    server?.check()
     // A token without the right is better found before a store has a code that opens nothing.
     if (stores.isNotEmpty()) server?.keys()
     stores.values.forEach { it.mustBeEmpty() }
@@ -72,7 +71,10 @@ internal fun keep(
 
 /** With Ctrl+C, somebody should still hear where the codes are. */
 private fun unlessInterrupted(stores: Map<Int, CodeStore>, action: () -> Unit) {
-    val say = Thread { mayBeIn(stores).forEach(System.err::println) }
+    val say = Thread {
+        mayBeIn(stores).forEach(System.err::println)
+        System.err.println("Keep the codes if the file or the copy on the server is there.")
+    }
     val system = Runtime.getRuntime()
     system.addShutdownHook(say)
     try {
