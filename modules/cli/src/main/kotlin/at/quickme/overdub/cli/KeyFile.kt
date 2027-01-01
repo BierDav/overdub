@@ -36,8 +36,12 @@ internal class KeyFile private constructor(private val entries: List<Entry>) {
         val checksum: ByteArray,
     )
 
-    /** @property isOtherIntact whether nobody has changed or removed the other key in the file */
-    class Opened(val key: SigningKey, val isOtherIntact: Boolean)
+    /**
+     * @property isOtherIntact whether nobody has changed or removed the other key in the file
+     * @property backup the public key of the key after this one, null if there is none. It is true
+     *   if [isOtherIntact], also without the code of that key
+     */
+    class Opened(val key: SigningKey, val isOtherIntact: Boolean, val backup: String?)
 
     /** The public keys by their place. The file only claims to have them. */
     val claims: Map<Int, String>
@@ -52,9 +56,10 @@ internal class KeyFile private constructor(private val entries: List<Entry>) {
         val key = decrypt(entry.sealed, code) ?: return null
         // as an app will do it, so that the key is proven and not only read
         if (key.placeIn(listOf(entry.publicKey)) != 0) return null
-        val others = checksum(code, OTHERS, entries.filter { it.place > place }.fields())
+        val later = entries.filter { it.place > place }
+        val others = checksum(code, OTHERS, later.fields())
         val isIntact = MessageDigest.isEqual(others, parts.copyOfRange(CHECKSUM, 2 * CHECKSUM))
-        return Opened(key, isIntact)
+        return Opened(key, isIntact, later.firstOrNull()?.publicKey)
     }
 
     override fun toString() = buildString {

@@ -9,11 +9,13 @@ import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.multiple
+import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
 import java.io.File
+import java.io.IOException
 import java.nio.file.Path
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
@@ -33,43 +35,120 @@ private fun codesFor(places: Set<Int>): Map<Int, RecoveryCode> = places.associat
     RecoveryCode.make()
 }
 
-private fun nameOf(place: Int) =
+internal fun nameOf(place: Int) =
     if (place == KeyFile.FIRST) "the key that signs every update" else "the backup key"
 
 /**
  * Encrypts the [keys] into the [file] and proves that the codes open it, also as it comes back from
  * the [server]. If anything goes wrong, there is no file, and nobody relies on it.
+ *
+ * @param terminal null if all codes go into [stores]
  */
 internal fun keep(
     keys: Map<Int, SigningKey>,
     file: Path,
-    terminal: Terminal,
+    terminal: Terminal?,
     server: DeploymentServer? = null,
+    stores: Map<Int, CodeStore> = emptyMap(),
 ) {
+    // A token without the right is better found before a store has a code that opens nothing.
+    if (stores.isNotEmpty()) server?.keys()
+    stores.values.forEach { it.mustBeEmpty() }
     val codes = codesFor(keys.keys)
     val sealed = "${KeyFile.seal(keys.mapValues { (place, key) -> key to codes.getValue(place) })}"
-    val shown = codesText(codes, file)
-    terminal.show(shown)
-    val typed = codes.mapValues { (place, code) -> typed(place, code, shown, terminal) }
-    writePrivately(file, sealed)
+    val typed = terminal?.let { typed(codes, codes - stores.keys, file, it) }.orEmpty()
+    unlessInterrupted(stores) {
+        val kept = typed + putAway(codes, stores)
+        try {
+            writePrivately(file, sealed)
+        } catch (_: IOException) {
+            val places = mayBeIn(stores)
+            fail((listOf("$file cannot be written.", NOTHING) + places).joinToString("\n"))
+        }
+        proveAll(kept, sealed, file, server, stores)
+    }
+}
+
+/** With Ctrl+C, somebody should still hear where the codes are. */
+private fun unlessInterrupted(stores: Map<Int, CodeStore>, action: () -> Unit) {
+    val say = Thread {
+        mayBeIn(stores).forEach(System.err::println)
+        System.err.println("Keep the codes if the file or the copy on the server is there.")
+    }
+    val system = Runtime.getRuntime()
+    system.addShutdownHook(say)
+    try {
+        action()
+    } finally {
+        try {
+            system.removeShutdownHook(say)
+        } catch (_: IllegalStateException) {
+            // It is running already.
+        }
+    }
+}
+
+/** Whatever goes wrong now, the codes are somewhere, and somebody has to hear where. */
+private fun proveAll(
+    kept: Map<Int, RecoveryCode>,
+    sealed: String,
+    file: Path,
+    server: DeploymentServer?,
+    stores: Map<Int, CodeStore>,
+) {
     var isDone = false
     try {
-        prove(typed, file.readText(), "$file")
+        prove(kept, file.readText(), "$file")
         if (server != null) {
             server.keepKeys(sealed)
-            prove(typed, server.keys(), "The copy on the server")
+            prove(kept, server.keys(), "The copy on the server")
         }
         isDone = true
-    } catch (e: PrintMessage) {
+    } catch (e: Exception) {
+        // Only the kind of another problem: its text could have the token in it.
+        val problem =
+            (e as? PrintMessage)?.message ?: "Something went wrong: ${e::class.simpleName}."
         val advice =
             if (server == null) "Nothing was kept, so these codes open nothing. Throw them away."
             else
                 "Your keys are not safe yet. The server may have the file all the same, so keep these codes until this has worked once. If the server takes no more copies, do it without --server and add the file in the console."
-        fail("${e.message}\n$advice")
+        fail((listOf(problem, advice) + stores.map(::isIn)).joinToString("\n"))
     } finally {
         if (!isDone) file.deleteIfExists()
     }
 }
+
+/** The [codes] as they come back from their [stores]. */
+private fun putAway(
+    codes: Map<Int, RecoveryCode>,
+    stores: Map<Int, CodeStore>,
+): Map<Int, RecoveryCode> {
+    val tried = mutableMapOf<Int, CodeStore>()
+    try {
+        for ((place, store) in stores) {
+            tried[place] = store
+            store.put(codes.getValue(place))
+        }
+        // Only now: the second one could have taken the place of the first.
+        return stores.mapValues { (place, store) ->
+            val code = store.read()
+            if (code.text != codes.getValue(place).text)
+                fail("The code of ${nameOf(place)} did not come back from its store, but another.")
+            code
+        }
+    } catch (e: PrintMessage) {
+        fail((listOf(e.message, NOTHING) + mayBeIn(tried)).joinToString("\n"))
+    }
+}
+
+private const val NOTHING = "Nothing was kept, so the codes of this try open nothing."
+
+private fun mayBeIn(stores: Map<Int, CodeStore>) = stores.map { (place, store) ->
+    "The code of ${nameOf(place)} may be where ${store.option} puts it. Use another name for it next time."
+}
+
+private fun isIn(store: Map.Entry<Int, CodeStore>) =
+    "The code of ${nameOf(store.key)} is where ${store.value.option} has put it. It was read back from there."
 
 private fun prove(codes: Map<Int, RecoveryCode>, text: String, where: String) {
     val copies = KeyFile.readAll(text)
@@ -78,11 +157,39 @@ private fun prove(codes: Map<Int, RecoveryCode>, text: String, where: String) {
 }
 
 /** For the end of a command that has kept keys. */
-internal fun whereKept(file: Path, server: String?) =
-    if (server == null)
-        "Keep a copy of $file in another place, for example with your backups. This computer alone is not enough."
-    else
-        "The server has the same file, so it is in every backup of its database. You need a sign-in to its console that works without this computer, or a copy of $file in another place."
+internal fun whereKept(
+    file: Path,
+    server: String?,
+    places: Set<Int>,
+    stores: Map<Int, CodeStore>,
+): String {
+    val copy =
+        if (server == null)
+            "Keep a copy of $file in another place, for example with your backups. This computer alone is not enough."
+        else
+            "The server has the same file, so it is in every backup of its database. You need a sign-in to its console that works without this computer, or a copy of $file in another place."
+    if (stores.isEmpty()) return copy
+    val risk =
+        "Whoever controls this computer while both stores are open can get both codes, and with them both keys."
+            .takeIf { stores.size > 1 }
+    return (listOf(copy) + stores.map(::isIn) + listOfNotNull(risk, ifLost(places.size)))
+        .joinToString("\n")
+}
+
+private fun ifLost(codes: Int) =
+    "If you lose this computer and ${if (codes > 1) "both codes" else "the code"}, nobody can ever update the installed apps again."
+
+/** Those of the [codes] that somebody keeps [byHand], as they have typed them. */
+private fun typed(
+    codes: Map<Int, RecoveryCode>,
+    byHand: Map<Int, RecoveryCode>,
+    file: Path,
+    terminal: Terminal,
+): Map<Int, RecoveryCode> {
+    val shown = codesText(byHand, codes.size, file)
+    terminal.show(shown)
+    return byHand.mapValues { (place, code) -> typed(place, code, shown, terminal) }
+}
 
 /** The [code] as somebody has typed it from where they keep it. */
 private fun typed(place: Int, code: RecoveryCode, shown: String, terminal: Terminal): RecoveryCode {
@@ -97,7 +204,7 @@ private fun typed(place: Int, code: RecoveryCode, shown: String, terminal: Termi
     }
 }
 
-private fun codesText(codes: Map<Int, RecoveryCode>, file: Path) = buildString {
+private fun codesText(codes: Map<Int, RecoveryCode>, all: Int, file: Path) = buildString {
     appendLine("Keep these codes now. Nobody can show them to you again.")
     for ((place, code) in codes) {
         appendLine()
@@ -110,9 +217,7 @@ private fun codesText(codes: Map<Int, RecoveryCode>, file: Path) = buildString {
         appendLine("    ${code.text}")
     }
     appendLine()
-    appendLine(
-        "If you lose this computer and ${if (codes.size > 1) "both codes" else "the code"}, nobody can ever update the installed apps again."
-    )
+    appendLine(ifLost(all))
     appendLine("A code opens only $file, so you also need that file or a copy of it.")
     append("Type a code only into the overdub command, never into a web page.")
 }
@@ -120,6 +225,14 @@ private fun codesText(codes: Map<Int, RecoveryCode>, file: Path) = buildString {
 internal fun publicKeysLine(keys: Map<Int, SigningKey>) =
     keys.toSortedMap().values.joinToString(prefix = "publicKeys = listOf(", postfix = ")") {
         "\"${it.publicKey}\""
+    }
+
+/** Nothing is lost if this does not work: the key can be made or opened again. */
+internal fun writeOrFail(file: Path, text: String) =
+    try {
+        writePrivately(file, text)
+    } catch (_: IOException) {
+        fail("$file cannot be written. Does its folder exist?")
     }
 
 private fun fail(text: String): Nothing = throw PrintMessage(text, 1, true)
@@ -153,25 +266,25 @@ private class Trusted(project: File) {
             .find { release -> keys.all { it.publicKey in release } }
             ?.let { release -> keys.sortedBy { release.indexOf(it.publicKey) } }
 
-    /** Whether the apps, or the next ones, trust a key after this one, which can end it. */
-    fun hasBackupFor(key: SigningKey) =
-        (releases + listOf(buildFile)).any { key.publicKey in it.dropLast(1) }
+    /** Those that the apps, or the next ones, trust after this one. They can end it. */
+    fun backupsOf(key: SigningKey): Set<String> =
+        (releases + listOf(buildFile))
+            .mapNotNull { keys -> keys.dropWhile { it != key.publicKey }.getOrNull(1) }
+            .toSet()
 
     private fun placeIn(keys: List<String>, key: String) =
         if (keys.indexOf(key) == 0) KeyFile.FIRST else KeyFile.BACKUP
 
     /** Whether it is known that these apps do not take it. */
-    fun isWrong(key: SigningKey) =
-        releases.isNotEmpty() &&
-            releases.none { key.publicKey in it } &&
-            key.publicKey !in buildFile
+    fun isWrong(key: String) =
+        releases.isNotEmpty() && releases.none { key in it } && key !in buildFile
 
     /** For a key that a file has. A wrong one is better found today. */
-    fun say(key: SigningKey): String =
+    fun say(key: String): String =
         when {
-            releases.any { key.publicKey in it } -> "A release in overdub/ trusts it."
+            releases.any { key in it } -> "A release in overdub/ trusts it."
             isWrong(key) -> "No release in overdub/ trusts it, so it is not the key of these apps."
-            key.publicKey in buildFile -> NOT_CHECKED
+            key in buildFile -> NOT_CHECKED
             else ->
                 "Nothing here says whether the installed apps trust it. Run this in the project."
         }
@@ -188,7 +301,12 @@ private class Trusted(project: File) {
                 .maxDepth(4)
                 .filter { it.name == "build.gradle.kts" || it.name == "build.gradle" }
                 .map { file ->
-                    val text = file.readText().substringAfter("publicKeys", "")
+                    // those of `overdubApk { }` are for something else
+                    val text =
+                        file
+                            .readText()
+                            .substringAfter("publicKeys", "")
+                            .substringBefore("overdubApk")
                     Regex("[\"']([A-Za-z0-9+/]{87}=)[\"']")
                         .findAll(text)
                         .map { it.groupValues[1] }
@@ -224,6 +342,7 @@ private class SaveKey(private val terminal: () -> Terminal) : KeyCommand("save")
         "Keeps keys that you have in overdub.keys, encrypted. The files stay where they are. With - it reads one key from standard input."
 
     private val keys by argument(help = "the private keys, or -").path().multiple(required = true)
+    private val codes by CodeStores()
 
     override fun run() {
         mustBeNew(file, "--file")
@@ -231,13 +350,15 @@ private class SaveKey(private val terminal: () -> Terminal) : KeyCommand("save")
         if (read.size > 2 || read.distinctBy { it.publicKey }.size < read.size)
             throw UsageError("Pass one key, or the one that signs and the backup key.")
         val placed = if (read.size == 1) mapOf(placeOf(read.single())) else inOrder(read)
-        keep(placed, file, terminal(), server?.let(::DeploymentServer))
+        val stores = codes.of(placed.keys)
+        val terminal = if (stores.keys == placed.keys) null else terminal()
+        keep(placed, file, terminal, server?.let(::DeploymentServer), stores)
         echo("$file has ${placed.keys.joinToString(" and ", transform = ::nameOf)}, encrypted.")
         echo("The codes open it, that was tried just now.")
-        echo(whereKept(file, server))
+        echo(whereKept(file, server, placed.keys, stores))
         if (KeyFile.BACKUP in placed)
             echo("The backup key is still in plain text where you had it. Delete that.")
-        else if (trusted.hasBackupFor(placed.values.single()))
+        else if (trusted.backupsOf(placed.values.single()).isNotEmpty())
             echo(
                 "The backup key of this app is not in it. Keep the older file that has it, and its code: nothing else can end this key if it is stolen."
             )
@@ -263,7 +384,7 @@ private class SaveKey(private val terminal: () -> Terminal) : KeyCommand("save")
 
     private fun placeOf(key: SigningKey): Pair<Int, SigningKey> {
         val place = trusted.placeOf(key.publicKey)
-        if (place == null) echo(trusted.say(key), err = true)
+        if (place == null) echo(trusted.say(key.publicKey), err = true)
         else place.note?.let { echo(it, err = true) }
         return (place?.place ?: KeyFile.FIRST) to key
     }
@@ -287,11 +408,23 @@ private abstract class OpeningCommand(name: String, private val terminal: () -> 
         option("--backup-key", help = "the backup key. Type its code only if you have to").flag()
     private val codeFile by
         option(help = "a file with the code, for tests of your backups").path(mustExist = true)
+    private val readCode by
+        option(
+            metavar = "command",
+            help = "prints the code of this key, for one that --store-code has put into a store",
+        )
+    protected val isTyped
+        get() = codeFile == null && readCode == null
+
     protected val place
         get() = if (backup) KeyFile.BACKUP else KeyFile.FIRST
 
     protected val where
         get() = server?.let { "the copy on $it" } ?: "$file"
+
+    /** All that were there, for [open]. */
+    protected var copies = emptyList<KeyFile>()
+        private set
 
     protected fun open(): KeyFile.Opened {
         val text =
@@ -300,7 +433,7 @@ private abstract class OpeningCommand(name: String, private val terminal: () -> 
                 ?: throw UsageError(
                     "$file does not exist. Take it from your backups or from the console of your server, or pass --server."
                 )
-        val copies = KeyFile.readAll(text)
+        copies = KeyFile.readAll(text)
         if (copies.isEmpty())
             fail(
                 if (server != null) "There is no copy of the keys on $server."
@@ -331,6 +464,10 @@ private abstract class OpeningCommand(name: String, private val terminal: () -> 
     }
 
     private fun code(): RecoveryCode {
+        readCode?.let {
+            if (codeFile != null) throw UsageError("Pass --read-code or --code-file, not both.")
+            return CodeSource("--read-code", it).read()
+        }
         codeFile?.let {
             return RecoveryCode.read(it.readText()) ?: fail("$it has no recovery code.")
         }
@@ -353,11 +490,45 @@ private class CheckKey(terminal: () -> Terminal) : OpeningCommand("check", termi
     override fun run() {
         val opened = open()
         echo("The code opens ${nameOf(place)} in $where, and the key signs.")
-        echo(trusted.say(opened.key))
+        echo(trusted.say(opened.key.publicKey))
         if (!backup)
-            echo("The code of the backup key was not tried. Look whether you still have the paper.")
+            echo(
+                "The code of the backup key was not tried. " +
+                    if (isTyped) "Look whether you still have the paper."
+                    else "Do that with --backup-key, or look whether you still have the paper."
+            )
+        val hasBackup = backup || !opened.isOtherIntact || hasBackup(opened)
         // so that a test of the backups that runs by itself notices it
-        if (!opened.isOtherIntact || trusted.isWrong(opened.key)) throw ProgramResult(1)
+        if (!opened.isOtherIntact || !hasBackup || trusted.isWrong(opened.key.publicKey))
+            throw ProgramResult(1)
+    }
+
+    /** Whether the key that could end this one is here as well. That needs no code of its own. */
+    private fun hasBackup(opened: KeyFile.Opened): Boolean {
+        val wanted = trusted.backupsOf(opened.key)
+        if (wanted.isEmpty()) return true
+        val claimed = copies.mapNotNull { it.claims[KeyFile.BACKUP] }.toSet()
+        if (opened.backup in wanted) {
+            val whose = trusted.say(opened.backup.orEmpty())
+            echo("The backup key is in it as well, unchanged. $whose")
+            if (wanted.size > 1)
+                echo(
+                    "Another release, or the next one in your build file, has another backup key. " +
+                        if (claimed.containsAll(wanted))
+                            "Another copy here says that it has that one. Only --backup-key and its own code can prove that."
+                        else "It is not here. Keep the file that has that one, and its code.",
+                    err = true,
+                )
+            return true
+        }
+        val what = if (opened.backup == null) "no backup key" else "a backup key of something else"
+        val advice =
+            if (claimed.any { it in wanted })
+                "Another copy here says that it has that of these apps. Only --backup-key and its own code can prove that."
+            else
+                "If you have just made a new one, put it into the build file first. Otherwise look for the file that has that of these apps, and try it with --backup-key. Without it, nothing can end this key if it is stolen."
+        echo("This copy has $what. $advice", err = true)
+        return false
     }
 }
 
@@ -371,9 +542,9 @@ private class RestoreKey(terminal: () -> Terminal) : OpeningCommand("restore", t
         val to = to ?: Path.of(if (backup) "overdub.backup.key" else "overdub.key")
         mustBeNew(to, "--to")
         val key = open().key
-        writePrivately(to, key.pem)
+        writeOrFail(to, key.pem)
         echo("$to is ${nameOf(place)}. Keep it secret, and do not commit it.")
-        echo(trusted.say(key))
+        echo(trusted.say(key.publicKey))
     }
 }
 
@@ -383,6 +554,7 @@ private class NextKey(private val terminal: () -> Terminal) : KeyCommand("next")
 
     private val key by
         argument(help = "the private key that signs from now on").path(mustExist = true)
+    private val codes by CodeStores()
 
     override fun run() {
         mustBeNew(file, "--file")
@@ -391,11 +563,13 @@ private class NextKey(private val terminal: () -> Terminal) : KeyCommand("next")
                 KeyFile.FIRST to SigningKey.read(key),
                 KeyFile.BACKUP to SigningKey(newKeyPair().private),
             )
-        keep(keys, file, terminal(), server?.let(::DeploymentServer))
+        val stores = codes.of(keys.keys)
+        val terminal = if (stores.keys == keys.keys) null else terminal()
+        keep(keys, file, terminal, server?.let(::DeploymentServer), stores)
         echo("$file has both keys, encrypted. The codes open it, that was tried just now.")
-        echo(whereKept(file, server))
+        echo(whereKept(file, server, keys.keys, stores))
         echo("$key stays where it is, and signs your updates.")
-        echo(trusted.say(keys.getValue(KeyFile.FIRST)))
+        echo(trusted.say(keys.getValue(KeyFile.FIRST).publicKey))
         echo()
         echo("For overdub { } in the build file of the next store release:")
         echo(publicKeysLine(keys))

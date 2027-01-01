@@ -173,7 +173,8 @@ jobs:
         include:
           - name: Native resources
             tests: apple-resources
-            tasks: -Poverdub.apple=macos
+            # with the Keychain of this Mac
+            tasks: -Poverdub.apple=macos :overdub-cli:test --tests '*KeyCodesTest*'
             os: macos-15
           # The only one of these that builds the files for iOS, too.
           - name: Native modules

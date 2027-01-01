@@ -103,7 +103,7 @@ An app takes only updates that are signed with one of its keys. Make them once, 
 overdub keygen          # with a deployment server also: --server https://overdub.example.com/shop
 ```
 
-It shows two recovery codes and asks for them again, so run it yourself in a terminal.
+It shows two recovery codes and asks for them again, so run it yourself in a terminal. Or let it [put them into a safe store](#codes-that-nobody-sees) that you already have.
 
 ```kotlin
 overdub {
@@ -271,7 +271,7 @@ The app in the store trusts exactly the keys that it was built with. Nobody can 
 
 - **The file has to be in a second place.** With `--server`, the [deployment server](server/README.md#the-signing-keys) stores it and it is in every backup of its database. The server cannot open it. You then need a sign-in to the console that works without this computer. Without a server, put the file where your backups are, for example into a private repository. Not into a public one.
 - **Type a code only into the `overdub` command,** never into a web page, also not into the console.
-- **Before each store release,** run `overdub key check`, with `--server` for the copy there. It opens the first key with its code. Look whether you still have the paper with the second one.
+- **Before each store release,** run `overdub key check`, with `--server` for the copy there. It opens the first key with its code and fails if the copy does not have the backup key of your releases or your build file. If the backup key is in another file, for example after the first code was lost, only `--backup-key` and the second code can prove that one. If your releases have different backup keys, it says that one is missing, so keep the older files, too. Look whether you still have the paper with the second code.
 - **You have keys already,** maybe only one, in an app that is out? Nothing in the app has to change:
 
   ```sh
@@ -282,18 +282,45 @@ The app in the store trusts exactly the keys that it was built with. Nobody can 
   Then delete the plain backup key. With only one key, nothing can end it if it is stolen. So give the next store release a second one, with `overdub key next overdub.key --file next.keys --server …`.
 - **New `publicKeys` in the build file count only for the next store release.** Apps that are out keep theirs, which are in `overdub/<release>/keys`, and an update for them does not change that. So keep the older `overdub.keys` and its codes as long as people use these releases. If a release was built with 0.1.0-beta.10 or before, put its own keys into the build file while you build an update for it.
 
-**The computer is broken or gone, and nobody else can have read its disk?** Then nothing is lost:
+##### Codes that nobody sees
 
-1. Is the server gone, too, restore it from its backup. An old backup brings back tokens that you had revoked, so press "Revoke all tokens" in the console. It also brings back the public key that the app had then. After an emergency that is the stolen one. The right one is in `overdub/<release>/keys`: the second line, if you have ended the first key.
-2. Run `overdub key restore --server …` with the first code and a new token. Without a token, download `overdub.keys` in the console and run it without `--server`.
+`keygen`, `key save` and `key next` can also put the codes into safe stores by themselves, such as password managers. Then no terminal is needed. For each code you name two commands: one gets the code on its standard input, the other prints it again. This is for the Keychain of a Mac:
+
+```sh
+overdub key save overdub.key --server https://overdub.example.com/shop \
+  --store-code '{ printf "add-generic-password -a overdub -s shop-1 -w "; cat; } | security -i' \
+  --read-code 'security find-generic-password -a overdub -s shop-1 -w'
+```
+
+**This Keychain is only on this Mac.** `security` writes into the login Keychain, which iCloud does not copy to your other devices. If the Mac is gone, so is the code. So use it only if the Keychain is in a backup of yours, or take a password manager that you can open on another computer.
+
+The code of the backup key goes the same way, with `--store-backup-code` and `--read-backup-code`. Use another store for it, one that does not open together with the first. If you leave these two out, the terminal shows only that code, for example for paper. `key check` and `key restore` take `--read-code` for the key that they open.
+
+- **Only what comes back counts.** `overdub` reads each code from its store and opens the file, and the copy on the server, with it. If that fails, it keeps no file and says where a code may be.
+- **Nothing that it sees is overwritten.** If there is something already under that name, `overdub` stops, because it could be the code of an older file. But it cannot see into a store that is locked, if the two commands name different entries, or if the read command has a mistake in it. So use a command that never replaces an entry, like the one above. Many others do that without a word, for example `secret-tool store` on Linux.
+- **No code is in an argument, a variable, a file or a message.** That is also up to your commands: `security add-generic-password -w "$code"` would show it to every program on the computer. `overdub` shows nothing of what your commands print. If one fails, try it by hand with another text.
+- **What you give up:** whoever controls this computer while a store is open can get its code, and with a copy of `overdub.keys` its key, also if `overdub.key` is not here any more. While both stores are open, they can get both. That includes an agent that may run commands. The Keychain of a Mac is usually open for as long as you are signed in, and with the commands above every program of yours can read the code without a question. On paper, the second code is safe from that.
+
+This works on a Mac and on Linux.
+
+**The computer is broken or gone, you have the first code, and nobody else can have read the disk?** Then nothing is lost:
+
+1. Is the server gone, too, restore it from its backup. An old backup brings back tokens that you had revoked, so press "Revoke all tokens" in the console. It also brings back the public key that the app had then. After an emergency that is the stolen one. The right one is in `overdub/<release>/keys`: the second line, if you have ended the first key. Then that backup may also still have the rollout of the stolen key, so do [step 3 of that day](#when-a-key-is-stolen) again.
+2. Run `overdub key restore --server …` with the first code and a new token. If you have ended the first key and this copy is from before, it is `--backup-key` and the second code. Without a token, download `overdub.keys` in the console and run it without `--server`.
 3. Publish as always.
 
-`openssl pkcs8 -in overdub.keys -out overdub.key` with the code does the same for the first key, without Overdub. It reads only the first key in the file, and says "bad decrypt" if that one has another code. So keep only the part from `overdub keys 1` on that belongs to your code, if the file is from the server and has several copies. It does not notice if somebody has changed the file, so compare the public key.
+`openssl pkcs8 -in overdub.keys -out overdub.key` with the code does the same for the first key, without Overdub. It reads only the first key in the file, and says "bad decrypt" if that one has another code. So keep only the part from `overdub keys 1` on that belongs to your code, if the file is from the server and has several copies. For the backup key, remove the block of the first one before. It does not notice if somebody has changed the file, so compare the public key.
 
 **Only one code is lost, and nobody has found it?** Then the keys are still good.
 
 - **The first code, and you still have `overdub.key`:** run `overdub key save overdub.key --file first.keys --server …`. That gives this key a new code. **Keep the old `overdub.keys` and the second code as well.** The backup key is only in that file.
 - **The second code:** the backup key is lost with it. The first one goes on signing, but nothing can end it if it is stolen. So give the next store release a new backup key, with `overdub key next overdub.key --file next.keys --server …`.
+
+**The computer is gone together with the first code,** for example because that code was only in its Keychain? Then the backup key takes over, and the installed apps go on getting updates:
+
+1. On another computer, take the project with its folder `overdub/` and get the copy of `overdub.keys`: with a sign-in to the console, or from your second place.
+2. Follow [the list below](#when-a-key-is-stolen) with the second code. If somebody else may have the computer, do all of it, because the first key was on its disk. If nobody can, leave out step 3, and take the first key out of your CI only after step 2 has worked: it may be the last copy.
+3. **Make a store release soon,** with the `publicKeys` that step 5 prints: the backup key is the first one there, and a new one is the second. Until then nothing can end the key that signs now, and a new installation trusts the old first key until it sees an update.
 
 #### When a key is stolen
 
@@ -318,6 +345,8 @@ Do this if somebody else may have the first key, its code or your computer, or i
 5. **Make the next backup key** with `overdub key next overdub.backup.key --file next.keys --server …`. It keeps both keys with two new codes and prints the `publicKeys` for the next store release.
 6. **Only for [APKs and tracks](docs/tracks.md) on Android:** their `publicKey` is one key. Set it to the backup key. Installed apps refuse an APK that is signed with it, so people install the next one by hand or from the store. Updates reach them as described above. 
    Step 3 does not end an APK that the thief has uploaded, so look for one in the console. Android refuses it where the app is installed, but new people get it from the link to the newest APK. Publish your own at once and go on by hand until everybody gets it. It needs a higher `versionCode`, or with tracks the same one as always. If the server refuses it because the thief has used the highest number or has set up tracks, publish to another channel and change your links.
+
+**If somebody else may have the second code or the backup key,** nothing ends that one: it goes before the first. So do not enter it on the server, where the first key stays the right one. Do step 1 without the public key. Then make another backup key with `overdub key next overdub.key --file next.keys --server …`, and ship a store release with it soon. Apps of older releases trust the stolen one until people install the new one, so until then whoever has it and can write to your server can reach them. If somebody may have both keys, the store release needs two new ones.
 
 Every app that takes an update of the backup key never takes one of the first key again, not even with a higher number, and does not go back to an earlier one. An app that has already downloaded an update of the first key may start once more with it.
 

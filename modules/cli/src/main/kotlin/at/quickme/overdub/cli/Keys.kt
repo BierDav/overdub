@@ -4,12 +4,15 @@ import at.quickme.overdub.SignedUpdate
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.PrintMessage
+import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.default
+import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
+import java.io.IOException
 import java.math.BigInteger
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
@@ -28,6 +31,7 @@ import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
 import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Base64
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.fileStore
 import kotlin.io.path.readText
@@ -47,6 +51,7 @@ internal class Keygen(private val terminal: () -> Terminal) : CliktCommand(name 
         )
     private val one by
         option(help = "only one key without an encrypted copy, for example for previews").flag()
+    private val codes by CodeStores()
 
     override fun run() {
         val copy =
@@ -54,12 +59,13 @@ internal class Keygen(private val terminal: () -> Terminal) : CliktCommand(name 
         for (it in if (one) listOf(file) else listOf(file, copy)) if (it.exists())
             throw UsageError("$it exists. Updates of released apps need their key.")
         if (one && server != null) throw UsageError("--one keeps no copy. Use `overdub key save`.")
+        val stores = codes.of(if (one) emptySet() else setOf(KeyFile.FIRST, KeyFile.BACKUP))
         val shop = server?.let(::DeploymentServer)
         // before anybody writes codes down
         if (shop != null) mustHaveNoKey(shop)
         val first = SigningKey(newKeyPair().private)
         if (one) {
-            writePrivately(file, first.pem)
+            writeOrFail(file, first.pem)
             echo("The private key is in $file. Keep it secret, and do not commit it.")
             echo()
             echo("To add to publicKeys in overdub { }. A later key ends those before it:")
@@ -67,12 +73,24 @@ internal class Keygen(private val terminal: () -> Terminal) : CliktCommand(name 
             return
         }
         val keys = mapOf(KeyFile.FIRST to first, KeyFile.BACKUP to SigningKey(newKeyPair().private))
-        keep(keys, copy, terminal(), shop)
+        val terminal = if (stores.keys == keys.keys) null else terminal()
+        keep(keys, copy, terminal, shop, stores)
         // only now, so that nobody uses a key that is not safe yet
-        writePrivately(file, first.pem)
-        echo("$file signs your updates. Keep it secret, and do not commit it.")
+        val isWritten =
+            try {
+                writePrivately(file, first.pem)
+                true
+            } catch (_: IOException) {
+                false
+            }
+        if (isWritten) echo("$file signs your updates. Keep it secret, and do not commit it.")
+        else
+            echo(
+                "$file cannot be written. Your keys are safe all the same: get this one with `overdub key restore --file $copy --to …` and its code.",
+                err = true,
+            )
         echo("$copy has both keys, encrypted. The codes open it, that was tried just now.")
-        echo(whereKept(copy, server))
+        echo(whereKept(copy, server, keys.keys, stores))
         echo()
         echo("For overdub { } in the build file:")
         echo(publicKeysLine(keys))
@@ -80,6 +98,7 @@ internal class Keygen(private val terminal: () -> Terminal) : CliktCommand(name 
             echo()
             echo("Enter the first of them in the settings of the app on the server.")
         }
+        if (!isWritten) throw ProgramResult(1)
     }
 
     private fun mustHaveNoKey(shop: DeploymentServer) {
@@ -115,8 +134,16 @@ internal fun writePrivately(file: Path, text: String) {
             arrayOf(
                 PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
             )
-    java.nio.file.Files.newByteChannel(file, setOf(CREATE_NEW, WRITE), *attributes).use {
-        it.write(java.nio.ByteBuffer.wrap(text.toByteArray()))
+    val channel = java.nio.file.Files.newByteChannel(file, setOf(CREATE_NEW, WRITE), *attributes)
+    try {
+        channel.use {
+            val bytes = java.nio.ByteBuffer.wrap(text.toByteArray())
+            while (bytes.hasRemaining()) it.write(bytes)
+        }
+    } catch (e: IOException) {
+        // The disk is full. Half a key is none, and would be in the way the next time.
+        file.deleteIfExists()
+        throw e
     }
 }
 
