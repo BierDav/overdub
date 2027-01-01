@@ -379,6 +379,7 @@ primitives:
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/RecoveryCode.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/KeyCopy.kt
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/Terminal.kt
+      - modules/cli/src/main/kotlin/at/quickme/overdub/cli/CodeStore.kt
       - server/backend/src/main/kotlin/KeyCopies.kt
       - server/ui/Keys.kt
     docs:

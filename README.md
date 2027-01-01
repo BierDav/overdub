@@ -103,7 +103,7 @@ An app takes only updates that are signed with one of its keys. Make them once, 
 overdub keygen          # with a deployment server also: --server https://overdub.example.com/shop
 ```
 
-It shows two recovery codes and asks for them again, so run it yourself in a terminal.
+It shows two recovery codes and asks for them again, so run it yourself in a terminal. Or let it [put them into a safe store](#codes-that-nobody-sees) that you already have.
 
 ```kotlin
 overdub {
@@ -281,6 +281,25 @@ The app in the store trusts exactly the keys that it was built with. Nobody can 
 
   Then delete the plain backup key. With only one key, nothing can end it if it is stolen. So give the next store release a second one, with `overdub key next overdub.key --file next.keys --server …`.
 - **New `publicKeys` in the build file count only for the next store release.** Apps that are out keep theirs, which are in `overdub/<release>/keys`, and an update for them does not change that. So keep the older `overdub.keys` and its codes as long as people use these releases. If a release was built with 0.1.0-beta.10 or before, put its own keys into the build file while you build an update for it.
+
+##### Codes that nobody sees
+
+`keygen`, `key save` and `key next` can also put the codes into safe stores by themselves, such as password managers. Then no terminal is needed. For each code you name two commands: one gets the code on its standard input, the other prints it again. This is for the Keychain of a Mac:
+
+```sh
+overdub key save overdub.key --server https://overdub.example.com/shop \
+  --store-code 'read -r code; printf "add-generic-password -a overdub -s shop-1 -w %s\n" "$code" | security -i' \
+  --read-code 'security find-generic-password -a overdub -s shop-1 -w'
+```
+
+The code of the backup key goes the same way, with `--store-backup-code` and `--read-backup-code`. Use another store for it, one that does not open together with the first. If you leave these two out, the terminal shows only that code, for example for paper. `key check` and `key restore` take `--read-code` for the key that they open.
+
+- **Only what comes back counts.** `overdub` reads each code from its store and opens the file, and the copy on the server, with it. If that fails, it keeps no file and says where a code may be.
+- **Nothing is overwritten.** If there is something already under that name, `overdub` stops, because it could be the code of an older file. But a store that is locked may look empty. So use a command that never replaces an entry, like the one above.
+- **No code is in an argument, a variable, a file or a message.** That is also up to your commands: `security add-generic-password -w "$code"` would show it to every program on the computer. `overdub` shows nothing of what your commands print. If one fails, try it by hand with another text.
+- **What you give up:** whoever controls this computer while both stores are open can get both codes, and so both keys. That includes an agent that may run commands. On paper, the second code is safe from that. Keep the stores on a server or in an account that you still reach without this computer: a Keychain that is only here is lost together with it.
+
+This works on a Mac and on Linux.
 
 **The computer is broken or gone, and nobody else can have read its disk?** Then nothing is lost:
 

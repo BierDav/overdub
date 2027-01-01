@@ -21,6 +21,8 @@ Without its private key, an app in the store never gets an update again. `overdu
 
 **Codes are typed only into the `overdub` command,** never into the console, which comes from the server.
 
+**Or they never reach a person.** The owner can name commands that put each code into a store of their own and read it back. Somebody who does not want to handle codes would otherwise write a script that plays the terminal, and that would see them. By default a terminal is needed.
+
 Nothing changes in apps, so one that is already released can move without a new store build. Without a server, the same file goes where the owner has their backups. The [proposal](../proposals/keep-the-key.md) has the commands, the rules for copies and the steps for the day of a loss.
 
 ## Alternatives

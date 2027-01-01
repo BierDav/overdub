@@ -7,6 +7,7 @@ import com.github.ajalt.clikt.core.PrintMessage
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.default
+import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
@@ -47,6 +48,7 @@ internal class Keygen(private val terminal: () -> Terminal) : CliktCommand(name 
         )
     private val one by
         option(help = "only one key without an encrypted copy, for example for previews").flag()
+    private val codes by CodeStores()
 
     override fun run() {
         val copy =
@@ -54,6 +56,7 @@ internal class Keygen(private val terminal: () -> Terminal) : CliktCommand(name 
         for (it in if (one) listOf(file) else listOf(file, copy)) if (it.exists())
             throw UsageError("$it exists. Updates of released apps need their key.")
         if (one && server != null) throw UsageError("--one keeps no copy. Use `overdub key save`.")
+        val stores = codes.of(if (one) emptySet() else setOf(KeyFile.FIRST, KeyFile.BACKUP))
         val shop = server?.let(::DeploymentServer)
         // before anybody writes codes down
         if (shop != null) mustHaveNoKey(shop)
@@ -67,12 +70,13 @@ internal class Keygen(private val terminal: () -> Terminal) : CliktCommand(name 
             return
         }
         val keys = mapOf(KeyFile.FIRST to first, KeyFile.BACKUP to SigningKey(newKeyPair().private))
-        keep(keys, copy, terminal(), shop)
+        val terminal = if (stores.keys == keys.keys) null else terminal()
+        keep(keys, copy, terminal, shop, stores)
         // only now, so that nobody uses a key that is not safe yet
         writePrivately(file, first.pem)
         echo("$file signs your updates. Keep it secret, and do not commit it.")
         echo("$copy has both keys, encrypted. The codes open it, that was tried just now.")
-        echo(whereKept(copy, server))
+        echo(whereKept(copy, server, keys.keys, stores))
         echo()
         echo("For overdub { } in the build file:")
         echo(publicKeysLine(keys))
