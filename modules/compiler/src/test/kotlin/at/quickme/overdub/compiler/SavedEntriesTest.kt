@@ -78,6 +78,29 @@ class SavedEntriesTest {
     }
 
     @Test
+    fun `entries of an enum in another module`() {
+        val (old, new) =
+            versions(
+                """
+                // MODULE: core()
+                interface Named { fun label(): String }
+                enum class Mode { ONE, TWO<<|, THREE>> }
+                enum class Size : Named { S, M<<|, L>>; override fun label() = name.lowercase() }
+                // MODULE: app(core)
+                import java.io.*
+                fun again(x: Any): Any {
+                    val bytes = ByteArrayOutputStream()
+                    ObjectOutputStream(bytes).use { it.writeObject(x) }
+                    return ObjectInputStream(ByteArrayInputStream(bytes.toByteArray())).use { it.readObject() }
+                }
+                fun result() = Mode.entries.map { again(it) === it }.toString() + (again(Size.entries.last()) as Named).label()
+                """
+                    .trimIndent()
+            )
+        assertUpdateMatchesNative(old, new)
+    }
+
+    @Test
     fun `an object with the same interfaces as an enum`() {
         val (old, new) =
             program(
