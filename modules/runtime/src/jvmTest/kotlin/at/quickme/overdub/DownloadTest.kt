@@ -4,6 +4,10 @@ import com.sun.net.httpserver.HttpServer
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.security.spec.ECGenParameterSpec
+import java.util.Base64
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -18,7 +22,7 @@ class DownloadTest {
     private val directory = kotlin.io.path.createTempDirectory("overdub-updates").toFile()
     private val files = HashMap<String, ByteArray>()
     private val events = Events()
-    private val keys = TrustedKeys(listOf(Signed.KEY))
+    private var keys = TrustedKeys(listOf(Signed.KEY))
 
     /** What the server says about a file that it does not have. */
     private var missing = 404
@@ -108,6 +112,34 @@ class DownloadTest {
         assertContains(events.problem.orEmpty(), "refused an update")
         publish(1)
         assertTrue(app.finds(address))
+    }
+
+    /** Of up to 64 MB, and it would be reported at every start. */
+    @Test
+    fun `an update of an ended key is fetched and reported once`() {
+        val stolen =
+            KeyPairGenerator.getInstance("EC")
+                .apply { initialize(ECGenParameterSpec("secp256r1")) }
+                .generateKeyPair()
+        val point = stolen.public.encoded.takeLast(65).toByteArray()
+        keys = TrustedKeys(listOf(Base64.getEncoder().encodeToString(point), Signed.KEY))
+        publish(1)
+        assertTrue(start().finds(address))
+        val content = Signed.payload(2)
+        val signature =
+            Signature.getInstance("SHA256withECDSA").run {
+                initSign(stolen.private)
+                update(SignedUpdate.signedPart(2, content))
+                sign()
+            }
+        publish(2, SignedUpdate(signature, 2, content).toByteArray())
+        assertEquals(UpdateEvent.Kind.REFUSED, start().check(address, emptySet()).kind)
+        asked.clear()
+        assertEquals(UpdateEvent.Kind.UP_TO_DATE, start().check(address, emptySet()).kind)
+        assertEquals(listOf("/updates/host/latest"), asked)
+        assertEquals("1.4.1", Overdub.active?.label)
+        publish(3)
+        assertTrue(start().finds(address), "the owner has the server again")
     }
 
     @Test

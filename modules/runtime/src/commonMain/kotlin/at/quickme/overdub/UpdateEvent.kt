@@ -30,7 +30,10 @@ internal constructor(
             public val UP_TO_DATE: Kind = Kind("UP_TO_DATE")
             /** No connection, or no useful answer. The next check may work. */
             public val OFFLINE: Kind = Kind("OFFLINE")
-            /** An update is damaged, for another build or not signed with a key of the app. */
+            /**
+             * An update is damaged, for another build or not signed with a key of the app, or a
+             * later key has ended the one that signed it.
+             */
             public val REFUSED: Kind = Kind("REFUSED")
             /** The app has given up an update that did not work. */
             public val WENT_BACK: Kind = Kind("WENT_BACK")

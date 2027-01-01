@@ -90,6 +90,31 @@ class TrustedKeysTest {
         assertTrue(start().takes(update(backup, 6, payload = 3)))
     }
 
+    /** Otherwise nobody hears that somebody has the stolen key and a way to the apps. */
+    @Test
+    fun `an update of an ended key is refused and not only old`() {
+        fun assertRefused(app: UpdateStore, number: Long, payload: Int = 1) {
+            val event = app.accept(update(daily, number, payload))
+            assertEquals(UpdateEvent.Kind.REFUSED, event.kind, event.message)
+            assertEquals(number, event.update)
+            assertContains(event.message, "a later key has ended the one that signed it")
+            assertContains(events.all, event)
+        }
+        val first = start()
+        assertTrue(first.takes(update(daily, 1, payload = 1)))
+        assertTrue(first.takes(update(backup, 2, payload = 2)))
+        assertRefused(first, 9)
+        assertRefused(start(), 9)
+        assertRuns("1.4.2")
+        // also what would only take something back, and after a repair that did not work
+        assertRefused(start(), 10, payload = Signed.NOTHING)
+        start().crashed(IllegalStateException())
+        assertRefused(start(), 11)
+        assertRuns(null)
+        val old = start().accept(update(backup, 1, payload = 3))
+        assertEquals(UpdateEvent.Kind.UP_TO_DATE, old.kind, "the key is good, this one is only old")
+    }
+
     @Test
     fun `a repair that crashes does not bring back what the stolen key has signed`() {
         start().takes(update(daily, 7, payload = 1))
@@ -189,6 +214,9 @@ class TrustedKeysTest {
             val next = start()
             assertRuns(null)
             assertFalse(next.takes(update(daily, 2, payload = 2)), "it has ended")
+            val isKeyOver = end.contentEquals(ends.last())
+            val kind = if (isKeyOver) UpdateEvent.Kind.REFUSED else UpdateEvent.Kind.UP_TO_DATE
+            assertEquals(kind, next.accept(update(daily, 2, payload = 2)).kind)
             assertTrue(next.takes(end))
             directory.listFiles().orEmpty().filter { it.name != "lock" }.forEach { it.delete() }
         }
