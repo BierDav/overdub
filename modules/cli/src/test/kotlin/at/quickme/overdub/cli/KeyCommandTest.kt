@@ -234,6 +234,43 @@ class KeyCommandTest {
         assertEquals(1, other.statusCode)
     }
 
+    /** After `key next`, or after the first code was lost, there is more than one file. */
+    @Test
+    fun `a check notices that the backup key of the apps is missing`() {
+        val owner = Owner()
+        val keys = publicKeys(run(owner, "keygen", key.path).output)
+        fun check() = run(Owner(owner.codes[0]), "key", "check", *at())
+        assertEquals(0, check().statusCode, "nothing here knows the keys")
+        release(*keys.toTypedArray())
+        val good = check()
+        assertEquals(0, good.statusCode, good.output)
+        assertContains(good.output, "The backup key is in it as well, unchanged. A release")
+
+        // the build file was not changed after `key next`, or this is the wrong file
+        release(keys[0], SigningKey(newKeyPair().private).publicKey)
+        val other = check()
+        assertEquals(1, other.statusCode)
+        assertContains(other.output, "has a backup key of something else")
+        // the next release will have this one
+        File(dir, "build.gradle.kts")
+            .writeText("publicKeys = listOf(\"${keys[0]}\", \"${keys[1]}\")")
+        assertEquals(0, check().statusCode)
+
+        val both = copy.readText()
+        assertTrue(copy.delete())
+        val alone = Owner()
+        assertEquals(0, run(alone, "key", "save", key.path, *at()).statusCode)
+        owner.codes[0] = alone.codes[0]
+        val none = check()
+        assertEquals(1, none.statusCode)
+        assertContains(none.output, "This copy has no backup key. Look for the file")
+        // as a server has them
+        copy.appendText("\n$both")
+        val elsewhere = check()
+        assertEquals(0, elsewhere.statusCode, elsewhere.output)
+        assertContains(elsewhere.output, "Another one in")
+    }
+
     /** Somebody has taken it over, and the owner has just typed the codes. */
     @Test
     fun `nothing that a server says looks as if it were from the command`() {

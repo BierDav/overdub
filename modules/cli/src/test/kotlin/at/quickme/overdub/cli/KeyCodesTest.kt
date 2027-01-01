@@ -59,7 +59,7 @@ class KeyCodesTest {
         val read = arrayOf("--read-code", "cat '$first'")
         val checked = run("key", "check", *read, *at())
         assertEquals(0, checked.statusCode, checked.output)
-        assertContains(checked.output, "Do that with --backup-key")
+        assertContains(checked.output, "Do that with --backup-key, or look")
         val before = key.readText()
         assertTrue(key.delete())
         assertEquals(0, run("key", "restore", *read, *at("--to", key.path)).statusCode)
@@ -192,20 +192,14 @@ class KeyCodesTest {
         assertEquals(1, unwritten.statusCode)
         assertContains(unwritten.output, "may be where --store-code puts it")
         assertTrue(first.delete())
-        // The server may have the file, so this code may still open something.
+        // A server that does not answer is found before.
         val shop = DeploymentServer("http://127.0.0.1:1/shop", mapOf("OVERDUB_TOKEN" to "token"))
         val store = CodeStore("--store-code", storing(first), CodeSource("", "cat '$first'"))
         val keys = mapOf(KeyFile.FIRST to SigningKey(newKeyPair().private))
-        val problem =
-            assertFailsWith<PrintMessage> {
-                    keep(keys, copy.toPath(), null, shop, mapOf(KeyFile.FIRST to store))
-                }
-                .message
-                .orEmpty()
-        assertFalse(copy.exists())
-        assertContains(problem, "keep these codes until this has worked once")
-        assertContains(problem, "is where --store-code has put it")
-        assertFalse(first.readText().trim() in problem)
+        assertFailsWith<PrintMessage> {
+            keep(keys, copy.toPath(), null, shop, mapOf(KeyFile.FIRST to store))
+        }
+        assertFalse(copy.exists() || first.exists())
     }
 
     /** The token is in the message of Java, and the code was in the store already. */
@@ -227,10 +221,11 @@ class KeyCodesTest {
     fun `a server that gives back something else is no safe place`() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         var answer = ""
+        var status = 200
         var afterwards = {}
         server.createContext("/") { exchange ->
             afterwards()
-            exchange.sendResponseHeaders(200, 0)
+            exchange.sendResponseHeaders(status, 0)
             exchange.responseBody.use { it.write(answer.toByteArray()) }
         }
         server.start()
@@ -241,6 +236,14 @@ class KeyCodesTest {
             val both = mapOf(1 to first, 2 to second)
             val keys = both.mapValues { SigningKey(newKeyPair().private) }
             val others = keys.mapValues { (_, key) -> key to RecoveryCode.make() }
+            // a token that was revoked, or one for tracks
+            status = 403
+            val store = CodeStore("--store-code", storing(first), CodeSource("", "cat '$first'"))
+            assertFailsWith<PrintMessage> {
+                keep(keys - 2, copy.toPath(), null, shop, mapOf(1 to store))
+            }
+            assertFalse(first.exists(), "no code is stored for nothing")
+            status = 200
             val did = "The copy on the server did not open"
             // the last one is no answer at all: Java throws something of its own about the token
             val cases =
@@ -256,6 +259,8 @@ class KeyCodesTest {
                         .orEmpty()
                 assertContains(problem, message)
                 assertFalse("secret" in problem)
+                // it may have the file all the same
+                assertContains(problem, "keep these codes until this has worked once")
                 for (place in both.keys) assertContains(
                     problem,
                     "is where --store-$place has put it",
@@ -317,6 +322,16 @@ class KeyCodesTest {
             assertFalse(first.exists() || key.exists() || copy.exists())
             assertFalse(there.trim() in made.output)
         }
+    }
+
+    /** It says nothing about the store, which could have the code of an older file. */
+    @Test
+    fun `a read command that does not exist stops before anything is stored`() {
+        val made =
+            run("keygen", key.path, *code(first, read = "$dir/no-such-tool"), *backup(second))
+        assertEquals(1, made.statusCode)
+        assertContains(made.output, "The command of --read-code was not found")
+        assertFalse(first.exists() || second.exists())
     }
 
     @Test

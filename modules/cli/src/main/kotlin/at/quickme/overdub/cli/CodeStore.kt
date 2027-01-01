@@ -27,22 +27,29 @@ internal class CodeSource(
     private val patience: Duration = 2.minutes,
 ) {
     fun read(): RecoveryCode {
-        val printed = print() ?: fail("The command of $option failed. Is the store open?")
-        return RecoveryCode.read(printed)
+        val printed = print()
+        if (printed.exit != 0) fail("The command of $option failed. Is the store open?")
+        return RecoveryCode.read(printed.text)
             ?: fail("The command of $option printed no recovery code. It has to print only that.")
     }
 
-    /** Whether there is something, of whatever kind. */
-    fun hasAny(): Boolean = !print().isNullOrBlank()
+    /** Whether there is something, of whatever kind. A store that is locked may look empty. */
+    fun hasAny(): Boolean {
+        val printed = print()
+        if (printed.exit in NOT_FOUND) fail("The command of $option was not found.")
+        return printed.exit == 0 && printed.text.isNotBlank()
+    }
 
-    private fun print(): String? {
+    private class Printed(val exit: Int, val text: String)
+
+    private fun print(): Printed {
         val process = start(option, command, ProcessBuilder.Redirect.PIPE)
         val printed = CompletableFuture.supplyAsync { firstOf(process.inputStream) }
         process.outputStream.close()
-        val isGood = process.ends(option, patience)
+        val exit = process.exit(option, patience)
         return try {
             // Something that it has started can hold the other end for longer.
-            printed.get(patience.inWholeMilliseconds, TimeUnit.MILLISECONDS).takeIf { isGood }
+            Printed(exit, printed.get(patience.inWholeMilliseconds, TimeUnit.MILLISECONDS))
         } catch (_: TimeoutException) {
             fail("The command of $option does not end.")
         } catch (_: ExecutionException) {
@@ -58,6 +65,8 @@ internal class CodeSource(
 
     private companion object {
         const val LIMIT = 1_000
+        /** What a shell says about a command that is not there, or is no program. */
+        val NOT_FOUND = 126..127
     }
 }
 
@@ -85,7 +94,7 @@ internal class CodeStore(
         } catch (_: IOException) {
             // It did not want it. Reading it back shows whether that matters.
         }
-        if (!process.ends(option, patience))
+        if (process.exit(option, patience) != 0)
             fail("The command of $option failed. Is the store open?")
     }
 
@@ -104,9 +113,8 @@ private fun start(option: String, command: String, output: ProcessBuilder.Redire
     }
 }
 
-/** Whether it says that all is well. */
-private fun Process.ends(option: String, patience: Duration): Boolean {
-    if (waitFor(patience.inWholeMilliseconds, TimeUnit.MILLISECONDS)) return exitValue() == 0
+private fun Process.exit(option: String, patience: Duration): Int {
+    if (waitFor(patience.inWholeMilliseconds, TimeUnit.MILLISECONDS)) return exitValue()
     descendants().forEach { it.destroyForcibly() }
     destroyForcibly()
     fail("The command of $option does not end. Open the store first, so that it asks nothing.")
