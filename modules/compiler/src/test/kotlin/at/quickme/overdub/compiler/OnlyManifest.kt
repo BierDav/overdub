@@ -14,7 +14,8 @@ import org.jetbrains.kotlin.ir.declarations.IrModuleFragment
 
 /**
  * A compiler plugin for a build of which only the manifest counts. It runs after Overdub and leaves
- * nothing for the rest of the compiler, which takes most of the time.
+ * nothing for the rest of the compiler, which takes most of the time. Not for the plugin of a
+ * release: `overdub update` makes a complete build with it, and that could fail.
  */
 class OnlyManifest : CompilerPluginRegistrar() {
     override val pluginId = ID

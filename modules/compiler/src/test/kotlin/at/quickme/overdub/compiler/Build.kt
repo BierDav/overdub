@@ -127,7 +127,7 @@ internal class Build(
         describedSource = null
         described.mkdirs()
         val ignored = File(dir, "ignored")
-        describe(ignored, File(described, "release.manifest"), changed, true, options, true)
+        describe(ignored, File(described, "release.manifest"), changed, true, options)
         describe(ignored, File(described, "this.manifest"), changed, false, options, true)
         val versions =
             listOf("release", "this").map { name ->
