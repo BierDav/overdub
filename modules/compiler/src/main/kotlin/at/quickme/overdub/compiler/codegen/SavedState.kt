@@ -254,6 +254,22 @@ private fun IrFunction.values(): List<IrExpression> {
 
 private fun IrCall.putsTogether() = symbol.owner.kotlinFqName.asString() in PUTS_TOGETHER
 
+/**
+ * What of these [classes] can be in the saved state of Android. Two updates with the same names can
+ * read what the other one has saved: an entry of an enum by its name, and an object of one of the
+ * other classes is in none of the two.
+ */
+internal fun savedNames(classes: Iterable<IrClass>): Set<String> =
+    classes
+        .filter { it.isEnumClass || it.isStored() }
+        .mapTo(HashSet()) { c ->
+            val entries = c.declarations.filterIsInstance<IrEnumEntry>().map { it.name.asString() }
+            "${c.kotlinFqName}: ${entries.sorted()}"
+        }
+
+/** A function of the runtime, which that of beta.10 does not have. */
+internal const val OVERDUB_SAVED = "overdubSaved"
+
 /** What a store build says if its runtime can save an entry of an enum in an update. */
 internal const val SAVED_ENTRIES = "savedEntries"
 

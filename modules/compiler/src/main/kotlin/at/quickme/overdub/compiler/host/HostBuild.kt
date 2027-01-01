@@ -33,6 +33,7 @@ import at.quickme.overdub.compiler.codegen.protectedLibraryMembers
 import at.quickme.overdub.compiler.codegen.protectedOfBridge
 import at.quickme.overdub.compiler.codegen.real
 import at.quickme.overdub.compiler.codegen.root
+import at.quickme.overdub.compiler.codegen.savedNames
 import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.codegen.usesComposables
 import at.quickme.overdub.compiler.parts.Entry
@@ -642,7 +643,7 @@ internal fun OverdubExtension.hostBuild(
             Keys.isInterp = x.g::isInterp
             part.isPatched = { _, f -> f != null && !kept(f) }
             part.replaces = true
-            part.saves = true
+            part.saves = savedNames(x.own)
             val en = x.entries(its.associate { it.key to it.id })
             en.mapTo(part.entries) { (id, f) -> Entry(id, f, "") }
             val l = Link(x.g, part)

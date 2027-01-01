@@ -1,5 +1,6 @@
 package at.quickme.overdub.compiler
 
+import at.quickme.overdub.op.Op
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
@@ -153,9 +154,9 @@ internal object Compiler {
     /**
      * Loads and installs an update inside of the app that [loader] has loaded.
      *
-     * @return what the update says about itself, see [at.quickme.overdub.op.Op]
+     * @return what the update says about the saved state, see [Op.SAVES]
      */
-    fun install(loader: ClassLoader, patch: ByteArray, hostName: String): Int {
+    fun install(loader: ClassLoader, patch: ByteArray, hostName: String): String? {
         val host = loader.loadClass(hostName).getField("INSTANCE").get(null)
         val type = loader.loadClass("at.quickme.overdub.Overdub")
         val overdub = type.getField("INSTANCE").get(null)
@@ -167,6 +168,8 @@ internal object Compiler {
             )
         val module = parse.invoke(overdub, patch, host)
         type.getMethod("install", module.javaClass).invoke(overdub, module)
-        return module.javaClass.getMethod("getLive").invoke(module) as Int
+        fun get(name: String) = module.javaClass.getMethod("get$name").invoke(module)
+        return if (get("Live") as Int and Op.SAVES == 0) null
+        else (get("Strs") as Array<*>).last() as String
     }
 }

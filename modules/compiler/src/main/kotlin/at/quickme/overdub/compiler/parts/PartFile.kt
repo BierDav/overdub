@@ -143,7 +143,7 @@ internal object PartFile {
                 o.textOrNull(content.now)
             }
             o.writeBoolean(part.replaces)
-            o.writeBoolean(part.saves)
+            o.many(part.saves) { o.text(it) }
             o.writeBoolean(part.isBroken)
             o.text(part.report)
             o.many(part.errors) { o.text(it) }
@@ -162,7 +162,7 @@ internal object PartFile {
             part.classes = i.many { i.text() to i.many { i.text() }.toSet() }.toMap()
             part.content = i.many { i.text() to Content(i.textOrNull(), i.textOrNull()) }.toMap()
             part.replaces = i.readBoolean()
-            part.saves = i.readBoolean()
+            part.saves = i.many { i.text() }.toSet()
             part.isBroken = i.readBoolean()
             part.report = i.text()
             part.errors = i.many { i.text() }

@@ -216,6 +216,20 @@ class Module(
     /** [Op.REPLACES], [Op.HAS_OWN], [Op.HAS_PARTS] and [Op.SAVES]. */
     var live = 0
 
+    private val saved
+        get() = if (live and Op.SAVES == 0) emptyList() else strs.last().split('\n')
+
+    /** See [dropStateOfOtherVersions]. */
+    internal val savedState
+        get() = saved.firstOrNull().orEmpty()
+
+    /** All entries of an enum of this update. */
+    internal fun entriesOf(enum: String): Array<*>? =
+        saved
+            .drop(1)
+            .firstOrNull { it.substringAfter(' ') == enum }
+            ?.let { statics[it.substringBefore(' ').toInt()].get() as? Array<*> }
+
     fun link() {
         for (f in fns) f.m = this
         for (c in classes) { // classes are emitted supertypes first

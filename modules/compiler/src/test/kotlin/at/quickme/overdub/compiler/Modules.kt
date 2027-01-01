@@ -434,8 +434,9 @@ internal class Modules(
         }
     }
 
-    /** What the last update says about itself. */
-    fun flags(): Int = loader(host).use { Compiler.install(it, update.readBytes(), "sample.Host") }
+    /** What the last update says about the saved state. */
+    fun saved(): String? =
+        loader(host).use { Compiler.install(it, update.readBytes(), "sample.Host") }
 
     /** @param classes the directory with the classes of all modules */
     fun loader(classes: File): URLClassLoader {

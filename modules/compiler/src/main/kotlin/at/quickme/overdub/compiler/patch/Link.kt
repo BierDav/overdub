@@ -397,7 +397,18 @@ internal class Link(
         return (if (parts.any { it.replaces }) Op.REPLACES else 0) or
             (if (hasOwn) Op.HAS_OWN else 0) or
             (if (own.installed.uses.isNotEmpty()) Op.HAS_PARTS else 0) or
-            (if (parts.any { it.saves }) Op.SAVES else 0)
+            (if (parts.any { it.saves.isNotEmpty() }) Op.SAVES else 0)
+    }
+
+    /** For [Op.SAVES]. Each enum has one value with all its entries, see `enumStatic`. */
+    private fun saved(): String? {
+        val names = parts.flatMap { it.saves }.sorted()
+        if (names.isEmpty()) return null
+        val enums =
+            statics
+                .filter { it.key.startsWith("enum:") }
+                .map { "${it.id} ${it.key.removePrefix("enum:").removeSuffix("'")}" }
+        return (listOf(sha(names.joinToString("\n"))) + enums).joinToString("\n")
     }
 
     fun write(label: String): ByteArray {
@@ -419,8 +430,10 @@ internal class Link(
         val cn = classes.map { s(it.name) }
         // apart from the code: a new line in a file moves all functions behind it
         val places = fns.map { f -> f.file.takeIf { hasLines }?.let(::s) to f.firstLine }
-        v(strs.size)
+        val saved = saved()
+        v(strs.size + listOfNotNull(saved).size)
         for (x in strs.keys) str(x)
+        saved?.let(::str)
         v(longs.size)
         longs.keys.forEach(o::long)
         v(classes.size)

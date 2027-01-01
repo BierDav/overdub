@@ -9,7 +9,7 @@ internal expect fun newEntry(c: ICls, m: Module): IO
  * class that it knows only in another way, such as an entry of an enum that one of the two updates
  * has changed. Android itself drops all of that when it installs a new version of an app.
  *
- * @param version the number of the update in this process, empty for the shipped app and for an
- *   update without such a class
+ * @param version the same for all updates that have such classes in the same way, empty for the
+ *   shipped app and for an update without one
  */
 internal expect fun dropStateOfOtherVersions(version: String)

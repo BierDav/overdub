@@ -31,11 +31,11 @@ import at.quickme.overdub.compiler.codegen.isDefaultAccessor
 import at.quickme.overdub.compiler.codegen.isInsideCode
 import at.quickme.overdub.compiler.codegen.isOrdered
 import at.quickme.overdub.compiler.codegen.isSerializable
-import at.quickme.overdub.compiler.codegen.isStored
 import at.quickme.overdub.compiler.codegen.loc
 import at.quickme.overdub.compiler.codegen.missingEnums
 import at.quickme.overdub.compiler.codegen.outerFile
 import at.quickme.overdub.compiler.codegen.real
+import at.quickme.overdub.compiler.codegen.savedNames
 import at.quickme.overdub.compiler.parts.Clashes
 import at.quickme.overdub.compiler.parts.Content
 import at.quickme.overdub.compiler.parts.Entry
@@ -210,7 +210,7 @@ internal fun OverdubExtension.patch(
         val part = Part(installed, Exports("", ""))
         part.isPatched = { _, f -> f != null && !kept(f) }
         part.replaces = true
-        part.saves = true
+        if (savesEntries) part.saves = savedNames(x.own)
         part.texts = brought.patchTexts
         part.files = brought.patchFiles
         val lc = java.util.IdentityHashMap<GFn, String>()
@@ -783,7 +783,8 @@ internal fun OverdubExtension.patch(
     part.looks = looks
     val withMore = extended.values.filter { it.added.isNotEmpty() }.map { it.c }
     part.replaces = replaced.isNotEmpty() || withMore.isNotEmpty()
-    part.saves = interp.any { it.isEnumClass } || (replaced + withMore).any { it.isStored() }
+    if (savesEntries)
+        part.saves = savedNames(interp.filter { it.isEnumClass } + replaced + withMore)
     part.texts = brought.patchTexts
     part.files = brought.patchFiles
     part.resources = filesForAll

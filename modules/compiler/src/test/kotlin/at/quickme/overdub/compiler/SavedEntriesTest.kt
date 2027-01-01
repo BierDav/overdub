@@ -1,11 +1,8 @@
 package at.quickme.overdub.compiler
 
-import at.quickme.overdub.op.Op
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 /** Android saves the state of an app with the serialization of Java. */
 class SavedEntriesTest {
@@ -117,10 +114,10 @@ class SavedEntriesTest {
         assertContains(result, "java.io.NotSerializableException: sample.Page")
     }
 
-    /** What Android has saved is lost after such an update, so not after any other. */
+    /** What one update has saved, another one can read only if it has the same name for it. */
     @Test
     fun `an update says whether its classes can be in the saved state`() {
-        fun saves(change: String): Boolean {
+        fun saved(change: String): String? {
             val (old, new) =
                 versions(
                     """
@@ -135,11 +132,52 @@ class SavedEntriesTest {
             val app = Modules(old)
             app.compileHost()
             app.compileUpdate(new)
-            return app.flags() and Op.SAVES != 0
+            return app.saved()?.substringBefore('\n')
         }
-        assertFalse(saves("class Plain(val a: Int<<|, val b: Int = 1>>)"))
-        assertTrue(saves("class Kept(val a: Int<<|, val b: Int = 1>>) : java.io.Serializable"))
-        assertTrue(saves("<<|enum class New { A }>>\nfun last() = <<Mode.TWO.name|New.A.name>>"))
-        assertTrue(saves("enum class Size { S<<|, M>> }"))
+        assertEquals(null, saved("class Plain(val a: Int<<|, val b: Int = 1>>)"))
+        val updates =
+            listOf(
+                "class Kept(val a: Int<<|, val b: Int = 1>>) : java.io.Serializable",
+                "<<|enum class New { A }>>\nfun last() = <<Mode.TWO.name|New.A.name>>",
+                "enum class Size { S<<|, M>> }",
+                "enum class Size { S<<|, M, L>> }",
+            )
+        assertEquals(updates.size, updates.mapNotNull { saved(it) }.toSet().size)
+        // the next update, which still has the new entry
+        assertEquals(
+            saved("enum class Size { S<<|, M>> }"),
+            saved("enum class Size { S<<|, M>> }; fun more() = <<1|2>>; <<|class Added>>"),
+        )
+    }
+
+    /** The app saves an entry with one update, and the next one reads it. */
+    @Test
+    fun `an entry that another update has saved`() {
+        fun program(n: Int) =
+            "// MODULE: app()\n$enums\n" +
+                """
+                <<|enum class More { X }>>
+                val before = arrayOf(Mode.TWO<<|, Mode.ONE, Mode.THREE, Mode.ONE>>)
+                fun result(): String {
+                    if (<<0|1>> == 1) before.reverse()
+                    val saved = System.getProperty("saved.state") ?: return java.util.Base64.getEncoder().encodeToString(write(Mode.entries.last()))
+                    return "$n" + (read(java.util.Base64.getDecoder().decode(saved)) === Mode.entries.last())
+                }
+                """
+                    .trimIndent()
+        val (old, first) = versions(program(1))
+        val app = Modules(old)
+        app.compileHost()
+        app.compileUpdate(first)
+        val saved = app.run(app.host, app.update)
+        app.compileUpdate(
+            versions(program(2).replace("enum class More { X }", "fun more() = Mode.ONE"))[1]
+        )
+        try {
+            System.setProperty("saved.state", saved)
+            assertEquals("2true", app.run(app.host, app.update))
+        } finally {
+            System.clearProperty("saved.state")
+        }
     }
 }

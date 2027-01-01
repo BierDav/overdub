@@ -23,45 +23,16 @@ fun overdubSaved(h: IO): Any {
     val enum = generateSequence(h.c) { h.m.classes.getOrNull(it.superId) }.last()
     // Another class of the update can have the same interfaces as an enum.
     if (enum.flags and ENUM == 0) throw NotSerializableException(h.c.qn)
-    val number = h.q[1].toInt()
-    // The array with all entries. Another one could start with the same ones, but not be longer.
-    val place =
-        h.m.statics.indices
-            .filter { i -> entriesIn(h.m.statics[i].v, enum)?.getOrNull(number)?.overdubH() === h }
-            .maxByOrNull { (h.m.statics[it].v as Array<*>).size }
-            ?: throw NotSerializableException(h.c.qn)
-    return SavedEntry(enum.qn, h.f[0] as String, place, number)
+    return SavedEntry(enum.qn, h.f[0] as String)
 }
 
-private fun entriesIn(value: Any?, enum: ICls): List<IObj>? =
-    (value as? Array<*>)
-        ?.map { it as? IObj ?: return null }
-        ?.takeIf { all ->
-            all.all { o -> o.overdubH().let { it.m === enum.m && it.c.supers[enum.id] } }
+private class SavedEntry(private val type: String, private val name: String) : Serializable {
+    private fun readResolve(): Any =
+        Overdub.active?.entriesOf(type)?.firstOrNull {
+            (it as? IObj)?.overdubH()?.f?.get(0) == name
         }
-
-/**
- * @param place the number of the value in the update that has all entries. Only the same update can
- *   read it again, see [dropStateOfOtherVersions].
- */
-private class SavedEntry(
-    private val type: String,
-    private val name: String,
-    private val place: Int,
-    private val number: Int,
-) : Serializable {
-    private fun readResolve(): Any {
-        val all = Overdub.active?.statics?.getOrNull(place)?.get() as? Array<*>
-        val entry = all?.getOrNull(number) as? IObj
-        val isSame = entry?.overdubH()?.let { it.f.getOrNull(0) == name && it.isOf(type) }
-        // what Java says of an entry that is gone
-        if (isSame != true)
-            throw InvalidObjectException("enum constant $name does not exist in class $type")
-        return entry
-    }
-
-    private fun IO.isOf(type: String) =
-        generateSequence(c) { m.classes.getOrNull(it.superId) }.any { it.qn == type }
+            // what Java says of an entry that is gone
+            ?: throw InvalidObjectException("enum constant $name does not exist in class $type")
 
     private companion object {
         const val serialVersionUID = 1L

@@ -6,6 +6,7 @@ import at.quickme.overdub.compiler.FILE_ORDER
 import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.Native
+import at.quickme.overdub.compiler.codegen.OVERDUB_SAVED
 import at.quickme.overdub.compiler.codegen.Unsupported
 import at.quickme.overdub.compiler.codegen.allOverridden
 import at.quickme.overdub.compiler.codegen.args
@@ -923,7 +924,7 @@ class Thunks(
                 .also { f ->
                     f.body =
                         DeclarationIrBuilder(ctx, f.symbol).irBlockBody {
-                            val saved = irCall(rt("overdubSaved"))
+                            val saved = irCall(rt(OVERDUB_SAVED))
                             saved.arguments[0] = irGetField(irGet(f.dispatchReceiverParameter!!), h)
                             +irReturn(saved)
                         }

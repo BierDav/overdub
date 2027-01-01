@@ -9,6 +9,7 @@ package at.quickme.overdub.compiler
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
+import at.quickme.overdub.compiler.codegen.OVERDUB_SAVED
 import at.quickme.overdub.compiler.codegen.Unsupported
 import at.quickme.overdub.compiler.codegen.constant
 import at.quickme.overdub.compiler.codegen.ctorInit
@@ -566,8 +567,14 @@ class OverdubExtension(internal val options: Options, internal val log: MessageC
     internal fun isAndroid(ctx: IrPluginContext) =
         ctx.referenceClass(ClassId.fromString("android/os/Bundle")) != null
 
+    /** Null also if the runtime is that of beta.10 or before, which cannot save an entry. */
     internal fun serializable(ctx: IrPluginContext): IrClass? =
-        ctx.referenceClass(ClassId.fromString("java/io/Serializable"))?.owner
+        ctx.referenceClass(ClassId.fromString("java/io/Serializable"))?.owner?.takeIf {
+            ctx.referenceFunctions(
+                    CallableId(FqName("at.quickme.overdub"), Name.identifier(OVERDUB_SAVED))
+                )
+                .isNotEmpty()
+        }
 
     internal fun findGlued(m: IrModuleFragment, host: IrClass) {
         glued.clear()

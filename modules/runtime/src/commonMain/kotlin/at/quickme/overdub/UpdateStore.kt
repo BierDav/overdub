@@ -5,7 +5,6 @@ import at.quickme.overdub.UpdateEvent.Kind.Companion.REFUSED
 import at.quickme.overdub.UpdateEvent.Kind.Companion.STORAGE
 import at.quickme.overdub.UpdateEvent.Kind.Companion.UP_TO_DATE
 import at.quickme.overdub.UpdateEvent.Kind.Companion.WENT_BACK
-import at.quickme.overdub.op.Op
 import kotlin.concurrent.Volatile
 
 /**
@@ -114,8 +113,7 @@ internal class UpdateStore(
             }
         untold.forEach(tell)
         untold.clear()
-        val saves = module != null && module.live and Op.SAVES != 0
-        dropStateOfOtherVersions(if (saves) "${running?.number}" else "")
+        dropStateOfOtherVersions(module?.savedState.orEmpty())
         if (module == null) return
         onCrash(::crashed)
         Overdub.install(module)
