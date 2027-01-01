@@ -52,6 +52,8 @@ caller should change, check them all or ship the change to `core` in a store bui
 
 | Message | What to do |
 | --- | --- |
+| `looks for the type in its <…>` | Keep the `TypeToken` or `TypeReference` in a function or `val` that does not change, or use `TypeToken.getParameterized`. An object of an update does not know this type. |
+| `had the type`, `got or lost @Transient` | Undo it or ship a new store build. Reflection and serialization go by the class of the installed app. |
 | `is no longer @Synchronized` | Restore the annotation. The installed method still holds the lock while it runs the update. |
 | `annotations that the app can read while it runs` | Reflection sees the annotations of the installed app. Restore them and keep them off new declarations. If nobody reads them, give the annotation class `@Retention(AnnotationRetention.BINARY)`. |
 | `has other content` | A library has the same version as in the store build, but its file is another one, often from `mavenLocal`. Use the one of the store build. |

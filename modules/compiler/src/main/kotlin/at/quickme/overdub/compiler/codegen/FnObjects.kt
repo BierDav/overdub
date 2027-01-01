@@ -81,7 +81,7 @@ private fun FnGen.typedCheck(t: IrSimpleType, isCast: Boolean): Native? {
     val name = Keys.element(t.makeNotNull())
     f.types += name
     val of = (t.arguments.single().typeOrNull as? IrSimpleType)?.classifier as? IrClassSymbol
-    if (isCast || of == null || of.owner.isAny()) return null
+    if (isCast || of == null || name == "kotlin.Array<kotlin.Any>") return null
     return Native("is:$name", of.owner.fileIfApp(), "is", t.makeNotNull())
 }
 

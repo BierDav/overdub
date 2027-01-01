@@ -44,6 +44,8 @@ internal fun OverdubExtension.inventory(
                 val key = line.substringAfterLast('\t')
                 shapes[key]?.let { "C\t$it\t$key" } ?: line
             }
+            // nothing compares the last column
+            "g" -> line.substringBeforeLast('\t')
             "O" -> line.takeUnless { it.endsWith('\t') }
             "F" -> {
                 val p = line.split('\t')

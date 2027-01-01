@@ -12,6 +12,7 @@ import org.jetbrains.kotlin.ir.symbols.*
 import org.jetbrains.kotlin.ir.types.*
 import org.jetbrains.kotlin.ir.util.*
 import org.jetbrains.kotlin.name.FqName
+import org.jetbrains.kotlin.types.Variance
 
 class Unsupported(msg: String) : RuntimeException(msg)
 
@@ -171,8 +172,14 @@ class GCls(val name: String, val ir: IrClass?) {
     var isDeclared = ir?.isInsideCode() == false
 
     /**
+     * For a class inside of code: what reflection sees in the `<…>` of its superclass and fields,
+     * see [GFn.types].
+     */
+    var types = ""
+
+    /**
      * Set if the app can read annotations of this object while it runs: what to say, because the
-     * objects of an update have none.
+     * objects of an update have none. The same goes for the type in a `TypeToken<…>`.
      */
     var annotated: String? = null
 
@@ -440,8 +447,11 @@ object Keys {
      * The type of the elements of an array. The JVM also knows the elements of an array in there.
      */
     fun element(t: IrType): String {
-        val inner = (t as? IrSimpleType)?.arguments?.singleOrNull()?.typeOrNull
-        return ty(t) + if (t.isArray() && inner != null) "<${element(inner.makeNotNull())}>" else ""
+        val inner = (t as? IrSimpleType)?.arguments?.singleOrNull() as? IrTypeProjection
+        if (!t.isArray() || inner == null) return ty(t)
+        // an `Array<in String>` can be an `Array<Any>`
+        val isIn = inner.variance == Variance.IN_VARIANCE
+        return ty(t) + "<${if (isIn) "kotlin.Any" else element(inner.type.makeNotNull())}>"
     }
 
     fun tyFull(t: IrType): String =

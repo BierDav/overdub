@@ -9,9 +9,11 @@ import at.quickme.overdub.compiler.parts.Exports
 import at.quickme.overdub.compiler.parts.Manifest
 import at.quickme.overdub.compiler.parts.Part
 import at.quickme.overdub.compiler.parts.PartFile
+import at.quickme.overdub.compiler.parts.TypeTokens
 import java.io.File
 import org.jetbrains.kotlin.backend.common.extensions.IrGenerationExtension
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
+import org.jetbrains.kotlin.cli.jvm.config.jvmClasspathRoots
 import org.jetbrains.kotlin.compiler.plugin.AbstractCliOption
 import org.jetbrains.kotlin.compiler.plugin.CliOption
 import org.jetbrains.kotlin.compiler.plugin.CommandLineProcessor
@@ -38,6 +40,9 @@ class Options {
 
     /** Found by [SurfaceExtension] before Compose runs, used by [OverdubExtension] after it. */
     val found = LibrarySurface()
+
+    /** Only for the JVM and Android. */
+    internal var typeTokens = TypeTokens(emptyList())
     internal val devSources = at.quickme.overdub.compiler.patch.DevSources()
 
     /**
@@ -148,6 +153,7 @@ class OverdubCompilerPluginRegistrar : CompilerPluginRegistrar() {
 
     override fun ExtensionStorage.registerExtensions(configuration: CompilerConfiguration) {
         val options = Options.ofOrNull(configuration) ?: return
+        options.typeTokens = TypeTokens(configuration.jvmClasspathRoots)
         val log =
             configuration.get(CommonConfigurationKeys.MESSAGE_COLLECTOR_KEY)
                 ?: MessageCollector.NONE

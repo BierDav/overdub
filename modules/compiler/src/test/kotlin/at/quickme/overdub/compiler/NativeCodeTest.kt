@@ -2,6 +2,8 @@ package at.quickme.overdub.compiler
 
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 /**
  * Code of the installed app that an update does not bring itself, such as an argument of `super(…)`
@@ -139,5 +141,110 @@ class NativeCodeTest {
             refusal(version("old"), version("old", " + (A() as? Array<B>)?.size")),
             "the installed app has no check for kotlin.Array<sample.B>. Use an Array<*> and check its elements",
         )
+    }
+
+    @Test
+    fun `libraries that read annotations would see the old type`() {
+        fun version(type: String, more: String = "") =
+            """
+            // MODULE: app
+            annotation class Get(val path: String)
+            class Song
+            class Album
+            interface Api { @Get("all") fun all(): List<$type>; fun plain(): List<$type> }
+            class Model { @Get("items") val items: List<$type> = emptyList() }
+            fun result() = Api::class.java.getMethod("all").genericReturnType.toString()$more
+            """
+        val problem = refusal(version("Song"), version("Album"))
+        assertContains(problem, "all had the type kotlin.collections.List< sample.Song>")
+        assertContains(problem, "items had the type kotlin.collections.List< sample.Song>")
+        assertFalse("plain had" in problem)
+        // a wildcard is part of the type for Java
+        assertContains(refusal(version("Song"), version("out Song")), "all had the type")
+        assertUpdateMatchesNative(version("Song"), version("Song", " + 1"))
+    }
+
+    @Test
+    fun `serialization would go by the old Transient`() {
+        fun version(annotation: String) =
+            """
+            // MODULE: app
+            class Model : java.io.Serializable { $annotation val n = 1 }
+            fun result() = java.io.ObjectStreamClass.lookup(Model::class.java).fields.size.toString()
+            """
+        assertContains(refusal(version(""), version("@Transient")), "n got or lost @Transient")
+        assertContains(refusal(version("@Transient"), version("")), "n got or lost @Transient")
+    }
+
+    @Test
+    fun `annotations of one class have an order`() {
+        fun version(annotations: String, more: String = "") =
+            """
+            // MODULE: app
+            @Repeatable annotation class Step(val name: String)
+            annotation class Other
+            $annotations class Model
+            fun result() = Model::class.java.getAnnotationsByType(Step::class.java).joinToString()$more
+            """
+        val a = version("@Other @Step(\"a\") @Step(\"b\")")
+        assertContains(refusal(a, version("@Other @Step(\"b\") @Step(\"a\")")), "Model is new or")
+        assertUpdateMatchesNative(a, version("@Step(\"a\") @Step(\"b\") @Other", " + 1"))
+    }
+
+    @Test
+    fun `an array of in String can hold anything`() {
+        fun version(word: String, type: String) =
+            """
+            // MODULE: app
+            fun result(): String {
+                val x: Any = arrayOf<Any>("x")
+                return "$word" + (x as? Array<$type>)?.size + (x as? Array<in String>)?.size
+            }
+            """
+        assertUpdateMatchesNative(version("old", "String"), version("new", "String"))
+        assertUpdateMatchesNative(version("old", "String"), version("new", "in String"))
+    }
+
+    /** Like `TypeToken` of Gson and `TypeReference` of Jackson. */
+    private fun tokens(
+        type: String = "Song",
+        word: String = "",
+        other: String = "",
+        more: String = "",
+    ) =
+        """
+        // PLAIN: library
+        abstract class Token<T> {
+            val type =
+                (javaClass.genericSuperclass as java.lang.reflect.ParameterizedType)
+                    .actualTypeArguments[0].toString()
+        }
+        abstract class Box<T> { abstract fun get(): T }
+        // MODULE: core(api library)
+        class Song
+        class Album
+        inline fun <reified T> typeOf() = object : Token<T>() {}.type
+        // MODULE: app(core)
+        fun own() = "$word" + object : Token<List<$type>>() {}.type
+        fun inlined() = typeOf<List<$type>>()
+        val kept = object : Token<$type>() {}
+        fun box() = object : Box<Int>() { override fun get() = 1$more }.get()
+        fun result() = own() + inlined() + kept.type + box() + "$other"
+        """
+
+    @Test
+    fun `an update cannot change the type in a type token`() {
+        val problem = refusal(tokens(), tokens(type = "Album"))
+        assertEquals(2, problem.split("Token looks for the type in its <…>").size - 1, problem)
+        assertContains(
+            problem,
+            "call:sample/'core'/typeOf():kotlin.String<kotlin.collections.List<",
+        )
+        assertContains(refusal(tokens(), tokens(word = "a")), "Token looks for the type in its <…>")
+    }
+
+    @Test
+    fun `code with a type token goes on next to an update`() {
+        assertUpdateMatchesNative(tokens(), tokens(other = "new", more = " + 1"))
     }
 }

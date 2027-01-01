@@ -12,6 +12,7 @@ import at.quickme.overdub.compiler.Item
 import at.quickme.overdub.compiler.ModuleState
 import at.quickme.overdub.compiler.OverdubExtension
 import at.quickme.overdub.compiler.Toolchain
+import at.quickme.overdub.compiler.changesSeen
 import at.quickme.overdub.compiler.codegen.Extended
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.Gen
@@ -109,6 +110,7 @@ internal fun OverdubExtension.patch(
     fun gen(a: Set<IrClass>, b: Set<IrProperty>) =
         Gen(jvm, m, a, b, tm, rt, pluginContext.irBuiltIns, others, clr).also {
             it.refs = refs(pluginContext)
+            it.typeTokens = options.typeTokens
         }
     gen(emptySet(), emptySet()).let { x -> for (t in templates) tm[x.tkey(t)] = t }
     val full = o["full"] == "1"
@@ -733,9 +735,11 @@ internal fun OverdubExtension.patch(
             )
         }
     if (jvm && !clr && o["mode"] != "dev") {
-        errs +=
-            Annotations(m.sources().filterNot(::skipFile), host)
-                .problems(installed.annotations, interp::contains)
+        val annotations = Annotations(m.sources().filterNot(::skipFile), host)
+        errs += annotations.problems(installed.annotations, interp::contains)
+        val (errors, more) = annotations.changesSeen(installed.seen, interp::contains)
+        errs += errors
+        notes += more
     }
     val replaced = interp.filter { c -> shapes.containsKey(Keys.cls(c).dropLast(1)) }
     // A property that got its own getter or setter: the installed app has only the default one,

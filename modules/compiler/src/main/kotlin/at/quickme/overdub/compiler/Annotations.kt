@@ -11,6 +11,8 @@ import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.expressions.IrConstructorCall
 import org.jetbrains.kotlin.ir.expressions.IrGetEnumValue
+import org.jetbrains.kotlin.ir.symbols.IrTypeParameterSymbol
+import org.jetbrains.kotlin.ir.types.*
 import org.jetbrains.kotlin.ir.util.*
 import org.jetbrains.kotlin.ir.visitors.*
 import org.jetbrains.kotlin.name.FqName
@@ -28,6 +30,27 @@ internal class Annotations(files: List<IrFile>, private val host: IrClass) {
     /** By the key of the declaration. */
     val all = LinkedHashMap<String, Annotated>()
 
+    /**
+     * What reflection and Java serialization see of a declaration, and its code and its name do not
+     * say. Gson, Retrofit and the like go by it. It is in the manifest as it is, so that a later
+     * version of Overdub can look at more of it without a new store build.
+     *
+     * @param flags the annotations for the JVM, such as `JvmField` and `Transient`
+     * @param type of a property or a result with its type arguments, or what a class extends
+     * @param more the modifiers, type parameters and parameters. Nothing compares them yet
+     */
+    data class Seen(val flags: Set<String>, val type: String, val more: String) {
+        fun line(key: String) = "g\t${flags.joinToString(" ")}\t$type\t$key\t$more"
+
+        companion object {
+            /** The columns of a [line]. */
+            fun of(p: List<String>) =
+                Seen(p[1].split(' ').filterTo(LinkedHashSet()) { it != "" }, p[2], p[4])
+        }
+    }
+
+    val seen = LinkedHashMap<String, Seen>()
+
     /** Everything that is declared, with or without annotations. */
     val declared = HashMap<String, IrDeclaration>()
 
@@ -41,6 +64,7 @@ internal class Annotations(files: List<IrFile>, private val host: IrClass) {
                     if (declaration is IrClass && declaration.isInsideCode()) return
                     keyOf(declaration)?.let { key ->
                         declared[key] = declaration
+                        seen[key] = seenOf(declaration)
                         val text = visible(declaration)
                         if (text != "") all[key] = Annotated(declaration, sha(text))
                         val values = (declaration as? IrClass)?.let(::defaults).orEmpty()
@@ -50,6 +74,48 @@ internal class Annotations(files: List<IrFile>, private val host: IrClass) {
                 }
             }
         for (f in files) f.acceptChildrenVoid(visitor)
+    }
+
+    private fun seenOf(d: IrDeclaration): Seen {
+        val field = (d as? IrProperty)?.backingField
+        val flags =
+            listOfNotNull(d, field)
+                .flatMap { it.annotations }
+                .filter { it.isForJvm() }
+                .mapTo(sortedSetOf()) { it.symbol.owner.parentAsClass.name.asString() }
+        val type =
+            when (d) {
+                is IrClass -> d.superTypes.joinToString("&", transform = ::full)
+                is IrFunction -> full(d.returnType)
+                is IrProperty -> (field?.type ?: d.getter?.returnType)?.let(::full).orEmpty()
+                else -> ""
+            }
+        val parameters = (d as? IrTypeParametersContainer)?.typeParameters.orEmpty()
+        val more =
+            listOfNotNull(
+                (d as? IrDeclarationWithVisibility)?.visibility?.name,
+                (d as? IrOverridableMember)?.modality ?: (d as? IrClass)?.modality,
+                "var".takeIf { d is IrProperty && d.isVar },
+                "lateinit".takeIf { d is IrProperty && d.isLateinit },
+                "const".takeIf { d is IrProperty && d.isConst },
+                "field".takeIf { field != null },
+                "value".takeIf { d is IrClass && d.isValue },
+                "fun".takeIf { d is IrClass && d.isFun },
+                "suspend".takeIf { d is IrFunction && d.isSuspend },
+            ) +
+                parameters.map { p ->
+                    val own =
+                        p.annotations
+                            .filter { it.isVisible() }
+                            .joinToString("", transform = ::oneLine)
+                    "<$own${p.name}:${p.superTypes.joinToString("&", transform = ::full)}>"
+                } +
+                (d as? IrFunction)?.parameters.orEmpty().map { p ->
+                    "(${p.name}:${full(p.type)}${if (p.defaultValue != null) "=" else ""})"
+                } +
+                // such as the classes of `@Throws`
+                d.annotations.filter { it.isForJvm() && it.arguments.isNotEmpty() }.map(::oneLine)
+        return Seen(flags, type, more.joinToString(" "))
     }
 
     private fun keyOf(d: IrDeclaration): String? =
@@ -83,17 +149,54 @@ internal class Annotations(files: List<IrFile>, private val host: IrClass) {
             }
 
     private fun text(x: IrAnnotationContainer) =
-        x.annotations.filter { it.isVisible() }.map { it.dump() }.sorted().joinToString("")
+        x.annotations
+            .filter { it.isVisible() }
+            .map { it.symbol.owner.parentAsClass.kotlinFqName.asString() to it.dump() }
+            // the order only counts for several of one class
+            .sortedBy { (name, _) -> name }
+            .joinToString("") { (_, all) -> all }
 
     companion object {
+        /** What reflection sees in the `<…>` of the superclass and the fields of [c]. */
+        fun typesIn(c: IrClass, real: (IrType) -> IrType): String =
+            (c.superTypes +
+                    c.declarations.mapNotNull { d ->
+                        ((d as? IrProperty)?.backingField ?: d as? IrField)?.type
+                    })
+                .filter { (it as? IrSimpleType)?.arguments?.isNotEmpty() == true }
+                .joinToString(";") { full(real(it)) }
+
+        /** With everything that the signature for Java depends on. */
+        private fun full(t: IrType): String {
+            if (t !is IrSimpleType) return "dyn"
+            val jvm =
+                t.annotations
+                    .filter { it.isForJvm() || it.isVisible() }
+                    .joinToString("") { oneLine(it) + " " }
+            val arguments =
+                t.arguments.map { a ->
+                    if (a is IrTypeProjection) a.variance.label + " " + full(a.type) else "*"
+                }
+            // a class that the update replaces has a mark in its name
+            val name =
+                (t.classifier as? IrTypeParameterSymbol)
+                    ?.owner
+                    ?.name
+                    ?.asString()
+                    ?.plus(if (t.isMarkedNullable()) "?" else "") ?: Keys.ty(t).replace("'", "")
+            return jvm +
+                name +
+                if (arguments.isEmpty()) "" else arguments.joinToString(",", "<", ">")
+        }
+
         /**
          * What has an annotation in [c], a class inside of code. Reflection still finds those of
          * members that it only inherits.
          */
         fun of(c: IrClass): IrDeclaration? =
-            (listOf(c) + c.declarations.filterNot { it.isFakeOverride }).find { d ->
-                partsOf(d).any { x -> x.annotations.any { it.isVisible() } }
-            }
+            (listOf(c) + c.declarations.filterNot { it.isFakeOverride }).find(::isRead)
+
+        fun isRead(d: IrDeclaration) = partsOf(d).any { x -> x.annotations.any { it.isVisible() } }
 
         /** Everything in [d] that can have annotations of its own. */
         fun partsOf(d: IrDeclaration): List<IrAnnotationContainer> =
@@ -138,6 +241,12 @@ internal class Annotations(files: List<IrFile>, private val host: IrClass) {
             val name = c.kotlinFqName.asString()
             return FOR_COMPILERS.any { name.startsWith(it) }
         }
+
+        private fun oneLine(x: IrConstructorCall) = x.dumpKotlinLike().replace(Regex("\\s+"), " ")
+
+        /** `@JvmField`, `@Transient`, `@JvmSuppressWildcards` and the like. */
+        private fun IrConstructorCall.isForJvm() =
+            symbol.owner.parentAsClass.packageFqName?.asString() == "kotlin.jvm"
 
         /** In front of the key of an annotation class, for its default values. */
         const val DEFAULTS = "defaults of "
@@ -208,6 +317,50 @@ internal fun Annotations.problems(
         }
     }
 }
+
+/**
+ * Where reflection goes on with what the installed app says about a type or a modifier.
+ *
+ * @param installed see [Annotations.seen]. What is missing there is new, or an older version of
+ *   Overdub has made the store build
+ * @return refusals, and notes where hardly anybody looks
+ */
+internal fun Annotations.changesSeen(
+    installed: Map<String, Annotations.Seen>,
+    isNew: (IrClass) -> Boolean,
+): Pair<List<String>, List<String>> {
+    val errors = ArrayList<String>()
+    val notes = ArrayList<String>()
+    for ((key, now) in seen) {
+        val old = installed[key] ?: continue
+        val d = declared.getValue(key)
+        if (d !is IrProperty && d !is IrSimpleFunction) continue
+        if (d.parentClassOrNull?.let(isNew) == true) continue
+        val name = "${loc(d)}: ${(d as IrDeclarationWithName).name}"
+        val flag =
+            ((old.flags - now.flags) + (now.flags - old.flags)).firstOrNull { it in LOOKED_AT }
+        when {
+            flag == "Transient" ->
+                errors.add(
+                    "$name got or lost @Transient, and serialization would still go by the " +
+                        "installed app. Undo that or ship a new store build"
+                )
+            old.type != now.type && Annotations.isRead(d) ->
+                errors.add(
+                    "$name had the type ${old.type}. Libraries such as Retrofit or Gson that " +
+                        "read its annotations would still see that one. Undo that or ship a new " +
+                        "store build"
+                )
+            old.type != now.type && d is IrProperty && d.parentClassOrNull?.isData == true ->
+                notes.add("$name had the type ${old.type}. Reflection, as in Gson, still sees that")
+            flag != null ->
+                notes.add("$name got or lost @$flag. Reflection still sees the installed app")
+        }
+    }
+    return errors to notes
+}
+
+private val LOOKED_AT = listOf("Transient", "JvmField", "JvmStatic", "JvmOverloads")
 
 /** `shop.Cart` for `fun shop.Cart.add(kotlin.Int):kotlin.Unit` */
 private fun classOf(key: String) =
