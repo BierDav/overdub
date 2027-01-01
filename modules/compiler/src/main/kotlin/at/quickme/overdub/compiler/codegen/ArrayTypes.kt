@@ -229,7 +229,7 @@ internal class ArraysInCode(private val module: IrModuleFragment) : IrVisitorVoi
                     // `x as Array<T>` and `all.isArrayOf<Shape>()`
                     val p = fn.typeParameters.getOrNull(i)?.takeIf { it.isReified }
                     val c = (t?.classifierOrNull as? IrClassSymbol)?.owner
-                    if (p != null && c != null && !c.isAny() && arraysOf.canBe(p))
+                    if (p != null && c != null && !c.isAny() && arraysOf.canBe(e, p))
                         add(
                             t.arrayShape()?.let { it.copy(depth = it.depth + 1) }
                                 ?: ArrayShape(1, c),
@@ -244,16 +244,23 @@ internal class ArraysInCode(private val module: IrModuleFragment) : IrVisitorVoi
 
 /** Which functions look at an array of their `reified T`. `x is T` alone is none. */
 private class ReifiedArrays {
-    private val known = HashMap<IrTypeParameter, Boolean>()
+    private val known = HashMap<Pair<IrElement, IrTypeParameter>, Boolean>()
 
-    /** Also true if the code of the function is not there, as for one of a library. */
-    fun canBe(p: IrTypeParameter): Boolean =
-        known.getOrPut(p) {
-            val fn = p.parent as IrFunction
-            fn.body == null || isIn(fn, p)
-        }
+    /**
+     * Whether the function that [call] calls does so with its type parameter [p]. Also true if its
+     * code is not there, as for one of a library.
+     */
+    fun canBe(call: IrFunctionAccessExpression, p: IrTypeParameter): Boolean {
+        val fn = call.symbol.owner
+        val body = fn.body ?: return true
+        val defaults =
+            fn.parameters
+                .filter { call.arguments[it.indexInParameters] == null }
+                .mapNotNull { it.defaultValue }
+        return (defaults + body).any { code -> known.getOrPut(code to p) { isIn(code, p) } }
+    }
 
-    private fun isIn(fn: IrFunction, p: IrTypeParameter): Boolean {
+    private fun isIn(code: IrElement, p: IrTypeParameter): Boolean {
         var found = false
         fun look(t: IrType?) {
             if (t !is IrSimpleType || found) return
@@ -261,8 +268,7 @@ private class ReifiedArrays {
                 found = true
             for (a in t.arguments) look(a.typeOrNull)
         }
-        // with the default values of its parameters
-        fn.acceptVoid(
+        code.acceptVoid(
             object : IrVisitorVoid() {
                 override fun visitElement(element: IrElement) {
                     when (element) {
@@ -283,7 +289,7 @@ private class ReifiedArrays {
                     for ((i, t) in e.typeArguments.withIndex()) {
                         look(t)
                         val to = own.getOrNull(i)?.takeIf { it.isReified } ?: continue
-                        if (t?.classifierOrNull == p.symbol && canBe(to)) found = true
+                        if (t?.classifierOrNull == p.symbol && canBe(e, to)) found = true
                     }
                 }
             }
