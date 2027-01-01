@@ -76,7 +76,7 @@ class FrozenAppTest {
                 .filter { it.groupValues[1].single().code == it.groupValues[2].length }
                 .map { Regex(it.groupValues[2].replace(1.toChar().toString(), "[A-Za-z]*")) }
         unpack(app)
-        val now = functions(Compiler.LIBRARIES.single(::isRuntime))
+        val now = functions(Compiler.runtime)
         val needed = now.filter { f ->
             val name = f.substringBefore('(')
             isInPlugin(name) || templates.any { it.matches(name) }
@@ -108,8 +108,7 @@ class FrozenAppTest {
             if (runtime.isDirectory)
                 runtime.walk().map { it.relativeTo(runtime).invariantSeparatorsPath }.toList()
             else ZipFile(runtime).use { zip -> zip.entries().toList().map { it.name } }
-        return Compiler.classLoader(runtime, Compiler.LIBRARIES.filterNot(::isRuntime)).use { loader
-            ->
+        return Compiler.classLoader(runtime, Compiler.LIBRARIES - Compiler.runtime).use { loader ->
             names
                 .filter { it.startsWith("at/quickme/overdub/") && it.endsWith("Kt.class") }
                 .flatMapTo(HashSet()) { name ->
@@ -152,17 +151,10 @@ class FrozenAppTest {
         }
 
     private fun run(update: File?): String =
-        Compiler.classLoader(classes, libraries()).use { loader ->
+        Compiler.classLoader(classes, Compiler.librariesWith(runtime)).use { loader ->
             update?.let { Compiler.install(loader, it.readBytes(), "sample.Host") }
             loader.loadClass("sample.AppKt").getMethod("result").invoke(null) as String
         }
-
-    /** Those of today, but with the runtime of the app. */
-    private fun libraries() = Compiler.LIBRARIES.map { if (isRuntime(it)) runtime else it }
-
-    private fun isRuntime(library: File) =
-        if (library.isDirectory) File(library, OVERDUB).exists()
-        else ZipFile(library).use { it.getEntry(OVERDUB) != null }
 
     private fun describe(source: String, manifest: File, out: File, plugin: String) {
         compile(
@@ -180,7 +172,9 @@ class FrozenAppTest {
         out: File,
         plugin: String,
         vararg options: Pair<String, String>,
-    ) = Build(source).compile(out, *options, plugin = plugin, libraries = libraries())
+    ) =
+        Build(source)
+            .compile(out, *options, plugin = plugin, libraries = Compiler.librariesWith(runtime))
 
     private fun unpack(app: App) {
         // The tests run at the same time, and two of them need the same app.
@@ -228,8 +222,6 @@ class FrozenAppTest {
     }
 
     private companion object {
-        const val OVERDUB = "at/quickme/overdub/Overdub.class"
-
         /** Something of each kind of code that has an entry point or a call of its own. */
         fun app(new: Boolean): String {
             fun either(a: String, b: String) = if (new) b else a

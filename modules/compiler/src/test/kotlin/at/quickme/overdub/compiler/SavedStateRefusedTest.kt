@@ -72,7 +72,7 @@ class SavedStateRefusedTest {
         val (old, new) = versions(app(code))
         val app = Modules(old)
         app.compileHost()
-        app.forgetSavedEntries()
+        if (!Compiler.isReleased) app.forgetSavedEntries()
         return app.tryUpdate(new).also { assertNotEquals("", it, "not refused: $code") }
     }
 
@@ -82,8 +82,9 @@ class SavedStateRefusedTest {
         assertContains(reason, "App.kt:")
         val (old, new) = versions(app(code))
         if (!isOldOnly) assertContains(refusal(old, new), what)
-        // it runs, and no note says that an entry could be a problem
-        else assertFalse("Android cannot" in assertUpdateMatchesNative(old, new))
+        // Only a new store build can also run the update that saves the entry.
+        else if (!Compiler.isReleased)
+            assertFalse("Android cannot" in assertUpdateMatchesNative(old, new))
     }
 
     @Test
@@ -244,7 +245,7 @@ class SavedStateRefusedTest {
         assertUpdateMatchesNative(old, new)
         val app = Modules(old)
         app.compileHost()
-        app.forgetSavedEntries()
+        if (!Compiler.isReleased) app.forgetSavedEntries()
         val report = app.compileUpdate(new)
         assertContains(report, "note: App.kt:10: Android cannot keep an entry of Mode")
     }
@@ -306,7 +307,7 @@ class SavedStateRefusedTest {
             """
         val app = Build(app("a"))
         app.compileHost()
-        app.forgetSavedEntries()
+        if (!Compiler.isReleased) app.forgetSavedEntries()
         val reason = app.compilePatch(app("b"), full = true, expectSuccess = false)
         assertContains(reason, "set saves a value of Mode, which the update adds or changes")
     }

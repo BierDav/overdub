@@ -1,8 +1,14 @@
 package at.quickme.overdub.compiler
 
+import java.io.File
+import java.io.NotSerializableException
+import java.lang.reflect.InvocationTargetException
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertNull
 
 /** Android saves the state of an app with the serialization of Java. */
 class SavedEntriesTest {
@@ -22,6 +28,23 @@ class SavedEntriesTest {
             .trimIndent()
 
     private fun program(code: String) = versions("// MODULE: app()\n$enums\n" + code.trimIndent())
+
+    /** The released runtime cannot serialize an interpreted enum entry, even within one update. */
+    private fun cannotSave(old: String, new: String) {
+        val app = Modules(old)
+        app.compileHost()
+        app.compileUpdate(new)
+        val runtime = File(Compiler.released("overdub-runtime-jvm"))
+        app.loader(app.host, Compiler.librariesWith(runtime)).use { loader ->
+            assertNull(Compiler.install(loader, app.update.readBytes(), "sample.Host"))
+            val result = loader.loadClass("sample.AppKt").getMethod("result")
+            val failure = assertFailsWith<InvocationTargetException> { result.invoke(null) }
+            assertEquals(
+                "at.quickme.overdub.IOC",
+                assertIs<NotSerializableException>(failure.cause).message,
+            )
+        }
+    }
 
     @Test
     fun `a new class can use the comparable bridge without serialization`() {
@@ -48,9 +71,15 @@ class SavedEntriesTest {
         val app = Modules(old)
         app.compileHost()
         app.compileUpdate(first)
-        val before = requireNotNull(app.saved()).substringBefore('\n')
+        val before = app.saved()?.substringBefore('\n')
         app.compileUpdate(sources("\"b\"")[1])
         val after = app.saved()
+        if (Compiler.isReleased) {
+            assertNull(before)
+            assertNull(after)
+            return
+        }
+        requireNotNull(before)
         kotlin.test.assertTrue(after?.substringBefore('\n') != before || " sample.New" in after)
     }
 
@@ -66,6 +95,7 @@ class SavedEntriesTest {
             }
             """
             )
+        if (Compiler.isReleased) return cannotSave(old, new)
         val app = Modules(old)
         app.compileHost()
         app.compileUpdate(new)
@@ -97,6 +127,7 @@ class SavedEntriesTest {
                 }
                 """
             )
+        if (Compiler.isReleased) return cannotSave(old, new)
         assertUpdateMatchesNative(old, new)
     }
 
@@ -117,6 +148,7 @@ class SavedEntriesTest {
                 }
                 """
             )
+        if (Compiler.isReleased) return cannotSave(old, new)
         val app = Modules(old)
         app.compileHost()
         app.compileUpdate(new)
@@ -149,6 +181,7 @@ class SavedEntriesTest {
                 """
                     .trimIndent()
             )
+        if (Compiler.isReleased) return cannotSave(old, new)
         assertUpdateMatchesNative(old, new)
     }
 
@@ -164,6 +197,15 @@ class SavedEntriesTest {
             )
         val app = Modules(old)
         app.compileHost()
+        if (Compiler.isReleased) {
+            val reason = app.compileUpdate(new, expectSuccess = false)
+            assertContains(reason, "App.kt:18:")
+            assertContains(
+                reason,
+                "native API not in this app build: bridge:|java.io.Serializable|kotlin.Comparable|sample.Named",
+            )
+            return
+        }
         assertContains(app.compileUpdate(new), "Page is Serializable")
         val result = app.run(app.host, app.update)
         assertContains(result, "java.io.NotSerializableException: sample.Page")
@@ -197,7 +239,9 @@ class SavedEntriesTest {
                 "enum class Size { S<<|, M>> }",
                 "enum class Size { S<<|, M, L>> }",
             )
-        assertEquals(updates.size, updates.mapNotNull { saved(it) }.toSet().size)
+        val markers = updates.map { saved(it) }
+        if (Compiler.isReleased) markers.forEach { assertNull(it) }
+        else assertEquals(updates.size, markers.filterNotNull().toSet().size)
         // the next update, which still has the new entry
         assertEquals(
             saved("enum class Size { S<<|, M>> }"),
@@ -221,6 +265,7 @@ class SavedEntriesTest {
                 """
                     .trimIndent()
         val (old, first) = versions(program(1))
+        if (Compiler.isReleased) return cannotSave(old, first)
         val app = Modules(old)
         app.compileHost()
         app.compileUpdate(first)

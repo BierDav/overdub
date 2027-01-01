@@ -20,8 +20,7 @@ internal object Compiler {
      * them in another way. With `-Poverdub.otherPlugin=released` it is a version that is out.
      */
     val OTHER_PLUGIN: String by lazy {
-        if (System.getProperty("overdub.otherPlugin") == "released") released("overdub-compiler")
-        else withOtherHashes()
+        if (isReleased) released("overdub-compiler") else withOtherHashes()
     }
 
     /** A JAR of the version that is out, see `unpackReleased` in the build script. */
@@ -47,6 +46,9 @@ internal object Compiler {
         check(changed == 1) { "the hash function is somewhere else now" }
         return other.path
     }
+
+    /** The published plugin lacks support for saving enum entries. The rehashed plugin has it. */
+    val isReleased = System.getProperty("overdub.otherPlugin") == "released"
 
     /** Lets another plugin make all store builds. Every update has to be the same as without. */
     val hasOtherPlugin: Boolean = System.getProperty("overdub.otherPlugin", "false") != "false"
@@ -144,6 +146,17 @@ internal object Compiler {
         options.flatMap { (name, value) ->
             listOf("-P", "plugin:$plugin:$name=$value")
         }
+
+    /** The test classpath may have the runtime as classes or as a jar. */
+    val runtime by lazy {
+        val name = "at/quickme/overdub/Overdub.class"
+        LIBRARIES.single { library ->
+            if (library.isDirectory) File(library, name).exists()
+            else JarFile(library).use { it.getEntry(name) != null }
+        }
+    }
+
+    fun librariesWith(runtime: File) = LIBRARIES.map { if (it == this.runtime) runtime else it }
 
     fun classLoader(classes: File, libraries: List<File> = LIBRARIES) =
         URLClassLoader(
