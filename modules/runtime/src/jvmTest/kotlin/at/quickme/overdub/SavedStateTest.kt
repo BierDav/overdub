@@ -175,6 +175,7 @@ class SavedStateTest {
     fun `Android 9 fragments have already taken their state from the activity`() {
         val saved =
             Bundle().apply {
+                putBundle("savedInstanceState", Bundle().apply { putString("form", "stale") })
                 putBundle("viewRegistryState", Bundle())
                 putBundle("registryState", Bundle())
                 putString("state", "metadata")
@@ -188,7 +189,8 @@ class SavedStateTest {
         process("").onActivityCreated(activity, state)
         assertEquals(null, panel.mSavedViewRegistryState)
         assertEquals(null, panel.mSavedViewState)
-        assertEquals(setOf("state"), saved.keySet())
+        assertEquals(setOf("state", "savedInstanceState"), saved.keySet())
+        assertEquals(emptySet(), saved.getBundle("savedInstanceState")!!.keySet())
     }
 
     private companion object {

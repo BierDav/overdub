@@ -147,6 +147,11 @@ private class SavedState(private val version: String) {
                 if (panel == null) continue
                 val state = saved.get(panel) ?: continue
                 fragment(state)
+                // FragmentStateManager has already provided a non-null bundle to distinguish
+                // restoration from the first creation. Without it a parent can add children twice.
+                bundle
+                    .getMethod("putBundle", String::class.java, bundle)
+                    .invoke(state, "savedInstanceState", bundle.getConstructor().newInstance())
                 views.set(panel, null)
                 registry.set(panel, null)
             }
