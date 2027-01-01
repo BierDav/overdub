@@ -19,14 +19,13 @@ internal class ReleasedFailures : InvocationInterceptor {
         invocation: Invocation<Void?>,
         method: ReflectiveInvocationContext<Method>,
         context: ExtensionContext,
-    ) = check(invocation, context.requiredTestClass, method.executable.name)
+    ) = check(invocation, context, method.executable.name)
 
     override fun interceptDynamicTest(invocation: Invocation<Void?>, context: ExtensionContext) =
-        check(invocation, context.requiredTestClass, context.displayName)
+        check(invocation, context, context.displayName)
 
-    private fun check(invocation: Invocation<Void?>, type: Class<*>, test: String) {
-        val known =
-            if (!isReleased) null else LIST.find { it.type == type.simpleName && it.test == test }
+    private fun check(invocation: Invocation<Void?>, context: ExtensionContext, test: String) {
+        val known = if (isReleased) find(context, test) else null
         if (known == null) {
             invocation.proceed()
             return
@@ -37,11 +36,19 @@ internal class ReleasedFailures : InvocationInterceptor {
         if (known.text !in failure.toString()) throw failure
     }
 
+    /** A test that a `@TestFactory` makes has no class itself, only what it is in. */
+    private fun find(context: ExtensionContext, test: String): Entry? {
+        val type =
+            generateSequence(context) { it.parent.orElse(null) }
+                .firstNotNullOf { it.testClass.orElse(null) }
+        return LIST.find { it.type == type.simpleName && it.test == test }
+    }
+
     companion object {
         private const val FILE = "released-failures.txt"
         private val isReleased = System.getProperty("overdub.otherPlugin") == "released"
 
-        val LIST: List<Entry> =
+        val LIST: List<Entry> by lazy {
             checkNotNull(ReleasedFailures::class.java.getResource("/$FILE"))
                 .readText()
                 .lines()
@@ -50,5 +57,6 @@ internal class ReleasedFailures : InvocationInterceptor {
                     val (type, test, text) = it.split(" > ", ": ", limit = 3)
                     Entry(type, test, text)
                 }
+        }
     }
 }
