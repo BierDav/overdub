@@ -759,12 +759,13 @@ internal fun FnGen.richFn(e: IrRichFunctionReference, w: Int): Int {
         br,
         d,
         e.reflectionTargetSymbol?.let {
-            Keys.fn(it.owner as IrFunction) +
-                "~" +
-                fn.parameters.size +
-                (if (e.hasUnitConversion) "u" else "") +
-                (if (e.hasSuspendConversion) "s" else "") +
-                (if (e.hasVarargConversion) "v" else "")
+            adaptedKey(
+                it.owner as IrFunction,
+                fn.parameters.size,
+                e.hasUnitConversion,
+                e.hasSuspendConversion,
+                e.hasVarargConversion,
+            )
         },
     )
     if (sam == null) return d
@@ -887,8 +888,13 @@ internal fun FnGen.localFn(fn: IrFunction): GFn {
     return r
 }
 
+/**
+ * Kotlin 2.4 makes these from source code. From Kotlin 2.5 there is a [richFn] for each of them,
+ * which also names the function behind an adapted one.
+ */
 internal fun FnGen.fnRef(e: IrFunctionReference, w: Int): Int {
     val fn = e.symbol.owner
+    noArrayWithInit(fn)
     val n = fn.parameters.size
     val bound = (0 until n).filter { e.arguments.getOrNull(it) != null }
     val br = bound.map { i ->
@@ -905,9 +911,80 @@ internal fun FnGen.fnRef(e: IrFunctionReference, w: Int): Int {
         br,
         d,
         (0 until e.typeArguments.size).map { e.typeArguments[it]?.let { t -> subst(t) } },
-        true,
+        adaptedKey(e, fn) ?: Keys.fn(fn),
     )
     return d
+}
+
+/**
+ * `::Array` with a start value for each element. The bridge for it would need the type of the
+ * elements, and without one the store build ends in an internal error of Kotlin 2.4.
+ */
+private fun noArrayWithInit(fn: IrFunction) {
+    val made = (fn as? IrConstructor)?.parentAsClass ?: return
+    val type = made.defaultType
+    if (fn.parameters.size != 2 || !type.isArray() && !type.isPrimitiveArray()) return
+    no(
+        "the reference to the array constructor ${made.name} does not work with Kotlin 2.4. Use a " +
+            "lambda such as { size, init -> ${made.name}(size, init) }, or Kotlin 2.5"
+    )
+}
+
+/**
+ * For a reference that leaves out a default value, a `vararg` or the result, or that suspends
+ * although its function does not. Kotlin 2.4 puts a local function around it, so two of them in
+ * different functions would not be equal. The key has the same form as the one in [richFn].
+ */
+private fun FnGen.adaptedKey(e: IrFunctionReference, adapter: IrFunction): String? {
+    if (e.origin != IrStatementOrigin.ADAPTED_FUNCTION_REFERENCE) return null
+    val target = e.reflectionTarget?.owner ?: return null
+    return adaptedKey(
+        target,
+        adapter.parameters.size,
+        adapter.returnType.isUnit() && !target.returnType.isUnit(),
+        adapter.isSusp && !target.isSusp,
+        passesElements(adapter, target),
+    )
+}
+
+private fun adaptedKey(
+    target: IrFunction,
+    parameters: Int,
+    dropsResult: Boolean,
+    suspends: Boolean,
+    hasVararg: Boolean,
+) =
+    Keys.fn(target) +
+        "~" +
+        parameters +
+        (if (dropsResult) "u" else "") +
+        (if (suspends) "s" else "") +
+        (if (hasVararg) "v" else "")
+
+/**
+ * Whether [adapter] calls [target] with single values for its `vararg`, and not with an array.
+ * Without any value the argument is missing, as it is if the `vararg` has a default value.
+ */
+private fun FnGen.passesElements(adapter: IrFunction, target: IrFunction): Boolean {
+    fun isSingle(i: Int, p: IrValueParameter, a: IrExpression?) =
+        if (a == null) p.varargElementType != null && g.defaultOwner(target, i) == null
+        else a is IrVararg && a.elements.any { it !is IrSpreadElement }
+    var found = false
+    adapter.body?.acceptVoid(
+        object : IrVisitorVoid() {
+            override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
+
+            override fun visitFunctionAccess(expression: IrFunctionAccessExpression) {
+                if (expression.symbol == target.symbol)
+                    found =
+                        target.parameters.withIndex().any { (i, p) ->
+                            isSingle(i, p, expression.arguments[i])
+                        }
+                super.visitFunctionAccess(expression)
+            }
+        }
+    )
+    return found
 }
 
 private fun FnGen.refClosure(
@@ -916,7 +993,7 @@ private fun FnGen.refClosure(
     br: List<Pair<Int, Int>>,
     d: Int,
     targs: List<IrType?>,
-    named: Boolean,
+    key: String?,
 ) {
     val n = fn.parameters.size
     val un = (0 until n) - bound.toSet()
@@ -959,7 +1036,7 @@ private fun FnGen.refClosure(
     x.conv(rk.first, rk.second, rk.first, 0)
     if (fn !is IrConstructor && fn.returnType.isUnit()) x.emit(Op.RTU) else x.emit(Op.RTO, rk.first)
     x.finish()
-    closure(d, r, br + capRegs(caps), un.size, fn.isSusp, if (named) Keys.fn(fn) else null)
+    closure(d, r, br + capRegs(caps), un.size, fn.isSusp, key)
     top = maxOf(m, d + 1)
 }
 
@@ -976,10 +1053,10 @@ internal fun FnGen.propRef(e: IrPropertyReference, w: Int): Int {
     }
     val b = alloc(2)
     val ar = n - bound.size
-    if (gt != null) refClosure(gt, bound, br, b, emptyList(), true)
+    if (gt != null) refClosure(gt, bound, br, b, emptyList(), Keys.fn(gt))
     else no("property reference without getter")
     val st = e.setter?.owner
-    if (st != null) refClosure(st, bound, br, b + 1, emptyList(), false) else emit(Op.NUL, b + 1)
+    if (st != null) refClosure(st, bound, br, b + 1, emptyList(), null) else emit(Op.NUL, b + 1)
     val r = d(w)
     f.add(Op.PREF)
     f.add(r)

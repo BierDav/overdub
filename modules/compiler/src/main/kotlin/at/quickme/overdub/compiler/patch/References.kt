@@ -238,10 +238,24 @@ internal class References(
 
         override fun visitCallableReference(expression: IrCallableReference<*>) {
             // `by` has one, too, but only the delegate gets it
-            if (expression.origin != IrStatementOrigin.PROPERTY_REFERENCE_FOR_DELEGATE)
-                add(expression, expression.symbol.owner as? IrDeclaration)
+            if (expression.origin != IrStatementOrigin.PROPERTY_REFERENCE_FOR_DELEGATE) {
+                // Kotlin 2.4 puts a local function around an adapted one
+                val target = (expression as? IrFunctionReference)?.reflectionTarget
+                add(expression, (target ?: expression.symbol).owner as? IrDeclaration)
+            }
             super.visitCallableReference(expression)
         }
+
+        override fun visitBlock(expression: IrBlock) {
+            val reference = expression.withoutAdapter()
+            if (reference === expression) return super.visitBlock(expression)
+            // the default values that the adapter fills in, as in [visitRichFunctionReference]
+            with(compared = false) { visitAdapter(expression) }
+            reference.acceptVoid(this)
+        }
+
+        private fun visitAdapter(block: IrBlock) =
+            block.statements.dropLast(1).forEach { it.acceptVoid(this) }
 
         override fun visitRichFunctionReference(expression: IrRichFunctionReference) {
             val target = expression.reflectionTargetSymbol?.owner as? IrDeclaration
@@ -263,8 +277,11 @@ internal class References(
             val isJava =
                 expression.operator == IrTypeOperator.SAM_CONVERSION &&
                     expression.typeOperand.isJava()
-            if (isJava) expression.argument.acceptChildrenVoid(this)
-            else super.visitTypeOperator(expression)
+            if (!isJava) return super.visitTypeOperator(expression)
+            val reference = expression.argument.withoutAdapter()
+            // the adapter can still fill in a default value with a reference
+            if (reference !== expression.argument) visitAdapter(expression.argument as IrBlock)
+            reference.acceptChildrenVoid(this)
         }
 
         override fun visitFunctionAccess(expression: IrFunctionAccessExpression) {
@@ -278,6 +295,13 @@ internal class References(
         }
     }
 }
+
+/** Kotlin 2.4 has a block with the local function around an adapted reference and the reference. */
+private fun IrExpression.withoutAdapter(): IrExpression =
+    (this as? IrBlock)
+        ?.takeIf { it.origin == IrStatementOrigin.ADAPTED_FUNCTION_REFERENCE }
+        ?.statements
+        ?.lastOrNull() as? IrExpression ?: this
 
 private fun defaultOf(f: IrFunction, i: Int): IrElement? =
     (listOf(f) + (f as? IrSimpleFunction)?.allOverridden().orEmpty()).firstNotNullOfOrNull {

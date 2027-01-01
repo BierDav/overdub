@@ -61,6 +61,99 @@ class ReferencesTest {
         }
     }
 
+    /** Such a function type leaves out a default value, a `vararg` or the result. */
+    @Test
+    fun `a reference that is adapted to its type`() {
+        for (on in
+            listOf(
+                "fun on() = 1",
+                "fun on(n: Int = 1) {}",
+                "fun on(vararg n: Int) {}",
+                "fun on(n: Int = 1) = n",
+            )) {
+            val app =
+                """
+                fun reg(f: () -> Unit) { all.add(f) }
+                fun removeListener(f: () -> Unit) { all.remove(f) }
+                class Screen {
+                    $on
+                    fun start(): String { reg(this::on); return "a" }
+                    fun stop(): String { removeListener(this::on); return "b" }
+                }
+                fun result() = Screen().run { start() + stop() + all.size }
+                """
+            assertEqual(app, "\"b\"", "\"c\"")
+            assertEqual(app, "\"a\"", "\"c\"")
+            assertEqual(app, "return \"", "return \"x")
+        }
+    }
+
+    /** A native build does not find it either: each `Runnable` is another object. */
+    @Test
+    fun `an adapted reference as an object from Java`() {
+        val app =
+            """
+            class Screen {
+                fun on() = 1
+                init { all.add(Runnable(this::on)) }
+                fun stop(): String { all.remove(Runnable(this::on)); return "b" }
+            }
+            fun result() = Screen().run { stop() + all.size }
+            """
+        assertEqual(app, "\"b\"", "\"c\"")
+    }
+
+    /** It calls `save` with the default value, and `stop` looks for an equal one. */
+    @Test
+    fun `a default value behind an adapted reference as an object from Java`() {
+        val app =
+            """
+            fun other() {}
+            fun save(f: Any = ::other) = all.add(f)
+            fun start(): String { Runnable(::save).run(); return "a" }
+            fun stop(): String { all.remove(::other); return "b" }
+            fun result() = start() + stop() + all.size
+            """
+        assertEqual(app, "\"b\"", "\"c\"")
+    }
+
+    /** What the constructor takes if the caller leaves it out is not what `remove` looks for. */
+    @Test
+    fun `a default value behind an adapted reference`() {
+        fun app(mark: String) =
+            """
+            $BUS
+            fun other() {}
+            class Box(val f: Any = ::other)
+            fun make(f: () -> Box): Any = f
+            fun start(): String { all.add(::other); return "a" }
+            fun stop(): String { all.remove(make(::Box)); return "$mark" }
+            fun result() = start() + stop() + all.size
+            """
+        val build = Build(app("b"))
+        build.compileHost()
+        val report = build.compilePatch(app("c"))
+        assertContains(report, "the reference to other is not equal")
+        assertFalse("warning" in report, report)
+    }
+
+    /** Another module can make a reference to `HashSet.add` as well, so `start` has to stay. */
+    @Test
+    fun `an adapted reference to a function of a library`() {
+        fun app(more: String) =
+            """
+            val names = HashSet<String>()
+            class Screen {
+                fun on() {}
+                fun start(): String { all.add(this::on); listOf("a").forEach($more); return "a" }
+                fun stop(): String { all.remove(this::on); return "b" }
+            }
+            fun result() = Screen().run { start() + stop() + all.size }
+            """
+        assertWarns(app("names::add"), "\"b\"", "\"c\"")
+        assertEqual(app("{ names.add(it) }"), "\"b\"", "\"c\"")
+    }
+
     @Test
     fun `inline functions and default values belong to the caller`() {
         fun app(helpers: String, stop: String = "unreg()") =
