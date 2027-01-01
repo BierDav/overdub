@@ -38,7 +38,7 @@ There is no JavaScript engine, no second heap and no downloaded native code. If 
 
 ## Use it in an app
 
-The CLI can have Gradle find the app and check the setup. Make the matching plugin and dependencies available in your repositories first, as described below.
+Use the same version of the CLI and the Gradle plugin. The CLI can have Gradle find the app and check the setup. Make the plugin and dependencies available in your repositories first, as described below.
 
 ```sh
 overdub init --dry-run --release 1.4.0
@@ -207,7 +207,7 @@ The plugin generates `OverdubApp` in the module with `release`. The app needs on
 ```kotlin
 import at.quickme.overdub.app.OverdubApp
 
-// Before anything else, such as at the beginning of Application.onCreate() on Android
+// Before anything else. On Android, call this at the start of Application.onCreate().
 OverdubApp.start(noBackupFilesDir.path)
 
 @Composable
@@ -216,6 +216,8 @@ fun Root() {
     App()
 }
 ```
+
+On Android, `attachBaseContext` is too early for Overdub to watch how activities save and restore state. In the activity's saved state, Overdub reserves `at.quickme.overdub.version`. Leave keys starting with `android:` to Android.
 
 `start` installs the stored update and asks the server for the next one in the background, once per process. On Android, the manifest of the **release** build needs `<uses-permission android:name="android.permission.INTERNET" />`, and no update can add it later. All processes of an app can call it, for example one for push messages. If your desktop app hands links to a window that is already open, do that before `start`: a process that ends without `confirm()` counts as a start that did not work, and after two or three of them the update is gone. The new update is used from the next start on. Pass a folder that stays: `noBackupFilesDir` on Android, Application Support on iOS. On iOS, Overdub leaves its files out of the backup.
 
@@ -272,8 +274,9 @@ The app in the store trusts exactly the keys that it was built with. Nobody can 
 - **The file has to be in a second place.** With `--server`, the [deployment server](server/README.md#the-signing-keys) stores it and it is in every backup of its database. The server cannot open it. You then need a sign-in to the console that works without this computer. Without a server, put the file where your backups are, for example into a private repository. Not into a public one.
 - **Type a code only into the `overdub` command,** never into a web page, also not into the console.
 - **Before each store release,** run `overdub key check` in the app project. Add `--server` to check the copy there. The first code opens the signing key and checks that its backup key is still in the copy. Try the second code separately with `overdub key check --backup-key`. Before the first upload, try both on another computer you trust, using the copy from the second place.
-- **Check the keys in the build.** The command compares the public keys in the copy, in order, with a plain `publicKeys` list in the build file and the newest kept release. A mismatch fails the check. If the keys come from a property or another expression, the command cannot read them from the build file. After `overdub release`, compare the keys it prints or the lines in `overdub/<release>/keys` with the `public` lines in the copy. Always check the exact release you plan to upload. The command can pick the wrong release if several apps share a project, if a version contains a long timestamp such as `20270101090000`, or if you use names such as `1.0beta1` instead of `1.0-beta.1`.
-- **After `key next`,** put its new list in the build file. With a plain list, the check warns if the newest release still trusts the signing key and the backup key is new. With keys from a property, the check can fail until you keep the new release. Run it again after `overdub release` and resolve any difference before uploading. Keep older copies and their codes for older releases. A check of an older copy fails when the build file has moved on. If the backup key is in a separate file, only `--backup-key` with its own code proves that it opens.
+- **Resolve every warning, even if `key check` succeeds.** It compares plain `publicKeys` lists and the newest release it finds with the copy. It can miss keys from variables, Gradle properties, convention plugins or deeply nested modules. It can pick the wrong app or release, for example if you change how you number releases or use names like `20270101090000` or `1.0beta1`.
+- **Before uploading,** run `overdub release` with the same commit and Gradle properties as the store build. Open `overdub/<release>/keys` for the exact release you are uploading. Its two keys must match the values on the `public` lines in your copy of `overdub.keys`, in order. The signing key comes first, the backup key second.
+- **After `key next`,** put its new list in the build file. With a plain list, the check warns if the newest release still trusts the signing key and the backup key is new. With keys from a property, the check can fail until you keep the new release. Run it again after `overdub release` and resolve any difference before uploading. Keep older copies and their codes for older releases. An older copy can fail the check against a newer build file. If the backup key is in a separate file, only `--backup-key` with its own code proves that it opens.
 - **You have keys already,** maybe only one, in an app that is out? Nothing in the app has to change:
 
   ```sh
@@ -391,6 +394,8 @@ Two things are there for it. Without the server they do nothing:
 OverdubApp.start(directory, groups = setOf("staff"))
 Updates.signal("checkout-done") // pause if this comes less often with the update
 ```
+
+**For the store's privacy forms.** When the deployment server asks for a check-in, it gets the build ID, platform and a random installation ID that stays the same across store releases. The app reports which update runs and whether it has worked, the last update it went back from, group names and counts for each signal and update. For the last crash while an update was running, it sends the update number, exception types and stack trace without exception messages. Keep personal information out of group and signal names. A folder of static files gets no check-in.
 
 ### If an update does not work
 

@@ -278,6 +278,7 @@ primitives:
       - server/
       - modules/cli/src/main/kotlin/at/quickme/overdub/cli/DeploymentServer.kt
     docs:
+      - README.md
       - server/README.md
       - docs/proposals/rollouts.md
     adrs:
