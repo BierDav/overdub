@@ -290,6 +290,8 @@ class UpdateTest {
         assertEquals(0, result.statusCode, result.output)
         assertContains(result.output, keys.joinToString(", "))
         assertEquals(1, result.output.split("overdub key check").size - 1)
+        File(folder, "keys").writeText("")
+        assertContains(invoke().output, "recorded no public keys")
         wrapper.appendText("exit 1\n")
         assertFalse("overdub key check" in invoke().output)
     }

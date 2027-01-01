@@ -21,11 +21,11 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 
-class KeyCommandTest {
-    private val dir = kotlin.io.path.createTempDirectory("overdub-keys").toFile()
-    private val key = File(dir, "overdub.key")
-    private val backup = File(dir, "overdub.backup.key")
-    private val copy = File(dir, "overdub.keys")
+internal abstract class KeyProject {
+    protected val dir = kotlin.io.path.createTempDirectory("overdub-keys").toFile()
+    protected val key = File(dir, "overdub.key")
+    protected val backup = File(dir, "overdub.backup.key")
+    protected val copy = File(dir, "overdub.keys")
 
     @AfterTest
     fun clean() {
@@ -33,7 +33,7 @@ class KeyCommandTest {
     }
 
     /** Somebody who keeps the codes that they see, and types [answers] before those. */
-    private inner class Owner(vararg answers: String?) : Terminal {
+    protected inner class Owner(vararg answers: String?) : Terminal {
         val codes = mutableListOf<String>()
         val questions = mutableListOf<String>()
         var shown = ""
@@ -52,21 +52,33 @@ class KeyCommandTest {
         }
     }
 
-    private fun run(owner: Terminal, vararg arguments: String) = overdub {
+    protected fun run(owner: Terminal, vararg arguments: String) = overdub {
         owner
     }
         .test(arguments.toList())
 
-    private fun publicKeys(output: String) = KEY.findAll(output).map { it.value }.toList()
+    protected fun publicKeys(output: String) = KEY.findAll(output).map { it.value }.toList()
 
-    private fun release(vararg keys: String) {
-        val folder = File(dir, "overdub/1.4.0").apply { mkdirs() }
+    protected fun release(vararg keys: String) {
+        kept("1.4.0", keys.toList())
+    }
+
+    protected fun kept(name: String, keys: List<String>, module: File = dir) {
+        val folder = File(module, "overdub/$name").apply { mkdirs() }
         File(folder, "desktop.manifest").writeText("H\thost\n")
         File(folder, "keys").writeText(keys.joinToString("\n"))
     }
 
-    private fun at(vararg more: String) = arrayOf("--file", copy.path, "--project", dir.path, *more)
+    protected fun at(vararg more: String) =
+        arrayOf("--file", copy.path, "--project", dir.path, *more)
 
+    private companion object {
+        val CODE = Regex("([0-9A-Z]{4}-){6}[0-9A-Z]{4}")
+        val KEY = Regex("[A-Za-z0-9+/]{87}=")
+    }
+}
+
+internal class KeyCommandTest : KeyProject() {
     @Test
     fun `keygen makes keys that come back with the file and a code alone`() {
         val owner = Owner()
@@ -296,225 +308,6 @@ class KeyCommandTest {
         )
     }
 
-    /** A store build with other keys never takes an update, and nobody can correct that later. */
-    @Test
-    fun `a check compares the keys of the next store build`() {
-        val owner = Owner()
-        val (first, second) = publicKeys(run(owner, "keygen", key.path).output)
-        val (trial, other) = List(2) { SigningKey(newKeyPair().private).publicKey }
-        val buildFile = File(dir, "build.gradle.kts")
-        fun build(vararg keys: String) =
-            buildFile.writeText("publicKeys = listOf(${keys.joinToString { "\"$it\"" }})")
-        fun check() = run(Owner(owner.codes[0]), "key", "check", *at())
-        fun checkBackup() = run(Owner(owner.codes[1]), "key", "check", "--backup-key", *at())
-
-        // before the first release, and with one that has the right keys
-        repeat(2) {
-            for (wrong in
-                listOf(
-                    listOf(trial, other),
-                    listOf(trial),
-                    listOf(first),
-                    listOf(first, other),
-                    listOf(second, first),
-                    listOf(first, second, trial),
-                )) {
-                build(*wrong.toTypedArray())
-                val checked = check()
-                assertEquals(1, checked.statusCode, "$wrong: ${checked.output}")
-                assertContains(checked.output, "The next store release would trust other keys")
-            }
-            build(trial, other)
-            val backupOnly = checkBackup()
-            assertEquals(1, backupOnly.statusCode, backupOnly.output)
-            assertContains(backupOnly.output, "The next store release would not trust this key")
-            build(first, second)
-            for (good in listOf(check(), checkBackup())) {
-                assertEquals(0, good.statusCode, good.output)
-                assertFalse("ther keys" in good.output, good.output)
-            }
-            release(first, second)
-        }
-
-        // A corrected build file cannot change a release that was already built.
-        val wrong = File(dir, "overdub/1.5.0").apply { mkdirs() }
-        File(wrong, "desktop.manifest").writeText("H\tnew\n")
-        val saved = File(wrong, "keys")
-        for (different in
-            listOf(
-                listOf(trial, other),
-                listOf(second, first),
-                listOf(first, trial),
-                listOf(first),
-            )) {
-            saved.writeText(different.joinToString("\n"))
-            val checked = check()
-            assertEquals(1, checked.statusCode, checked.output)
-            assertContains(checked.output, "overdub/1.5.0/keys")
-            for (key in different + listOf(first, second)) assertContains(checked.output, key)
-        }
-    }
-
-    /** A property can hide a mismatch until the keys of the release are recorded. */
-    @Test
-    fun `a check without keys in the build file looks at the newest release`() {
-        val owner = Owner()
-        val keys = publicKeys(run(owner, "keygen", key.path).output)
-        fun check() = run(Owner(owner.codes[0]), "key", "check", *at())
-        fun release(name: String, app: String = "", vararg keys: String) {
-            val folder = File(dir, "${app}overdub/$name").apply { mkdirs() }
-            File(folder, "desktop.manifest").writeText("H\t$name\n")
-            File(folder, "keys").writeText(keys.joinToString("\n"))
-        }
-        val trial = SigningKey(newKeyPair().private).publicKey
-        release("1.9.0", keys = keys.toTypedArray())
-        release("1.10.0", keys = arrayOf(trial))
-        val wrong = check()
-        assertEquals(1, wrong.statusCode, wrong.output)
-        assertContains(wrong.output, "overdub/1.10.0/keys")
-        File(dir, "build.gradle.kts").writeText("publicKeys = keysOfTheShop")
-        for (different in
-            listOf(keys.reversed(), listOf(keys.first()), listOf(keys.first(), trial))) {
-            release("1.10.0", keys = different.toTypedArray())
-            val result = check()
-            assertEquals(1, result.statusCode, result.output)
-            assertContains(result.output, "overdub/1.10.0/keys")
-        }
-        // the other way round it was a trial, and another app has versions of its own
-        release("1.10.0", keys = keys.toTypedArray())
-        release("1.9.0", keys = arrayOf(trial))
-        release("7.0", "other/", trial)
-        assertEquals(0, check().statusCode, check().output)
-        // nobody knows which of these came first
-        release("1.10.0-rc.1", keys = arrayOf(trial))
-        assertEquals(0, check().statusCode, check().output)
-    }
-
-    /** Whoever keeps the keys elsewhere is not told that they are wrong. */
-    @Test
-    fun `a check knows when it cannot read the build file`() {
-        val owner = Owner()
-        val (first, second) = publicKeys(run(owner, "keygen", key.path).output)
-        val other = SigningKey(newKeyPair().private).publicKey
-        val buildFile = File(dir, "build.gradle.kts")
-        fun check() = run(Owner(owner.codes[0]), "key", "check", *at())
-        for (unknown in
-            listOf(
-                "publicKeys = keysOfTheShop",
-                "publicKeys = listOf(property(\"first\"), property(\"second\"))",
-                "publicKeys = listOf(\"$other\", property(\"second\"))",
-                "publicKeys = listOf(\"$other\") + more",
-                "publicKeys = listOf(\"$other\").map(::changed)",
-                "publicKeys = if (isShop) listOf(\"$other\") else more",
-                "publicKeys = keysOfTheShop\n  other(\"$other\")",
-            )) {
-            buildFile.writeText("overdub {\n  $unknown\n}\n")
-            val checked = check()
-            assertEquals(0, checked.statusCode, "$unknown: ${checked.output}")
-            assertContains(checked.output, "No build file here says in plain text")
-        }
-        fun forms(a: String, b: String) =
-            listOf(
-                "publicKeys = listOf(\"$a\", \"$b\")",
-                "publicKeys = listOf<String>(\n  \"$a\",\n  \"$b\", // paper\n)",
-                "publicKeys.set(listOf(\"$a\", \"$b\"))",
-                "publicKeys.addAll(\"$a\", \"$b\")",
-                "publicKeys.add(\"$a\")\n  publicKeys.add(\"$b\")",
-                "publicKeys = ['$a', '$b']",
-                "publicKeys = listOf(\"$a\", \"$b\")\n}\noverdubApk {\n  publicKey = \"$other\"",
-            )
-        for ((status, forms) in
-            mapOf(0 to forms(first, second), 1 to forms(second, first))) for (form in forms) {
-            buildFile.writeText("overdub {\n  $form\n}\n")
-            val checked = check()
-            assertEquals(status, checked.statusCode, "$form: ${checked.output}")
-        }
-    }
-
-    /** The first release, and each one after `key next`, has keys that no release has yet. */
-    @Test
-    fun `a check takes new keys that are in the build file`() {
-        val old = Owner()
-        val before = publicKeys(run(old, "keygen", key.path).output)
-        release(*before.toTypedArray())
-        val next = File(dir, "next.keys")
-        val owner = Owner()
-        val project = arrayOf("--project", dir.path)
-        val made = run(owner, "key", "next", key.path, "--file", next.path, *project)
-        val keys = publicKeys(made.output.substringAfter("publicKeys"))
-        assertEquals(before[0], keys[0])
-        fun check() = run(Owner(owner.codes[0]), "key", "check", "--file", next.path, *project)
-        assertEquals(1, check().statusCode, "not in the build file yet")
-        File(dir, "build.gradle.kts")
-            .writeText("publicKeys = listOf(\"${keys[0]}\", \"${keys[1]}\")")
-        val good = check()
-        assertEquals(0, good.statusCode, good.output)
-        // for the apps that are out, but not for the next ones
-        val older = run(Owner(old.codes[0]), "key", "check", *at())
-        assertEquals(1, older.statusCode, older.output)
-        assertContains(older.output, "If it is only for older apps, keep it")
-        // A promoted backup key is also a valid first key after an emergency.
-        release(SigningKey(newKeyPair().private).publicKey, keys[0])
-        assertEquals(0, check().statusCode, check().output)
-    }
-
-    @Test
-    fun `a property can add to a literal list but reading it does not change it`() {
-        val owner = Owner()
-        val (first, second) = publicKeys(run(owner, "keygen", key.path).output)
-        val build = File(dir, "build.gradle.kts")
-        val list = "publicKeys = listOf(\"$first\", \"$second\")"
-        fun check() = run(Owner(owner.codes[0]), "key", "check", *at())
-        build.writeText("$list\npublicKeys.add(providers.gradleProperty(\"extra\"))")
-        val partial = check()
-        assertEquals(0, partial.statusCode, partial.output)
-        assertContains(partial.output, "No build file here says in plain text")
-        build.writeText("publicKeys = listOf(\"$second\")\nprintln(publicKeys.get())")
-        assertEquals(1, check().statusCode)
-        build.writeText("publicKeys = emptyList()")
-        assertEquals(1, check().statusCode)
-    }
-
-    @Test
-    fun `a check finds the build file of the app among others`() {
-        val owner = Owner()
-        val keys = publicKeys(run(owner, "keygen", key.path).output)
-        fun build(folder: String, keys: List<String>) =
-            File(dir, folder)
-                .apply { mkdirs() }
-                .resolve("build.gradle.kts")
-                .writeText("publicKeys = listOf(${keys.joinToString { "\"$it\"" }})")
-        for (folder in listOf("a", "b")) build(
-            folder,
-            listOf(SigningKey(newKeyPair().private).publicKey),
-        )
-        fun check() = run(Owner(owner.codes[0]), "key", "check", *at())
-        assertEquals(1, check().statusCode)
-        build("b", keys)
-        val good = check()
-        assertEquals(0, good.statusCode, good.output)
-        assertContains(good.output, "Other keys are in a/build.gradle.kts.")
-    }
-
-    @Test
-    fun `keys in a comment of the build file do not count`() {
-        val owner = Owner()
-        val keys = publicKeys(run(owner, "keygen", key.path).output)
-        val old = List(2) { SigningKey(newKeyPair().private).publicKey }
-        fun line(keys: List<String>) = "publicKeys = listOf(${keys.joinToString { "\"$it\"" }})"
-        val buildFile = File(dir, "build.gradle.kts")
-        fun check() = run(Owner(owner.codes[0]), "key", "check", *at())
-        for (comment in listOf("// ${line(old)}", "/* ${line(old)}\n*/")) {
-            buildFile.writeText(
-                "server = \"https://example.com/**\"\n$comment\n${line(keys)} // not ${line(old)}\n"
-            )
-            val good = check()
-            assertEquals(0, good.statusCode, good.output)
-            buildFile.writeText("// ${line(keys)}\n${line(old)}\n")
-            assertEquals(1, check().statusCode)
-        }
-    }
-
     /** The key for APKs is the same one, and another one signs for tracks. */
     @Test
     fun `the keys for APKs are no backup keys`() {
@@ -682,11 +475,9 @@ class KeyCommandTest {
     }
 
     private companion object {
-        val CODE = Regex("([0-9A-Z]{4}-){6}[0-9A-Z]{4}")
         /** What pushes the rest of a line away. */
         val GAP =
             " ".repeat(99) +
                 "\u00a0\u009b\u3000\u2800\u3164\u200b\u202e\ud834\udd59\ud80d\udc41".repeat(99)
-        val KEY = Regex("[A-Za-z0-9+/]{87}=")
     }
 }

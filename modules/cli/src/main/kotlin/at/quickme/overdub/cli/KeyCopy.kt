@@ -299,20 +299,52 @@ private class Trusted(private val project: File) {
     /** The releases that take nothing of [keys]. Maybe a trial of long ago, maybe a mistake. */
     fun releasesWithout(keys: List<String>): List<String> =
         kept.recorded
-            .filterValues { trusted -> keys.none { it in trusted } }
+            .filterValues { trusted -> trusted.isNotEmpty() && keys.none { it in trusted } }
             .keys
             .map { it.relativeTo(project).invariantSeparatorsPath }
 
-    /** A matching build file identifies the app in a project that contains several. */
-    fun newest(next: Next): Map<String, List<String>> {
-        val modules = (next as? Next.Same)?.files?.map { File(project, it).parentFile }
-        return kept.newest
-            .filterKeys { modules == null || it.parentFile.parentFile in modules }
-            .mapKeys { (folder, _) -> folder.relativeTo(project).invariantSeparatorsPath + "/keys" }
+    enum class Difference {
+        WRONG,
+        ROTATION,
+        UNKNOWN,
     }
 
-    /** After `key next`, a known signing key has a new backup in the build file. */
-    fun isNewBackup(key: String) = releases.none { key in it }
+    /** A matching build file identifies the app in a project that contains several. */
+    fun newest(
+        next: Next,
+        last: String,
+        matches: (List<String>) -> Boolean,
+    ): Pair<Difference, Map<String, List<String>>> {
+        val modules = (next as? Next.Same)?.files?.associateBy { File(project, it.path).parentFile }
+        val newest = kept.newest
+        val local = newest.filterKeys { modules == null || it.parentFile.parentFile in modules }
+        val candidates = local.ifEmpty { newest }
+        val different = candidates.filterValues { !matches(it) }
+        val reason =
+            when {
+                local.isEmpty() || different.size < candidates.size -> Difference.UNKNOWN
+                next == Next.Unknown &&
+                    different.all { (folder, keys) ->
+                        keys.isEmpty() &&
+                            kept.recorded.none { (old, list) ->
+                                old.parentFile == folder.parentFile && list.isNotEmpty()
+                            }
+                    } -> Difference.UNKNOWN
+                // After key next, the signer before the new backup must be known to this app.
+                modules != null &&
+                    releases.none { last in it } &&
+                    different.all { (folder, keys) ->
+                        modules.getValue(folder.parentFile.parentFile).lists.any { list ->
+                            matches(list) && list.getOrNull(list.indexOf(last) - 1) in keys
+                        }
+                    } -> Difference.ROTATION
+                else -> Difference.WRONG
+            }
+        return reason to
+            different.mapKeys { (folder, _) ->
+                folder.relativeTo(project).invariantSeparatorsPath + "/keys"
+            }
+    }
 
     /**
      * Compares with what the next store release will trust. Nobody can change that later.
@@ -324,14 +356,14 @@ private class Trusted(private val project: File) {
         val others = found.filter { file -> file.lists.any { !isRight(it) } }
         val good = found.filter { file -> file.lists.any(isRight) }
         return when {
-            good.isNotEmpty() -> Next.Same(good.map { it.path }, others.map { it.path })
+            good.isNotEmpty() -> Next.Same(good, others.map { it.path })
             others.isEmpty() -> Next.Unknown
             else -> Next.Other(others)
         }
     }
 
     sealed interface Next {
-        class Same(val files: List<String>, val others: List<String>) : Next
+        class Same(val files: List<BuildFileKeys.Found>, val others: List<String>) : Next
 
         class Other(val files: List<BuildFileKeys.Found>) : Next
 
@@ -560,9 +592,11 @@ private class CheckKey(terminal: () -> Terminal) : OpeningCommand("check", termi
         val next = trusted.next(::matches)
         when (next) {
             is Trusted.Next.Same -> {
-                echo(
-                    "The next store release trusts ${if (backup) "it" else "the same keys"}, says ${next.files.joinToString()}."
-                )
+                val paths = next.files.map { it.path } - next.others.toSet()
+                if (paths.isNotEmpty())
+                    echo(
+                        "The next store release trusts ${if (backup) "it" else "the same keys"}, says ${paths.joinToString()}."
+                    )
                 if (next.others.isNotEmpty())
                     echo(
                         "Other keys are in ${next.others.joinToString()}. If those are for the " +
@@ -580,24 +614,29 @@ private class CheckKey(terminal: () -> Terminal) : OpeningCommand("check", termi
                         "trusts. Compare its `publicKeys` with the `public` lines in this copy."
                 )
         }
-        val newest = trusted.newest(next)
-        if (newest.isEmpty() || newest.values.any(::matches)) return true
-        val rotating =
-            next is Trusted.Next.Same &&
-                trusted.isNewBackup(keys.last()) &&
-                (backup || keys.size == 2 && newest.values.any { own in it })
+        val (reason, different) = trusted.newest(next, keys.last(), ::matches)
+        if (different.isEmpty()) return true
         echo(
             buildString {
-                appendLine("The newest kept release has different keys or a different order.")
-                for ((path, list) in newest) appendLine("$path: ${list.joinToString()}")
+                appendLine("These latest release files have different keys or a different order.")
+                for ((path, list) in different) appendLine(
+                    "$path: ${list.joinToString().ifEmpty { "no public keys" }}"
+                )
                 appendLine("Checked: ${keys.joinToString()}")
-                if (rotating)
-                    append("This can happen after `key next`. Check again after `overdub release`.")
-                else append("Check the copy and the release before uploading it to the store.")
+                append(
+                    when (reason) {
+                        Trusted.Difference.ROTATION ->
+                            "This can happen after `key next`. Check again after `overdub release`."
+                        Trusted.Difference.UNKNOWN ->
+                            "Could not verify which keys your release uses. Check the exact release before uploading."
+                        Trusted.Difference.WRONG ->
+                            "Check the copy and the release before uploading it to the store."
+                    }
+                )
             },
             err = true,
         )
-        return rotating
+        return reason != Trusted.Difference.WRONG
     }
 
     private fun whatDiffers(keys: List<String>, files: List<BuildFileKeys.Found>) = buildString {

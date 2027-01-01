@@ -9,7 +9,7 @@ import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
 import java.io.File
-import java.math.BigInteger
+import java.lang.module.ModuleDescriptor.Version
 import java.nio.file.Path
 
 /**
@@ -27,26 +27,32 @@ internal class ReleaseKeys(private val project: File) {
         val release: String
             get() = folder.name
 
-        /** Without `-beta.1` and the like, which says too little about what came first. */
-        val version =
-            NUMBER.findAll(release.substringBefore('-').substringBefore('+')).toList().map {
-                it.value.toBigInteger()
+        /** The JDK orders numeric parts and prereleases. Ignore app prefixes and build metadata. */
+        val version: Version? by lazy {
+            val name = release.substringBefore('+').dropWhile { it !in '0'..'9' }
+            try {
+                Version.parse(name)
+            } catch (_: IllegalArgumentException) {
+                null
             }
+        }
     }
 
-    private val releases by lazy {
+    private val kept by lazy {
         manifestsIn(project)
             .filter { it.parentFile.parentFile?.name == "overdub" }
             .mapNotNull { manifest ->
-                val keys = File(manifest.parentFile, "keys").takeIf { it.isFile }
+                val keys = File(manifest.parentFile, "keys")
                 val target = manifest.manifestTarget()
-                val trusted = keys?.readLines().orEmpty().filter { it.isNotBlank() }
-                // Without any, the app may get them at its start.
-                if (trusted.isEmpty() || target == null) null
-                else Kept(manifest.parentFile, target.first, target.second, trusted)
+                if (!keys.isFile || target == null) return@mapNotNull null
+                val trusted = keys.readLines().filter { it.isNotBlank() }
+                Kept(manifest.parentFile, target.first, target.second, trusted)
             }
             .toList()
     }
+
+    // An app without recorded keys may get them at startup. Publishing cannot check those.
+    private val releases by lazy { kept.filter { it.keys.isNotEmpty() } }
 
     /** The keys that apps of these [builds] trust. */
     fun trustedBy(builds: List<String>): Set<String> =
@@ -58,17 +64,17 @@ internal class ReleaseKeys(private val project: File) {
 
     /** One entry per release even when there are manifests for several platforms. */
     val recorded: Map<File, List<String>>
-        get() = releases.associate { it.folder to it.keys }
+        get() = kept.associate { it.folder to it.keys }
 
     /** The keys of the release with the highest version, or of each that could be it, per app. */
     val newest: Map<File, List<String>>
         get() =
-            releases
+            kept
                 .groupBy { it.folder.parentFile }
                 .values
                 .flatMap { app ->
-                    val highest = app.map { it.version }.maxWith(::compareVersions)
-                    app.filter { compareVersions(it.version, highest) == 0 || it.version.isEmpty() }
+                    val highest = app.mapNotNull { it.version }.maxOrNull()
+                    app.filter { it.version == null || it.version == highest }
                 }
                 .associate { it.folder to it.keys }
 
@@ -154,20 +160,7 @@ internal class ReleaseKeys(private val project: File) {
             null
         }
 
-    private fun compareVersions(a: List<BigInteger>, b: List<BigInteger>): Int {
-        for (i in 0 until maxOf(a.size, b.size)) {
-            val order = (a.getOrNull(i) ?: ZERO).compareTo(b.getOrNull(i) ?: ZERO)
-            if (order != 0) return order
-        }
-        return 0
-    }
-
     private fun fail(text: String): Nothing = throw PrintMessage(text, 1, true)
-
-    private companion object {
-        val NUMBER = Regex("[0-9]+")
-        val ZERO: BigInteger = BigInteger.ZERO
-    }
 }
 
 /** For commands that sign. */

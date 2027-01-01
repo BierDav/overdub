@@ -32,9 +32,13 @@ internal class Release : CliktCommand(name = "release") {
         // KeepRelease names the folders it wrote. Never guess from an older release.
         if (kept.isEmpty()) return
         for ((dir, keys) in ReleaseKeys(root).recorded) {
-            if ("Overdub: keep $dir in Git, updates of ${dir.name} need it" in kept)
+            if ("Overdub: keep $dir in Git, updates of ${dir.name} need it" !in kept) continue
+            val name = dir.relativeTo(root)
+            if (keys.isEmpty())
+                echo("$name recorded no public keys. Check how the app gets them before uploading.")
+            else
                 echo(
-                    "${dir.relativeTo(root)} trusts ${keys.joinToString()}. Run `overdub key check` before uploading."
+                    "$name trusts ${keys.joinToString()}. Run `overdub key check` before uploading."
                 )
         }
     }
