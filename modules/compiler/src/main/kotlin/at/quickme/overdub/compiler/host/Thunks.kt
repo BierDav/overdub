@@ -6,6 +6,7 @@ import at.quickme.overdub.compiler.FILE_ORDER
 import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.Native
+import at.quickme.overdub.compiler.codegen.OVERDUB_SAVED
 import at.quickme.overdub.compiler.codegen.Unsupported
 import at.quickme.overdub.compiler.codegen.allOverridden
 import at.quickme.overdub.compiler.codegen.args
@@ -917,6 +918,17 @@ class Thunks(
                     +irReturn(irGetField(irGet(f.dispatchReceiverParameter!!), h))
                 }
         }
+        // An entry of an enum, see `Gen.ofEntries`. Java looks for this function by its name.
+        if (info.second.map { it.kotlinFqName.asString() }.containsAll(ENTRY))
+            c.addFunction("writeReplace", b.anyType, Modality.FINAL, DescriptorVisibilities.PUBLIC)
+                .also { f ->
+                    f.body =
+                        DeclarationIrBuilder(ctx, f.symbol).irBlockBody {
+                            val saved = irCall(rt(OVERDUB_SAVED))
+                            saved.arguments[0] = irGetField(irGet(f.dispatchReceiverParameter!!), h)
+                            +irReturn(saved)
+                        }
+                }
         // collect overridable members, most derived declaration first
         val groups = LinkedHashMap<String, ArrayList<IrSimpleFunction>>()
         val seen = HashSet<IrClass>()
@@ -1512,6 +1524,8 @@ class Thunks(
 
 /** The start of the names of bridge classes without a base class. */
 private const val ONLY_INTERFACES = "bridge:|"
+
+private val ENTRY = setOf("kotlin.Comparable", "java.io.Serializable")
 
 /**
  * Cast without two extra checks of the JVM. Function arity: composable lambda objects implement

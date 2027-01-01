@@ -707,11 +707,15 @@ internal constructor(
         } else fields(g, c)
         // The object that native code sees instead of an entry has to be comparable as well.
         if (g.flags and ENUM != 0 && nativeSup.isNotEmpty()) {
-            val all = nativeSup.toList() + builtIns.comparableClass.owner
+            fun with(more: List<IrClass>) = bridgeOf(null, mostDerived(nativeSup.toList() + more))
+            val more = ofEntries()
+            g.bridgeInNewApp = with(more)
             // Only an enum of the installed app has such a class there. The entries of a new one
-            // can then not go where native code compares them, see `noRealEnum`.
-            if (have?.invoke(bridgeOf(null, mostDerived(all))) != false)
-                nativeSup.add(builtIns.comparableClass.owner)
+            // can then not go where native code compares them, see `noRealEnum`. An app of beta.10
+            // or before cannot save them, see [SavedState].
+            listOf(more, more.take(1))
+                .firstOrNull { have?.invoke(with(it)) != false }
+                ?.let { nativeSup.addAll(it) }
         }
         if (
             c.kind != ClassKind.INTERFACE &&
@@ -757,6 +761,13 @@ internal constructor(
 
     /** Set where an update is made. */
     internal var typeTokens: TypeTokens? = null
+
+    /** `java.io.Serializable`, null where there is none. */
+    internal var serializable: IrClass? = null
+
+    /** What the entries of an enum with an interface are as well. */
+    internal fun ofEntries(): List<IrClass> =
+        listOfNotNull(builtIns.comparableClass.owner, serializable)
 
     /** Set where an update for Android is made. */
     internal var savedState: SavedState? = null

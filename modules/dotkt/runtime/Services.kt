@@ -47,6 +47,10 @@ internal actual class FileLocks actual constructor(folder: String) {
     actual fun giveBack(lock: Int) {}
 }
 
+internal actual fun newEntry(c: ICls, m: Module): IO = IOC(c, m)
+
+internal actual fun dropStateOfOtherVersions(version: String) {}
+
 internal actual class Folder actual constructor(path: String) {
     private val storage = Storage(path)
     actual val processes = Processes.of(path)

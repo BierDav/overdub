@@ -14,6 +14,7 @@ import at.quickme.overdub.compiler.OverdubExtension
 import at.quickme.overdub.compiler.codegen.Gen
 import at.quickme.overdub.compiler.codegen.Keys
 import at.quickme.overdub.compiler.codegen.Native
+import at.quickme.overdub.compiler.codegen.SAVED_ENTRIES
 import at.quickme.overdub.compiler.codegen.created
 import at.quickme.overdub.compiler.codegen.creation
 import at.quickme.overdub.compiler.codegen.hasDefaultsInProperties
@@ -32,6 +33,7 @@ import at.quickme.overdub.compiler.codegen.protectedLibraryMembers
 import at.quickme.overdub.compiler.codegen.protectedOfBridge
 import at.quickme.overdub.compiler.codegen.real
 import at.quickme.overdub.compiler.codegen.root
+import at.quickme.overdub.compiler.codegen.savedNames
 import at.quickme.overdub.compiler.codegen.sha
 import at.quickme.overdub.compiler.codegen.usesComposables
 import at.quickme.overdub.compiler.parts.Entry
@@ -144,6 +146,7 @@ internal fun OverdubExtension.hostBuild(
             )
             .also {
                 it.refs = refs(pluginContext)
+                it.serializable = serializable(pluginContext)
                 it.absent = absent
             }
     for (t in templates) (g.templates as HashMap)[g.tkey(t)] = t
@@ -180,7 +183,10 @@ internal fun OverdubExtension.hostBuild(
                         others,
                         clr,
                     )
-                    .also { it.refs = refs(pluginContext) }
+                    .also {
+                        it.refs = refs(pluginContext)
+                        it.serializable = serializable(pluginContext)
+                    }
             y.translate(c)
             for ((k, v) in y.natives) if ("'" !in k) g.natives.getOrPut(k) { v }
         }
@@ -306,16 +312,20 @@ internal fun OverdubExtension.hostBuild(
                 val interfaces =
                     c.superTypes.mapNotNull { it.classOrNull?.owner }.filter { it.isInterface }
                 if (interfaces.isNotEmpty()) {
-                    val all = Gen.mostDerived(interfaces + g.builtIns.comparableClass.owner)
-                    reg(
-                        Native(
-                            Gen.bridgeOf(null, all),
-                            file(c),
-                            "bridge",
-                            null,
-                            extra = Pair(null as IrClass?, all),
+                    // A non-enum may need the same interfaces without Serializable.
+                    val more = g.ofEntries()
+                    for (extra in listOf(more, more.take(1)).distinct()) {
+                        val all = Gen.mostDerived(interfaces + extra)
+                        reg(
+                            Native(
+                                Gen.bridgeOf(null, all),
+                                file(c),
+                                "bridge",
+                                null,
+                                extra = Pair(null as IrClass?, all),
+                            )
                         )
-                    )
+                    }
                 }
             } else if (c.kind == ClassKind.CLASS && c.modality != Modality.FINAL)
                 for (ct in c.declarations.filterIsInstance<IrConstructor>()) if (
@@ -605,6 +615,7 @@ internal fun OverdubExtension.hostBuild(
         )
         if (takesTexts) add("T\ttexts")
         if (takesFiles) add("T\tfiles")
+        if (g.serializable != null) add("T\t$SAVED_ENTRIES")
         if (resourceCalls.needsFontFiles) add("T\tfontFiles")
         if (isPart) for (c in contents) add("I\t$c")
         for (line in forJava?.lines().orEmpty()) add("j\t$line")
@@ -636,6 +647,7 @@ internal fun OverdubExtension.hostBuild(
             Keys.isInterp = x.g::isInterp
             part.isPatched = { _, f -> f != null && !kept(f) }
             part.replaces = true
+            part.saves = savedNames(x.own)
             val en = x.entries(its.associate { it.key to it.id })
             en.mapTo(part.entries) { (id, f) -> Entry(id, f, "") }
             val l = Link(x.g, part)

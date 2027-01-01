@@ -72,13 +72,18 @@ class SavedStateRefusedTest {
         val (old, new) = versions(app(code))
         val app = Modules(old)
         app.compileHost()
+        app.forgetSavedEntries()
         return app.tryUpdate(new).also { assertNotEquals("", it, "not refused: $code") }
     }
 
-    private fun assertRefused(what: String, code: String) {
+    private fun assertRefused(what: String, code: String, isOldOnly: Boolean = true) {
         val reason = refused(code)
         assertContains(reason, "$what, which the update adds or changes")
         assertContains(reason, "App.kt:")
+        val (old, new) = versions(app(code))
+        if (!isOldOnly) assertContains(refusal(old, new), what)
+        // it runs, and no note says that an entry could be a problem
+        else assertFalse("Android cannot" in assertUpdateMatchesNative(old, new))
     }
 
     @Test
@@ -186,10 +191,12 @@ class SavedStateRefusedTest {
         assertRefused(
             "rememberSaveable saves a value of Filter",
             "@Composable fun Screen() = rememberSaveable { mutableStateOf(listOf(Filter(\"\"))) }",
+            isOldOnly = false,
         )
         assertRefused(
             "putSerializable saves a value of Filter",
             "fun save(to: android.os.Bundle) = to.putSerializable(\"filter\", Filter(\"\"))",
+            isOldOnly = false,
         )
         assertRefused(
             "rememberSaveable saves a value of Mode",
@@ -234,7 +241,11 @@ class SavedStateRefusedTest {
     @Test
     fun `other values`() {
         val (old, new) = versions(app(harmless))
-        val report = assertUpdateMatchesNative(old, new)
+        assertUpdateMatchesNative(old, new)
+        val app = Modules(old)
+        app.compileHost()
+        app.forgetSavedEntries()
+        val report = app.compileUpdate(new)
         assertContains(report, "note: App.kt:10: Android cannot keep an entry of Mode")
     }
 
@@ -295,6 +306,7 @@ class SavedStateRefusedTest {
             """
         val app = Build(app("a"))
         app.compileHost()
+        app.forgetSavedEntries()
         val reason = app.compilePatch(app("b"), full = true, expectSuccess = false)
         assertContains(reason, "set saves a value of Mode, which the update adds or changes")
     }

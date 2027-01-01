@@ -164,4 +164,12 @@ object Op {
 
     /** The app consists of several modules: at the end is a list of all but the first one. */
     const val HAS_PARTS = 4
+
+    /**
+     * It has an enum or another class that can be in the saved state of Android. The last of the
+     * texts has a line with a name for all of these: an update with the same name can read what
+     * this one has saved. A line for each enum follows, with the number of the value that has all
+     * entries, and the name. It is there so that an app without this flag can read the update.
+     */
+    const val SAVES = 8
 }

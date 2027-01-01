@@ -19,17 +19,23 @@ import org.jetbrains.kotlin.ir.visitors.*
  * these are notes and no refusals.
  *
  * @param ofUpdate the classes that exist only in the update, also those that replace one
- * @param savesEntries whether Android can keep an entry of an enum of the update, see [SavedState]
+ * @param isSaved whether Java can serialize the entries of an enum of the update, see [SavedState]
  */
 internal class NotInUpdate(
     private val ofUpdate: Set<IrClass>,
     private val extended: Map<IrClass, Extended>,
-    private val savesEntries: Boolean,
+    private val isAndroid: Boolean,
+    private val isSaved: (IrClass) -> Boolean,
 ) {
     /** @param own the declared classes of the module */
     fun notes(own: Collection<IrClass>, files: Collection<IrFile>): List<String> =
         own.mapNotNull(::serialization) +
-            own.filter { !savesEntries && it.isEnumClass && it in ofUpdate }.map(::saving) +
+            own.filter { it.isEnumClass && it in ofUpdate && isSaved(it) }
+                .map {
+                    "${loc(it)}: The update changes ${it.name}. Java serialization of its entries " +
+                        "in files or Intent extras may fail across versions. Save the entry name instead"
+                } +
+            own.filter { isAndroid && it.isLost() }.map(::saving) +
             files.flatMap(::javaClasses)
 
     /**
@@ -61,8 +67,14 @@ internal class NotInUpdate(
                 .firstNotNullOfOrNull { t ->
                     t.classes().firstOrNull { it.isEnumClass && it in ofUpdate }
                 } ?: return null
-        return "${loc(c)}: $name is $kind and holds entries of ${enum.name}, which the update changes. $end"
+        val risk =
+            if (isSaved(enum))
+                "Java serialization across versions may fail. Save the entry name instead"
+            else end
+        return "${loc(c)}: $name is $kind and holds entries of ${enum.name}, which the update changes. $risk"
     }
+
+    private fun IrClass.isLost() = isEnumClass && this in ofUpdate && !isSaved(this)
 
     private fun IrClass.isBelow(name: String) =
         getAllSuperclasses().any { it.kotlinFqName.asString() == name }

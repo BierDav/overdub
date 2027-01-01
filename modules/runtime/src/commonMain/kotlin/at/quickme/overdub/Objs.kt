@@ -213,8 +213,22 @@ class Module(
     val isEmpty: Boolean
         get() = entries.isEmpty() && texts.isEmpty() && files.isEmpty()
 
-    /** [Op.REPLACES], [Op.HAS_OWN] and [Op.HAS_PARTS]. */
+    /** [Op.REPLACES], [Op.HAS_OWN], [Op.HAS_PARTS] and [Op.SAVES]. */
     var live = 0
+
+    private val saved
+        get() = if (live and Op.SAVES == 0) emptyList() else strs.last().split('\n')
+
+    /** See [dropStateOfOtherVersions]. */
+    internal val savedState
+        get() = saved.firstOrNull().orEmpty()
+
+    /** All entries of an enum of this update. */
+    internal fun entriesOf(enum: String): Array<*>? =
+        saved
+            .drop(1)
+            .firstOrNull { it.substringAfter(' ') == enum }
+            ?.let { statics[it.substringBefore(' ').toInt()].get() as? Array<*> }
 
     fun link() {
         for (f in fns) f.m = this
@@ -413,7 +427,7 @@ open class IO(@kotlin.jvm.JvmField val c: ICls, @kotlin.jvm.JvmField val m: Modu
 }
 
 /** Enum entries and other Comparable patch classes without native supertypes. */
-internal class IOC(c: ICls, m: Module) : IO(c, m), Comparable<Any?> {
+internal open class IOC(c: ICls, m: Module) : IO(c, m), Comparable<Any?> {
     override fun compareTo(other: Any?): Int {
         val fn = c.vt[m.kCmp]
         return if (fn != null) Interp.invoke(fn, this, other) as Int

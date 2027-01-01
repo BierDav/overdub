@@ -82,8 +82,10 @@ private class LinkedUpdate(private val module: Module, archive: UniversalUpdate)
     fun encode(label: String?): ByteArray {
         val m = module
         header(m.hostId, label ?: m.label)
-        v(strings.size)
-        strings.keys.forEach(::text)
+        // no code uses this one, see [Op.SAVES]
+        val saved = listOfNotNull(m.strs.lastOrNull().takeIf { m.live and Op.SAVES != 0 })
+        v(strings.size + saved.size)
+        (strings.keys + saved).forEach(::text)
         v(longs.size)
         longs.keys.forEach(::long)
         v(m.classes.size)

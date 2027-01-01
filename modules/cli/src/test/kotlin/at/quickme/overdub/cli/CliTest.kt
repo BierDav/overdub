@@ -3,6 +3,8 @@ package at.quickme.overdub.cli
 import at.quickme.overdub.Overdub
 import at.quickme.overdub.SignedUpdate
 import at.quickme.overdub.apk.OverdubLink
+import at.quickme.overdub.compiler.format.UpdateWriter
+import at.quickme.overdub.op.Op
 import com.github.ajalt.clikt.core.PrintMessage
 import com.github.ajalt.clikt.testing.test
 import com.sun.net.httpserver.HttpServer
@@ -256,6 +258,27 @@ class CliTest {
         val exact = UpdateFile.read(preview.toPath()).delivery()
         assertEquals(id, exact.build)
         assertEquals(null, exact.universal)
+    }
+
+    /** No code uses this text. It says what the update can read of the saved state of Android. */
+    @Test
+    fun `a linked update still says what is in the saved state`() {
+        val family = "u0123456789abcdef"
+        val source =
+            UpdateWriter().apply {
+                header(family, "saves")
+                v(2)
+                text("unused")
+                text("name\n0 sample.Mode")
+                repeat(11) { v(0) }
+                v(Op.SAVES)
+                repeat(4) { v(0) }
+            }
+        val bytes = source.toByteArray()
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
+        val index = "OVU2 $family 0011223344556677\n$hash ${bytes.size}\n\n".encodeToByteArray()
+        val linked = UpdateFile.parse(index + bytes).delivery().module
+        assertEquals(listOf("name\n0 sample.Mode"), linked.strs.toList())
     }
 
     @Test

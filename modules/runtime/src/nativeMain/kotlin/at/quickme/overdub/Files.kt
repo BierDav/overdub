@@ -77,3 +77,8 @@ internal fun ByteArray.toNSData(): NSData =
 @OptIn(kotlin.experimental.ExperimentalNativeApi::class)
 internal actual fun placesOf(exception: Throwable): List<String> =
     exception.getStackTrace().map { it.trim() }
+
+/** Compose keeps its state only in the process, and takes everything. */
+internal actual fun newEntry(c: ICls, m: Module): IO = IOC(c, m)
+
+internal actual fun dropStateOfOtherVersions(version: String) = Unit

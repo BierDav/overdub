@@ -113,6 +113,7 @@ internal class UpdateStore(
             }
         untold.forEach(tell)
         untold.clear()
+        dropStateOfOtherVersions(module?.savedState.orEmpty())
         if (module == null) return
         onCrash(::crashed)
         Overdub.install(module)

@@ -1,5 +1,6 @@
 package at.quickme.overdub.compiler
 
+import at.quickme.overdub.compiler.codegen.OVERDUB_SAVED
 import java.io.File
 import java.lang.reflect.Modifier
 import java.util.jar.JarFile
@@ -84,7 +85,21 @@ class FrozenAppTest {
             needed.map { it.substringBefore('(') },
             name,
         )
-        assertEquals(emptySet(), needed.toSet() - functions(runtime))
+        val missing = (needed.toSet() - functions(runtime)).map { it.substringBefore('(') }
+        // The plugin looks whether this one is there.
+        assertEquals(listOf(OVERDUB_SAVED), missing)
+    }
+
+    /** The runtime of beta.10 cannot save an entry of an enum, and the plugin asks it for that. */
+    @Test
+    fun `an enum with an interface`() {
+        unpack(App("app", ::app))
+        val source =
+            "interface Named { val title: String }\nenum class Mode(override val title: String) : Named { A(\"a\") }\nfun result() = Mode.A.title"
+        describe(source, File(described, "enum.manifest"), File(dir, "ignored"), Compiler.PLUGIN)
+        // what it could not make, such as the class for an entry
+        val failed = File(described, "enum.manifest").readLines().filter { it.startsWith("Y\t") }
+        assertEquals(emptyList(), failed)
     }
 
     /** The top-level functions of a runtime, with the types of their parameters. */

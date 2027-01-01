@@ -396,7 +396,23 @@ internal class Link(
                 }
         return (if (parts.any { it.replaces }) Op.REPLACES else 0) or
             (if (hasOwn) Op.HAS_OWN else 0) or
-            (if (own.installed.uses.isNotEmpty()) Op.HAS_PARTS else 0)
+            (if (own.installed.uses.isNotEmpty()) Op.HAS_PARTS else 0) or
+            (if (parts.any { it.saves.isNotEmpty() }) Op.SAVES else 0)
+    }
+
+    /** For [Op.SAVES]. Each enum has one value with all its entries, see `enumStatic`. */
+    private fun saved(): String? {
+        val names = parts.flatMap { it.saves }.sorted()
+        if (names.isEmpty()) return null
+        val enums =
+            statics
+                .filter { it.key.startsWith("enum:") }
+                .map { "${it.id} ${it.key.removePrefix("enum:").removeSuffix("'")}" }
+        // An update can still declare an enum but no longer use it. Without its initializer
+        // the next process cannot restore the entries. Static indices may change freely.
+        val linked = enums.map { it.substringAfter(' ') }.sorted()
+        val marker = sha((names + linked).joinToString("\n"))
+        return (listOf(marker) + enums).joinToString("\n")
     }
 
     fun write(label: String): ByteArray {
@@ -418,8 +434,10 @@ internal class Link(
         val cn = classes.map { s(it.name) }
         // apart from the code: a new line in a file moves all functions behind it
         val places = fns.map { f -> f.file.takeIf { hasLines }?.let(::s) to f.firstLine }
-        v(strs.size)
+        val saved = saved()
+        v(strs.size + listOfNotNull(saved).size)
         for (x in strs.keys) str(x)
+        saved?.let(::str)
         v(longs.size)
         longs.keys.forEach(o::long)
         v(classes.size)
@@ -675,7 +693,7 @@ class Hash(val g: Gen, val constKey: (IrFunction) -> String) {
                     c.methods.map { it.key + of(it.value) } +
                     // native code only finds these members by the names of what they override
                     c.bridge.keys.sorted() +
-                    c.nativeBridge +
+                    (c.bridgeInNewApp ?: c.nativeBridge) +
                     c.cells.joinToString("") { "V$it" }
             )
         open.remove(c)

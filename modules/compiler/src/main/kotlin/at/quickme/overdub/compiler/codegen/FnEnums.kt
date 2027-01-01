@@ -110,10 +110,13 @@ internal fun IrSimpleType.asSuper(c: IrClass): IrSimpleType? {
  * Whether native code can compare the entries. A new enum with an interface may only have a class
  * without that.
  */
-internal fun Gen.isOrdered(c: IrClass): Boolean {
+internal fun Gen.isOrdered(c: IrClass): Boolean = isEntryAs(c, ORDERED)
+
+/** Whether native code finds one of the interfaces [names] at an entry of [c]. */
+internal fun Gen.isEntryAs(c: IrClass, names: Set<String>): Boolean {
     val e = if (c.kind == ClassKind.ENUM_ENTRY) c.parentAsClass else c
     val bridge = cls(e, emptyMap()).nativeBridge ?: return true
-    return bridgeInfo[bridge]!!.second.any { it.kotlinFqName.asString() in ORDERED }
+    return bridgeInfo[bridge]!!.second.any { it.kotlinFqName.asString() in names }
 }
 
 /** A function of Kotlin such as `joinToString`: nobody gets the array out of it again. */
