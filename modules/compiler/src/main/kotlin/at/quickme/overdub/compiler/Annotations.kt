@@ -36,7 +36,8 @@ internal class Annotations(files: List<IrFile>, private val host: IrClass) {
      * version of Overdub can look at more of it without a new store build.
      *
      * @param flags the annotations for the JVM, such as `JvmField` and `Transient`
-     * @param type of a property or a result with its type arguments, or what a class extends
+     * @param type of a property or a result with its type arguments, what a class extends, or the
+     *   annotations of a file
      * @param more the modifiers, type parameters and parameters. Nothing compares them yet
      */
     data class Seen(val flags: Set<String>, val type: String, val more: String) {
@@ -73,8 +74,21 @@ internal class Annotations(files: List<IrFile>, private val host: IrClass) {
                     super.visitDeclaration(declaration)
                 }
             }
-        for (f in files) f.acceptChildrenVoid(visitor)
+        for (f in files) {
+            f.acceptChildrenVoid(visitor)
+            // the class of the file has its functions and properties
+            if (f.declarations.any { it !is IrClass })
+                seen[FILE + f.packageFqName.asString() + "/" + Keys.file(f)] = seenOf(f)
+        }
     }
+
+    private fun seenOf(f: IrFile) =
+        Seen(
+            emptySet(),
+            f.annotations.filter { it.isVisible() }.joinToString(" ", transform = ::oneLine),
+            // such as `@file:JvmName`
+            f.annotations.filter { it.isForJvm() }.joinToString(" ", transform = ::oneLine),
+        )
 
     private fun seenOf(d: IrDeclaration): Seen {
         val field = (d as? IrProperty)?.backingField
@@ -142,8 +156,13 @@ internal class Annotations(files: List<IrFile>, private val host: IrClass) {
          */
         fun inside(c: IrClass, real: (IrType) -> IrType): String {
             fun text(types: List<IrType>) = types.joinToString(";") { full(real(it)) }
-            return (listOf(c) + c.declarations.filterNot { it.isFakeOverride }).joinToString("") { d
-                ->
+            val members =
+                c.declarations
+                    .filterNot { it.isFakeOverride }
+                    .flatMap { d ->
+                        if (d is IrProperty) listOfNotNull(d, d.getter, d.setter) else listOf(d)
+                    }
+            return (listOf(c) + members).joinToString("") { d ->
                 val types =
                     when (d) {
                         is IrClass -> if (d === c) text(d.superTypes) else ""
@@ -266,6 +285,9 @@ internal class Annotations(files: List<IrFile>, private val host: IrClass) {
         private fun IrConstructorCall.isForJvm() =
             symbol.owner.parentAsClass.packageFqName?.asString() == "kotlin.jvm"
 
+        /** In front of the key of a file in [seen]. */
+        const val FILE = "file "
+
         /** In front of the key of an annotation class, for its default values. */
         const val DEFAULTS = "defaults of "
 
@@ -351,6 +373,11 @@ internal fun Annotations.changesSeen(
     val notes = ArrayList<String>()
     for ((key, now) in seen) {
         val old = installed[key] ?: continue
+        if (key.startsWith(Annotations.FILE)) {
+            if (old.type != now.type)
+                errors.add("the annotations of the $key are new or changed. $ADVICE")
+            continue
+        }
         val d = declared.getValue(key)
         if (d !is IrProperty && d !is IrSimpleFunction) continue
         if (d.parentClassOrNull?.let(isNew) == true) continue

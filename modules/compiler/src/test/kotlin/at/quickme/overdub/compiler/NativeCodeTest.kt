@@ -317,10 +317,17 @@ class NativeCodeTest {
         fun version(word: String) =
             """
             // PLAIN: library
-            open class Far<T> { fun other() = "" + String::class.java.genericSuperclass + javaClass }
+            open class Far<T : Any> {
+                fun other() = "" + String::class.java.genericSuperclass + javaClass
+                fun of(x: T) = "" + x.javaClass.genericSuperclass
+            }
             // MODULE: app(library)
-            open class Base<T> { fun other() = "" + String::class.java.genericSuperclass + this::class }
-            fun result() = object : Base<String>() {}.let { "$word" } + object : Far<String>() {}.let { 1 }
+            open class Base<T : Any> {
+                fun other() = "" + String::class.java.genericSuperclass + this::class
+                fun of(x: T) = "" + x.javaClass.genericSuperclass
+            }
+            fun result() =
+                object : Base<String>() {}.of("") + object : Far<String>() {}.of("") + "$word"
             """
         assertUpdateMatchesNative(version("a"), version("b"))
     }
@@ -340,5 +347,55 @@ class NativeCodeTest {
             refusal(version("Int"), version("String")),
             "emptyArray():kotlin.Array<kotlin.Array<kotlin.String>>",
         )
+    }
+
+    @Test
+    fun `a superclass finds its own superclass in other ways`() {
+        fun version(ask: String, more: String = "") =
+            """
+            // PLAIN: library
+            open class Far<T> {
+                val type by lazy { $ask.toString() }
+                private fun above(c: Class<*>) = c.genericSuperclass
+            }
+            // MODULE: app(library)
+            open class Base<T> {
+                val type by lazy { $ask.toString() }
+                private fun above(c: Class<*>) = c.genericSuperclass
+            }
+            fun far() = object : Far<String>() {}.type$more
+            fun near() = object : Base<String>() {}.type$more
+            fun result() = far() + near()
+            """
+        for (ask in
+            listOf(
+                "javaClass.genericSuperclass",
+                "this::class.java.genericSuperclass",
+                "javaClass.let { it.genericSuperclass }",
+                "above(javaClass)",
+            )) {
+            val problem = refusal(version(ask), version(ask, " + 1"))
+            assertContains(problem, "Far looks for the type", message = ask)
+            assertContains(problem, "Base looks for the type", message = ask)
+        }
+    }
+
+    @Test
+    fun `annotations of accessors in a function and of a file`() {
+        fun version(getter: String, file: String) =
+            """
+            // MODULE: app
+            @Target(AnnotationTarget.FILE, AnnotationTarget.PROPERTY_GETTER)
+            annotation class Label(val name: String)
+            fun row(): Any { class Row { @get:Label("$getter") val n = 1 }; return Row() }
+            fun result() = "" + row().javaClass.getMethod("getN").getAnnotation(Label::class.java) +
+                Class.forName("sample.UtilKt").getAnnotation(Label::class.java)
+            // FILE: sample/Util.kt
+            @file:Label("$file")
+            fun util() = 1
+            """
+        val a = version("a", "a")
+        assertContains(refusal(a, version("b", "a")), "has annotations that the app can read")
+        assertContains(refusal(a, version("a", "b")), "file sample/Util.kt are new or changed")
     }
 }

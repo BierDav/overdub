@@ -46,68 +46,67 @@ internal class TypeTokens(private val classpath: List<File>) {
     }
 
     /**
-     * Both are necessary: the class of an object, and its superclass but not that of `X::class`.
+     * Which class somebody asks for its superclass. That of another object or `String::class` does
+     * not matter. Behind a variable or a parameter it can be any, so then it only counts if the
+     * class of `this` is used at all.
      */
+    private class Asked {
+        var isOwnClassUsed = false
+        private var isOwn = false
+        private var isUnknown = false
+
+        /** @param own whether it is the class of `this`, null if nobody knows */
+        fun superclassOf(own: Boolean?) {
+            if (own == null) isUnknown = true else isOwn = isOwn || own
+        }
+
+        val result
+            get() = isOwn || isUnknown && isOwnClassUsed
+    }
+
     private fun asksInSource(c: IrClass): Boolean {
-        var hasClass = false
-        var hasSuperclass = false
+        val asked = Asked()
         val visitor =
             object : IrVisitorVoid() {
                 override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
 
-                override fun visitGetClass(expression: IrGetClass) {
-                    hasClass = true
-                    super.visitGetClass(expression)
-                }
-
-                override fun visitCall(expression: IrCall) {
-                    when (expression.symbol.owner.name.asString()) {
-                        "<get-javaClass>",
-                        "getClass" -> hasClass = true
-                        SUPERCLASS ->
-                            if (expression.arguments.firstOrNull()?.isNamedClass() != true)
-                                hasSuperclass = true
-                    }
-                    super.visitCall(expression)
+                override fun visitExpression(expression: IrExpression) {
+                    if (isClassOf(c, expression) == true) asked.isOwnClassUsed = true
+                    if (expression.isCallOf(SUPERCLASS))
+                        asked.superclassOf(isClassOf(c, expression.receiver()))
+                    super.visitExpression(expression)
                 }
             }
         c.acceptChildrenVoid(visitor)
-        return hasClass && hasSuperclass
+        return asked.result
     }
 
-    /** `String::class.java` */
-    private fun IrExpression.isNamedClass(): Boolean =
-        this is IrClassReference || this is IrCall && arguments.any { it?.isNamedClass() == true }
+    private fun IrExpression.isCallOf(name: String) =
+        this is IrCall && symbol.owner.name.asString() == name
+
+    private fun IrExpression.receiver() = (this as IrCall).arguments.firstOrNull()
+
+    /** Is [x] the class of the `this` in [c]? Null if that is not to see here. */
+    private fun isClassOf(c: IrClass, x: IrExpression?): Boolean? =
+        when {
+            x is IrClassReference -> false
+            x is IrGetClass -> isThis(c, x.argument)
+            x == null -> null
+            x.isCallOf("<get-javaClass>") || x.isCallOf("getClass") -> isThis(c, x.receiver())
+            x.isCallOf("<get-java>") -> isClassOf(c, x.receiver())
+            else -> null
+        }
+
+    private fun isThis(c: IrClass, x: IrExpression?): Boolean {
+        val value = (x as? IrGetValue)?.symbol?.owner ?: return false
+        return value.name.asString() == "<this>" && value.type.classOrNull == c.symbol
+    }
 
     private fun asksInCode(code: ByteArray): Boolean {
         // most classes do not even have the name
         if (SUPERCLASS !in code.toString(Charsets.ISO_8859_1)) return false
-        var hasClass = false
-        var hasSuperclass = false
-        val method =
-            object : MethodVisitor(Opcodes.ASM9) {
-                private var isNamed = false
-
-                override fun visitLdcInsn(value: Any) {
-                    isNamed = value is Type
-                }
-
-                override fun visitMethodInsn(
-                    opcode: Int,
-                    owner: String,
-                    name: String,
-                    descriptor: String,
-                    isInterface: Boolean,
-                ) {
-                    if (name == "getClass") hasClass = true
-                    if (name == SUPERCLASS && !isNamed) hasSuperclass = true
-                    isNamed = false
-                }
-
-                override fun visitVarInsn(opcode: Int, index: Int) {
-                    isNamed = false
-                }
-            }
+        val asked = Asked()
+        val reader = ClassReader(code)
         val visitor =
             object : ClassVisitor(Opcodes.ASM9) {
                 override fun visitMethod(
@@ -116,10 +115,57 @@ internal class TypeTokens(private val classpath: List<File>) {
                     descriptor: String,
                     signature: String?,
                     exceptions: Array<String>?,
-                ) = method
+                ): MethodVisitor {
+                    // a lambda gets `this` as its first parameter
+                    val first = Type.getArgumentTypes(descriptor).firstOrNull()?.descriptor
+                    val isMember = access and Opcodes.ACC_STATIC == 0
+                    return Calls(asked, isMember || first == "L${reader.className};")
+                }
             }
-        ClassReader(code).accept(visitor, ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
-        return hasClass && hasSuperclass
+        reader.accept(visitor, ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
+        return asked.result
+    }
+
+    /** Looks at what is directly in front of a call. */
+    private class Calls(private val asked: Asked, private val hasThis: Boolean) :
+        MethodVisitor(Opcodes.ASM9) {
+        private var isThis = false
+        private var isOwnClass: Boolean? = null
+
+        private fun reset() {
+            isThis = false
+            isOwnClass = null
+        }
+
+        override fun visitVarInsn(opcode: Int, index: Int) {
+            reset()
+            isThis = hasThis && opcode == Opcodes.ALOAD && index == 0
+        }
+
+        override fun visitFieldInsn(opcode: Int, owner: String, name: String, descriptor: String) =
+            reset()
+
+        override fun visitLdcInsn(value: Any) {
+            reset()
+            if (value is Type) isOwnClass = false
+        }
+
+        override fun visitMethodInsn(
+            opcode: Int,
+            owner: String,
+            name: String,
+            descriptor: String,
+            isInterface: Boolean,
+        ) {
+            val wasThis = isThis
+            val ownClass = isOwnClass
+            reset()
+            if (name == "getClass") {
+                if (wasThis) asked.isOwnClassUsed = true
+                isOwnClass = wasThis
+            }
+            if (name == SUPERCLASS) asked.superclassOf(ownClass)
+        }
     }
 
     private fun code(name: String): ByteArray? = classpath.firstNotNullOfOrNull { root ->
