@@ -262,11 +262,11 @@ private class ReifiedArrays {
 
     private fun isIn(code: IrElement, p: IrTypeParameter): Boolean {
         var found = false
+        // an array in a `List<Array<T>>` counts where it comes out
         fun look(t: IrType?) {
-            if (t !is IrSimpleType || found) return
-            if (t.isAnyArray() && t.arguments.single().typeOrNull?.classifierOrNull == p.symbol)
-                found = true
-            for (a in t.arguments) look(a.typeOrNull)
+            if (t !is IrSimpleType || !t.isAnyArray()) return
+            val element = t.arguments.single().typeOrNull
+            if (element?.classifierOrNull == p.symbol) found = true else look(element)
         }
         code.acceptVoid(
             object : IrVisitorVoid() {
@@ -287,8 +287,8 @@ private class ReifiedArrays {
                     if (e !is IrFunctionAccessExpression) return
                     val own = e.symbol.owner.typeParameters
                     for ((i, t) in e.typeArguments.withIndex()) {
-                        look(t)
                         val to = own.getOrNull(i)?.takeIf { it.isReified } ?: continue
+                        look(t)
                         if (t?.classifierOrNull == p.symbol && canBe(e, to)) found = true
                     }
                 }
