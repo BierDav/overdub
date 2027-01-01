@@ -122,6 +122,9 @@ tasks.test {
         val folder = layout.buildDirectory.dir("released").get().asFile
         systemProperty("overdub.released", folder.path)
     }
+    // Hot reload needs the same plugin on both sides and refuses every other one.
+    if (otherPlugin.get() == "released")
+        filter { listOf("*HotReload*", "*.LaterTest").forEach { excludeTestsMatching(it) } }
     // The test would otherwise be up to date with another app.
     inputs.dir("src/test/frozen").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("overdub.frozen", file("src/test/frozen").path)
@@ -148,6 +151,9 @@ tasks.test {
             else groups.getValue(group).forEach { includeTestsMatching(it) }
         }
     }
+
+    // For `ReleasedFailures`.
+    systemProperty("junit.jupiter.extensions.autodetection.enabled", "true")
 
     // One warm compiler for all tests, used by several threads like in a Kotlin daemon. Every
     // compilation needs several hundred megabytes, so more threads would only collect garbage.

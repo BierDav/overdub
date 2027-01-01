@@ -78,11 +78,13 @@ jobs:
           # Another plugin makes the store builds, as for an app that is in the store already (ADR 0024).
           - name: Compiler with another plugin
             tasks: "test -Poverdub.otherPlugin=true --tests '*PatchTest*' --tests '*ModulesTest*'"
-          # The same with a version that is out. The two halves take about the same time.
-          - name: Compiler with the released plugin 1
-            tasks: "test -Poverdub.otherPlugin=released --tests '*PatchTest*'"
-          - name: Compiler with the released plugin 2
-            tasks: "test -Poverdub.otherPlugin=released --tests '*ModulesTest*' --tests '*ReferencesTest*' --tests '*AnnotatedObjectsTest*'"
+          # The same with a version that is out, for all tests but those of hot reload. What cannot
+          # work there is in `released-failures.txt`.
+          - { name: Released plugin changes, tasks: 'test -Poverdub.otherPlugin=released -Poverdub.compilerTests=changes' }
+          - { name: Released plugin modules, tasks: 'test -Poverdub.otherPlugin=released -Poverdub.compilerTests=modules' }
+          - { name: Released plugin files, tasks: 'test -Poverdub.otherPlugin=released -Poverdub.compilerTests=files' }
+          - { name: Released plugin classes, tasks: 'test -Poverdub.otherPlugin=released -Poverdub.compilerTests=classes' }
+          - { name: Released plugin, tasks: 'test -Poverdub.otherPlugin=released -Poverdub.compilerTests=other' }
           # Each job owns whole batches, including their known failures (ADR 0004).
           - { name: Conformance 1, tasks: 'conformanceTest -Poverdub.conformance.shard=0' }
           - { name: Conformance 2, tasks: 'conformanceTest -Poverdub.conformance.shard=1' }

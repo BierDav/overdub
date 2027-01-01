@@ -1,0 +1,47 @@
+# Tests that fail if 0.1.0-beta.10 makes the store builds (-Poverdub.otherPlugin=released), because
+# of a mistake in what is in these apps. Only a new store build repairs that. One per line, with a
+# part of the message: a test that fails in another way is a new mistake, and one that works by now
+# has to go from here. The README names what users notice, under "Known limits".
+
+# The app crashes, and the build does not say so: the class of the installed app that calls `super`
+# of an interface for an object of the update does that for one list of interfaces only (#104).
+BridgeClassesTest > an interface that only its package can name does not break other classes: ClassCastException
+UpdateProgramsTest > moreInterfacesBelow: ClassCastException
+UpdateProgramsTest > moreSpecialInterfaceBelow: ClassCastException
+UpdateProgramsTest > superOfOtherClass: ClassCastException
+UpdateProgramsTest > superThroughClass: ClassCastException
+# It names an interface in a way that the JVM does not allow.
+UpdateProgramsTest > superOfNamedInterface: VerifyError
+# It calls `getOrDefault` of a `Map` with the types of Kotlin.
+UpdateProgramsTest > mapOfInterface: NoSuchMethodError
+# It calls an interface of a Java library that only its package can see.
+BridgeClassesTest > a class with an interface that only its package can name is refused: the update should have been refused
+
+# The update keeps the old behavior, and the build does not say so: the app does not say enough about
+# code that an update does not bring itself (#116).
+NativeCodeTest > a text that looks like a note of Compose: but was: <[17, 17]>
+NativeCodeTest > an override leaves out a changed default value of another module: but was: <20 12 20 20 30>
+NativeCodeTest > two parameters of a constructor change places: but was: <[1, 12, 12, 1, low 1, 11, 1]>
+NativeCodeTest > two values of another module change places: but was: <[21, 21, 21, 21]1221>
+NativeCodeTest > two values of the same module change places: but was: <[12, 12, 12, 12, 12, 2]>
+# The same for a call that says its type only in `<…>` (#115).
+NativeCodeTest > a call without values for a vararg gets another type: but was: <[Ljava.lang.Integer;[Ljava.lang.Integer;3>
+
+# The app does not say what only reflection sees, so the update is not refused (#116).
+NativeCodeTest > an annotation moves from a property to its field: the update should have been refused
+NativeCodeTest > annotations of accessors in a function and of a file: the update should have been refused
+NativeCodeTest > annotations of one class have an order: the update should have been refused
+NativeCodeTest > libraries that read annotations would see the old type: the update should have been refused
+NativeCodeTest > reflection looks at a class inside of a function: the update should have been refused
+NativeCodeTest > serialization would go by the old Transient: the update should have been refused
+NativeCodeTest > an update cannot change the type in a type token: ==> expected: <2> but was: <0>
+# These two look into the store build itself.
+NativeCodeTest > annotations of a file with the same names and other spaces: expected: <5> but was: <1>
+NativeCodeTest > the store build writes down what nothing compares yet: expected: not equal
+# The report has no note about it.
+NativeCodeTest > the report says what reflection still sees: Expected the char sequence to contain the substring
+
+# The update is refused with file and line: the app has nothing to make or check such an array with.
+NativeCodeTest > an array of in String can hold anything: the installed app has no check for kotlin.Array<kotlin.String>
+NativeCodeTest > an empty array of arrays: native API not in this app build: call:kotlin/ArrayIntrinsicsKt/emptyArray()
+NativeCodeTest > each type of array has a class and a check of its own: native API not in this app build: kcls:kotlin.Array<sample.A>
