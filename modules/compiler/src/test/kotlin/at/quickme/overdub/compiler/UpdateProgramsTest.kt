@@ -26,7 +26,10 @@ class UpdateProgramsTest {
         val folder = File(System.getenv("OVERDUB_UPDATES") ?: "src/test/updates")
         val programs = folder.listFiles().orEmpty().filter { it.extension == "kt" }.sorted()
         assertNotEquals(0, programs.size, "no programs in $folder")
-        return programs.map { DynamicTest.dynamicTest(it.nameWithoutExtension) { check(it) } }
+        val (part, parts) = System.getProperty("overdub.programs").split('/').map(String::toInt)
+        require(part in 0..<parts) { "there is no part $part of $parts" }
+        val mine = programs.filterIndexed { i, _ -> i % parts == part }
+        return mine.map { DynamicTest.dynamicTest(it.nameWithoutExtension) { check(it) } }
     }
 
     private fun check(program: File) {

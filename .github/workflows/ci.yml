@@ -72,18 +72,22 @@ jobs:
           # Class groups are disjoint. "other" also picks up new test classes.
           - { name: Compiler changes, tasks: 'test -Poverdub.compilerTests=changes' }
           - { name: Compiler modules, tasks: 'test -Poverdub.compilerTests=modules' }
-          - { name: Compiler files, tasks: 'test -Poverdub.compilerTests=files' }
-          - { name: Compiler classes, tasks: 'test -Poverdub.compilerTests=classes' }
-          - { name: Compiler, tasks: 'test -Poverdub.compilerTests=other' }
+          - { name: Compiler files, tasks: 'test -Poverdub.compilerTests=files,moduleFiles' }
+          - { name: Compiler classes, tasks: 'test -Poverdub.compilerTests=classes,programs' }
+          - { name: Compiler, tasks: 'test -Poverdub.compilerTests=other,patches' }
           # Another plugin makes the store builds, as for an app that is in the store already (ADR 0024).
           - name: Compiler with another plugin
             tasks: "test -Poverdub.otherPlugin=true --tests '*PatchTest*' --tests '*ModulesTest*'"
-          # The same with a version that is out, for all tests but those of hot reload. What cannot
-          # work there is in `released-failures.txt`.
+          # The same with a version that is out, for all tests but those of hot reload. Every build is
+          # slower there, so these are smaller parts. What cannot work is in `released-failures.txt`.
           - { name: Released plugin changes, tasks: 'test -Poverdub.otherPlugin=released -Poverdub.compilerTests=changes' }
-          - { name: Released plugin modules, tasks: 'test -Poverdub.otherPlugin=released -Poverdub.compilerTests=modules' }
+          - { name: Released plugin modules, tasks: 'test -Poverdub.otherPlugin=released -Poverdub.compilerTests=modules,classes' }
           - { name: Released plugin files, tasks: 'test -Poverdub.otherPlugin=released -Poverdub.compilerTests=files' }
-          - { name: Released plugin classes, tasks: 'test -Poverdub.otherPlugin=released -Poverdub.compilerTests=classes' }
+          - { name: Released plugin module files, tasks: 'test -Poverdub.otherPlugin=released -Poverdub.compilerTests=moduleFiles' }
+          - { name: Released plugin programs 1, tasks: 'test -Poverdub.otherPlugin=released -Poverdub.compilerTests=programs -Poverdub.programs=0/3' }
+          - { name: Released plugin programs 2, tasks: 'test -Poverdub.otherPlugin=released -Poverdub.compilerTests=programs -Poverdub.programs=1/3' }
+          - { name: Released plugin programs 3, tasks: 'test -Poverdub.otherPlugin=released -Poverdub.compilerTests=programs -Poverdub.programs=2/3' }
+          - { name: Released plugin patches, tasks: 'test -Poverdub.otherPlugin=released -Poverdub.compilerTests=patches' }
           - { name: Released plugin, tasks: 'test -Poverdub.otherPlugin=released -Poverdub.compilerTests=other' }
           # Each job owns whole batches, including their known failures (ADR 0004).
           - { name: Conformance 1, tasks: 'conformanceTest -Poverdub.conformance.shard=0' }
