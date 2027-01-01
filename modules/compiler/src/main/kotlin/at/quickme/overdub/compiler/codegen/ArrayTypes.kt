@@ -248,9 +248,12 @@ private class ReifiedArrays {
 
     /** Also true if the code of the function is not there, as for one of a library. */
     fun canBe(p: IrTypeParameter): Boolean =
-        known.getOrPut(p) { (p.parent as IrFunction).body?.let { isIn(it, p) } ?: true }
+        known.getOrPut(p) {
+            val fn = p.parent as IrFunction
+            fn.body == null || isIn(fn, p)
+        }
 
-    private fun isIn(body: IrBody, p: IrTypeParameter): Boolean {
+    private fun isIn(fn: IrFunction, p: IrTypeParameter): Boolean {
         var found = false
         fun look(t: IrType?) {
             if (t !is IrSimpleType || found) return
@@ -258,7 +261,8 @@ private class ReifiedArrays {
                 found = true
             for (a in t.arguments) look(a.typeOrNull)
         }
-        body.acceptVoid(
+        // with the default values of its parameters
+        fn.acceptVoid(
             object : IrVisitorVoid() {
                 override fun visitElement(element: IrElement) {
                     when (element) {
