@@ -605,6 +605,7 @@ class Hash(val g: Gen, val constKey: (IrFunction) -> String) {
         sb.append(f.pk).append(f.ret).append(f.suspend)
         if (f.sync) sb.append("sync")
         for ((name, content) in f.copied) sb.append(name).append(content)
+        for (type in f.types) sb.append(type)
         f.bad?.let { sb.append("BAD").append(it) }
         var i = 0
         val fx = f.fixes.sortedBy { it.pos }

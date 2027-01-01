@@ -33,7 +33,7 @@ private fun FnGen.opType(t: IrType): IrType =
     if (((t as? IrSimpleType)?.classifier as? IrTypeParameterSymbol)?.owner?.isReified == false) t
     else subst(t)
 
-fun FnGen.isType(r: Int, t0: IrType, d: Int, of: IrType? = null) {
+fun FnGen.isType(r: Int, t0: IrType, d: Int, of: IrType? = null, isCast: Boolean = false) {
     val t = opType(t0) as? IrSimpleType ?: no("dynamic")
     val nul = t.isMarkedNullable()
     val end = Label()
@@ -44,7 +44,7 @@ fun FnGen.isType(r: Int, t0: IrType, d: Int, of: IrType? = null) {
             emit(Op.LDI, d, 1)
             return
         }
-        return isType(r, if (t.isMarkedNullable()) b.makeNullable() else b, d, of)
+        return isType(r, if (t.isMarkedNullable()) b.makeNullable() else b, d, of, isCast)
     }
     if (nul) {
         emit(Op.LDI, d, 1)
@@ -62,10 +62,37 @@ fun FnGen.isType(r: Int, t0: IrType, d: Int, of: IrType? = null) {
         of?.let { noEnumCheck(o, it) }
         val b = tmp()
         emit(Op.MOVO, b, r)
-        native(Native("is:" + Keys.cls(o), if (g.isApp(o)) o.outerFile() else null, "is", o), b)
+        val plain = Native("is:" + Keys.cls(o), if (g.isApp(o)) o.outerFile() else null, "is", o)
+        val typed = typedCheck(t, isCast)
+        // a cast in an update can need the other one
+        if (typed != null) g.native(plain)
+        native(typed ?: plain, b)
         emit(Op.MOVP, d, b)
     }
     mark(end)
+}
+
+/**
+ * For `x as Array<String>` the JVM looks at the elements, too. Without this check in the installed
+ * app, a wrong array gets through [isCast], which Kotlin has warned about. `x as? Array<String>`
+ * would answer wrongly, so it is refused.
+ *
+ * @return null if every array will do
+ */
+private fun FnGen.typedCheck(t: IrSimpleType, isCast: Boolean): Native? {
+    if (!g.jvm || t.classFqName?.asString() != "kotlin.Array") return null
+    val name = Keys.element(t.makeNotNull())
+    f.types += name
+    val of = (t.arguments.single().typeOrNull as? IrSimpleType)?.classifier as? IrClassSymbol
+    if (of == null || of.owner.isAny()) return null
+    val check = Native("is:$name", of.owner.fileIfApp(), "is", t.makeNotNull())
+    if (g.have?.invoke(check.key) != false) return check
+    if (!isCast)
+        no(
+            "the installed app has no check for an Array<${of.owner.name}>. Use an Array<*> and " +
+                "check its elements"
+        )
+    return null
 }
 
 internal fun FnGen.typeOp(e: IrTypeOperatorCall, w: Int): Int {
@@ -131,7 +158,7 @@ internal fun FnGen.typeOp(e: IrTypeOperatorCall, w: Int): Int {
                 return r
             }
             val b = tmp()
-            isType(t, to, b, a.type)
+            isType(t, to, b, a.type, isCast = true)
             val ok = Label()
             jmp(ok, Op.JNZ, b)
             val p = f.n

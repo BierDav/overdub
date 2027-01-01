@@ -104,6 +104,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             for (a in t.arguments) ty((a as? IrTypeProjection)?.type)
         }
         val more = ArrayList<IrElement>()
+        val places = StringBuilder()
         e.acceptVoid(
             object : IrVisitorVoid() {
                 override fun visitElement(element: IrElement) {
@@ -123,6 +124,13 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                 override fun visitClassReference(expression: IrClassReference) {
                     ty(expression.classType)
                     super.visitClassReference(expression)
+                }
+
+                // The dump only has the name, which stays when two parameters change places.
+                override fun visitValueAccess(expression: IrValueAccessExpression) {
+                    val p = expression.symbol.owner
+                    if (p is IrValueParameter) places.append(p.indexInParameters).append(' ')
+                    super.visitValueAccess(expression)
                 }
 
                 override fun visitFunctionAccess(expression: IrFunctionAccessExpression) {
@@ -184,7 +192,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                 .filterNot { l -> keyMeta.matches(l) || noise.any { l.endsWith(it) } }
                 .joinToString("\n")
         )
-        sb.append(ref)
+        sb.append(ref).append(places)
         for (m in more) sb.append(text(m, seen))
         return sb.toString()
     }

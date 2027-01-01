@@ -1,6 +1,7 @@
 package at.quickme.overdub.compiler
 
 import kotlin.test.Test
+import kotlin.test.assertContains
 
 /**
  * Code of the installed app that an update does not bring itself, such as an argument of `super(…)`
@@ -83,5 +84,60 @@ class NativeCodeTest {
             fun result() = listOf(Row().n, Kind.A.n).toString()
             """
         assertUpdateMatchesNative(version("a"), version("bb"))
+    }
+
+    @Test
+    fun `two parameters of a constructor change places`() {
+        fun version(parameters: String) =
+            """
+            // MODULE: app
+            open class Base(val n: Int)
+            class Row($parameters) : Base(low)
+            class Page(val n: Int) { constructor($parameters) : this(low * 10 + high) }
+            class Body { var n = 0; constructor($parameters) { n = low * 10 + high } }
+            open class Later(val get: () -> Int)
+            class Lambda($parameters) : Later({ low })
+            class Problem($parameters) : Exception("low ${'$'}low")
+            class Outer(val n: Int) { inner class Inner($parameters) : Base(low + n) }
+            enum class Kind(val row: Row) { A(Row(1, 2)) }
+            fun result() =
+                listOf(
+                    Row(1, 2).n, Page(1, 2).n, Body(1, 2).n, Lambda(1, 2).get(),
+                    Problem(1, 2).message, Outer(10).Inner(1, 2).n, Kind.A.row.n,
+                ).toString()
+            """
+        assertUpdateMatchesNative(version("low: Int, high: Int"), version("high: Int, low: Int"))
+    }
+
+    @Test
+    fun `an annotation moves from a property to its field`() {
+        fun version(target: String) =
+            """
+            // MODULE: app
+            @Target(AnnotationTarget.PROPERTY, AnnotationTarget.FIELD) annotation class Label
+            class Model { @$target:Label val title = "a" }
+            fun result() = "" + Model::class.java.getDeclaredField("title").annotations.size
+            """
+        assertContains(refusal(version("property"), version("field")), "title is new or changed")
+    }
+
+    @Test
+    fun `each type of array has a class and a check of its own`() {
+        fun version(word: String, more: String = "") =
+            """
+            // MODULE: app
+            class A
+            class B
+            fun name(c: Class<*>) = c.name
+            fun classes() = "$word" + name(Array<A>::class.java) + name(Array<B>::class.java)
+            fun sizes(x: Any) =
+                "$word" + (x as? Array<A>)?.size + (x as? Array<String>)?.size + (x as? Array<*>)?.size
+            fun result() = classes() + sizes(arrayOf(A())) + sizes(arrayOf("a")) + sizes(1)$more
+            """
+        assertUpdateMatchesNative(version("old"), version("new"))
+        assertContains(
+            refusal(version("old"), version("old", " + (A() as? Array<B>)?.size")),
+            "the installed app has no check for an Array<B>. Use an Array<*> and check its elements",
+        )
     }
 }

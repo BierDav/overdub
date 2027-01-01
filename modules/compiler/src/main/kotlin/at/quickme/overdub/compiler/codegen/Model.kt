@@ -100,6 +100,12 @@ class GFn(val name: String, val pk: List<Int>, val ret: Int, val suspend: Boolea
      */
     val copied = LinkedHashMap<String, String>()
 
+    /**
+     * Types that the code only has without their details, as in `x as? Array<String>`. Native code
+     * looks at them, so another one is another function.
+     */
+    val types = ArrayList<String>()
+
     /** JVM: runs while holding the monitor of its first argument (`@Synchronized`). */
     var sync = false
 

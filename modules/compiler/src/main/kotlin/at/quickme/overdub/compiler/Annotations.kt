@@ -67,7 +67,10 @@ internal class Annotations(files: List<IrFile>, private val host: IrClass) {
                 (listOf(text(d)) + d.parameters.map(::text)).let { all ->
                     if (all.all { it == "" }) "" else all.joinToString("|")
                 }
-            is IrProperty -> text(d) + d.backingField?.let(::text).orEmpty()
+            is IrProperty -> {
+                val ofField = d.backingField?.let(::text).orEmpty()
+                text(d) + if (ofField == "") "" else "field $ofField"
+            }
             else -> text(d)
         }
 

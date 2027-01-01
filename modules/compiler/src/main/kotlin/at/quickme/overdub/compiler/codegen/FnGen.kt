@@ -770,7 +770,9 @@ class FnGen(
                     return r
                 }
                 val b = tmp()
-                native(Native("kcls:" + Keys.ty(t), c.fileIfApp(), "kcls", t), b)
+                // for the JVM, each type of array has a class of its own
+                val name = if (g.jvm || g.clr) Keys.element(t) else Keys.ty(t)
+                native(Native("kcls:$name", c.fileIfApp(), "kcls", t), b)
                 b
             }
             is IrWhen,
