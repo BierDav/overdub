@@ -70,15 +70,16 @@ jobs:
       matrix:
         include:
           # Class groups are disjoint. "other" also picks up new test classes.
-          - { name: Compiler changes, tasks: 'test -Poverdub.compilerTests=changes' }
+          - { name: Compiler changes, tasks: 'test -Poverdub.compilerTests=changes,patches' }
           - { name: Compiler modules, tasks: 'test -Poverdub.compilerTests=modules' }
-          - { name: Compiler files, tasks: 'test -Poverdub.compilerTests=files' }
-          - { name: Compiler classes, tasks: 'test -Poverdub.compilerTests=classes' }
+          - { name: Compiler files, tasks: 'test -Poverdub.compilerTests=files,moduleFiles' }
+          - { name: Compiler classes, tasks: 'test -Poverdub.compilerTests=classes,programs' }
           - { name: Compiler, tasks: 'test -Poverdub.compilerTests=other' }
           # Another plugin makes the store builds, as for an app that is in the store already (ADR 0024).
           - name: Compiler with another plugin
             tasks: "test -Poverdub.otherPlugin=true --tests '*PatchTest*' --tests '*ModulesTest*'"
-          # The same with a version that is out. The two halves take about the same time.
+          # The same with a version that is out. The two halves take about the same time. All other tests
+          # run with it on `main`, see released-plugin.yml.
           - name: Compiler with the released plugin 1
             tasks: "test -Poverdub.otherPlugin=released --tests '*PatchTest*'"
           - name: Compiler with the released plugin 2

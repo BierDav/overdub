@@ -101,6 +101,7 @@ fun Test.useHarness(classpath: FileCollection) {
     val templateFiles = templates
     inputs.files(plugin, templateFiles, classpath)
     maxHeapSize = "3g"
+    jvmArgs("-XX:ReservedCodeCacheSize=1g")
     systemProperty("overdub.classes", layout.buildDirectory.get().asFile.path)
     doFirst {
         systemProperty("overdub.plugin", plugin.get().asFile.path)
@@ -122,32 +123,41 @@ tasks.test {
         val folder = layout.buildDirectory.dir("released").get().asFile
         systemProperty("overdub.released", folder.path)
     }
+    // Hot reload needs the same plugin on both sides and refuses every other one.
+    if (otherPlugin.get() == "released")
+        filter { listOf("*HotReload*", "*.LaterTest").forEach { excludeTestsMatching(it) } }
     // The test would otherwise be up to date with another app.
     inputs.dir("src/test/frozen").withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("overdub.frozen", file("src/test/frozen").path)
-    // Keep an unfiltered local run and put any new test classes in the last CI group. Every group
-    // takes about as long as the others.
-    providers.gradleProperty("overdub.compilerTests").orNull?.let { group ->
+    // Keep an unfiltered local run and put any new test classes in the last CI group. Several
+    // groups can run together, such as `files,moduleFiles`.
+    providers.gradleProperty("overdub.compilerTests").orNull?.split(',')?.let { chosen ->
         val groups =
             mapOf(
                 "changes" to
                     listOf("ChangesTest", "BuildIdTest", "AndroidReleaseTest", "DevComparisonTest"),
                 "modules" to listOf("NamesTest", "ModulesTest", "CompiledCodeTest"),
-                "files" to listOf("ModuleFilesTest", "ResourceFilesTest", "StartOrderTest"),
+                "files" to listOf("ResourceFilesTest", "StartOrderTest"),
+                "moduleFiles" to listOf("ModuleFilesTest"),
                 "classes" to
                     listOf(
                         "ExtendedClassTest",
                         "HotReloadLambdaTest",
                         "HotReloadArgumentTest",
                         "SameNameTest",
-                        "UpdateProgramsTest",
                     ),
+                "programs" to listOf("UpdateProgramsTest"),
+                "patches" to listOf("PatchTest", "RefusedPatchTest"),
             )
+        for (group in chosen) require(group == "other" || group in groups) { "no group $group" }
         filter {
-            if (group == "other") groups.values.flatten().forEach { excludeTestsMatching(it) }
-            else groups.getValue(group).forEach { includeTestsMatching(it) }
+            if ("other" in chosen)
+                (groups - chosen).values.flatten().forEach { excludeTestsMatching(it) }
+            else chosen.flatMap(groups::getValue).forEach { includeTestsMatching(it) }
         }
     }
+    // For `ReleasedFailures`.
+    systemProperty("junit.jupiter.extensions.autodetection.enabled", "true")
 
     // One warm compiler for all tests, used by several threads like in a Kotlin daemon. Every
     // compilation needs several hundred megabytes, so more threads would only collect garbage.

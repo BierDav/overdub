@@ -100,6 +100,9 @@ internal object Compiler {
     /**
      * A compiler that does not see the classes of this plugin. In the test process they would come
      * before those of [OTHER_PLUGIN], and both plugins would be the same one.
+     *
+     * It has [OTHER_PLUGIN] itself. Otherwise the compiler loads the plugin anew for each build, so
+     * that the JVM never gets to run it fast.
      */
     private val alone: Any by lazy {
         val own = File(System.getProperty("overdub.classes")).canonicalPath + File.separator
@@ -109,7 +112,9 @@ internal object Compiler {
             }
         val loader =
             URLClassLoader(
-                libraries.map { it.toURI().toURL() }.toTypedArray(),
+                (libraries + File(OTHER_PLUGIN) + OnlyManifest.JAR)
+                    .map { it.toURI().toURL() }
+                    .toTypedArray(),
                 ClassLoader.getPlatformClassLoader(),
             )
         loader.loadClass(K2JVMCompiler::class.java.name).getConstructor().newInstance()
