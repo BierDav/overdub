@@ -116,10 +116,11 @@ internal class ModuleState(
                 .add("${i.hash} ${i.g?.sync == true} ${i.key}")
         }
         forCompiledCode(m, host)
-        if (jvm && !ext.clr)
-            for ((key, x) in Annotations(m.sources().filterNot(ext::skipFile), host).all) lines.add(
-                "b\t${x.hash}\t$key"
-            )
+        if (jvm && !ext.clr) {
+            val annotations = Annotations(m.sources().filterNot(ext::skipFile), host)
+            for ((key, x) in annotations.all) lines.add("b\t${x.hash}\t$key")
+            for ((key, x) in annotations.seen) lines.add(x.line(key))
+        }
     }
 
     /**

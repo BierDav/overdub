@@ -6,6 +6,7 @@ import at.quickme.overdub.compiler.Annotations
 import at.quickme.overdub.compiler.host.AbsentLibraries
 import at.quickme.overdub.compiler.objectMessage
 import at.quickme.overdub.compiler.parts.Others
+import at.quickme.overdub.compiler.parts.TypeTokens
 import at.quickme.overdub.compiler.parts.Version
 import at.quickme.overdub.compiler.parts.superNames
 import at.quickme.overdub.op.Op
@@ -654,7 +655,13 @@ internal constructor(
         }
         val g = GCls(Keys.cls(c), c)
         classes[key] = g
-        if (jvm && !clr && c.isInsideCode()) g.annotated = Annotations.of(c)?.let(::objectMessage)
+        if (jvm && !clr) {
+            if (c.isInsideCode()) {
+                g.annotated = Annotations.of(c)?.let(::objectMessage)
+                g.seen = Annotations.inside(c) { if (ts.isEmpty()) it else it.substitute(ts) }
+            }
+            g.annotated = g.annotated ?: typeTokens?.problem(c)
+        }
         if (!isInterp(c)) no("class ${c.name} is native")
         val other = others.cls(c)?.takeIf { isOther(c) }
         if (other != null) g.ext = Ext("cls:" + Keys.cls(c))
@@ -743,6 +750,9 @@ internal constructor(
             g.fieldIdx[fl.symbol] = g.nf++
         }
     }
+
+    /** Set where an update is made. */
+    internal var typeTokens: TypeTokens? = null
 
     var refs: (String, String) -> List<IrSimpleFunction> = { _, _ -> emptyList() }
 

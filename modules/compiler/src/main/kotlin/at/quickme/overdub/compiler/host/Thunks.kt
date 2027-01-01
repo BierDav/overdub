@@ -383,7 +383,8 @@ class Thunks(
                             it.arguments[0] = irGet(e.o)
                             it.arguments[1] = at(e, 0)
                         },
-                        (n.target as IrClass).symbol.starProjectedType,
+                        (n.target as? IrClass)?.symbol?.starProjectedType
+                            ?: erase(n.target as IrType),
                     )
                 c
             }

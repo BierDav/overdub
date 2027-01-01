@@ -236,6 +236,8 @@ internal class Link(
     private fun missing(key: String, home: Part): String {
         if (key.startsWith("call:at.quickme.overdub.OverdubHost.<get-publicKeys>"))
             return "OverdubApp.publicKeys: the installed app cannot say which keys it has. For OverdubApp.publicKeys and OverdubApp.start, build the update with the overdub { publicKeys } of its store build. Everything else that reads them needs a new store build"
+        if (key.startsWith("is:kotlin.Array<"))
+            return "the installed app has no check for ${key.removePrefix("is:")}. Use an Array<*> and check its elements"
         val module = if (home === own) "" else " of '${home.exports.name}'"
         val api = if (home === own) g?.libraryEntry(key) else null
         val fix =
@@ -605,6 +607,7 @@ class Hash(val g: Gen, val constKey: (IrFunction) -> String) {
         sb.append(f.pk).append(f.ret).append(f.suspend)
         if (f.sync) sb.append("sync")
         for ((name, content) in f.copied) sb.append(name).append(content)
+        for (type in f.types) sb.append(type)
         f.bad?.let { sb.append("BAD").append(it) }
         var i = 0
         val fx = f.fixes.sortedBy { it.pos }
@@ -658,6 +661,7 @@ class Hash(val g: Gen, val constKey: (IrFunction) -> String) {
             sha(
                 c.name +
                     c.nf +
+                    c.seen +
                     c.flags +
                     c.sup?.let { cls(it) } +
                     c.ifaces.map { cls(it) } +

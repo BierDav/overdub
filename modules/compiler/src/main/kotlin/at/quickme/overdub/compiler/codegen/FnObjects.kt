@@ -33,7 +33,7 @@ private fun FnGen.opType(t: IrType): IrType =
     if (((t as? IrSimpleType)?.classifier as? IrTypeParameterSymbol)?.owner?.isReified == false) t
     else subst(t)
 
-fun FnGen.isType(r: Int, t0: IrType, d: Int, of: IrType? = null) {
+fun FnGen.isType(r: Int, t0: IrType, d: Int, of: IrType? = null, isCast: Boolean = false) {
     val t = opType(t0) as? IrSimpleType ?: no("dynamic")
     val nul = t.isMarkedNullable()
     val end = Label()
@@ -44,7 +44,7 @@ fun FnGen.isType(r: Int, t0: IrType, d: Int, of: IrType? = null) {
             emit(Op.LDI, d, 1)
             return
         }
-        return isType(r, if (t.isMarkedNullable()) b.makeNullable() else b, d, of)
+        return isType(r, if (t.isMarkedNullable()) b.makeNullable() else b, d, of, isCast)
     }
     if (nul) {
         emit(Op.LDI, d, 1)
@@ -62,10 +62,27 @@ fun FnGen.isType(r: Int, t0: IrType, d: Int, of: IrType? = null) {
         of?.let { noEnumCheck(o, it) }
         val b = tmp()
         emit(Op.MOVO, b, r)
-        native(Native("is:" + Keys.cls(o), if (g.isApp(o)) o.outerFile() else null, "is", o), b)
+        val plain = Native("is:" + Keys.cls(o), if (g.isApp(o)) o.outerFile() else null, "is", o)
+        native(typedCheck(t, isCast) ?: plain, b)
         emit(Op.MOVP, d, b)
     }
     mark(end)
+}
+
+/**
+ * `x as? Array<String>`: the JVM looks at the elements, too. The link refuses it if the installed
+ * app has no such check. The code is the same then, so that a function without a change stays one.
+ *
+ * @return null if every array will do. A wrong one gets through a cast, which Kotlin has warned
+ *   about
+ */
+private fun FnGen.typedCheck(t: IrSimpleType, isCast: Boolean): Native? {
+    if (!g.jvm || t.classFqName?.asString() != "kotlin.Array") return null
+    val name = Keys.element(t.makeNotNull())
+    f.types += name
+    val of = (t.arguments.single().typeOrNull as? IrSimpleType)?.classifier as? IrClassSymbol
+    if (isCast || of == null || name == "kotlin.Array<kotlin.Any>") return null
+    return Native("is:$name", of.owner.fileIfApp(), "is", t.makeNotNull())
 }
 
 internal fun FnGen.typeOp(e: IrTypeOperatorCall, w: Int): Int {
@@ -131,7 +148,7 @@ internal fun FnGen.typeOp(e: IrTypeOperatorCall, w: Int): Int {
                 return r
             }
             val b = tmp()
-            isType(t, to, b, a.type)
+            isType(t, to, b, a.type, isCast = true)
             val ok = Label()
             jmp(ok, Op.JNZ, b)
             val p = f.n

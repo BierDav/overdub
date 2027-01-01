@@ -61,6 +61,9 @@ internal class Manifest(val lines: List<String>) {
     /** Hashes of what reflection sees, by declaration, see [Annotations]. */
     val annotations = HashMap<String, String>()
 
+    /** Types and modifiers that only reflection sees, by declaration, see [Annotations.seen]. */
+    val seen = HashMap<String, Annotations.Seen>()
+
     /** Hashes of the classes, source files and resources, see [ModuleState]. */
     val content = HashMap<String, String>()
 
@@ -122,6 +125,7 @@ internal class Manifest(val lines: List<String>) {
             "K" -> delegations[p[2]] = p[1]
             "O" -> order[p[1]] = p[2].split(';').filter { it.isNotEmpty() }
             "b" -> annotations[p[2]] = p[1]
+            "g" -> seen[p[3]] = Annotations.Seen.of(p)
             "S" -> slots[p[4]] = installedSlots(p)
             "R" -> resources.accessors[p[2]] = p[1] to p[3]
             "U" -> resources.files[p[2]] = p[1]

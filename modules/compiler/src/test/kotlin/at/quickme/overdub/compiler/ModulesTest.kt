@@ -3,6 +3,7 @@ package at.quickme.overdub.compiler
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 /** Updates of an app whose code is in several modules. */
 class ModulesTest {
@@ -428,6 +429,42 @@ class ModulesTest {
             fun result() = helper() + feature() + core()
             """,
         )
+    }
+
+    @Test
+    fun `a changed constructor that unchanged code of another module calls`() {
+        val a =
+            """
+            // MODULE: core
+            open class Price(val cents: Int)
+            class Tax(net: Int) : Price(net * 2) { constructor() : this(5) }
+            // MODULE: ui(core)
+            enum class Kind(val tax: Tax) { A(Tax()), B(Tax(2)) }
+            open class Holder(val tax: Tax)
+            object One : Holder(Tax(3))
+            class Row : Holder { constructor() : super(Tax()); constructor(k: Int) : super(Tax(k)) }
+            // MODULE: app(ui, core)
+            fun result() =
+                listOf(Tax(), Kind.A.tax, Kind.B.tax, One.tax, Row().tax, Row(9).tax).map { it.cents }
+                    .toString()
+            """
+        assertUpdateMatchesNative(a, a.replace("net * 2", "net * 3"))
+    }
+
+    @Test
+    fun `code without a change does not need what the installed app lacks`() {
+        val a =
+            """
+            // MODULE: app
+            class Order
+            fun size(x: Any) = (x as? Array<Order>)?.size
+            fun name() = Array<Order>::class.java.simpleName
+            fun cast(x: Any) = (x as Array<Order>).size
+            fun word() = "old"
+            fun result() = word() + size(1) + name() + cast(arrayOf(Order()))
+            """
+        val report = assertUpdateMatchesNative(a, a.replace("old", "new"))
+        for (name in listOf("size", "name", "cast")) assertFalse("sample/$name(" in report, report)
     }
 
     @Test

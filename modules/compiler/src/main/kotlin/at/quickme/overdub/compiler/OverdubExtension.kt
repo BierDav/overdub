@@ -121,7 +121,7 @@ internal const val TEMPLATES = "at.quickme.overdub.templates"
 internal fun IrFile.isTemplate() =
     packageFqName.asString().let { it == TEMPLATES || it.startsWith("$TEMPLATES.") }
 
-class OverdubExtension(private val options: Options, internal val log: MessageCollector) :
+class OverdubExtension(internal val options: Options, internal val log: MessageCollector) :
     IrGenerationExtension {
     internal val devSources
         get() = options.devSources

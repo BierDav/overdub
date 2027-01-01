@@ -12,6 +12,7 @@ import at.quickme.overdub.compiler.Item
 import at.quickme.overdub.compiler.ModuleState
 import at.quickme.overdub.compiler.OverdubExtension
 import at.quickme.overdub.compiler.Toolchain
+import at.quickme.overdub.compiler.changesSeen
 import at.quickme.overdub.compiler.codegen.Extended
 import at.quickme.overdub.compiler.codegen.GFn
 import at.quickme.overdub.compiler.codegen.Gen
@@ -109,6 +110,7 @@ internal fun OverdubExtension.patch(
     fun gen(a: Set<IrClass>, b: Set<IrProperty>) =
         Gen(jvm, m, a, b, tm, rt, pluginContext.irBuiltIns, others, clr).also {
             it.refs = refs(pluginContext)
+            it.typeTokens = options.typeTokens
         }
     gen(emptySet(), emptySet()).let { x -> for (t in templates) tm[x.tkey(t)] = t }
     val full = o["full"] == "1"
@@ -343,8 +345,17 @@ internal fun OverdubExtension.patch(
     for (c in own) if (plain[c]!! !in shapes) interp.add(c)
     while (true) {
         var ch = true
+        // Native code cannot call these. So an enum with `A(Item(1))` counts as changed if
+        // `Item(1)`
+        // is one of them, and so does `constructor() : this(1)`, although their own code is the
+        // same.
+        val onlyHere = HashSet<IrConstructor>()
         while (ch) {
             ch = false
+            s0.g.extended =
+                onlyHere
+                    .groupBy { it.parentAsClass }
+                    .mapValues { (c, l) -> Extended(c, emptyList(), c.constructors.toSet() - l) }
             extended.clear()
             newMembers.clear()
             val newKeys = HashSet<String>()
@@ -366,7 +377,9 @@ internal fun OverdubExtension.patch(
                 interp.add(c)
                 ch = true
             }
+            for (x in extended.values) if (onlyHere.addAll(x.onlyInUpdate())) ch = true
         }
+        s0.g.extended = emptyMap()
         kept.clear()
         for (x in extended.values) for (f in x.c.instanceFields() - x.added.toSet()) f
             .correspondingPropertySymbol
@@ -477,9 +490,7 @@ internal fun OverdubExtension.patch(
         }
         for (i in changed) if (i.kind == "ctor" && i.why != null)
             again = stubborn.add(i.owner.parent as IrClass) || again
-        for (x in extended.values) for (k in x.c.constructors) if (
-            k !in x.entered && k.delegation() != null
-        ) {
+        for (x in extended.values) for (k in x.onlyInUpdate()) {
             val f = g.create(k)
             g.drain()
             if (t.bad(f) != null) again = stubborn.add(x.c) || again
@@ -724,9 +735,11 @@ internal fun OverdubExtension.patch(
             )
         }
     if (jvm && !clr && o["mode"] != "dev") {
-        errs +=
-            Annotations(m.sources().filterNot(::skipFile), host)
-                .problems(installed.annotations, interp::contains)
+        val annotations = Annotations(m.sources().filterNot(::skipFile), host)
+        errs += annotations.problems(installed.annotations, interp::contains)
+        val (errors, more) = annotations.changesSeen(installed.seen, interp::contains)
+        errs += errors
+        notes += more
     }
     val replaced = interp.filter { c -> shapes.containsKey(Keys.cls(c).dropLast(1)) }
     // A property that got its own getter or setter: the installed app has only the default one,

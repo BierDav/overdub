@@ -167,10 +167,12 @@ internal class OtherPlugin(
 
         /**
          * Lines about the app and not about its source: they count as the release has them. Numbers
-         * of entry points differ in every build, and names without one are refused later.
+         * of entry points differ in every build, and names without one are refused later. Beta.10
+         * did not write a `g`. All later versions have to write the same there.
          */
         val ABOUT_APP =
             setOf(
+                "g",
                 "universal",
                 "H",
                 "V",

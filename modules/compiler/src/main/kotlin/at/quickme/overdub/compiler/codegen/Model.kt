@@ -12,6 +12,7 @@ import org.jetbrains.kotlin.ir.symbols.*
 import org.jetbrains.kotlin.ir.types.*
 import org.jetbrains.kotlin.ir.util.*
 import org.jetbrains.kotlin.name.FqName
+import org.jetbrains.kotlin.types.Variance
 
 class Unsupported(msg: String) : RuntimeException(msg)
 
@@ -100,6 +101,12 @@ class GFn(val name: String, val pk: List<Int>, val ret: Int, val suspend: Boolea
      */
     val copied = LinkedHashMap<String, String>()
 
+    /**
+     * Types that the code only has without their details, as in `x as? Array<String>`. Native code
+     * looks at them, so another one is another function.
+     */
+    val types = ArrayList<String>()
+
     /** JVM: runs while holding the monitor of its first argument (`@Synchronized`). */
     var sync = false
 
@@ -164,9 +171,12 @@ class GCls(val name: String, val ir: IrClass?) {
     /** Not an anonymous object or a class inside of a function. */
     var isDeclared = ir?.isInsideCode() == false
 
+    /** For a class inside of code: what reflection sees of it, see `Annotations.inside`. */
+    var seen = ""
+
     /**
      * Set if the app can read annotations of this object while it runs: what to say, because the
-     * objects of an update have none.
+     * objects of an update have none. The same goes for the type in a `TypeToken<…>`.
      */
     var annotated: String? = null
 
@@ -299,7 +309,11 @@ class Native(
  * @param entered constructors that the installed app has too. After the call of the super
  *   constructor they continue in the patch. The others can only be called by the patch.
  */
-class Extended(val c: IrClass, val added: List<IrField>, val entered: Set<IrConstructor>)
+class Extended(val c: IrClass, val added: List<IrField>, val entered: Set<IrConstructor>) {
+    /** The constructors that only the patch can call. */
+    fun onlyInUpdate(): List<IrConstructor> =
+        c.constructors.filter { it !in entered && it.delegation() != null }.toList()
+}
 
 /** Classes that a patch can extend; objects have their own way, see `Gen.newProps`. */
 private val STYLES =
@@ -430,8 +444,11 @@ object Keys {
      * The type of the elements of an array. The JVM also knows the elements of an array in there.
      */
     fun element(t: IrType): String {
-        val inner = (t as? IrSimpleType)?.arguments?.singleOrNull()?.typeOrNull
-        return ty(t) + if (t.isArray() && inner != null) "<${element(inner.makeNotNull())}>" else ""
+        val inner = (t as? IrSimpleType)?.arguments?.singleOrNull() as? IrTypeProjection
+        if (!t.isArray() || inner == null) return ty(t)
+        // an `Array<in String>` can be an `Array<Any>`
+        val isIn = inner.variance == Variance.IN_VARIANCE
+        return ty(t) + "<${if (isIn) "kotlin.Any" else element(inner.type.makeNotNull())}>"
     }
 
     fun tyFull(t: IrType): String =

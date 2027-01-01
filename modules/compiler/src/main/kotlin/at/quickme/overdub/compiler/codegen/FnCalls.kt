@@ -12,6 +12,7 @@ import org.jetbrains.kotlin.ir.symbols.*
 import org.jetbrains.kotlin.ir.types.*
 import org.jetbrains.kotlin.ir.util.*
 import org.jetbrains.kotlin.ir.visitors.*
+import org.jetbrains.kotlin.types.Variance
 
 /** Functions of Kotlin that the compiler replaces itself. */
 private val SPECIAL =
@@ -535,12 +536,12 @@ internal fun FnGen.invoke(
                         special in setOf("arrayOf", "emptyArray") &&
                             t.classifierOrNull is IrClassSymbol
                     )
-                        t.classOrNull!!.starProjectedType.let { x ->
+                        elementType(t).let { x ->
                             if (t.isMarkedNullable()) x.makeNullable() else x
                         }
                     else t
                 }
-        else emptyList() // an array only knows the class of its elements
+        else emptyList()
     for (t in reif) {
         val c = t.classifierOrNull
         if (c is IrTypeParameterSymbol && special !in setOf("arrayOf", "emptyArray"))
@@ -592,6 +593,15 @@ internal fun FnGen.invoke(
     )
     if (fn.isInline && peek != null) for (i in ps.indices) leaves(peek(i))
     return b to rk
+}
+
+/** An array only knows the class of its elements, and for arrays in it that of theirs. */
+private fun FnGen.elementType(t: IrType): IrType {
+    val inner = (t as IrSimpleType).arguments.singleOrNull() as? IrTypeProjection
+    if (!t.isArray() || inner?.type?.classifierOrNull !is IrClassSymbol)
+        return t.classOrNull!!.starProjectedType
+    if (inner.variance == Variance.IN_VARIANCE) return t.classOrNull!!.typeWith(g.builtIns.anyType)
+    return t.classOrNull!!.typeWith(elementType(inner.type))
 }
 
 internal fun FnGen.ctorCall(e: IrConstructorCall, w: Int): Int {
