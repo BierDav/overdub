@@ -325,6 +325,8 @@ internal fun FnGen.unsigned(kind: Int, elements: List<IrVarargElement>): Int {
 }
 
 internal fun FnGen.vararg(e: IrVararg, w: Int): Int {
+    val taken = varargOf
+    varargOf = null
     val un = unsignedArray(e.type)
     if (un >= 0) return unsigned(un, e.elements)
     // Entries of an enum in an update are not Serializable. Whoever takes both an entry and a text
@@ -333,14 +335,19 @@ internal fun FnGen.vararg(e: IrVararg, w: Int): Int {
         e.varargElementType.classFqName?.asString() == "java.io.Serializable" &&
             e.elements.any { x -> (x as? IrExpression)?.type.enumOfUpdate(g) != null }
     for (x in e.elements) noRealEnum("vararg", e.varargElementType, x as? IrExpression)
-    val et = if (isMixed) g.builtIns.anyNType else subst(e.varargElementType)
+    val of = if (isMixed) g.builtIns.anyNType else subst(e.varargElementType)
+    val isOpen = g.jvm && of.classifierOrNull is IrTypeParameterSymbol
+    val bound = taken?.takeIf { isOpen }?.let(::elementOf)
+    val et = bound ?: of
+    // the interpreter takes any array
+    val instead = taken?.takeIf { bound != null && isInUpdate(it) }?.let { g.builtIns.anyNType }
     val ak = kindOf(e.varargElementType).let { if (e.type.isPrimArray()) it else 0 }
     val els = e.elements
     val arr = tmp()
     val i = tmp()
     if (els.none { it is IrSpreadElement }) {
         emit(Op.LDI, i, els.size)
-        newArr(arr, i, ak, et)
+        newArr(arr, i, ak, et, instead)
         for ((x, el) in els.withIndex()) {
             val m = top
             val t = tmp()
@@ -369,7 +376,7 @@ internal fun FnGen.vararg(e: IrVararg, w: Int): Int {
     emit(Op.MOVO, b, l)
     native(rtn("spreadSize"), b)
     emit(Op.MOVP, i, b)
-    newArr(arr, i, ak, et)
+    newArr(arr, i, ak, et, instead)
     emit(Op.MOVO, b, l)
     emit(Op.MOVO, b + 1, arr)
     native(rtn("spreadFill"), b)
@@ -384,7 +391,11 @@ internal fun IrType.isPrimArray() =
             (it.parent as? IrPackageFragment)?.packageFqName?.asString() == "kotlin"
     } == true
 
-internal fun FnGen.newArr(d: Int, n: Int, k: Int, et: IrType) {
+/**
+ * @param instead for the elements if the installed app cannot make an array of [et]. If it cannot
+ *   do that either, or without it, the update is refused.
+ */
+internal fun FnGen.newArr(d: Int, n: Int, k: Int, et: IrType, instead: IrType? = null) {
     // CLR varargs of reference types such as Pair need a typed array. Boxed
     // primitives in erased generic calls still travel in an object array.
     fun needsTypedArray() = g.jvm || (g.clr && kindOf(et.makeNotNull()) == 0)
@@ -394,21 +405,91 @@ internal fun FnGen.newArr(d: Int, n: Int, k: Int, et: IrType) {
             !(et.classifierOrNull is IrTypeParameterSymbol) &&
             !(et.classOrNull?.owner?.let { g.isInterp(it) || it.isAny() } ?: true)
     ) {
-        val b = tmp()
-        emit(Op.MOVP, b, n)
+        val exact = arrayOf(et)
         // an array of arrays may also be a more general one if the installed app has only that
-        val exact = "arr:" + Keys.element(et.makeNotNull())
-        native(
-            Native(
-                if (g.have?.invoke(exact) != false) exact else "arr:" + Keys.ty(et.makeNotNull()),
-                et.classOrNull!!.owner.fileIfApp(),
-                "arr",
-                et,
-            ),
-            b,
-        )
-        emit(Op.MOVO, d, b)
+        val general = Native("arr:" + Keys.ty(et.makeNotNull()), exact.file, "arr", et)
+        val other = instead?.takeIf { it.classOrNull?.owner?.isAny() == false }?.let(::arrayOf)
+        if (instead == null) {
+            val b = tmp()
+            emit(Op.MOVP, b, n)
+            native(listOf(exact, general).find(g::offers) ?: general, b)
+            // what the app lacks does not change the function
+            f.fixes.last().means = exact.key
+            emit(Op.MOVO, d, b)
+        } else {
+            val start = f.n
+            val made = listOfNotNull(exact, other).find(g::offers) ?: other
+            if (made != null) {
+                emit(Op.MOVP, d, n)
+                native(made, d)
+            } else {
+                // just as long, so that all jumps stay the same
+                emit(Op.NAR, d, n, 0)
+                repeat(2) { emit(Op.NOP) }
+            }
+            f.same[start] = f.n to "${exact.key} $d $n"
+        }
     } else emit(Op.NAR, d, n, k)
+}
+
+private fun FnGen.arrayOf(t: IrType) =
+    Native("arr:" + Keys.element(t.makeNotNull()), t.classOrNull!!.owner.fileIfApp(), "arr", t)
+
+/**
+ * What the JVM knows about the elements of `vararg all: T`, null if that is nothing. With `T :
+ * Shape` it takes a `Shape[]`.
+ */
+private fun FnGen.elementOf(p: IrValueParameter): IrType? =
+    if (g.jvm) bound(p.varargElementType!!, isInUpdate(p)) else null
+
+/** Then the interpreter calls the function, and that takes any array. */
+private fun FnGen.isInUpdate(p: IrValueParameter): Boolean {
+    val fn = p.parent as IrFunction
+    return fn.isLocalFn() ||
+        g.moved?.invoke(fn) == true ||
+        fn.parentClassOrNull?.let { g.isInterp(it) } == true
+}
+
+private fun FnGen.bound(t: IrType, isOwn: Boolean): IrType? {
+    val p = (t.classifierOrNull as? IrTypeParameterSymbol)?.owner
+    if (p == null) return t.takeIf { it.classOrNull?.owner?.isAny() == false }
+    val first = p.superTypes.firstOrNull() ?: return null
+    // The JVM takes the class. The code that calls the function for an update takes the first one.
+    val c =
+        p.superTypes.firstNotNullOfOrNull { b ->
+            b.classOrNull?.owner?.takeIf { !it.isInterface && !it.isAny() }
+        }
+    val i = first.classOrNull?.owner?.takeIf { it.isInterface }
+    if (c != null && i != null && !isOwn)
+        no(
+            "the installed app cannot take an array of ${p.name}, because the interface ${i.name} " +
+                "comes before the class ${c.name} in its bounds. Use a list, or put the class " +
+                "first in the next store build"
+        )
+    return bound(first, isOwn)
+}
+
+/** An empty array in [d] for a `vararg` that a call with these type arguments leaves out. */
+internal fun FnGen.emptyVararg(
+    d: Int,
+    p: IrValueParameter,
+    types: Map<IrTypeParameterSymbol, IrType>,
+) {
+    val n = tmp()
+    emit(Op.LDI, n, 0)
+    val declared = p.varargElementType!!
+    if (p.type.isPrimArray()) return newArr(d, n, kindOf(declared), declared)
+    val actual = subst(declared.substitute(types))
+    val c = actual.classOrNull?.owner
+    val any = g.builtIns.anyNType
+    if (c == null || g.isInterp(c))
+        newArr(d, n, 0, elementOf(p) ?: any, any.takeIf { isInUpdate(p) })
+    else {
+        val isMissing = !c.isAny() && g.jvm && !g.offers(arrayOf(actual))
+        // what the function takes at least
+        val instead = if (!isMissing || isInUpdate(p)) any else elementOf(p) ?: any
+        newArr(d, n, 0, actual, instead)
+    }
 }
 
 internal fun FnGen.aset(k: Int, a: Int, i: Int, v: Int) {
@@ -994,7 +1075,7 @@ private fun FnGen.callCtorA(o: Int, ctor: IrConstructor, arg: (Int, Int, Int) ->
     val cf = g.ctorFn(ctor, curT, curInst)
     val b = alloc(ps.size + 1)
     emit(Op.MOVO, b, o)
-    args(ctor, b + 1, arg)
+    args(ctor, b + 1, emptyMap(), arg)
     if (ctor.parentAsClass.isInner) {
         val i = ps.indexOfFirst { it.kind == IrParameterKind.DispatchReceiver }
         if (i >= 0) {

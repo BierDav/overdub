@@ -445,4 +445,18 @@ fun util() = 1""" +
             )
         assertEquals(all.size, all.map(::manifests).toSet().size)
     }
+
+    @Test
+    fun `a call without values for a vararg gets another type`() {
+        fun version(type: String) =
+            """
+            // MODULE: app
+            fun <T> many(vararg all: T): Any = all
+            inline fun <T> quick(vararg all: T): Any = all
+            fun others() = arrayOf(1).size + arrayOf("").size + arrayOf(arrayOf(1)).size
+            fun result() = many<$type>().javaClass.name + quick<$type>().javaClass.name + others()
+            """
+        assertUpdateMatchesNative(version("Int"), version("String"))
+        assertUpdateMatchesNative(version("Int"), version("Array<Int>"))
+    }
 }

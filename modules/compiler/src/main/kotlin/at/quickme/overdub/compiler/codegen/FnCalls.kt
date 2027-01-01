@@ -316,7 +316,7 @@ internal fun FnGen.invoke(
         val ps = fn0.parameters
         val b = alloc(maxOf(1, ps.size))
         if (g.createsItself(fn0)) {
-            args(fn0, b, arg)
+            args(fn0, b, given(fn0, targs, peek), arg)
             op(Op.CALI, 'I', g.create(fn0), b)
             return b to 0
         }
@@ -327,7 +327,7 @@ internal fun FnGen.invoke(
             native(Native("new:" + Keys.fn(fn0) + mk(all), null, "new", fn0, all), plain)
         }
         val mask =
-            args(fn0, b) { i, dst, k ->
+            args(fn0, b, given(fn0, targs, peek)) { i, dst, k ->
                 arg(i, dst, k) || filler != null && fill(filler, ps[i], plain, dst, k)
             }
         compact(ps, mask, b)
@@ -419,7 +419,7 @@ internal fun FnGen.invoke(
     ) { // method of a patch class
         noRealEnum(fn, targs, peek)
         val b = alloc(ps.size)
-        args(fn, b, arg)
+        args(fn, b, given(fn, targs, peek), arg)
         val direct =
             superQ != null ||
                 fn.visibility == DescriptorVisibilities.PRIVATE ||
@@ -455,7 +455,7 @@ internal fun FnGen.invoke(
         val lf = localFn(fn)
         val n = ps.size + lf.capsList.size
         val b = alloc(maxOf(1, n))
-        args(fn, b, arg)
+        args(fn, b, given(fn, targs, peek), arg)
         val cr = capRegs(lf.capsList)
         for ((i, c) in cr.withIndex()) conv(c.first, c.second, b + ps.size + i, c.second)
         op(if (fn.isSuspend) Op.CALIS else Op.CALI, 'I', lf, b)
@@ -468,11 +468,11 @@ internal fun FnGen.invoke(
     if (other && fn.isInline && fn.typeParameters.any { it.isReified })
         return reifiedOfOther(fn, targs, b, peek, arg) to rk
     if ((other || g.isApp(fn)) && ps.indices.any { suspends(fn, it, peek?.invoke(it)) }) {
-        suspendingCall(fn, b, peek!!, arg)
+        suspendingCall(fn, targs, b, peek!!, arg)
         return b to 0
     }
     if (g.isApp(fn) || other) {
-        args(fn, b, arg)
+        args(fn, b, given(fn, targs, peek), arg)
         if (g.isNewMember(fn)) {
             val t = if (superQ != null) g.function(fn) else g.virtual(fn)
             op(if (fn.isSuspend) Op.CALIS else Op.CALI, 'I', t, b)
@@ -505,7 +505,7 @@ internal fun FnGen.invoke(
     // copy of a data class: an omitted value is the one that the object has
     val kept = filler(fn, peek)
     val mask =
-        args(fn, b) { i, dst, k ->
+        args(fn, b, given(fn, targs, peek)) { i, dst, k ->
             arg(i, dst, k) || i > 0 && kept != null && fill(kept, ps[i], b, dst, k)
         }
     compact(ps, mask, b)
@@ -655,13 +655,22 @@ internal fun FnGen.ctorCall(e: IrConstructorCall, w: Int): Int {
  * Fills consecutive argument registers, evaluates default values in place. Returns the mask of
  * omitted arguments.
  */
-internal fun FnGen.args(fn: IrFunction, b: Int, arg: (Int, Int, Int) -> Boolean): Long {
+internal fun FnGen.args(
+    fn: IrFunction,
+    b: Int,
+    types: Map<IrTypeParameterSymbol, IrType>,
+    arg: (Int, Int, Int) -> Boolean,
+): Long {
     val ps = fn.parameters
     if (ps.size > 63 && ps.any { it.defaultValue != null })
         no("function with default arguments and more than 63 parameters")
     var mask = 0L
     val saved = LinkedHashMap<Any, Any?>()
-    for (i in ps.indices) if (!arg(i, b + i, kindOf(ps[i].type))) mask = mask or (1L shl i)
+    for (i in ps.indices) {
+        varargOf = ps[i].takeIf { it.varargElementType != null }
+        if (!arg(i, b + i, kindOf(ps[i].type))) mask = mask or (1L shl i)
+        varargOf = null
+    }
     if (mask != 0L && (g.isApp(fn) || g.isOther(fn))) {
         for (i in ps.indices) {
             saved[ps[i].symbol] = vars[ps[i].symbol]
@@ -679,16 +688,8 @@ internal fun FnGen.args(fn: IrFunction, b: Int, arg: (Int, Int, Int) -> Boolean)
                 }
             else if (unsignedArray(ps[i].type) >= 0)
                 emit(Op.MOVO, b + i, unsigned(unsignedArray(ps[i].type), emptyList()))
-            else if (ps[i].varargElementType != null) {
-                val n = tmp()
-                emit(Op.LDI, n, 0)
-                newArr(
-                    b + i,
-                    n,
-                    if (ps[i].type.isPrimArray()) kindOf(ps[i].varargElementType!!) else 0,
-                    subst(ps[i].varargElementType!!),
-                )
-            } else no("missing argument ${ps[i].name} of ${fn.name}")
+            else if (ps[i].varargElementType != null) emptyVararg(b + i, ps[i], types)
+            else no("missing argument ${ps[i].name} of ${fn.name}")
             top = m
         }
         for ((s, v) in saved) if (v == null) vars.remove(s) else vars[s] = v
@@ -746,6 +747,7 @@ private fun FnGen.callsSuspend(e: IrExpression): Boolean {
 /** Calls the version of [fn] for lambdas that suspend, see [Gen.suspending]. */
 private fun FnGen.suspendingCall(
     fn: IrFunction,
+    targs: List<IrType?>,
     b: Int,
     peek: (Int) -> IrExpression?,
     arg: (Int, Int, Int) -> Boolean,
@@ -753,7 +755,7 @@ private fun FnGen.suspendingCall(
     needSuspend(fn.name.asString())
     // stops here if that module does not know the function
     if (g.isOther(fn)) g.others.function(fn)
-    args(fn, b) { i, dst, k ->
+    args(fn, b, given(fn, targs, peek)) { i, dst, k ->
         if (!g.inlinesLambda(fn, i)) return@args arg(i, dst, k)
         val e = peek(i)
         val given = (e as? IrGetValue)?.let { vars[it.symbol] }
@@ -840,7 +842,7 @@ private fun FnGen.reifiedOfOther(
         if (c is IrClassSymbol && g.isInterp(c.owner))
             no("reified ${fn.name}<${c.owner.name}> with a class that only exists in the patch")
     }
-    args(fn, b, arg)
+    args(fn, b, given(fn, targs, peek), arg)
     f.copied[Keys.fn(fn)] = content
     val file = types.firstNotNullOfOrNull { t ->
         t.classOrNull?.owner?.takeIf { g.isApp(it) }?.outerFile()
@@ -1117,6 +1119,7 @@ private fun FnGen.inline(t: IrSimpleFunction, e: IrFunctionAccessExpression, w: 
         }
         val k = kindOf(p.type)
         val r = tmp()
+        varargOf = p.takeIf { it.varargElementType != null }
         if (a != null) evTo(a, r, k)
         else if (p.defaultValue != null) {
             for ((s, l) in binds) vars[s] = l
@@ -1134,14 +1137,7 @@ private fun FnGen.inline(t: IrSimpleFunction, e: IrFunctionAccessExpression, w: 
             }
             fromElsewhere { evTo(p.defaultValue!!.expression, r, k) }
         } else if (p.varargElementType != null) {
-            val z = tmp()
-            emit(Op.LDI, z, 0)
-            newArr(
-                r,
-                z,
-                if (p.type.isPrimArray()) kindOf(p.varargElementType!!) else 0,
-                subst(p.varargElementType!!),
-            )
+            emptyVararg(r, p, nt + ofReceiver(t, e.dispatchReceiver?.type?.let(::subst)))
         } else no("inline argument missing")
         binds.add(
             p.symbol to

@@ -226,7 +226,8 @@ fun FnGen.create(c: IrConstructor) {
             if (t.parent === k) invoke(t, emptyList(), null, null, arg).first
             else {
                 val b = alloc(maxOf(1, t.parameters.size))
-                val mask = args(t, b, arg)
+                val types = given(t, s.typeArguments.toList()) { s.arguments[it] }
+                val mask = args(t, b, types, arg)
                 compact(t.parameters, mask, b)
                 native(created(k, t, mask), b)
                 b
@@ -266,7 +267,7 @@ private fun FnGen.delegating(s: IrFunctionAccessExpression, k: IrClass) {
         val b = alloc(ps.size + 1)
         emit(Op.MOVO, b, thisReg)
         val mask =
-            args(t, b + 1) { i, dst, kk ->
+            args(t, b + 1, given(t, s.typeArguments.toList()) { s.arguments[it] }) { i, dst, kk ->
                 val a = s.arguments[i]
                 if (a != null) {
                     evTo(a, dst, kk)

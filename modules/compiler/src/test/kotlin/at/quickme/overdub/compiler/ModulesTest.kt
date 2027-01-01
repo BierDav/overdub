@@ -467,6 +467,39 @@ class ModulesTest {
         for (name in listOf("size", "name", "cast")) assertFalse("sample/$name(" in report, report)
     }
 
+    /**
+     * The installed app may not be able to make such an array, above all one of an older version.
+     */
+    @Test
+    fun `calls without values for a vararg stay as they are if they do not change`() {
+        fun version(word: String) =
+            """
+            // MODULE: app
+            interface Shape
+            class Square : Shape
+            fun <T> many(vararg all: T): Any = all
+            fun <T : Shape> shapes(vararg all: T): Any = all
+            fun name(a: Any) = a.javaClass.simpleName
+            fun direct() = name(many<Int>()) + name(many<List<Int>>()) + name(shapes<Square>())
+            fun nested() = name(many<Array<Int>>()) + name(many<Array<Array<Square>>>())
+            fun loop(): String {
+                var s = ""
+                for (i in 1..2) { val a = many<List<Int>>(); s += name(a) + name(many<Int>()) }
+                return s
+            }
+            suspend fun waits(): String {
+                val a = many<List<Int>>()
+                kotlinx.coroutines.yield()
+                return name(a) + name(many<Array<Int>>())
+            }
+            fun changed() = "$word"
+            fun result() =
+                direct() + nested() + loop() + kotlinx.coroutines.runBlocking { waits() } + changed()
+            """
+        val report = assertUpdateMatchesNative(version("old"), version("new"))
+        assertContains(report, "functions in patch 1,")
+    }
+
     @Test
     fun `a module without the plugin in between`() {
         val a =
