@@ -3,6 +3,9 @@ package at.quickme.overdub
 import android.app.ActivityThread
 import android.app.Application
 import android.os.Bundle
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentActivity
+import androidx.fragment.app.FragmentManager
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -166,6 +169,26 @@ class SavedStateTest {
         assertEquals(setOf(graphKey), providers.keySet())
         assertEquals(graph, providers.getBundle(graphKey))
         assertEquals(emptySet(), code.keySet())
+    }
+
+    @Test
+    fun `Android 9 fragments have already taken their state from the activity`() {
+        val saved =
+            Bundle().apply {
+                putBundle("viewRegistryState", Bundle())
+                putBundle("registryState", Bundle())
+                putString("state", "metadata")
+            }
+        val panel = Fragment(saved)
+        val activity = FragmentActivity(FragmentManager(listOf(null, panel)))
+        process("7").onActivitySaveInstanceState(activity, state)
+        process("7").onActivityCreated(activity, state)
+        assertEquals(saved.getBundle("viewRegistryState"), panel.mSavedViewRegistryState)
+        assertEquals("old views", panel.mSavedViewState)
+        process("").onActivityCreated(activity, state)
+        assertEquals(null, panel.mSavedViewRegistryState)
+        assertEquals(null, panel.mSavedViewState)
+        assertEquals(setOf("state"), saved.keySet())
     }
 
     private companion object {

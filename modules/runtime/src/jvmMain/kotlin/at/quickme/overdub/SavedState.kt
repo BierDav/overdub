@@ -101,16 +101,14 @@ private class SavedState(private val version: String) {
             "onActivitySaveInstanceState",
             "onActivityPostSaveInstanceState" ->
                 if (version != "") put(arguments[1]!!, KEY, version)
-            // The second one is for Android 9 and older, which do not have the first one, and for
-            // an activity that starts the updates itself. By then the libraries have the state, but
-            // they only look into it later, and it is the same object.
-            "onActivityPreCreated",
-            "onActivityCreated" -> arguments[1]?.let(::check)
+            "onActivityPreCreated" -> arguments[1]?.let { check(it, null) }
+            // Android 9 and older have only this callback. It also covers a late start.
+            "onActivityCreated" -> arguments[1]?.let { check(it, arguments[0]) }
         }
         return null
     }
 
-    private fun check(state: Any) {
+    private fun check(state: Any, created: Any?) {
         try {
             val previous =
                 try {
@@ -121,9 +119,39 @@ private class SavedState(private val version: String) {
                 }
             if (previous == version) return
             clean(state)
+            if (created != null) cleanRestoredFragments(created)
             put(state, KEY, version)
         } catch (_: ReflectiveOperationException) {
             // A permanently unreadable Bundle must not make the lifecycle callback throw.
+        }
+    }
+
+    // FragmentActivity consumes the manager bundle before onActivityCreated. At this
+    // point the manager has copied view state into its active fragments (including those
+    // on the back stack), but has not dispatched onCreate to them yet. See overdub.pro.
+    private fun cleanRestoredFragments(activity: Any) {
+        try {
+            val host = Class.forName("androidx.fragment.app.FragmentActivity")
+            if (!host.isInstance(activity)) return
+            val manager = host.getMethod("getSupportFragmentManager").invoke(activity)
+            val active =
+                Class.forName("androidx.fragment.app.FragmentManager")
+                    .getDeclaredMethod("getActiveFragments")
+                    .apply { isAccessible = true }
+            val type = Class.forName("androidx.fragment.app.Fragment")
+            fun field(name: String) = type.getDeclaredField(name).apply { isAccessible = true }
+            val saved = field("mSavedFragmentState")
+            val views = field("mSavedViewState")
+            val registry = field("mSavedViewRegistryState")
+            for (panel in active(manager) as? List<*> ?: return) {
+                if (panel == null) continue
+                val state = saved.get(panel) ?: continue
+                fragment(state)
+                views.set(panel, null)
+                registry.set(panel, null)
+            }
+        } catch (_: ReflectiveOperationException) {
+            // No AndroidX fragments, or a version with a different state layout.
         }
     }
 
