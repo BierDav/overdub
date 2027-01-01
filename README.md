@@ -241,7 +241,7 @@ options.setBeforeSend { event, _ ->
 
 It has to run in the process that crashed. On iOS, call it where your app gets the Kotlin exception, such as `setUnhandledExceptionHook`: a report that is written after the next start does not have it any more. Set such a hook before `start`, or call the one that it returns, or Overdub does not notice the crash and cannot go back. The release is the same for all of its updates, so send the number of the update as a tag.
 
-The last event of a check is also its result. Worth a report are `REFUSED`, `WENT_BACK`, `STORAGE` and `WARNING`. If your crash reporter starts later than the updates, let the events wait: `val events = Channel<UpdateEvent>(Channel.UNLIMITED)` and `onEvent = { events.trySend(it) }`.
+The last event of a check is also its result. Worth a report are `REFUSED`, `WENT_BACK`, `STORAGE` and `WARNING`. A `REFUSED` that says "a later key has ended the one that signed it" can mean that somebody uses a [stolen key](#when-a-key-is-stolen) and can write to your server. If your crash reporter starts later than the updates, let the events wait: `val events = Channel<UpdateEvent>(Channel.UNLIMITED)` and `onEvent = { events.trySend(it) }`.
 
 **When to ask** is up to you. An app that stays open for days should ask again. To ask only on Wi-Fi, pass `checkNow = false` and do it yourself:
 

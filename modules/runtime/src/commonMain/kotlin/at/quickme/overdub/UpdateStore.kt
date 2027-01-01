@@ -405,7 +405,10 @@ internal class UpdateStore(
                 return UpdateEvent(e.kind, e.message.orEmpty())
             } ?: return UpdateEvent(UP_TO_DATE, "there is no newer update")
         val event = take(update.body, update.piece)
-        if (event.kind == READY || event.kind == UP_TO_DATE)
+        // A damaged one may be good the next time. One with a number is not damaged:
+        // its key has ended, so it stays refused.
+        val isRefusedForGood = event.kind == REFUSED && event.update != null
+        if (event.kind == READY || event.kind == UP_TO_DATE || isRefusedForGood)
             inFolder {
                 if (update.latest == null) folder.delete(LATEST)
                 else folder.write(LATEST, update.latest.encodeToByteArray())
@@ -469,6 +472,15 @@ internal class UpdateStore(
         val waiting = folder.read(NEXT)?.let(::orderOf) ?: 0
         val order = orderOf(update)
         val number = TrustedKeys.numberOf(order)
+        // Not only old: nobody should sign with this key any more.
+        if (
+            TrustedKeys.placeOf(order) < TrustedKeys.placeOf(maxOf(memory.newest, waiting, ended()))
+        )
+            return UpdateEvent(
+                REFUSED,
+                "refused update $number: a later key has ended the one that signed it",
+                number,
+            )
         if (!end(order, isEnd, waiting))
             return UpdateEvent(STORAGE, "cannot write to the folder for updates", number)
         if (order == maxOf(waiting, memory.current?.number ?: 0))

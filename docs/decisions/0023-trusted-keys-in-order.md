@@ -17,7 +17,7 @@ This has to be right before the first store release, because nothing can add it 
 
 **Updates are compared by the place of their key first, and by their number only after that.** So the first update of the backup key is newer than everything that the first key can ever sign. The app already remembers the newest update it has seen, and with it now the key. That is all it takes to end a key: no list of revoked keys, no date, no other kind of file.
 
-**Nothing of an ended key comes back,** also if there is no space to store the update that ends it: then the app runs as it was shipped. If an update of a later key does not work, the app runs as it was shipped, and does not return to the update before it.
+**Nothing of an ended key comes back,** also if there is no space to store the update that ends it: then the app runs as it was shipped. The app reports an update of an ended key as refused, not as an old one: somebody may be using a stolen key. If an update of a later key does not work, the app runs as it was shipped, and does not return to the update before it.
 
 **The format of updates stays the same.** The app finds out which key fits. The place of the key is in the upper byte of the number that the app remembers, and never leaves the device. The place means nothing with other keys, so what the app remembers belongs to the build and its list of keys. After a store release with a new list, the app starts from the shipped version, as after every new build.
 
