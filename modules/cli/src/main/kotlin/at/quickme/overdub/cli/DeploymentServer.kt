@@ -9,6 +9,7 @@ import com.github.ajalt.clikt.core.PrintMessage
 import java.io.File
 import java.io.IOException
 import java.net.URI
+import java.net.URISyntaxException
 import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -55,6 +56,39 @@ internal class DeploymentServer(
                 if (undo) listOf(key.signed(number + 1 or SignedUpdate.BACK, back)) else emptyList()
         }
         return said(send("rollouts", title, signed))
+    }
+
+    /**
+     * Stops if nothing could ever be sent, before somebody relies on it. Java puts the token into
+     * its message, so that is not shown.
+     */
+    fun check() {
+        val request = HttpRequest.newBuilder()
+        val isAddress =
+            try {
+                request.uri(URI(address))
+                true
+            } catch (_: URISyntaxException) {
+                false
+            } catch (_: IllegalArgumentException) {
+                false
+            }
+        if (!isAddress)
+            throw PrintMessage(
+                "$address is no address of an app, such as https://overdub.example.com/shop.",
+                1,
+                true,
+            )
+        val token = token()
+        try {
+            request.header("Authorization", "Bearer $token")
+        } catch (_: IllegalArgumentException) {
+            throw PrintMessage(
+                "OVERDUB_TOKEN has something in it that no token has, such as a line break.",
+                1,
+                true,
+            )
+        }
     }
 
     /**

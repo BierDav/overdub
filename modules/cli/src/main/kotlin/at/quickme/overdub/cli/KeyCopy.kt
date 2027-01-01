@@ -51,16 +51,47 @@ internal fun keep(
     server: DeploymentServer? = null,
     stores: Map<Int, CodeStore> = emptyMap(),
 ) {
+    server?.check()
     stores.values.forEach { it.mustBeEmpty() }
     val codes = codesFor(keys.keys)
     val sealed = "${KeyFile.seal(keys.mapValues { (place, key) -> key to codes.getValue(place) })}"
     val typed = terminal?.let { typed(codes, codes - stores.keys, file, it) }.orEmpty()
-    val kept = typed + putAway(codes, stores)
-    try {
-        writePrivately(file, sealed)
-    } catch (_: IOException) {
-        fail((listOf("$file cannot be written.", NOTHING) + mayBeIn(stores)).joinToString("\n"))
+    unlessInterrupted(stores) {
+        val kept = typed + putAway(codes, stores)
+        try {
+            writePrivately(file, sealed)
+        } catch (_: IOException) {
+            val places = mayBeIn(stores)
+            fail((listOf("$file cannot be written.", NOTHING) + places).joinToString("\n"))
+        }
+        proveAll(kept, sealed, file, server, stores)
     }
+}
+
+/** With Ctrl+C, somebody should still hear where the codes are. */
+private fun unlessInterrupted(stores: Map<Int, CodeStore>, action: () -> Unit) {
+    val say = Thread { mayBeIn(stores).forEach(System.err::println) }
+    val system = Runtime.getRuntime()
+    system.addShutdownHook(say)
+    try {
+        action()
+    } finally {
+        try {
+            system.removeShutdownHook(say)
+        } catch (_: IllegalStateException) {
+            // It is running already.
+        }
+    }
+}
+
+/** Whatever goes wrong now, the codes are somewhere, and somebody has to hear where. */
+private fun proveAll(
+    kept: Map<Int, RecoveryCode>,
+    sealed: String,
+    file: Path,
+    server: DeploymentServer?,
+    stores: Map<Int, CodeStore>,
+) {
     var isDone = false
     try {
         prove(kept, file.readText(), "$file")
@@ -69,12 +100,15 @@ internal fun keep(
             prove(kept, server.keys(), "The copy on the server")
         }
         isDone = true
-    } catch (e: PrintMessage) {
+    } catch (e: Exception) {
+        // Only the kind of another problem: its text could have the token in it.
+        val problem =
+            (e as? PrintMessage)?.message ?: "Something went wrong: ${e::class.simpleName}."
         val advice =
             if (server == null) "Nothing was kept, so these codes open nothing. Throw them away."
             else
                 "Your keys are not safe yet. The server may have the file all the same, so keep these codes until this has worked once. If the server takes no more copies, do it without --server and add the file in the console."
-        fail((listOf(e.message, advice) + stores.map(::isIn)).joinToString("\n"))
+        fail((listOf(problem, advice) + stores.map(::isIn)).joinToString("\n"))
     } finally {
         if (!isDone) file.deleteIfExists()
     }

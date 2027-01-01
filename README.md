@@ -288,7 +288,7 @@ The app in the store trusts exactly the keys that it was built with. Nobody can 
 
 ```sh
 overdub key save overdub.key --server https://overdub.example.com/shop \
-  --store-code 'read -r code; printf "add-generic-password -a overdub -s shop-1 -w %s\n" "$code" | security -i' \
+  --store-code '{ printf "add-generic-password -a overdub -s shop-1 -w "; cat; } | security -i' \
   --read-code 'security find-generic-password -a overdub -s shop-1 -w'
 ```
 
@@ -297,7 +297,7 @@ The code of the backup key goes the same way, with `--store-backup-code` and `--
 - **Only what comes back counts.** `overdub` reads each code from its store and opens the file, and the copy on the server, with it. If that fails, it keeps no file and says where a code may be.
 - **Nothing is overwritten.** If there is something already under that name, `overdub` stops, because it could be the code of an older file. But a store that is locked may look empty. So use a command that never replaces an entry, like the one above.
 - **No code is in an argument, a variable, a file or a message.** That is also up to your commands: `security add-generic-password -w "$code"` would show it to every program on the computer. `overdub` shows nothing of what your commands print. If one fails, try it by hand with another text.
-- **What you give up:** whoever controls this computer while both stores are open can get both codes, and so both keys. That includes an agent that may run commands. On paper, the second code is safe from that. Keep the stores on a server or in an account that you still reach without this computer: a Keychain that is only here is lost together with it.
+- **What you give up:** whoever controls this computer while both stores are open can get both codes, and so both keys. That includes an agent that may run commands. The Keychain of a Mac is usually open for as long as you are signed in, and with the commands above every program of yours can read the code without a question. On paper, the second code is safe from that. Keep the stores on a server or in an account that you still reach without this computer: a Keychain that is only here is lost together with it.
 
 This works on a Mac and on Linux.
 

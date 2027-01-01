@@ -2,7 +2,9 @@ package at.quickme.overdub.cli
 
 import com.github.ajalt.clikt.core.PrintMessage
 import com.github.ajalt.clikt.testing.test
+import com.sun.net.httpserver.HttpServer
 import java.io.File
+import java.net.InetSocketAddress
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -89,8 +91,6 @@ class KeyCodesTest {
                 loud(first),
                 "ps -A -o args >> '$dir/seen'; cat '$first' | tee /dev/stderr",
             ) + backup(second, loud(second), "cat '$second'; cat '$second' >&2")
-        val java = File(System.getProperty("java.home"), "bin/java").path
-        val program = listOf(java, "-cp", System.getProperty("java.class.path"), MAIN)
         fun start(vararg more: String): Pair<Int, String> {
             val process =
                 ProcessBuilder(program + more).redirectErrorStream(true).directory(dir).start()
@@ -119,6 +119,35 @@ class KeyCodesTest {
         }
     }
 
+    private val program =
+        listOf(
+            File(System.getProperty("java.home"), "bin/java").path,
+            "-cp",
+            System.getProperty("java.class.path"),
+            MAIN,
+        )
+
+    @Test
+    fun `after Ctrl+C somebody still hears where a code may be`() {
+        val store = "cat > '$first'; touch '$dir/begun'; sleep 30"
+        val process =
+            ProcessBuilder(
+                    program + listOf("keygen", key.path) + code(first, store) + backup(second)
+                )
+                .redirectErrorStream(true)
+                .start()
+        val begun = File(dir, "begun")
+        val end = System.nanoTime() + 20.seconds.inWholeNanoseconds
+        while (!begun.exists() && System.nanoTime() < end) Thread.sleep(20)
+        assertTrue(begun.exists())
+        // not `process.destroy()`, which also closes what we want to read
+        process.toHandle().destroy()
+        val output = process.inputStream.readBytes().decodeToString()
+        assertContains(output, "may be where --store-code puts it")
+        assertFalse(first.readText().trim() in output)
+        assertFalse(copy.exists())
+    }
+
     @Test
     fun `only a code that comes back counts`() {
         val lost = File(dir, "lost")
@@ -139,8 +168,18 @@ class KeyCodesTest {
                 code(first, "cat > '$lost'", "cat '$lost'") +
                     backup(second, "cat >'$lost'", "cat  '$lost'") to "but another",
             )) {
-            val made = run("keygen", key.path, *arguments)
+            // also keeps what it got, to look for it in the message
+            val got = File(dir, "got")
+            val spied =
+                arguments.copyOf().also {
+                    for (store in listOf(1, 5)) it[store] = "tee -a '$got' | { ${it[store]}; }"
+                }
+            val made = run("keygen", key.path, *spied)
             assertEquals(1, made.statusCode, made.output)
+            val codes = got.readLines()
+            assertTrue(codes.isNotEmpty() && codes.all { RecoveryCode.read(it) != null })
+            for (code in codes + wrong) assertFalse(code in made.output)
+            got.delete()
             assertContains(made.output, message)
             assertContains(made.output, "Nothing was kept, so the codes of this try open nothing")
             assertContains(made.output, "may be where --store-code puts it")
@@ -153,14 +192,111 @@ class KeyCodesTest {
         assertEquals(1, unwritten.statusCode)
         assertContains(unwritten.output, "may be where --store-code puts it")
         assertTrue(first.delete())
-        // The server may have the file, so these codes may still open something.
-        val made =
-            run("key", "save", newKey(), *at("--server", "http://127.0.0.1:1/shop"), *code(first))
-        assertEquals(1, made.statusCode, made.output)
+        // The server may have the file, so this code may still open something.
+        val shop = DeploymentServer("http://127.0.0.1:1/shop", mapOf("OVERDUB_TOKEN" to "token"))
+        val store = CodeStore("--store-code", storing(first), CodeSource("", "cat '$first'"))
+        val keys = mapOf(KeyFile.FIRST to SigningKey(newKeyPair().private))
+        val problem =
+            assertFailsWith<PrintMessage> {
+                    keep(keys, copy.toPath(), null, shop, mapOf(KeyFile.FIRST to store))
+                }
+                .message
+                .orEmpty()
         assertFalse(copy.exists())
-        assertContains(made.output, "keep these codes until this has worked once")
-        assertContains(made.output, "is where --store-code has put it")
-        assertFalse(first.readText().trim() in made.output)
+        assertContains(problem, "keep these codes until this has worked once")
+        assertContains(problem, "is where --store-code has put it")
+        assertFalse(first.readText().trim() in problem)
+    }
+
+    /** The token is in the message of Java, and the code was in the store already. */
+    @Test
+    fun `an address or a token that cannot work is found before anything is stored`() {
+        for (address in listOf("overdub.example.com/shop", "https://overdub.example.com/my shop")) {
+            val kept = run("key", "save", newKey(), *at("--server", address), *code(first))
+            assertEquals(1, kept.statusCode, kept.output)
+            assertContains(kept.output, "is no address of an app")
+            assertFalse(first.exists() || copy.exists())
+        }
+        val shop = DeploymentServer("https://a.example/shop", mapOf("OVERDUB_TOKEN" to "secret\n"))
+        val message = assertFailsWith<PrintMessage> { shop.check() }.message.orEmpty()
+        assertContains(message, "OVERDUB_TOKEN has something in it")
+        assertFalse("secret" in message)
+    }
+
+    @Test
+    fun `a server that gives back something else is no safe place`() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        var answer = ""
+        var afterwards = {}
+        server.createContext("/") { exchange ->
+            afterwards()
+            exchange.sendResponseHeaders(200, 0)
+            exchange.responseBody.use { it.write(answer.toByteArray()) }
+        }
+        server.start()
+        try {
+            val address = "http://127.0.0.1:${server.address.port}/shop"
+            val token = mutableMapOf("OVERDUB_TOKEN" to "token")
+            val shop = DeploymentServer(address, token)
+            val both = mapOf(1 to first, 2 to second)
+            val keys = both.mapValues { SigningKey(newKeyPair().private) }
+            val others = keys.mapValues { (_, key) -> key to RecoveryCode.make() }
+            val did = "The copy on the server did not open"
+            // the last one is no answer at all: Java throws something of its own about the token
+            val cases =
+                listOf("taken" to did, "${KeyFile.seal(others)}" to did, null to "went wrong")
+            for ((junk, message) in cases) {
+                answer = junk ?: "".also { afterwards = { token["OVERDUB_TOKEN"] = "secret\n" } }
+                val stores = both.mapValues { (place, file) ->
+                    CodeStore("--store-$place", storing(file), CodeSource("--read", "cat '$file'"))
+                }
+                val problem =
+                    assertFailsWith<PrintMessage> { keep(keys, copy.toPath(), null, shop, stores) }
+                        .message
+                        .orEmpty()
+                assertContains(problem, message)
+                assertFalse("secret" in problem)
+                for (place in both.keys) assertContains(
+                    problem,
+                    "is where --store-$place has put it",
+                )
+                assertFalse(copy.exists())
+                for (file in both.values) assertTrue(file.delete())
+            }
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `a full disk leaves no half of a file`() {
+        // enough for a code, but not for the keys
+        val limit = listOf("/bin/sh", "-c", "ulimit -f 1; exec \"$@\"", "sh")
+        val java = listOf(program.first(), "-XX:-UsePerfData") + program.drop(1)
+        val arguments = listOf("keygen", key.path) + code(first) + backup(second)
+        val process = ProcessBuilder(limit + java + arguments).redirectErrorStream(true).start()
+        val output = process.inputStream.readBytes().decodeToString()
+        assertEquals(1, process.waitFor(), output)
+        assertContains(output, "cannot be written")
+        assertContains(output, "may be where --store-code puts it")
+        assertFalse(copy.exists() || key.exists())
+    }
+
+    @Test
+    fun `a key that cannot be written is safe all the same`() {
+        val path = File(dir, "none/overdub.key").path
+        val address = arrayOf("--server", "http://127.0.0.1:1/shop")
+        val noToken = run("key", "save", newKey(), *at(*address), *code(first))
+        assertEquals(1, noToken.statusCode)
+        assertFalse(first.exists(), noToken.output)
+        assertTrue(key.delete())
+        val made = run("keygen", path, "--file", copy.path, *code(first), *backup(second))
+        assertEquals(1, made.statusCode, made.output)
+        assertContains(made.output, "Your keys are safe all the same")
+        assertContains(made.output, "the key that signs every update is where --store-code has put")
+        assertContains(made.output, "publicKeys = listOf(")
+        val read = arrayOf("--read-code", "cat '$first'")
+        assertEquals(0, run("key", "restore", *read, *at("--to", key.path)).statusCode)
     }
 
     private fun newKey(): String {
@@ -275,7 +411,8 @@ class KeyCodesTest {
             setExecutable(true)
         }
         try {
-            val path = "PATH='$dir':\"\$PATH\"; "
+            // `read` into a variable that is exported already would show the code to all below
+            val path = "export code=; PATH='$dir':\"\$PATH\"; "
             val store = path + command("--store-code")
             val read = path + command("--read-code")
             val arguments = arrayOf("--store-code", store, "--read-code", read)
@@ -302,7 +439,7 @@ class KeyCodesTest {
     private fun realSecurity(said: File, keychain: String) =
         """
         #!/bin/sh
-        echo "$@" >> '$said'
+        { echo "$@"; env; } >> '$said'
         if [ "$1" = -i ]; then
           while read -r line; do echo "${'$'}line $keychain"; done | /usr/bin/security -i
         else
@@ -314,7 +451,7 @@ class KeyCodesTest {
     private fun falseSecurity(said: File) =
         """
         #!/bin/sh
-        echo "$@" >> '$said'
+        { echo "$@"; env; } >> '$said'
         item='$dir/item'
         if [ "$1" = -i ]; then
           read -r line
