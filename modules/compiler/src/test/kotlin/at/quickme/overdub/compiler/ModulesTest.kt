@@ -471,6 +471,32 @@ class ModulesTest {
     }
 
     @Test
+    fun `two values of another module change places`() {
+        fun version(low: Int, high: Int) =
+            """
+            // MODULE: core
+            val plainLow = $low
+            val plainHigh = $high
+            const val LOW = $low
+            const val HIGH = $high
+            inline fun low() = $low
+            inline fun high() = $high
+            interface Limits { fun low(n: Int = $low): Int; fun high(n: Int = $high): Int }
+            open class Base(val n: Int)
+            // MODULE: app(core)
+            object Local : Limits { override fun low(n: Int) = n; override fun high(n: Int) = n }
+            enum class Kind(val n: Int) {
+                A(Local.low() * 10 + Local.high()), B(plainLow * 10 + plainHigh),
+                C(LOW * 10 + HIGH), D(low() * 10 + high()),
+            }
+            class Row : Base(Local.low() * 10 + Local.high())
+            class Plain : Base(plainLow * 10 + plainHigh)
+            fun result() = Kind.entries.map { it.n }.toString() + Row().n + Plain().n
+            """
+        assertUpdateMatchesNative(version(1, 2), version(2, 1))
+    }
+
+    @Test
     fun `a module without the plugin in between`() {
         val a =
             """

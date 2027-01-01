@@ -148,7 +148,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                                 f is IrConstructor
                         )
                             ref.add("new " + Keys.fn(f)) // native code cannot create it
-                        ref.add(constKey(f))
+                        constKey(f).let { if (it != "") ref.add(Keys.fn(f) + it) }
                         (f as? IrSimpleFunction)?.correspondingPropertySymbol?.owner?.let { p ->
                             if (g.isOutOfReach(p)) ref.add("new " + Keys.prop(p))
                         }
@@ -199,13 +199,13 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         val known = g.others.find(f)
         if (known == null) add(g.others.around(f))
         else {
-            add(known.sig)
+            if (known.sig != "") add(Keys.fn(f) + known.sig)
             if (f.isInline) add("inline " + Keys.fn(f) + known.content)
         }
     }
 
     private fun defaultOfOther(f: IrFunction, i: Int) =
-        "default $i " + (g.others.default(f, i)?.content ?: g.others.around(f))
+        "default ${Keys.fn(f)}#$i " + (g.others.default(f, i)?.content ?: g.others.around(f))
 
     private val noiseCalls =
         listOf("sourceInformation", "sourceInformationMarkerStart", "traceEventStart").mapTo(
