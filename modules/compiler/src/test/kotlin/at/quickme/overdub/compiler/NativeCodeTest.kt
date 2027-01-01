@@ -137,7 +137,7 @@ class NativeCodeTest {
         assertUpdateMatchesNative(version("old"), version("new"))
         assertContains(
             refusal(version("old"), version("old", " + (A() as? Array<B>)?.size")),
-            "the installed app has no check for an Array<B>. Use an Array<*> and check its elements",
+            "the installed app has no check for kotlin.Array<sample.B>. Use an Array<*> and check its elements",
         )
     }
 }
