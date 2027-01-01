@@ -279,7 +279,9 @@ internal class Annotations(files: List<IrFile>, private val host: IrClass) {
             return FOR_COMPILERS.any { name.startsWith(it) }
         }
 
-        private fun oneLine(x: IrConstructorCall) = x.dumpKotlinLike().replace(Regex("\\s+"), " ")
+        /** With the full names of all classes, and the same for nothing else. */
+        private fun oneLine(x: IrConstructorCall) =
+            x.dump().trim().replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t")
 
         /** `@JvmField`, `@Transient`, `@JvmSuppressWildcards` and the like. */
         private fun IrConstructorCall.isForJvm() =
@@ -375,7 +377,10 @@ internal fun Annotations.changesSeen(
         val old = installed[key] ?: continue
         if (key.startsWith(Annotations.FILE)) {
             if (old.type != now.type)
-                errors.add("the annotations of the $key are new or changed. $ADVICE")
+                errors.add(
+                    "${key.substringAfterLast('/')}:1: the annotations of this file are new or " +
+                        "changed. $ADVICE"
+                )
             continue
         }
         val d = declared.getValue(key)

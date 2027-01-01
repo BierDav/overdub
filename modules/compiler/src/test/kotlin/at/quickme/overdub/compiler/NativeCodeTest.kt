@@ -314,20 +314,24 @@ class NativeCodeTest {
 
     @Test
     fun `a superclass that asks for the superclass of another class`() {
+        // also through a variable, and next to another use of the own class
+        val members =
+            """
+            fun tag() = javaClass.simpleName + this::class.java.name + javaClass
+            fun other() = "" + String::class.java.genericSuperclass
+            fun direct(x: T) = "" + x.javaClass.genericSuperclass
+            fun variable(x: T): String { val c = x.javaClass; return "" + c.genericSuperclass }
+            fun let(x: T) = x.javaClass.let { "" + it.genericSuperclass }
+            fun parameter(c: Class<*>) = "" + c.genericSuperclass
+            """
         fun version(word: String) =
             """
             // PLAIN: library
-            open class Far<T : Any> {
-                fun other() = "" + String::class.java.genericSuperclass + javaClass
-                fun of(x: T) = "" + x.javaClass.genericSuperclass
-            }
+            open class Far<T : Any> { $members }
             // MODULE: app(library)
-            open class Base<T : Any> {
-                fun other() = "" + String::class.java.genericSuperclass + this::class
-                fun of(x: T) = "" + x.javaClass.genericSuperclass
-            }
+            open class Base<T : Any> { $members }
             fun result() =
-                object : Base<String>() {}.of("") + object : Far<String>() {}.of("") + "$word"
+                object : Base<String>() {}.variable("") + object : Far<String>() {}.let("") + "$word"
             """
         assertUpdateMatchesNative(version("a"), version("b"))
     }
@@ -355,12 +359,12 @@ class NativeCodeTest {
             """
             // PLAIN: library
             open class Far<T> {
-                val type by lazy { $ask.toString() }
+                val type by lazy { ${ask.replace("NAME", "Far")}.toString() }
                 private fun above(c: Class<*>) = c.genericSuperclass
             }
             // MODULE: app(library)
             open class Base<T> {
-                val type by lazy { $ask.toString() }
+                val type by lazy { ${ask.replace("NAME", "Base")}.toString() }
                 private fun above(c: Class<*>) = c.genericSuperclass
             }
             fun far() = object : Far<String>() {}.type$more
@@ -373,6 +377,7 @@ class NativeCodeTest {
                 "this::class.java.genericSuperclass",
                 "javaClass.let { it.genericSuperclass }",
                 "above(javaClass)",
+                "run { val c = this@NAME.javaClass; c.genericSuperclass }",
             )) {
             val problem = refusal(version(ask), version(ask, " + 1"))
             assertContains(problem, "Far looks for the type", message = ask)
@@ -396,6 +401,48 @@ class NativeCodeTest {
             """
         val a = version("a", "a")
         assertContains(refusal(a, version("b", "a")), "has annotations that the app can read")
-        assertContains(refusal(a, version("a", "b")), "file sample/Util.kt are new or changed")
+        assertContains(
+            refusal(a, version("a", "b")),
+            "Util.kt:1: the annotations of this file are new or changed",
+        )
+    }
+
+    @Test
+    fun `annotations of a file with the same names and other spaces`() {
+        fun classes(name: String) =
+            """
+// FILE: $name/Classes.kt
+package $name
+class Item
+@Target(AnnotationTarget.FILE)
+annotation class Label(
+    val text: String = "",
+    val type: kotlin.reflect.KClass<*> = Any::class,
+)
+"""
+        fun manifests(annotation: String): String {
+            val app =
+                Modules(
+                    """
+// MODULE: app
+fun result() = ""
+// FILE: sample/Util.kt
+@file:$annotation
+fun util() = 1""" +
+                        classes("one") +
+                        classes("two")
+                )
+            app.compileHost()
+            return app.manifests().toString()
+        }
+        val all =
+            listOf(
+                "one.Label(\"a b\")",
+                "one.Label(\"a  b\")",
+                "two.Label(\"a b\")",
+                "one.Label(type = one.Item::class)",
+                "one.Label(type = two.Item::class)",
+            )
+        assertEquals(all.size, all.map(::manifests).toSet().size)
     }
 }

@@ -9,10 +9,15 @@ import org.jetbrains.kotlin.descriptors.ClassKind
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.expressions.*
-import org.jetbrains.kotlin.ir.types.classOrNull
+import org.jetbrains.kotlin.ir.symbols.IrTypeParameterSymbol
+import org.jetbrains.kotlin.ir.types.*
 import org.jetbrains.kotlin.ir.util.*
 import org.jetbrains.kotlin.ir.visitors.*
-import org.jetbrains.org.objectweb.asm.*
+import org.jetbrains.org.objectweb.asm.ClassReader
+import org.jetbrains.org.objectweb.asm.Opcodes
+import org.jetbrains.org.objectweb.asm.Type
+import org.jetbrains.org.objectweb.asm.tree.*
+import org.jetbrains.org.objectweb.asm.tree.analysis.*
 
 /**
  * Finds classes that ask the class of an object what stands in the `<…>` of its superclass, such as
@@ -45,55 +50,51 @@ internal class TypeTokens(private val classpath: List<File>) {
         return known.getOrPut(name) { asksInSource(c) || code(name)?.let(::asksInCode) == true }
     }
 
-    /**
-     * Which class somebody asks for its superclass. That of another object or `String::class` does
-     * not matter. Behind a variable or a parameter it can be any, so then it only counts if the
-     * class of `this` is used at all.
-     */
-    private class Asked {
-        var isOwnClassUsed = false
-        private var isOwn = false
-        private var isUnknown = false
-
-        /** @param own whether it is the class of `this`, null if nobody knows */
-        fun superclassOf(own: Boolean?) {
-            if (own == null) isUnknown = true else isOwn = isOwn || own
-        }
-
-        val result
-            get() = isOwn || isUnknown && isOwnClassUsed
-    }
-
     private fun asksInSource(c: IrClass): Boolean {
         val asked = Asked()
         val visitor =
             object : IrVisitorVoid() {
                 override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
 
-                override fun visitExpression(expression: IrExpression) {
-                    if (isClassOf(c, expression) == true) asked.isOwnClassUsed = true
-                    if (expression.isCallOf(SUPERCLASS))
-                        asked.superclassOf(isClassOf(c, expression.receiver()))
-                    super.visitExpression(expression)
+                override fun visitCall(expression: IrCall) {
+                    val f = expression.symbol.owner
+                    val own = expression.arguments.map { isClassOf(c, it) }
+                    if (f.name.asString() == SUPERCLASS) asked.superclassOf(own.firstOrNull())
+                    else if (f.name.asString() != "<get-java>")
+                        for ((p, isOwn) in f.parameters.zip(own)) if (
+                            isOwn == true &&
+                                p.kind != IrParameterKind.DispatchReceiver &&
+                                p.type.canLookAtClass()
+                        )
+                            asked.isPassedOn = true
+                    super.visitCall(expression)
                 }
             }
         c.acceptChildrenVoid(visitor)
         return asked.result
     }
 
-    private fun IrExpression.isCallOf(name: String) =
-        this is IrCall && symbol.owner.name.asString() == name
-
-    private fun IrExpression.receiver() = (this as IrCall).arguments.firstOrNull()
+    /** Not `Any`, as in `"$javaClass"`. A type parameter is that of `let` and the like. */
+    private fun IrType.canLookAtClass() =
+        classifierOrNull is IrTypeParameterSymbol || classFqName?.asString() in CLASSES
 
     /** Is [x] the class of the `this` in [c]? Null if that is not to see here. */
     private fun isClassOf(c: IrClass, x: IrExpression?): Boolean? =
-        when {
-            x is IrClassReference -> false
-            x is IrGetClass -> isThis(c, x.argument)
-            x == null -> null
-            x.isCallOf("<get-javaClass>") || x.isCallOf("getClass") -> isThis(c, x.receiver())
-            x.isCallOf("<get-java>") -> isClassOf(c, x.receiver())
+        when (x) {
+            is IrClassReference -> false
+            is IrGetClass -> isThis(c, x.argument)
+            is IrGetValue ->
+                (x.symbol.owner as? IrVariable)
+                    ?.takeIf { !it.isVar }
+                    ?.let { isClassOf(c, it.initializer) }
+            is IrCall ->
+                when (x.symbol.owner.name.asString()) {
+                    "<get-javaClass>",
+                    "getClass" -> isThis(c, x.arguments.firstOrNull())
+                    "<get-java>",
+                    "getSuperclass" -> isClassOf(c, x.arguments.firstOrNull())
+                    else -> null
+                }
             else -> null
         }
 
@@ -106,66 +107,93 @@ internal class TypeTokens(private val classpath: List<File>) {
         // most classes do not even have the name
         if (SUPERCLASS !in code.toString(Charsets.ISO_8859_1)) return false
         val asked = Asked()
-        val reader = ClassReader(code)
-        val visitor =
-            object : ClassVisitor(Opcodes.ASM9) {
-                override fun visitMethod(
-                    access: Int,
-                    name: String,
-                    descriptor: String,
-                    signature: String?,
-                    exceptions: Array<String>?,
-                ): MethodVisitor {
-                    // a lambda gets `this` as its first parameter
-                    val first = Type.getArgumentTypes(descriptor).firstOrNull()?.descriptor
-                    val isMember = access and Opcodes.ACC_STATIC == 0
-                    return Calls(asked, isMember || first == "L${reader.className};")
-                }
-            }
-        reader.accept(visitor, ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
+        val c = ClassNode()
+        ClassReader(code).accept(c, ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES)
+        for (m in c.methods) Analyzer(Classes(c.name, asked)).analyze(c.name, m)
         return asked.result
     }
 
-    /** Looks at what is directly in front of a call. */
-    private class Calls(private val asked: Asked, private val hasThis: Boolean) :
-        MethodVisitor(Opcodes.ASM9) {
-        private var isThis = false
-        private var isOwnClass: Boolean? = null
+    /**
+     * Which class somebody asks for its superclass. That of another object or `String::class` does
+     * not matter. A parameter or a field can have any, so this only counts if the class of `this`
+     * goes to another function.
+     */
+    private class Asked {
+        var isPassedOn = false
+        private var isOwn = false
+        private var isUnknown = false
 
-        private fun reset() {
-            isThis = false
-            isOwnClass = null
+        /** @param own whether it is the class of `this`, null if nobody knows */
+        fun superclassOf(own: Boolean?) {
+            if (own == null) isUnknown = true else isOwn = isOwn || own
         }
 
-        override fun visitVarInsn(opcode: Int, index: Int) {
-            reset()
-            isThis = hasThis && opcode == Opcodes.ALOAD && index == 0
+        val result
+            get() = isOwn || isUnknown && isPassedOn
+    }
+
+    /** Follows `this` and its class through the variables of a method in [owner]. */
+    private class Classes(private val owner: String, private val asked: Asked) :
+        BasicInterpreter(Opcodes.ASM9) {
+        private class Known(type: Type, val isOwn: Boolean, val isClass: Boolean) :
+            BasicValue(type) {
+            override fun equals(other: Any?) =
+                other is Known && other.isOwn == isOwn && other.isClass == isClass
+
+            override fun hashCode() = 2 * isOwn.hashCode() + isClass.hashCode()
         }
 
-        override fun visitFieldInsn(opcode: Int, owner: String, name: String, descriptor: String) =
-            reset()
+        private fun known(isOwn: Boolean, isClass: Boolean) =
+            Known(Type.getObjectType("java/lang/Object"), isOwn, isClass)
 
-        override fun visitLdcInsn(value: Any) {
-            reset()
-            if (value is Type) isOwnClass = false
-        }
+        // a lambda gets `this` as its first parameter
+        override fun newParameterValue(isInstance: Boolean, local: Int, type: Type): BasicValue =
+            if (local == 0 && type.descriptor == "L$owner;") known(isOwn = true, isClass = false)
+            else super.newParameterValue(isInstance, local, type)
 
-        override fun visitMethodInsn(
-            opcode: Int,
-            owner: String,
-            name: String,
-            descriptor: String,
-            isInterface: Boolean,
-        ) {
-            val wasThis = isThis
-            val ownClass = isOwnClass
-            reset()
-            if (name == "getClass") {
-                if (wasThis) asked.isOwnClassUsed = true
-                isOwnClass = wasThis
+        override fun newOperation(insn: AbstractInsnNode): BasicValue? =
+            if (insn is LdcInsnNode && insn.cst is Type) known(isOwn = false, isClass = true)
+            else super.newOperation(insn)
+
+        override fun copyOperation(insn: AbstractInsnNode, value: BasicValue) = value
+
+        override fun unaryOperation(insn: AbstractInsnNode, value: BasicValue): BasicValue? =
+            if (insn.opcode == Opcodes.CHECKCAST && value is Known) value
+            else super.unaryOperation(insn, value)
+
+        override fun naryOperation(
+            insn: AbstractInsnNode,
+            values: List<BasicValue>,
+        ): BasicValue? {
+            val first = values.firstOrNull() as? Known
+            val ofClass = first?.takeIf { it.isClass }
+            val call = insn as? MethodInsnNode
+            when {
+                call?.name == "getClass" && values.size == 1 ->
+                    return known(first != null && first.isOwn && !first.isClass, isClass = true)
+                call?.name == "getSuperclass" && ofClass != null -> return ofClass
+                call?.name == SUPERCLASS -> asked.superclassOf(ofClass?.isOwn)
+                call != null && call.owner != "java/lang/Class" -> {
+                    val types = Type.getArgumentTypes(call.desc).map { it.className }
+                    for ((value, type) in values.takeLast(types.size).zip(types)) if (
+                        value is Known && value.isOwn && value.isClass && type in CLASSES
+                    )
+                        asked.isPassedOn = true
+                }
             }
-            if (name == SUPERCLASS) asked.superclassOf(ownClass)
+            return super.naryOperation(insn, values)
         }
+
+        override fun merge(value1: BasicValue, value2: BasicValue): BasicValue =
+            when {
+                value1 == value2 -> value1
+                value1 is Known && value1.isOwn && value1.isClass -> value1
+                value2 is Known && value2.isOwn && value2.isClass -> value2
+                value1 is Known || value2 is Known ->
+                    BasicValue.REFERENCE_VALUE.takeIf { value1.isReference && value2.isReference }
+                        ?: BasicValue.UNINITIALIZED_VALUE
+                else -> super.merge(value1, value2)
+            }
     }
 
     private fun code(name: String): ByteArray? = classpath.firstNotNullOfOrNull { root ->
@@ -182,5 +210,8 @@ internal class TypeTokens(private val classpath: List<File>) {
 
     private companion object {
         const val SUPERCLASS = "getGenericSuperclass"
+
+        /** What a function takes that looks at a class. */
+        val CLASSES = setOf("java.lang.Class", "java.lang.reflect.Type", "kotlin.reflect.KClass")
     }
 }
