@@ -181,7 +181,10 @@ private class Values {
                 )
         }
 
-    /** What calls itself has nothing of its own the second time. */
+    /**
+     * What calls itself has nothing of its own the second time. If functions call each other in a
+     * circle, the result for one in the middle can lack something. Then the check misses it.
+     */
     private fun MutableMap<IrElement, Set<IrExpression>>.once(
         e: IrExpression,
         find: () -> Iterable<IrExpression>,
@@ -219,7 +222,9 @@ private fun IrExpression.function(): IrFunction? =
 private fun IrExpression.fits(type: IrType): Boolean {
     val from = this.type.classOrNull?.owner ?: return true
     val to = type.classOrNull?.owner ?: return true
-    return from.modality != Modality.FINAL && !from.isEnumClass ||
+    fun isFinal(c: IrClass) = c.modality == Modality.FINAL || c.isEnumClass
+    // otherwise a class below both can be there
+    return !isFinal(from) && !isFinal(to) ||
         to.kotlinFqName.asString() in ONLY_REAL_ENUMS + ORDERED + "java.lang.Object" ||
         from.isSubclassOf(to) ||
         to.isSubclassOf(from)

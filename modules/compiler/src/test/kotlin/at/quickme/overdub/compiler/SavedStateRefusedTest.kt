@@ -206,9 +206,11 @@ class SavedStateRefusedTest {
             override fun restore(value: String) = Mode.valueOf(value)
         }
         fun pick(isMode: Boolean): Any = if (isMode) Mode.A else "ok"
+        fun pickList(isMode: Boolean): Any = if (isMode) listOf(Mode.A) else "ok"
         fun put(to: SavedStateHandle, isMode: Boolean) {
             to["text"] = pick(isMode) as? String
             to["is"] = pick(isMode) is Mode
+            to["list"] = pickList(isMode) as? String
             val picked = pick(isMode)
             if (picked is String) to["text"] = picked
             var x: Any = Mode.A
