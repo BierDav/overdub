@@ -428,7 +428,7 @@ class FnGen(
     }
 
     private fun declare(v: IrVariable) {
-        noRealEnum(v.name, v.type, v.initializer)
+        if (!isSeenThrough(v)) noRealEnum(v.name, v.type, v.initializer)
         val k = kindOf(v.type)
         if (v.symbol in g.an.refs) {
             val r = tmp()
@@ -772,6 +772,8 @@ class FnGen(
                     emit2(Op.KCC, r, 'C', g.cls(c, emptyMap()))
                     return r
                 }
+                if (Keys.isOfUpdate(t, inCode = true))
+                    no("the class of an array of something that exists only in the update")
                 val b = tmp()
                 // for the JVM, each type of array has a class of its own
                 val name = if (g.jvm || g.clr) Keys.element(t) else Keys.ty(t)
