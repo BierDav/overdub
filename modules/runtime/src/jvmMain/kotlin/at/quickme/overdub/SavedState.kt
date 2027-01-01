@@ -3,6 +3,7 @@ package at.quickme.overdub
 import java.io.InvalidObjectException
 import java.io.NotSerializableException
 import java.io.Serializable
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 
@@ -27,12 +28,32 @@ fun overdubSaved(h: IO): Any {
 }
 
 private class SavedEntry(private val type: String, private val name: String) : Serializable {
-    private fun readResolve(): Any =
-        Overdub.active?.entriesOf(type)?.firstOrNull {
-            (it as? IObj)?.overdubH()?.f?.get(0) == name
+    private fun readResolve(): Any {
+        val entries = Overdub.active?.entriesOf(type)
+        if (entries != null) {
+            entries
+                .firstOrNull { (it as? IObj)?.overdubH()?.f?.get(0) == name }
+                ?.let {
+                    return it
+                }
+        } else {
+            // An Intent or file may outlive the update. Only a real enum with this name can
+            // supply an entry when there is no replacement in the running version.
+            val native =
+                try {
+                    Class.forName(type, false, javaClass.classLoader)
+                } catch (_: ClassNotFoundException) {
+                    null
+                }
+            native
+                ?.enumConstants
+                ?.firstOrNull { (it as Enum<*>).name == name }
+                ?.let {
+                    return it
+                }
         }
-            // what Java says of an entry that is gone
-            ?: throw InvalidObjectException("enum constant $name does not exist in class $type")
+        throw InvalidObjectException("enum constant $name does not exist in class $type")
+    }
 
     private companion object {
         const val serialVersionUID = 1L
@@ -77,7 +98,9 @@ private class SavedState(private val version: String) {
             "equals" -> return proxy === arguments[0]
             "hashCode" -> return System.identityHashCode(proxy)
             "toString" -> return "Overdub"
-            "onActivitySaveInstanceState" -> if (version != "") put(arguments[1]!!, KEY, version)
+            "onActivitySaveInstanceState",
+            "onActivityPostSaveInstanceState" ->
+                if (version != "") put(arguments[1]!!, KEY, version)
             // The second one is for Android 9 and older, which do not have the first one, and for
             // an activity that starts the updates itself. By then the libraries have the state, but
             // they only look into it later, and it is the same object.
@@ -88,32 +111,98 @@ private class SavedState(private val version: String) {
     }
 
     private fun check(state: Any) {
-        if (text(state, KEY, "") == version) return
-        for (key in keysOf(state)) when {
-            key == REGISTRY ->
+        try {
+            val previous =
                 try {
-                    val registry = inside(state, key)
-                    if (registry != null) for (k in keysOf(registry)) drop(registry, k)
-                } catch (_: ReflectiveOperationException) {
-                    // Android 12 and older read all values for the first one.
-                    remove(state, key)
+                    text(state, KEY, "")
+                } catch (_: InvocationTargetException) {
+                    // A failed read can discard the marker along with the unreadable entry.
+                    null
                 }
-            else -> drop(state, key)
+            if (previous == version) return
+            clean(state)
+            put(state, KEY, version)
+        } catch (_: ReflectiveOperationException) {
+            // A permanently unreadable Bundle must not make the lifecycle callback throw.
         }
-        put(state, KEY, version)
     }
 
-    /**
-     * Android and its fragments keep theirs, which are about views. An activity that gets a state
-     * does not add its first fragment again.
-     */
-    private fun drop(state: Any, key: String) {
-        if (!key.startsWith("android:")) remove(state, key)
+    // Through Android 12 the first access unpacks every value. If one fails, BaseBundle
+    // discards the parcel but keeps the values it already read. Retry on that partial map.
+    private inline fun <T> read(block: () -> T): T =
+        try {
+            block()
+        } catch (_: InvocationTargetException) {
+            block()
+        }
+
+    private fun clean(state: Any) {
+        for (key in keysOf(state)) when {
+            key == REGISTRY -> nested(state, key, ::clean)
+            key == FRAGMENTS -> nested(state, key, ::fragments)
+            !key.startsWith("android:") -> remove(state, key)
+        }
     }
 
-    private fun keysOf(state: Any) = (keys(state) as Set<*>).map { it as String }
+    // FragmentManager needs its back stack and each FragmentState to recreate the screens.
+    // The app's values, including those of a ComposeView, live in separate bundles.
+    private fun fragments(manager: Any) {
+        for (key in keysOf(manager)) when {
+            key.startsWith("result_") -> remove(manager, key)
+            key.startsWith("fragment_") ->
+                nested(manager, key) { fragment ->
+                    for (part in keysOf(fragment)) when (part) {
+                        "childFragmentManager" -> nested(fragment, part, ::fragments)
+                        "savedInstanceState",
+                        "registryState",
+                        "viewRegistryState",
+                        "viewState" -> remove(fragment, part)
+                        "arguments" -> nested(fragment, part, ::arguments)
+                    }
+                }
+        }
+    }
+
+    // A fragment can require an id to open. Keep primitive arguments and strings, but
+    // not objects or containers that can refer to an entry of the previous update.
+    private fun arguments(args: Any) {
+        val get = bundle.getMethod("get", String::class.java)
+        for (key in keysOf(args)) {
+            val value =
+                try {
+                    get(args, key)
+                } catch (_: InvocationTargetException) {
+                    remove(args, key)
+                    continue
+                }
+            when (value) {
+                null,
+                is String,
+                is Boolean,
+                is Byte,
+                is Char,
+                is Short,
+                is Int,
+                is Long,
+                is Float,
+                is Double -> Unit
+                else -> remove(args, key)
+            }
+        }
+    }
+
+    private fun nested(parent: Any, key: String, visit: (Any) -> Unit) {
+        try {
+            inside(parent, key)?.let(visit)
+        } catch (_: ReflectiveOperationException) {
+            remove(parent, key)
+        }
+    }
+
+    private fun keysOf(state: Any) = read { (keys(state) as Set<*>).filterIsInstance<String>() }
 
     private companion object {
+        const val FRAGMENTS = "android:support:fragments"
         const val KEY = "at.quickme.overdub.version"
 
         /** Where Compose and view models have theirs. */

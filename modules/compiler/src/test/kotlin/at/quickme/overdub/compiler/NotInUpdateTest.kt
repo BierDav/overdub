@@ -52,7 +52,7 @@ class NotInUpdateTest {
                 "App.kt:12: Added is Serializable",
                 "App.kt:13: Changed is Serializable",
             )
-        assertEquals(all - all[1], notes(program))
+        assertEquals(all, notes(program))
         assertEquals(all, notes(program, isOld = true))
     }
 

@@ -17,6 +17,8 @@ class Application {
 
         fun onActivityCreated(activity: Any, state: Bundle?)
 
+        fun onActivityPostSaveInstanceState(activity: Any, state: Bundle) = Unit
+
         fun onActivitySaveInstanceState(activity: Any, state: Bundle)
     }
 }

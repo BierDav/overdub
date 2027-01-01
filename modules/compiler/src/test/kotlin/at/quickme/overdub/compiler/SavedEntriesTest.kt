@@ -24,6 +24,61 @@ class SavedEntriesTest {
     private fun program(code: String) = versions("// MODULE: app()\n$enums\n" + code.trimIndent())
 
     @Test
+    fun `a new class can use the comparable bridge without serialization`() {
+        val (old, new) =
+            program(
+                """
+            <<|class Page(val n: Int) : Named, Comparable<Page> {
+                override fun label() = "p" + n
+                override fun compareTo(other: Page) = n - other.n
+            }>>
+            fun result() = <<"a"|Page(1).label()>>
+            """
+            )
+        assertUpdateMatchesNative(old, new)
+    }
+
+    @Test
+    fun `a declaration alone cannot restore the entries of an earlier update`() {
+        fun sources(use: String) =
+            versions(
+                "// MODULE: app()\n<<|enum class New { X, Y }>>\nfun result() = <<\"a\"|$use>>"
+            )
+        val (old, first) = sources("New.Y.name")
+        val app = Modules(old)
+        app.compileHost()
+        app.compileUpdate(first)
+        val before = requireNotNull(app.saved()).substringBefore('\n')
+        app.compileUpdate(sources("\"b\"")[1])
+        val after = app.saved()
+        kotlin.test.assertTrue(after?.substringBefore('\n') != before || " sample.New" in after)
+    }
+
+    @Test
+    fun `the shipped app can read a saved entry it knows`() {
+        val (old, new) =
+            program(
+                """
+            fun result(): String {
+                val saved = System.getProperty("saved.state")
+                if (saved != null) return (read(java.util.Base64.getDecoder().decode(saved)) === Mode.ONE).toString()
+                return java.util.Base64.getEncoder().encodeToString(write(Mode.ONE))
+            }
+            """
+            )
+        val app = Modules(old)
+        app.compileHost()
+        app.compileUpdate(new)
+        val saved = app.run(app.host, app.update)
+        try {
+            System.setProperty("saved.state", saved)
+            assertEquals("true", app.run(app.host))
+        } finally {
+            System.clearProperty("saved.state")
+        }
+    }
+
+    @Test
     fun `entries of an enum`() {
         val (old, new) =
             program(

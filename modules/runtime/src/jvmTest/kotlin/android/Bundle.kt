@@ -7,12 +7,23 @@ class Bundle {
 
     /** Android 12 and older read everything at once, also what they cannot. */
     var isBroken = false
+    var firstReadFails = false
+
+    private fun read() {
+        if (firstReadFails) {
+            firstReadFails = false
+            error("unreadable entry")
+        }
+    }
 
     fun putString(key: String, value: String?) = values.set(key, value)
 
-    fun getString(key: String, other: String?): String? = values[key] as? String ?: other
+    fun getString(key: String, other: String?): String? =
+        values.also { read() }[key] as? String ?: other
 
     fun putBundle(key: String, value: Bundle) = values.set(key, value)
+
+    fun get(key: String): Any? = values[key]
 
     fun getBundle(key: String): Bundle? = values[key] as? Bundle
 
@@ -20,5 +31,9 @@ class Bundle {
         values.remove(key)
     }
 
-    fun keySet(): Set<String> = values.keys.also { check(!isBroken) }
+    fun keySet(): Set<String> =
+        values.keys.also {
+            read()
+            check(!isBroken)
+        }
 }

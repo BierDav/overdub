@@ -408,7 +408,11 @@ internal class Link(
             statics
                 .filter { it.key.startsWith("enum:") }
                 .map { "${it.id} ${it.key.removePrefix("enum:").removeSuffix("'")}" }
-        return (listOf(sha(names.joinToString("\n"))) + enums).joinToString("\n")
+        // An update can still declare an enum but no longer use it. Without its initializer
+        // the next process cannot restore the entries. Static indices may change freely.
+        val linked = enums.map { it.substringAfter(' ') }.sorted()
+        val marker = sha((names + linked).joinToString("\n"))
+        return (listOf(marker) + enums).joinToString("\n")
     }
 
     fun write(label: String): ByteArray {

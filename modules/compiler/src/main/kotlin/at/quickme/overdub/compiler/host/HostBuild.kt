@@ -312,16 +312,20 @@ internal fun OverdubExtension.hostBuild(
                 val interfaces =
                     c.superTypes.mapNotNull { it.classOrNull?.owner }.filter { it.isInterface }
                 if (interfaces.isNotEmpty()) {
-                    val all = Gen.mostDerived(interfaces + g.ofEntries())
-                    reg(
-                        Native(
-                            Gen.bridgeOf(null, all),
-                            file(c),
-                            "bridge",
-                            null,
-                            extra = Pair(null as IrClass?, all),
+                    // A non-enum may need the same interfaces without Serializable.
+                    val more = g.ofEntries()
+                    for (extra in listOf(more, more.take(1)).distinct()) {
+                        val all = Gen.mostDerived(interfaces + extra)
+                        reg(
+                            Native(
+                                Gen.bridgeOf(null, all),
+                                file(c),
+                                "bridge",
+                                null,
+                                extra = Pair(null as IrClass?, all),
+                            )
                         )
-                    )
+                    }
                 }
             } else if (c.kind == ClassKind.CLASS && c.modality != Modality.FINAL)
                 for (ct in c.declarations.filterIsInstance<IrConstructor>()) if (

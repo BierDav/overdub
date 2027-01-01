@@ -85,6 +85,56 @@ class SavedStateTest {
         next.onActivityCreated(this, null)
     }
 
+    @Test
+    fun `an older Android reads the whole activity state at the first access`() {
+        state.firstReadFails = true
+        assertEquals(ofAndroid, left("7", ""))
+    }
+
+    @Test
+    fun `a partially read registry is cleaned in place`() {
+        registry.firstReadFails = true
+        assertEquals(ofAndroid, left("7", "8", isOld = true))
+    }
+
+    @Test
+    fun `a fragment keeps its place but drops incompatible view state`() {
+        val fragments = Bundle()
+        val fragment = Bundle()
+        registry.putBundle("android:support:fragments", fragments)
+        fragments.putBundle("fragment_abc", fragment)
+        fragment.putString("state", "metadata")
+        fragment.putBundle("viewRegistryState", Bundle())
+        fragment.putBundle("registryState", Bundle())
+        fragment.putBundle("savedInstanceState", Bundle())
+        val arguments =
+            Bundle().apply {
+                putString("id", "sample")
+                putBundle("opaque", Bundle())
+            }
+        fragment.putBundle("arguments", arguments)
+        fragments.putString("result_request", "pending")
+        left("7", "7")
+        assertEquals(5, fragment.keySet().size)
+        left("7", "")
+        assertEquals(setOf("fragment_abc"), fragments.keySet())
+        assertEquals(setOf("state", "arguments"), fragment.keySet())
+        assertEquals(setOf("id"), arguments.keySet())
+    }
+
+    @Test
+    fun `an activity that does not call super still saves its marker`() {
+        process("7").onActivityPostSaveInstanceState(this, state)
+        process("7").onActivityPreCreated(this, state)
+        assertEquals("TWO", state.getString("mode", null))
+    }
+
+    @Test
+    fun `a failed read can lose the marker too`() {
+        state.firstReadFails = true
+        assertEquals(ofAndroid, left("", ""))
+    }
+
     private companion object {
         const val MARK = "at.quickme.overdub.version"
     }

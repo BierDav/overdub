@@ -30,6 +30,11 @@ internal class NotInUpdate(
     /** @param own the declared classes of the module */
     fun notes(own: Collection<IrClass>, files: Collection<IrFile>): List<String> =
         own.mapNotNull(::serialization) +
+            own.filter { it.isEnumClass && it in ofUpdate && isSaved(it) }
+                .map {
+                    "${loc(it)}: The update changes ${it.name}. Java serialization of its entries " +
+                        "in files or Intent extras may fail across versions. Save the entry name instead"
+                } +
             own.filter { isAndroid && it.isLost() }.map(::saving) +
             files.flatMap(::javaClasses)
 
@@ -60,9 +65,13 @@ internal class NotInUpdate(
             c.properties
                 .mapNotNull { it.backingField?.type }
                 .firstNotNullOfOrNull { t ->
-                    t.classes().firstOrNull { it.isLost() }
+                    t.classes().firstOrNull { it.isEnumClass && it in ofUpdate }
                 } ?: return null
-        return "${loc(c)}: $name is $kind and holds entries of ${enum.name}, which the update changes. $end"
+        val risk =
+            if (isSaved(enum))
+                "Java serialization across versions may fail. Save the entry name instead"
+            else end
+        return "${loc(c)}: $name is $kind and holds entries of ${enum.name}, which the update changes. $risk"
     }
 
     private fun IrClass.isLost() = isEnumClass && this in ofUpdate && !isSaved(this)
