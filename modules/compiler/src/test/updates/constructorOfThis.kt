@@ -20,8 +20,8 @@ open class Page(val k: K = K(6))
 class Home : Page()
 class Late(val f: () -> K) { constructor() : this({ K(7) }) }
 class Q { companion object : Holder(K(8)) }
-// Compose has a function of this name that only takes notes.
+// Compose has a function and an annotation of these names that only take notes.
 fun sourceInformation(k: K) = k
-enum class Noted(val k: K) { A(sourceInformation(K(9))) }
-fun uses() = listOf(Kind.A.k, Kind.B.k, Holder().k, One.k, Row().k, Page().k, Home().k, Late().f(), Q.k, Noted.A.k).map { it.n }
+enum class Noted(val k: K) { A(sourceInformation(K(9))), B(K("FunctionKeyMeta(<<a|bb>>")) }
+fun uses() = listOf(Kind.A.k, Kind.B.k, Holder().k, One.k, Row().k, Page().k, Home().k, Late().f(), Q.k, Noted.A.k, Noted.B.k).map { it.n }
 fun result() = constructors() + uses()

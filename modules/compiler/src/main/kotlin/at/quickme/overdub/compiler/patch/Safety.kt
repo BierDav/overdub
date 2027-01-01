@@ -135,7 +135,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
                                 }
 
                                 override fun visitConst(expression: IrConst) {
-                                    (expression.value as? String)?.let { noise.add(it) }
+                                    if (expression.value is String) noise.add(expression.render())
                                 }
                             }
                         )
@@ -181,11 +181,7 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
         sb.append(
             e.dump()
                 .lineSequence()
-                // Compose writes the place in the file next to every composable lambda
-                .filterNot { "FunctionKeyMeta(" in it }
-                .filter { l ->
-                    noise.isEmpty() || !l.contains("CONST String") || noise.none { l.contains(it) }
-                }
+                .filterNot { l -> keyMeta.matches(l) || noise.any { l.endsWith(it) } }
                 .joinToString("\n")
         )
         sb.append(ref)
@@ -203,6 +199,10 @@ class Safety(val g: Gen, val constKey: (IrFunction) -> String) {
             if (f.isInline) add("inline " + Keys.fn(f) + known.content)
         }
     }
+
+    /** Compose writes the place in the file next to every composable lambda. */
+    private val keyMeta =
+        Regex(" *FunctionKeyMeta\\(key = -?\\d+, startOffset = -?\\d+, endOffset = -?\\d+\\)")
 
     private fun defaultOfOther(f: IrFunction, i: Int) =
         "default ${Keys.fn(f)}#$i " + (g.others.default(f, i)?.content ?: g.others.around(f))
