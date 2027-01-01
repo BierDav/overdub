@@ -95,6 +95,7 @@ internal class Build(
 
     /** Of what the two plugins say about the new source. */
     val described = File(dir, "described")
+    private var describedSource: Any? = null
 
     fun compileHost(vararg options: Pair<String, String>) =
         describe(host, manifest, source, otherPlugin, options)
@@ -106,6 +107,7 @@ internal class Build(
         source: String,
         otherPlugin: Boolean,
         options: Array<out Pair<String, String>>,
+        onlyManifest: Boolean = false,
     ) =
         compile(
             out,
@@ -115,19 +117,24 @@ internal class Build(
             *options,
             source = source,
             plugin = if (otherPlugin) Compiler.OTHER_PLUGIN else null,
+            onlyManifest = onlyManifest,
         )
 
     /** What `overdub update` does if another version of the plugin has made the store build. */
     private fun describe(changed: String, options: Array<Pair<String, String>>) {
+        val source = changed to options.toList()
+        if (source == describedSource) return
+        describedSource = null
         described.mkdirs()
         val ignored = File(dir, "ignored")
-        describe(ignored, File(described, "release.manifest"), changed, true, options)
-        describe(ignored, File(described, "this.manifest"), changed, false, options)
+        describe(ignored, File(described, "release.manifest"), changed, true, options, true)
+        describe(ignored, File(described, "this.manifest"), changed, false, options, true)
         val versions =
             listOf("release", "this").map { name ->
                 File(described, "$name.manifest").readLines().first { it.startsWith("V\t") }
             }
         check(versions.distinct().size == 2) { "both are the same plugin: $versions" }
+        describedSource = source
     }
 
     fun compilePatch(
@@ -168,6 +175,7 @@ internal class Build(
         expectSuccess: Boolean = true,
         plugin: String? = null,
         libraries: List<File> = Compiler.LIBRARIES,
+        onlyManifest: Boolean = false,
     ): String {
         val sources = File(out.path + ".src").apply { mkdirs() }
         val prepared = File(out.path + ".resources").apply { deleteRecursively() }
@@ -210,8 +218,8 @@ internal class Build(
                         (api?.map { "api" to it }?.plus("defaults" to "off").orEmpty()),
                     plugin ?: Compiler.PLUGIN,
                 )
-        val (success, messages) =
-            Compiler.compile(sources, out, arguments(overdub), libraries = libraries)
+        val all = arguments(overdub) + if (onlyManifest) OnlyManifest.ARGUMENTS else emptyList()
+        val (success, messages) = Compiler.compile(sources, out, all, libraries = libraries)
         assertEquals(expectSuccess, success, messages)
         return messages
     }

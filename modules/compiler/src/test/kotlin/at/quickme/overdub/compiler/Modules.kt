@@ -237,7 +237,13 @@ internal class Modules(
                 val arguments = own?.let { arguments(m, it, list, root, plugin) }.orEmpty()
                 val visible = visible(m, modules).map { File(root, it.name) }
                 // on the JVM the name is a part of the names of internal members
-                val all = arguments + listOf("-module-name", m.name)
+                // other modules and Java code need the classes
+                val onlyManifest =
+                    mode in listOf(BY_RELEASE, BY_THIS) && m.isApp && javaIn(sources).isEmpty()
+                val all =
+                    arguments +
+                        listOf("-module-name", m.name) +
+                        if (onlyManifest) OnlyManifest.ARGUMENTS else emptyList()
                 val (success, messages) =
                     Compiler.compile(sources, File(root, m.name), all, visible)
                 if (!success) throw Failure(messages)

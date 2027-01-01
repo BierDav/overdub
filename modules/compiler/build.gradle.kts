@@ -101,6 +101,7 @@ fun Test.useHarness(classpath: FileCollection) {
     val templateFiles = templates
     inputs.files(plugin, templateFiles, classpath)
     maxHeapSize = "3g"
+    jvmArgs("-XX:ReservedCodeCacheSize=1g")
     systemProperty("overdub.classes", layout.buildDirectory.get().asFile.path)
     doFirst {
         systemProperty("overdub.plugin", plugin.get().asFile.path)
