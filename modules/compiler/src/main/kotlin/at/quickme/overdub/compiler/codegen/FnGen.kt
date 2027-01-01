@@ -36,6 +36,9 @@ class FnGen(
     internal val nts = LinkedHashMap<Any, NT>()
     private var tokenReg = -1
     internal var ctorOf: IrClass? = null
+
+    /** The `vararg` that the next argument is for. */
+    internal var varargOf: IrValueParameter? = null
     internal val caps = ArrayList<Any>()
 
     // ---- emission
