@@ -1,6 +1,7 @@
 package at.quickme.overdub.compiler.codegen
 
 import org.jetbrains.kotlin.descriptors.ClassKind
+import org.jetbrains.kotlin.descriptors.Modality
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.expressions.*
@@ -54,16 +55,20 @@ internal fun FnGen.noLostState(
     val name = fn.kotlinFqName.asString()
     val types = targs.filterNotNull()
     val given = fn.parameters.indices.mapNotNull { peek?.invoke(it) }
+    val values = Values()
     val saved =
         when {
             // with a saver of its own, only what that makes of the value counts
-            name in REMEMBERS -> given.firstNotNullOfOrNull { it.savedBySaver() } ?: types
-            name in SAVERS -> types.drop(1) + given.firstOrNull()?.returned().orEmpty()
+            name in REMEMBERS ->
+                given.firstNotNullOfOrNull { it.savedBySaver(values) }
+                    ?: (types +
+                        given
+                            .lastOrNull { it.type.isFunctionOrKFunction() }
+                            ?.let(values::returned)
+                            .orEmpty())
+            name in SAVERS -> types.drop(1) + given.firstOrNull()?.let(values::returned).orEmpty()
             name in SAVING || PUTTING.any { name.startsWith(it) } ->
-                types +
-                    HashSet<IrElement>()
-                        .let { seen -> given.flatMap { it.elements(seen) } }
-                        .map { it.type }
+                types + given.flatMap(values::parts).map { it.type }
             else -> return
         }
     val lost = saved.firstNotNullOfOrNull { state.lost(subst(it)) } ?: return
@@ -82,9 +87,9 @@ internal fun FnGen.noLostState(
  * What a saver makes of a value. Null if this is none, or the one that `rememberSaveable` has
  * without an argument: that saves the value as it is.
  */
-private fun IrExpression.savedBySaver(): List<IrType>? {
+private fun IrExpression.savedBySaver(values: Values): List<IrType>? {
     if (this is IrConst || this is IrComposite) return null
-    val all = origins(HashSet())
+    val all = values.of(this)
     if (all.any { it.isAutoSaver() }) return null
     return all.firstNotNullOfOrNull { e ->
         val type = e.type as? IrSimpleType ?: return@firstNotNullOfOrNull null
@@ -107,24 +112,118 @@ private fun IrSimpleType.saver(): IrSimpleType? {
 }
 
 /**
- * This expression and all that its value can come from: through a `val`, a getter, a branch or a
- * function of the app. A type further back says more, because `mapOf("mode" to mode)` can be a
- * `Map<String, Any>` at the end.
- *
- * @param seen also keeps this short if many lists use the same one
+ * Where values come from: through a `val`, a getter, a branch or a function of the app. A type
+ * further back says more, because `mapOf("mode" to mode)` can be a `Map<String, Any>` at the end.
+ * It looks at each expression once, so that lists of the same lists do not take for ever.
  */
-private fun IrExpression.origins(seen: MutableSet<IrElement>): List<IrExpression> =
-    results().flatMap { e ->
-        if (seen.add(e)) e.before().flatMap { it.origins(seen) } + e else emptyList()
+private class Values {
+    private val origins = HashMap<IrElement, Set<IrExpression>>()
+    private val parts = HashMap<IrElement, Set<IrExpression>>()
+
+    /** [e] and all that its value can be. */
+    fun of(e: IrExpression): Set<IrExpression> =
+        origins.once(e) {
+            when (e) {
+                is IrWhen -> e.branches.flatMap { of(it.result) }
+                is IrContainerExpression ->
+                    (e.statements.lastOrNull() as? IrExpression)?.let(::of).orEmpty()
+                is IrTry -> of(e.tryResult) + e.catches.flatMap { of(it.result) }
+                // behind `as? String` is no entry of an enum
+                is IrTypeOperatorCall if e.operator in CASTS ->
+                    of(e.argument).filter { it.fits(e.typeOperand) } + e
+                else -> e.before().flatMap(::of) + e
+            }
+        }
+
+    /** What is in the value of [e], with the parts of a list or map that the app puts together. */
+    fun parts(e: IrExpression): Set<IrExpression> =
+        parts.once(e) {
+            if (e is IrVararg)
+                e.elements.flatMap {
+                    parts(if (it is IrSpreadElement) it.expression else it as IrExpression)
+                }
+            else
+                of(e).flatMap { o ->
+                    if (o is IrCall && o.putsTogether())
+                        o.arguments.filterNotNull().flatMap {
+                            if (it is IrFunctionExpression) filled(it.function) else parts(it)
+                        } + o
+                    else listOf(o)
+                }
+        }
+
+    /** What `buildMap { put("mode", mode) }` puts into the map. */
+    private fun filled(f: IrFunction): List<IrExpression> {
+        val all = ArrayList<IrExpression>()
+        f.body?.acceptChildrenVoid(
+            object : IrVisitorVoid() {
+                override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
+
+                override fun visitCall(expression: IrCall) {
+                    super.visitCall(expression)
+                    val to = (expression.arguments.firstOrNull() as? IrGetValue)?.symbol?.owner
+                    if (to != null && to == f.parameters.firstOrNull())
+                        if (expression.symbol.owner.name.asString() in FILLING)
+                            all += expression.arguments.drop(1).filterNotNull()
+                }
+            }
+        )
+        return all.flatMap(::parts)
     }
+
+    /** What comes out of a function such as `{ listOf(it.mode, it.text) }`. */
+    fun returned(e: IrExpression): List<IrType> =
+        of(e).flatMap { o ->
+            val fn = o.function()
+            fn?.values().orEmpty().flatMap(::parts).map { it.type } +
+                listOfNotNull(
+                    fn?.returnType ?: (o.type as? IrSimpleType)?.arguments?.lastOrNull()?.typeOrNull
+                )
+        }
+
+    /** What calls itself has nothing of its own the second time. */
+    private fun MutableMap<IrElement, Set<IrExpression>>.once(
+        e: IrExpression,
+        find: () -> Iterable<IrExpression>,
+    ): Set<IrExpression> {
+        this[e]?.let {
+            return it
+        }
+        this[e] = emptySet()
+        return find().toSet().also { this[e] = it }
+    }
+}
 
 private fun IrExpression.before(): List<IrExpression> =
     when (this) {
-        is IrGetValue -> listOfNotNull((symbol.owner as? IrVariable)?.initializer)
-        is IrGetField -> listOfNotNull(symbol.owner.initializer?.expression)
-        is IrCall -> symbol.owner.values()
+        is IrGetValue ->
+            listOfNotNull((symbol.owner as? IrVariable)?.takeIf { !it.isVar }?.initializer)
+        is IrGetField -> listOfNotNull(symbol.owner.takeIf { it.isFinal }?.initializer?.expression)
+        is IrCall ->
+            if (symbol.owner.name.asString() == "CHECK_NOT_NULL") arguments.filterNotNull()
+            else if (symbol.owner.kotlinFqName.asString() in RUNNING)
+                arguments.lastOrNull()?.function()?.values().orEmpty()
+            else symbol.owner.values()
         else -> emptyList()
     }
+
+private fun IrExpression.function(): IrFunction? =
+    when (this) {
+        is IrFunctionExpression -> function
+        is IrFunctionReference -> symbol.owner
+        is IrRichFunctionReference -> invokeFunction
+        else -> null
+    }
+
+/** Whether this value can be one of the [type]. */
+private fun IrExpression.fits(type: IrType): Boolean {
+    val from = this.type.classOrNull?.owner ?: return true
+    val to = type.classOrNull?.owner ?: return true
+    return from.modality != Modality.FINAL && !from.isEnumClass ||
+        to.kotlinFqName.asString() in ONLY_REAL_ENUMS + ORDERED + "java.lang.Object" ||
+        from.isSubclassOf(to) ||
+        to.isSubclassOf(from)
+}
 
 /** What a function returns. */
 private fun IrFunction.values(): List<IrExpression> {
@@ -141,39 +240,6 @@ private fun IrFunction.values(): List<IrExpression> {
     )
     return values
 }
-
-/** What comes out of the first function of a saver, such as `{ listOf(it.mode, it.text) }`. */
-private fun IrExpression.returned(): List<IrType> {
-    val seen = HashSet<IrElement>()
-    return origins(seen).flatMap { e ->
-        val fn =
-            when (e) {
-                is IrFunctionExpression -> e.function
-                is IrFunctionReference -> e.symbol.owner
-                is IrRichFunctionReference -> e.invokeFunction
-                else -> null
-            }
-        fn?.values().orEmpty().flatMap { it.elements(seen) }.map { it.type } +
-            listOfNotNull(
-                fn?.returnType ?: (e.type as? IrSimpleType)?.arguments?.lastOrNull()?.typeOrNull
-            )
-    }
-}
-
-/** What is in a value, with the parts of a list or map that the app puts together. */
-private fun IrExpression.elements(seen: MutableSet<IrElement>): List<IrExpression> =
-    when (this) {
-        is IrVararg ->
-            elements.flatMap {
-                (if (it is IrSpreadElement) it.expression else it as IrExpression).elements(seen)
-            }
-        else ->
-            origins(seen).flatMap { e ->
-                if (e is IrCall && e.putsTogether())
-                    e.arguments.filterNotNull().flatMap { it.elements(seen) } + e
-                else listOf(e)
-            }
-    }
 
 private fun IrCall.putsTogether() = symbol.owner.kotlinFqName.asString() in PUTS_TOGETHER
 
@@ -205,6 +271,26 @@ private val PUTS_TOGETHER =
             "linkedMapOf",
             "plus",
             "toMap",
+            "buildList",
+            "buildMap",
+            "buildSet",
             "toList",
         )
-        .map { "kotlin.collections.$it" } + listOf("kotlin.to", "kotlin.arrayOf")
+        .map { "kotlin.collections.$it" } +
+        listOf(
+            "kotlin.to",
+            "kotlin.arrayOf",
+            "kotlin.apply",
+            "kotlin.also",
+            "androidx.compose.runtime.mutableStateOf",
+        )
+/** They return what the function returns. Compose has put the first one around every lambda. */
+private val RUNNING =
+    setOf(
+        "androidx.compose.runtime.cache",
+        "androidx.compose.runtime.remember",
+        "kotlin.let",
+        "kotlin.run",
+        "kotlin.with",
+    )
+private val FILLING = setOf("add", "addAll", "plusAssign", "put", "putAll", "set")

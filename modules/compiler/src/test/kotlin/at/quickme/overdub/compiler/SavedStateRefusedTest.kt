@@ -87,6 +87,21 @@ class SavedStateRefusedTest {
             "rememberSaveable saves a value of Mode",
             "@Composable fun Screen() { val mode by rememberSaveable { mutableStateOf(Mode.A) }; mode.name }",
         )
+        for (value in
+            listOf(
+                "arrayListOf(Mode.A, \"text\")",
+                "mutableStateOf<Any>(Mode.A)",
+                "first()",
+                "run { first() }",
+                "other!!",
+            )) assertRefused(
+            "rememberSaveable saves a value of Mode",
+            """
+            fun first(): Any = Mode.A
+            val other: Any? = Mode.A
+            @Composable fun Screen() { val now = <<1|2>>; rememberSaveable { $value } }
+            """,
+        )
     }
 
     /** These pass on the value as it is, or a part of it. */
@@ -102,6 +117,7 @@ class SavedStateRefusedTest {
                 "chosen",
                 "made()",
                 "if (now == 1) auto else names",
+                "remember { auto }",
             )) assertRefused(
             "rememberSaveable saves a value of Mode",
             """
@@ -130,6 +146,9 @@ class SavedStateRefusedTest {
                 "mapSaver<Form>({ if (it.text == \"\") return@mapSaver mapOf(\"mode\" to it.mode); emptyMap() }, { null })",
                 "mapSaver<Form>({ val all = mapOf(\"mode\" to it.mode); all }, { null })",
                 "mapSaver<Form>(SaverScope::modeOf, { null })",
+                "mapSaver<Form>({ buildMap { put(\"mode\", it.mode) } }, { null })",
+                "mapSaver<Form>({ HashMap<String, Any?>().apply { this[\"mode\"] = it.mode } }, { null })",
+                "listSaver<Form, Any>({ buildList { if (it.text == \"\") add(it.mode) } }, { null })",
                 "mapSaver<Form>(local, { null })",
                 "mapSaver<Form>(kept, { null })",
                 "mapSaver<Form>({ mapOf<String, Any?>() + (\"mode\" to it.mode) }, { null })",
@@ -185,6 +204,16 @@ class SavedStateRefusedTest {
         object Names : Saver<Mode, String> {
             override fun SaverScope.save(value: Mode) = value.name
             override fun restore(value: String) = Mode.valueOf(value)
+        }
+        fun pick(isMode: Boolean): Any = if (isMode) Mode.A else "ok"
+        fun put(to: SavedStateHandle, isMode: Boolean) {
+            to["text"] = pick(isMode) as? String
+            to["is"] = pick(isMode) is Mode
+            val picked = pick(isMode)
+            if (picked is String) to["text"] = picked
+            var x: Any = Mode.A
+            x = "two"
+            to["text"] = x
         }
         fun read(from: SavedStateHandle) = from.get<Mode>("mode")?.name
         val names = Saver<Mode, String>({ it.name }, { Mode.valueOf(it) })

@@ -388,7 +388,7 @@ internal fun IrFunction.isOfKotlin(): Boolean {
     return KOTLIN.any { name.startsWith(it) }
 }
 
-private val CASTS =
+internal val CASTS =
     setOf(IrTypeOperator.IMPLICIT_CAST, IrTypeOperator.CAST, IrTypeOperator.SAFE_CAST)
 internal val ONLY_REAL_ENUMS = setOf("kotlin.Enum", "java.lang.Enum", "java.io.Serializable")
 internal val ORDERED = setOf("kotlin.Comparable", "java.lang.Comparable")
