@@ -544,8 +544,8 @@ private class CheckKey(terminal: () -> Terminal) : OpeningCommand("check", termi
                 )
                 if (next.others.isNotEmpty())
                     echo(
-                        "But ${next.others.joinToString()} has other keys. If that is for the " +
-                            "same app, correct it before you build.",
+                        "Other keys are in ${next.others.joinToString()}. If those are for the " +
+                            "same app, correct them before you build.",
                         err = true,
                     )
             }
@@ -575,8 +575,10 @@ private class CheckKey(terminal: () -> Terminal) : OpeningCommand("check", termi
         keys.forEach { appendLine("    $it") }
         appendLine("Nobody can correct that in an app that is out.")
         append(
-            "If this copy is for the next release, put its keys into the build file, in this " +
-                "order. If it is only for older apps, keep it, and check the newer one before you build."
+            "If this copy is for the next release, " +
+                (if (backup) "run this without --backup-key to see both of its keys. "
+                else "put its keys into the build file, in this order. ") +
+                "If it is only for older apps, keep it, and check the newer one before you build."
         )
     }
 

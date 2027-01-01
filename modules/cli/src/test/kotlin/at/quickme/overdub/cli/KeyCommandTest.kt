@@ -331,7 +331,7 @@ class KeyCommandTest {
             build(first, second)
             for (good in listOf(check(), checkBackup())) {
                 assertEquals(0, good.statusCode, good.output)
-                assertFalse("other keys" in good.output, good.output)
+                assertFalse("ther keys" in good.output, good.output)
             }
             release(first, second)
         }
@@ -459,7 +459,7 @@ class KeyCommandTest {
         build("b", keys)
         val good = check()
         assertEquals(0, good.statusCode, good.output)
-        assertContains(good.output, "a/build.gradle.kts has other keys")
+        assertContains(good.output, "Other keys are in a/build.gradle.kts.")
     }
 
     @Test
