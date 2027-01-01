@@ -202,10 +202,14 @@ private fun FnGen.insert(more: Map<Int, IntArray>, jumps: Collection<Int>, heads
         f.fixes.map {
             Fix(behind[it.pos], it.kind, it.v, if (it.opPos < 0) -1 else behind[it.opPos]).apply {
                 owner = it.owner
+                means = it.means
             }
         }
     f.fixes.clear()
     f.fixes += fixes
+    val same = f.same.entries.associate { (at, x) -> behind[at] to (before[x.first] to x.second) }
+    f.same.clear()
+    f.same += same
     for (h in f.handlers) for (i in 0..2) h[i] = before[h[i]]
     for (line in f.lines) line[0] = before[line[0]]
     for (places in listOf(f.groupKeys, f.callFlags)) {
@@ -218,6 +222,9 @@ private fun FnGen.insert(more: Map<Int, IntArray>, jumps: Collection<Int>, heads
 private fun FnGen.step(pc: Int, ends: Arguments): Step {
     val c = f.code
     fun word(i: Int) = c[pc + i]
+    f.same[pc]?.let { (end, _) ->
+        return Step(end - pc, sets = word(1))
+    }
     fun range(from: Int, count: Int) = IntArray(count) { from + it }
     fun call(size: Int, b: Int, end: Int) =
         Step(size, range(b, (end - b).coerceAtLeast(0)), sets = b)

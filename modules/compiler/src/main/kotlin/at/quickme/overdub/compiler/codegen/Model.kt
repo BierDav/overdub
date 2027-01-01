@@ -75,6 +75,9 @@ class Ext(val name: String, val member: String = "")
  * V=static, K=method key.
  */
 class Fix(val pos: Int, val kind: Char, val v: Any, val opPos: Int = -1) {
+    /** What it is in every app, if that is not [v] because this one lacks it. */
+    var means: String? = null
+
     /** For a [Native] that belongs to a bridge class: the [GCls.bridgeOwner]. */
     var owner: String? = null
 }
@@ -106,6 +109,13 @@ class GFn(val name: String, val pk: List<Int>, val ret: Int, val suspend: Boolea
      * looks at them, so another one is another function.
      */
     val types = ArrayList<String>()
+
+    /**
+     * Code that depends on what the installed app has, by its first position: the end, and what it
+     * means in every app. It has the same length everywhere and only sets one register, which is
+     * its second word.
+     */
+    val same = HashMap<Int, Pair<Int, String>>()
 
     /** JVM: runs while holding the monitor of its first argument (`@Synchronized`). */
     var sync = false
