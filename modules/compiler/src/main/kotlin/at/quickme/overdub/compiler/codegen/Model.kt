@@ -299,7 +299,11 @@ class Native(
  * @param entered constructors that the installed app has too. After the call of the super
  *   constructor they continue in the patch. The others can only be called by the patch.
  */
-class Extended(val c: IrClass, val added: List<IrField>, val entered: Set<IrConstructor>)
+class Extended(val c: IrClass, val added: List<IrField>, val entered: Set<IrConstructor>) {
+    /** The constructors that only the patch can call. */
+    fun onlyInUpdate(): List<IrConstructor> =
+        c.constructors.filter { it !in entered && it.delegation() != null }.toList()
+}
 
 /** Classes that a patch can extend; objects have their own way, see `Gen.newProps`. */
 private val STYLES =

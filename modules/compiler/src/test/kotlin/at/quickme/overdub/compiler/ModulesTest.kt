@@ -431,6 +431,26 @@ class ModulesTest {
     }
 
     @Test
+    fun `a changed constructor that unchanged code of another module calls`() {
+        val a =
+            """
+            // MODULE: core
+            open class Price(val cents: Int)
+            class Tax(net: Int) : Price(net * 2) { constructor() : this(5) }
+            // MODULE: ui(core)
+            enum class Kind(val tax: Tax) { A(Tax()), B(Tax(2)) }
+            open class Holder(val tax: Tax)
+            object One : Holder(Tax(3))
+            class Row : Holder { constructor() : super(Tax()); constructor(k: Int) : super(Tax(k)) }
+            // MODULE: app(ui, core)
+            fun result() =
+                listOf(Tax(), Kind.A.tax, Kind.B.tax, One.tax, Row().tax, Row(9).tax).map { it.cents }
+                    .toString()
+            """
+        assertUpdateMatchesNative(a, a.replace("net * 2", "net * 3"))
+    }
+
+    @Test
     fun `a module without the plugin in between`() {
         val a =
             """

@@ -343,8 +343,17 @@ internal fun OverdubExtension.patch(
     for (c in own) if (plain[c]!! !in shapes) interp.add(c)
     while (true) {
         var ch = true
+        // Native code cannot call these. So an enum with `A(Item(1))` counts as changed if
+        // `Item(1)`
+        // is one of them, and so does `constructor() : this(1)`, although their own code is the
+        // same.
+        val onlyHere = HashSet<IrConstructor>()
         while (ch) {
             ch = false
+            s0.g.extended =
+                onlyHere
+                    .groupBy { it.parentAsClass }
+                    .mapValues { (c, l) -> Extended(c, emptyList(), c.constructors.toSet() - l) }
             extended.clear()
             newMembers.clear()
             val newKeys = HashSet<String>()
@@ -366,7 +375,9 @@ internal fun OverdubExtension.patch(
                 interp.add(c)
                 ch = true
             }
+            for (x in extended.values) if (onlyHere.addAll(x.onlyInUpdate())) ch = true
         }
+        s0.g.extended = emptyMap()
         kept.clear()
         for (x in extended.values) for (f in x.c.instanceFields() - x.added.toSet()) f
             .correspondingPropertySymbol
@@ -477,9 +488,7 @@ internal fun OverdubExtension.patch(
         }
         for (i in changed) if (i.kind == "ctor" && i.why != null)
             again = stubborn.add(i.owner.parent as IrClass) || again
-        for (x in extended.values) for (k in x.c.constructors) if (
-            k !in x.entered && k.delegation() != null
-        ) {
+        for (x in extended.values) for (k in x.onlyInUpdate()) {
             val f = g.create(k)
             g.drain()
             if (t.bad(f) != null) again = stubborn.add(x.c) || again
