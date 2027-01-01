@@ -613,6 +613,13 @@ class Hash(val g: Gen, val constKey: (IrFunction) -> String) {
         val fx = f.fixes.sortedBy { it.pos }
         var p = 0
         while (p < f.code.size.coerceAtMost(f.n)) {
+            val same = f.same[p]
+            if (same != null) {
+                sb.append(same.second).append(' ')
+                p = same.first
+                while (i < fx.size && fx[i].pos < p) i++
+                continue
+            }
             if (i < fx.size && fx[i].pos == p) {
                 val x = fx[i++]
                 sb.append(x.kind)
@@ -631,7 +638,7 @@ class Hash(val g: Gen, val constKey: (IrFunction) -> String) {
                             'I' -> of(x.v as GFn)
                             'C' -> cls(x.v as GCls)
                             'V' -> (x.v as GStatic).let { it.key + (it.init?.let(::of) ?: "") }
-                            else -> x.v.toString()
+                            else -> x.means ?: x.v.toString()
                         }
                     )
             } else sb.append(f.code[p])
