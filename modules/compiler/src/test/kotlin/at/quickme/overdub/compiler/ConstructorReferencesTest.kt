@@ -65,6 +65,7 @@ class ConstructorReferencesTest {
                 fun result(): String { start(false); leave(); return stop() }
                 """
             )
-        assertContains(assertUpdateMatchesNative(a, b), "warning: Core.kt:")
+        val report = assertUpdateMatchesNative(a, b)
+        assertContains(report, "the reference to on is not equal to the one at Core.kt:")
     }
 }
