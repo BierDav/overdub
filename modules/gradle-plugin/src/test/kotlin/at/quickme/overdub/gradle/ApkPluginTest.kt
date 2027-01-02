@@ -103,6 +103,8 @@ class ApkPluginTest {
                 """
                     .trimIndent(),
             )
+        // `bundleRelease` merges the dex files, and with the default of 512 MB that fails now and then.
+        app.write("gradle.properties", "org.gradle.jvmargs=-Xmx2g")
         app.write("src/main/AndroidManifest.xml", "<manifest><application /></manifest>")
         app.write("db/1.sqm", "CREATE TABLE a (b TEXT);")
         app.write("db/2.sqm", "CREATE TABLE c (d TEXT);")
