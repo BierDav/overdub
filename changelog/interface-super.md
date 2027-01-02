@@ -1,4 +1,0 @@
-- An update can call `super` of an interface, such as `super.reversed()` of a `Comparator`, for an object whose class adds another interface. Before, the app crashed with a `ClassCastException`. This needs a new store build.
-- An update can create objects of a class that names an interface and also one below it, and calls `super` of the first one. Before, the app crashed with a `VerifyError`. This needs a new store build.
-- `getOrDefault` and `remove(key, value)` work for a class of an update that implements an interface of the app below `Map<String, Int>`. Before, the app crashed with a `NoSuchMethodError`. This needs a new store build.
-- An update is refused if one of its classes implements an interface of a Java library that only its package can see. Before, the app crashed with an `IllegalAccessError`, sometimes also at an object of another class. This needs a new store build.

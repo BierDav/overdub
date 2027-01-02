@@ -51,12 +51,12 @@ In a build with several Kotlin Multiplatform modules, add `--module :shared` to 
 Apply the plugin to the module with your shared code, next to the Kotlin Multiplatform and Compose plugins:
 
 ```kotlin
-plugins { id("at.quickme.overdub") version "0.1.0-beta.10" }
+plugins { id("at.quickme.overdub") version "0.1.0-beta.11" }
 
 overdub { release = "1.4.0" } // the version in the store
 ```
 
-For beta.10, download [the Maven repository](https://github.com/BierDav/overdub/releases/download/v0.1.0-beta.10/overdub-maven-0.1.0-beta.10.zip) from [GitHub Releases](https://github.com/BierDav/overdub/releases) and unzip it into `overdub-maven/` next to `settings.gradle.kts`. Add that folder to both lists of repositories in `settings.gradle.kts`. Keep your other repositories for dependencies.
+For beta.11, download [the Maven repository](https://github.com/BierDav/overdub/releases/download/v0.1.0-beta.11/overdub-maven-0.1.0-beta.11.zip) from [GitHub Releases](https://github.com/BierDav/overdub/releases) and unzip it into `overdub-maven/` next to `settings.gradle.kts`. Add that folder to both lists of repositories in `settings.gradle.kts`. Keep your other repositories for dependencies.
 
 ```kotlin
 pluginManagement {
@@ -81,10 +81,10 @@ Starting with beta.5, GitHub Releases and GitHub Container Registry (GHCR) carry
 <details>
 <summary>Download from GitHub Container Registry</summary>
 
-`ghcr.io/bierdav/overdub:0.1.0-beta.10` is an OCI artifact with two named ZIP files. If GitHub requires authentication, use an account with package read access. With [crane](https://github.com/google/go-containerregistry/tree/main/cmd/crane) and jq, download and extract the Maven repository like this.
+`ghcr.io/bierdav/overdub:0.1.0-beta.11` is an OCI artifact with two named ZIP files. If GitHub requires authentication, use an account with package read access. With [crane](https://github.com/google/go-containerregistry/tree/main/cmd/crane) and jq, download and extract the Maven repository like this.
 
 ```sh
-version=0.1.0-beta.10
+version=0.1.0-beta.11
 repo=ghcr.io/bierdav/overdub
 file=overdub-maven-$version.zip
 digest=$(crane manifest "$repo:$version" | jq -er --arg file "$file" \
@@ -93,7 +93,7 @@ crane blob "$repo@$digest" > "$file"
 unzip "$file" -d overdub-maven
 ```
 
-Use `overdub-cli-$version.zip` for the CLI. The [deployment server](server/README.md) has its own runnable image at `ghcr.io/bierdav/overdub-server:0.1.0-beta.10`.
+Use `overdub-cli-$version.zip` for the CLI. The [deployment server](server/README.md) has its own runnable image at `ghcr.io/bierdav/overdub-server:0.1.0-beta.11`.
 
 </details>
 
@@ -175,7 +175,7 @@ jobs:
         with: { fetch-depth: 0 } # to see what else changed since the release
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 21 }
-      - uses: BierDav/overdub/check@v0.1.0-beta.10
+      - uses: BierDav/overdub/check@v0.1.0-beta.11
 ```
 
 The answer is on the page of the run. The check fails if the code does not compile, but not because a change needs a store release. It needs no secret, so it also works for forks. If your Gradle project is in a folder, add `with: { project: app }`. Everywhere else, `overdub update --check` does the same.
@@ -449,7 +449,7 @@ All of this also works from one module to another, if both have the plugin: a ne
 
 Use Java 21 and the plugin and CLI from beta.10 or later. For Android with Overdub included [from a checkout](#use-a-checkout), set `export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.project.overdub.android=true"` in both terminals so Gradle builds the Android library.
 
-1. Add `at.quickme.overdub:overdub-dev-ui:0.1.0-beta.10` to the **development build only**. It includes `overdub-dev`. For an Android app use `debugImplementation` and put the wrapper below in `src/debug`. In `src/release`, define the same `Root()` with `OverdubApp.UpdateEffect()` and `App()`. For shared code, see [separate development and release sources](docs/proposals/hot-reload.md#development-only-sources).
+1. Add `at.quickme.overdub:overdub-dev-ui:0.1.0-beta.11` to the **development build only**. It includes `overdub-dev`. For an Android app use `debugImplementation` and put the wrapper below in `src/debug`. In `src/release`, define the same `Root()` with `OverdubApp.UpdateEffect()` and `App()`. For shared code, see [separate development and release sources](docs/proposals/hot-reload.md#development-only-sources).
 2. Wrap the app once at the window edge, outside your app’s own inset padding.
 
 ```kotlin
