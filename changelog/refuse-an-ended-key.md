@@ -1,1 +1,0 @@
-- **An app reports an update that is signed with an ended key.** The event is `REFUSED` and has the number of the update, normally once for each one. Before, it was `UP_TO_DATE`, so nobody heard that somebody may be using a stolen key. Such an update never ran, and that stays so. This needs a new store build.
